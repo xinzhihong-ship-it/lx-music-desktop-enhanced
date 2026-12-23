@@ -1,0 +1,377 @@
+//! Modal form in the colours of the active theme. Runs its own message loop, so callers must not
+//! hold the UI state. Secrets are returned to the caller and never kept here.
+use super::*;
+use windows_sys::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, EM_SETLIMITTEXT, EM_SETSEL, ODS_FOCUS, ODS_SELECTED,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Kind {
+    Text,
+    Secret,
+    /// Several lines, such as a pasted cookie.
+    Lines,
+    /// The value is "1" or empty.
+    Switch,
+}
+
+pub(super) struct Field {
+    pub label: &'static str,
+    pub value: String,
+    pub kind: Kind,
+}
+impl Field {
+    pub fn new(label: &'static str, value: impl Into<String>, kind: Kind) -> Self {
+        Self { label, value: value.into(), kind }
+    }
+}
+
+type Check<'a> = &'a dyn Fn(&[String]) -> Result<(), String>;
+
+struct Form<'a> {
+    title: &'a str,
+    note: &'a str,
+    confirm: &'a str,
+    fields: Vec<Field>,
+    /// Label and input rectangle of every field, in pixels.
+    places: Vec<(RECT, RECT)>,
+    note_rect: RECT,
+    error: String,
+    check: Check<'a>,
+    accepted: bool,
+    theme: lx_contract::ThemeTokens,
+    fonts: [HFONT; 7],
+    canvas: HBRUSH,
+    surface: HBRUSH,
+}
+
+#[repr(C, align(4))]
+struct Template {
+    dialog: DLGTEMPLATE,
+    tail: [u16; 3],
+}
+
+const WIDTH: i32 = 452;
+const PAD: i32 = 24;
+const FIRST_FIELD: usize = 100;
+
+pub(super) unsafe fn show(
+    owner: HWND,
+    title: &str,
+    note: &str,
+    confirm: &str,
+    fields: Vec<Field>,
+    check: Check<'_>,
+) -> Option<Vec<String>> {
+    let theme = tray::kernel()?.lock().unwrap_or_else(|e| e.into_inner()).active_theme();
+    let fonts = STATE.with(|c| c.borrow().as_ref().map(|st| st.fonts))?;
+    let mut form = Form {
+        title,
+        note,
+        confirm,
+        fields,
+        places: Vec::new(),
+        note_rect: RECT::default(),
+        error: String::new(),
+        check,
+        accepted: false,
+        canvas: CreateSolidBrush(colorref(&theme.bg_canvas)),
+        surface: CreateSolidBrush(colorref(&theme.bg_surface)),
+        theme,
+        fonts,
+    };
+    let template = Template {
+        dialog: DLGTEMPLATE {
+            style: WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME as u32,
+            cx: 200,
+            cy: 100,
+            ..Default::default()
+        },
+        tail: [0; 3],
+    };
+    DialogBoxIndirectParamW(
+        GetModuleHandleW(null()),
+        &template.dialog,
+        owner,
+        Some(procedure),
+        (&mut form as *mut Form<'_>) as isize,
+    );
+    DeleteObject(form.canvas as HGDIOBJ);
+    DeleteObject(form.surface as HGDIOBJ);
+    form.accepted.then(|| form.fields.into_iter().map(|f| f.value).collect())
+}
+
+/// One line of text. `None` when cancelled.
+pub(super) unsafe fn ask(owner: HWND, title: &str, initial: &str) -> Option<String> {
+    let fields = vec![Field::new("", initial, Kind::Text)];
+    show(owner, title, "", "确定", fields, &|_| Result::Ok(()))?.pop()
+}
+
+unsafe fn create(h: HWND, form: &mut Form<'_>) {
+    let dpi = GetDpiForWindow(h).max(96) as i32;
+    let px = |v| s(v, dpi);
+    let (left, inner) = (px(PAD), px(WIDTH - PAD * 2));
+    let mut y = px(20);
+    let mut first: HWND = null_mut();
+    for (i, field) in form.fields.iter().enumerate() {
+        let id = (FIRST_FIELD + i) as HMENU;
+        let module = GetModuleHandleW(null());
+        if field.kind == Kind::Switch {
+            let label = rc(left, y, inner - px(50), px(30));
+            let r = rc(left + inner - px(40), y + px(3), px(40), px(24));
+            CreateWindowExW(
+                0,
+                wide("BUTTON").as_ptr(),
+                wide(field.label).as_ptr(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32,
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                h,
+                id,
+                module,
+                null(),
+            );
+            form.places.push((label, r));
+            y += px(42);
+            continue;
+        }
+        let label = rc(left, y, inner, px(20));
+        if !field.label.is_empty() {
+            y += px(24);
+        }
+        let lines = field.kind == Kind::Lines;
+        let r = rc(left, y, inner, px(if lines { 104 } else { 36 }));
+        let style = match field.kind {
+            Kind::Secret => ES_AUTOHSCROLL | ES_PASSWORD,
+            Kind::Lines => ES_MULTILINE | ES_AUTOVSCROLL,
+            _ => ES_AUTOHSCROLL,
+        } as u32;
+        let edit = CreateWindowExW(
+            0,
+            wide("EDIT").as_ptr(),
+            wide(&field.value).as_ptr(),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
+            r.left + px(11),
+            r.top + px(8),
+            r.right - r.left - px(22),
+            r.bottom - r.top - px(if lines { 14 } else { 14 }),
+            h,
+            id,
+            module,
+            null(),
+        );
+        SendMessageW(edit, WM_SETFONT, form.fonts[1] as usize, 1);
+        SendMessageW(edit, EM_SETLIMITTEXT, if lines { 32768 } else { 4096 }, 0);
+        if first.is_null() {
+            first = edit;
+        }
+        form.places.push((label, r));
+        y = r.bottom + px(16);
+    }
+    if !form.note.is_empty() {
+        let dc = GetDC(h);
+        let old = SelectObject(dc, form.fonts[kit::CAPTION] as HGDIOBJ);
+        let mut r = rc(left, y, inner, 0);
+        let text = wide(&language::say(form.note));
+        DrawTextW(dc, text.as_ptr(), -1, &mut r, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
+        SelectObject(dc, old);
+        ReleaseDC(h, dc);
+        r.right = left + inner;
+        form.note_rect = r;
+        y = r.bottom + px(18);
+    } else {
+        form.note_rect = rc(left, y - px(8), inner, px(20));
+        y += px(14);
+    }
+    for (id, label, x) in [(2, "取消", WIDTH - PAD - 196), (1, form.confirm, WIDTH - PAD - 92)] {
+        CreateWindowExW(
+            0,
+            wide("BUTTON").as_ptr(),
+            wide(label).as_ptr(),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32,
+            px(x),
+            y,
+            px(92),
+            px(34),
+            h,
+            id as HMENU,
+            GetModuleHandleW(null()),
+            null(),
+        );
+    }
+    let mut frame = rc(0, 0, px(WIDTH), y + px(34 + 20));
+    AdjustWindowRectEx(&mut frame, GetWindowLongPtrW(h, GWL_STYLE) as u32, 0, 0);
+    let (w, height) = (frame.right - frame.left, frame.bottom - frame.top);
+    let mut parent = RECT::default();
+    GetWindowRect(GetParent(h), &mut parent);
+    SetWindowPos(
+        h,
+        null_mut(),
+        (parent.left + parent.right - w) / 2,
+        ((parent.top + parent.bottom - height) / 2).max(0),
+        w,
+        height,
+        SWP_NOZORDER,
+    );
+    let dark = i32::from(form.theme.dark);
+    DwmSetWindowAttribute(
+        h,
+        DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+        &dark as *const i32 as *const _,
+        size_of::<i32>() as u32,
+    );
+    SetWindowTextW(h, wide(&language::say(form.title)).as_ptr());
+    if !first.is_null() {
+        SetFocus(first);
+        SendMessageW(first, EM_SETSEL, 0, -1);
+    }
+}
+
+unsafe fn paint(h: HWND, dc: HDC, form: &Form<'_>) {
+    let mut all = RECT::default();
+    GetClientRect(h, &mut all);
+    FillRect(dc, &all, form.canvas);
+    let th = &form.theme;
+    let line = if th.dark { argb_rgb(255, 255, 255, 34) } else { argb_rgb(0, 0, 0, 34) };
+    let mut g: *mut GpGraphics = null_mut();
+    GdipCreateFromHDC(dc, &mut g);
+    if !g.is_null() {
+        GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+    }
+    let radius = s(8, GetDpiForWindow(h) as i32) as f32;
+    for (field, (label, input)) in form.fields.iter().zip(&form.places) {
+        let (font, color) = if field.kind == Kind::Switch {
+            (kit::SMALL, &th.text_primary)
+        } else {
+            (kit::CAPTION, &th.text_secondary)
+        };
+        draw_text(dc, form.fonts[font], *label, field.label, colorref(color), kit::LEFT);
+        if field.kind != Kind::Switch && !g.is_null() {
+            gp_round_rect(g, *input, radius, Some(argb(&th.bg_surface, 255)), Some(line));
+        }
+    }
+    if !g.is_null() {
+        GdipDeleteGraphics(g);
+    }
+    let (text, color) = if form.error.is_empty() {
+        (form.note, &th.text_muted)
+    } else {
+        (form.error.as_str(), &th.accent)
+    };
+    if !text.is_empty() {
+        let old = SelectObject(dc, form.fonts[kit::CAPTION] as HGDIOBJ);
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, colorref(color));
+        let mut r = form.note_rect;
+        DrawTextW(dc, wide(&language::say(text)).as_ptr(), -1, &mut r, DT_WORDBREAK | DT_NOPREFIX);
+        SelectObject(dc, old);
+    }
+}
+
+unsafe fn paint_button(item: &DRAWITEMSTRUCT, form: &Form<'_>, dpi: i32) {
+    let th = &form.theme;
+    let r = item.rcItem;
+    FillRect(item.hDC, &r, form.canvas);
+    let mut g: *mut GpGraphics = null_mut();
+    GdipCreateFromHDC(item.hDC, &mut g);
+    if g.is_null() {
+        return;
+    }
+    GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+    let focus = item.itemState & ODS_FOCUS != 0;
+    let ring = focus.then(|| argb(&th.accent, 170));
+    let id = item.CtlID as usize;
+    if let Some(field) = id.checked_sub(FIRST_FIELD).and_then(|i| form.fields.get(i)) {
+        let on = !field.value.is_empty();
+        let track = rc(1, 1, s(38, dpi), s(22, dpi));
+        let fill = if on { argb(&th.accent, 255) } else { argb_rgb(120, 120, 128, 90) };
+        gp_round_rect(g, track, s(11, dpi) as f32, Some(fill), ring);
+        let cx = if on { track.right - s(11, dpi) } else { track.left + s(11, dpi) };
+        gp_circle(g, cx as f32, 1. + s(11, dpi) as f32, s(9, dpi) as f32, argb_rgb(255, 255, 255, 255));
+    } else {
+        let main = id == 1;
+        let line = if th.dark { argb_rgb(255, 255, 255, 34) } else { argb_rgb(0, 0, 0, 34) };
+        let body = RECT { right: r.right - 1, bottom: r.bottom - 1, ..r };
+        let fill = if main { &th.accent } else { &th.bg_surface };
+        gp_round_rect(g, body, s(8, dpi) as f32, Some(argb(fill, 255)), ring.or((!main).then_some(line)));
+        if item.itemState & ODS_SELECTED != 0 {
+            gp_round_rect(g, body, s(8, dpi) as f32, Some(argb_rgb(0, 0, 0, 50)), None);
+        }
+        let label = if main { form.confirm } else { "取消" };
+        let color = if main { &th.accent_text } else { &th.text_primary };
+        draw_text(item.hDC, form.fonts[kit::SMALL], r, label, colorref(color), kit::CENTER);
+    }
+    GdipDeleteGraphics(g);
+}
+
+unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> isize {
+    if msg == WM_INITDIALOG {
+        SetWindowLongPtrW(h, GWLP_USERDATA, l);
+        create(h, &mut *(l as *mut Form<'_>));
+        return 0;
+    }
+    let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut Form<'_>;
+    if ptr.is_null() {
+        return 0;
+    }
+    match msg {
+        WM_ERASEBKGND => {
+            paint(h, w as HDC, &*ptr);
+            // A dialog procedure hands message results back through this slot.
+            SetWindowLongPtrW(h, 0, 1);
+            1
+        }
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
+            SetTextColor(w as HDC, colorref(&(*ptr).theme.text_primary));
+            SetBkColor(w as HDC, colorref(&(*ptr).theme.bg_surface));
+            (*ptr).surface as isize
+        }
+        WM_CTLCOLORBTN => (*ptr).canvas as isize,
+        WM_DRAWITEM => {
+            paint_button(&*(l as *const DRAWITEMSTRUCT), &*ptr, GetDpiForWindow(h) as i32);
+            1
+        }
+        WM_COMMAND if w & 0xffff == 1 => {
+            let form = &mut *ptr;
+            for (i, field) in form.fields.iter_mut().enumerate() {
+                if field.kind != Kind::Switch {
+                    let raw = get_search_text(GetDlgItem(h, (FIRST_FIELD + i) as i32));
+                    field.value = raw.trim().into();
+                }
+            }
+            let values: Vec<String> = form.fields.iter().map(|f| f.value.clone()).collect();
+            match (form.check)(&values) {
+                Result::Ok(()) => {
+                    form.accepted = true;
+                    EndDialog(h, 1);
+                }
+                Err(e) => {
+                    form.error = e;
+                    InvalidateRect(h, null(), 1);
+                }
+            }
+            1
+        }
+        WM_CLOSE => {
+            EndDialog(h, 0);
+            1
+        }
+        WM_COMMAND if w & 0xffff == 2 => {
+            EndDialog(h, 0);
+            1
+        }
+        WM_COMMAND if (w >> 16) as u32 == BN_CLICKED => {
+            if let Some(field) = (w & 0xffff).checked_sub(FIRST_FIELD).and_then(|i| (&mut *ptr).fields.get_mut(i)) {
+                if field.kind == Kind::Switch {
+                    field.value = if field.value.is_empty() { "1".into() } else { String::new() };
+                    InvalidateRect(l as HWND, null(), 0);
+                }
+            }
+            1
+        }
+        _ => 0,
+    }
+}

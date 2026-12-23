@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.wav binary
+*.m4a binary
+*.ico binary
+*.icns binary
+vendor/** -diff linguist-vendored
+crates/lx-runtime/vendor/** -diff linguist-vendored

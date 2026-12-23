@@ -7,14 +7,43 @@
 
 <p align="center"><a href="./README.md">简体中文</a> | English</p>
 
-<p align="center">An unofficial, enhanced fork of the open-source <a href="https://github.com/lyswhut/lx-music-desktop">LX Music Desktop</a>: steadier playback, careful audio output, fully reworked lyrics, song recognition, and pairing with Folia's lyric animations.</p>
+<p align="center">An unofficial, enhanced fork of the open-source <a href="https://github.com/lyswhut/lx-music-desktop">LX Music Desktop</a>: steadier playback, careful audio output, fully reworked lyrics, song recognition, and pairing with Folia's lyric animations. Now also available as a <a href="#native-rust-edition-preview">native edition</a> rewritten in Rust.</p>
 
 > [!IMPORTANT]
 > - This is an **unofficial** personal fork. It is not affiliated with, or endorsed by, the author of LX Music. Please report problems with this fork in [this repository's Issues](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/issues), not to the original author.
 > - The app itself **provides no audio, lyrics or cover art**. Playback links come from the "custom sources" you import, from accounts of your own that you sign in to, or from links you paste. What you can play, and at what quality, depends on what those sources allow you. Only use content you have the right to access.
 > - All code added or changed in this fork (design, implementation, debugging, wording) was written by AI coding assistants; none of it was written by hand. It is for personal learning and technical exchange only.
 
-## What this fork adds
+## Two editions: which one to pick
+
+| | Enhanced 3.4.0 (stable) | Native 0.1.0 (preview) |
+|---|---|---|
+| For | Everyday use, install and go | A lighter, better-looking, customizable player, if you don't mind trying new things |
+| Built with | Electron and Vue 3, on top of the original code | A rewrite in Rust, without Chromium |
+| Runs as | Desktop app | Native Windows window, macOS app, web page, NAS / Docker |
+| Packages | Windows, macOS, Linux | Windows x64 and macOS (Apple silicon); build the rest yourself |
+| Automatic updates | Yes | No, check Releases |
+| Code | Repository root | [`native/harness`](native/harness) |
+
+Both can be installed side by side and keep their data apart. On first launch the native edition merges in the lists already on this computer without changing the original data.
+
+## Native Rust edition (preview)
+
+A player rewritten from scratch in Rust, with features ported one by one from the original:
+
+- **Light**: about 25 MB with no browser engine inside; about 31 MB of memory measured on macOS when running only as a service.
+- **Plugins all the way down**: playback engines, platforms, lyrics, effects, themes, layouts and languages can each be turned off, edited or replaced. The [plugin guide](native/harness/PLUGINS.zh-CN.md) (Chinese) has examples ready to use.
+- **Redesigned interface**: 19 themes; drag parts of the player bar, sidebar and home page anywhere and save the result as a preset. Simplified Chinese, Traditional Chinese and English.
+- **Sing-along mode**: word-by-word highlighting, countdowns and pitch bars, a microphone pitch check, key changes and a search for backing tracks.
+- **One player, opened anywhere**: the app window and the web page show the same lists and playback state, and it works in a phone's browser too.
+- **AI control**: a built-in MCP server lets an AI assistant search, play, manage lists, change the look and write plugins.
+- Desktop lyrics, the lyrics island, song recognition, VST3 chains, MPV, device sync, WebDAV and the Folia link are there as well.
+
+Not there yet: the Audirvana engine and automatic updates. This is a preview and parts of it have not been tested thoroughly; see the [change log](native/harness/CHANGELOG.md). Installing, using and building it is covered in the [native edition's guide](native/harness/README.md) (both in Chinese).
+
+> Everything from "What the enhanced edition adds" to "Building from source" below describes the Electron edition, 3.4.0.
+
+## What the enhanced edition adds
 
 ### Steadier playback
 
@@ -70,7 +99,7 @@ Get the installer for your system from [Releases](https://github.com/xinzhihong-
 - **macOS**: `.dmg`
 - **Linux**: `.deb` / `.rpm` / `.AppImage` / `.pacman`
 
-Installing over an existing copy keeps your settings and lists. Releases marked Pre-release are test builds.
+Installing over an existing copy keeps your settings and lists. Releases marked Pre-release are test builds; those named 原生版 (native) are the Rust edition described above, with files starting with `LX-Music-native`.
 
 ### Supported systems
 
@@ -167,7 +196,7 @@ ACRCloud is the **optional second engine** for song recognition, for live and co
 
 ## Relationship to the original project
 
-- Original project: [lyswhut/lx-music-desktop](https://github.com/lyswhut/lx-music-desktop). This repository modifies its code; copyright in the original code belongs to its author.
+- Original project: [lyswhut/lx-music-desktop](https://github.com/lyswhut/lx-music-desktop). The enhanced edition in this repository modifies its code; the native edition reimplements its features and keeps some of its data formats and resources. Copyright in the original code belongs to its author.
 - Changes in this fork are the responsibility of this repository's maintainer and do not represent the original project.
 - The names "LX Music" and "洛雪音乐" and the app icon belong to the original author. This fork keeps them only to show where the code comes from; if the original author objects, please open an issue and they will be changed.
 
@@ -243,6 +272,8 @@ This project is built on the following open-source projects and services. Thanks
 | [vst3-rs](https://github.com/coupler-rs/vst3-rs) | coupler-rs | MIT / Apache-2.0 | VST3 interface bindings |
 | [NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi) | Binaryify | MIT | Reference for request encryption |
 | [ACRCloud](https://www.acrcloud.com/) | ACRCloud | Commercial service (free allowance) | Second recognition engine (bring your own key) |
+
+The native edition also uses [QuickJS](https://github.com/quickjs-ng/quickjs) (MIT, runs custom sources and scripts), [cpal](https://github.com/RustAudio/cpal) (Apache-2.0, audio output) and other Rust crates; their license texts ship with its packages.
 
 Third-party license texts are in [licenses/](licenses/). Audirvana is its owner's product; this project only calls its public scripting interface and does not bundle its software.
 

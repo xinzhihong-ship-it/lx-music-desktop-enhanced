@@ -1,0 +1,485 @@
+// What a custom source finds around it: `lx` (API 2.0.0, as in the original user-api preload) and the
+// few browser globals such scripts use. `host` reaches the player; scripts never see it.
+(function (host, aboutText) {
+  'use strict'
+  const about = JSON.parse(aboutText)
+  const OP = { timer: 1, clear: 2, request: 3, abort: 4, emit: 5, random: 6, md5: 7, aes: 8, rsa: 9, inflate: 10, deflate: 11, decode: 12, encode: 13 }
+  const { parse, stringify } = JSON
+  const emit = (kind, data) => { host(OP.emit, stringify(Object.assign({ kind }, data))) }
+  const message = error => String((error && error.message) || error || 'failed')
+  const global = globalThis
+
+  // Bytes
+  const names = { utf8: 'utf8', 'utf-8': 'utf8', hex: 'hex', base64: 'base64', base64url: 'base64url', latin1: 'latin1', binary: 'latin1', ascii: 'latin1', ucs2: 'utf16le', 'ucs-2': 'utf16le', utf16le: 'utf16le', 'utf-16le': 'utf16le' }
+  const encoding = name => {
+    if (name == null) return 'utf8'
+    const found = names[String(name).toLowerCase()]
+    if (!found) throw new TypeError('Unknown encoding: ' + name)
+    return found
+  }
+  const encode = (text, name) => new Uint8Array(host(OP.encode, encoding(name) + ':' + String(text)))
+  const decode = (bytes, name) => host(OP.decode, name, bytes)
+  const view = data => {
+    if (data instanceof Uint8Array) return data
+    if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+    if (data instanceof ArrayBuffer) return new Uint8Array(data)
+    return null
+  }
+  const bytesOf = data => {
+    const bytes = view(data)
+    if (bytes) return bytes
+    if (Array.isArray(data)) return Uint8Array.from(data)
+    if (data && data.type === 'Buffer' && Array.isArray(data.data)) return Uint8Array.from(data.data)
+    if (data == null) throw new TypeError('data is required')
+    return encode(data)
+  }
+  class Buffer extends Uint8Array {
+    static from(data, name, length) {
+      if (typeof data === 'string') return Buffer.wrap(encode(data, name))
+      if (data instanceof ArrayBuffer) return new Buffer(data, name || 0, length === undefined ? data.byteLength - (name || 0) : length)
+      const bytes = bytesOf(data)
+      const out = new Buffer(bytes.length)
+      out.set(bytes)
+      return out
+    }
+    static wrap(bytes) { return new Buffer(bytes.buffer, bytes.byteOffset, bytes.byteLength) }
+    static alloc(size, fill, name) {
+      const out = new Buffer(size)
+      return fill === undefined ? out : out.fill(fill, 0, size, name)
+    }
+    static allocUnsafe(size) { return new Buffer(size) }
+    static isBuffer(data) { return data instanceof Buffer }
+    static isEncoding(name) { return String(name).toLowerCase() in names }
+    static byteLength(data, name) { return typeof data === 'string' ? encode(data, name).length : bytesOf(data).length }
+    static concat(list, total) {
+      const parts = list.map(bytesOf)
+      const out = new Buffer(total === undefined ? parts.reduce((sum, part) => sum + part.length, 0) : total)
+      let at = 0
+      for (const part of parts) {
+        const rest = part.subarray(0, out.length - at)
+        out.set(rest, at)
+        at += rest.length
+      }
+      return out
+    }
+    static compare(a, b) {
+      const size = Math.min(a.length, b.length)
+      for (let i = 0; i < size; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1
+      return Math.sign(a.length - b.length)
+    }
+    toString(name, start, end) { return decode(super.subarray(start || 0, end === undefined ? this.length : end), encoding(name)) }
+    slice(start, end) { return Buffer.wrap(super.subarray(start, end)) }
+    subarray(start, end) { return Buffer.wrap(super.subarray(start, end)) }
+    equals(other) { return Buffer.compare(this, other) === 0 }
+    toJSON() { return { type: 'Buffer', data: Array.from(this) } }
+    copy(target, at = 0, start = 0, end = this.length) {
+      const part = super.subarray(start, Math.min(end, start + target.length - at))
+      target.set(part, at)
+      return part.length
+    }
+    write(text, at = 0, length, name) {
+      if (typeof at === 'string') { name = at; at = 0; length = undefined } else if (typeof length === 'string') { name = length; length = undefined }
+      const bytes = encode(text, name).subarray(0, Math.min(length === undefined ? Infinity : length, this.length - at))
+      this.set(bytes, at)
+      return bytes.length
+    }
+    fill(value, start = 0, end = this.length, name) {
+      if (typeof value === 'string') {
+        const bytes = encode(value, name)
+        if (!bytes.length) return super.fill(0, start, end)
+        for (let i = start; i < end; i++) this[i] = bytes[(i - start) % bytes.length]
+        return this
+      }
+      return super.fill(value, start, end)
+    }
+    indexOf(value, from = 0) {
+      if (typeof value === 'number') return super.indexOf(value, from)
+      const bytes = bytesOf(value)
+      for (let i = from; i <= this.length - bytes.length; i++) {
+        let n = 0
+        while (n < bytes.length && this[i + n] === bytes[n]) n++
+        if (n === bytes.length) return i
+      }
+      return -1
+    }
+    includes(value, from) { return this.indexOf(value, from) >= 0 }
+  }
+  const number = (name, size, little, signed) => {
+    Buffer.prototype['read' + name] = function (at = 0) {
+      let value = 0
+      for (let i = 0; i < size; i++) value = value * 256 + this[little ? at + size - 1 - i : at + i]
+      return signed && value >= 2 ** (size * 8 - 1) ? value - 2 ** (size * 8) : value
+    }
+    Buffer.prototype['write' + name] = function (value, at = 0) {
+      if (value < 0) value += 2 ** (size * 8)
+      for (let i = 0; i < size; i++) {
+        this[little ? at + i : at + size - 1 - i] = value % 256
+        value = Math.floor(value / 256)
+      }
+      return at + size
+    }
+  }
+  for (const [kind, signed] of [['UInt', false], ['Uint', false], ['Int', true]]) {
+    number(kind + '8', 1, true, signed)
+    for (const bits of [16, 32]) for (const [end, little] of [['LE', true], ['BE', false]]) number(kind + bits + end, bits / 8, little, signed)
+  }
+
+  // Time
+  let last = 0
+  const timers = new Map()
+  const later = (run, time, args, every) => {
+    if (typeof run !== 'function') { const code = String(run); run = () => { (0, eval)(code) } }
+    const id = ++last
+    time = Math.max(every ? 10 : 0, Number(time) || 0)
+    timers.set(id, { run, args, every: every ? time : 0 })
+    host(OP.timer, id + ':' + time)
+    return id
+  }
+  const stop = id => { if (timers.delete(id)) host(OP.clear, String(id)) }
+
+  // Requests, with the rules of `needle` that the original uses
+  const waiting = new Map()
+  const query = (data, prefix) => {
+    if (prefix && data == null) return prefix + '='
+    if (Array.isArray(data)) return data.map(item => query(item, prefix ? prefix + '[]' : undefined)).join('&')
+    if (data && typeof data === 'object') return Object.keys(data).map(key => query(data[key], prefix ? prefix + '[' + encodeURIComponent(key) + ']' : encodeURIComponent(key))).join('&')
+    if (prefix) return prefix + '=' + encodeURIComponent(String(data))
+    if (String(data).includes('=')) return String(data)
+    throw new TypeError('Cannot build a querystring out of: ' + data)
+  }
+  const request = (url, options, callback) => {
+    if (typeof options === 'function') { callback = options; options = {} }
+    const { method = 'get', timeout, headers, body, form, formData } = options || {}
+    const verb = String(method).toLowerCase()
+    const head = { accept: '*/*' }
+    for (const key of Object.keys(headers || {})) if (headers[key] != null) head[key.toLowerCase()] = headers[key]
+    const data = body || form || formData
+    const json = !form && !formData && head['content-type'] === 'application/json'
+    let address = String(url)
+    if (!address.includes('http')) address = address.replace(/^(\/\/)?/, 'http://')
+    let bytes
+    if (data) {
+      if (view(data)) bytes = view(data)
+      else if (verb === 'get' && !json) address = address.replace(/\?.*|$/, () => '?' + query(data))
+      else bytes = encode(typeof data === 'string' ? data : json ? stringify(data) : query(data))
+      if (bytes && bytes.length && !head['content-type']) head['content-type'] = 'application/x-www-form-urlencoded'
+    }
+    const id = ++last
+    const limit = typeof timeout === 'number' && timeout > 0 ? Math.min(timeout, 60000) : 60000
+    const timer = later(() => finish(new Error('request timeout')), limit)
+    const finish = (error, response) => {
+      if (!waiting.delete(id)) return
+      stop(timer)
+      if (error) host(OP.abort, String(id))
+      try {
+        if (typeof callback === 'function') callback(error, response, response ? response.body : null)
+      } catch (failure) { emit('error', { message: message(failure) }) }
+    }
+    waiting.set(id, finish)
+    const list = []
+    for (const key of Object.keys(head)) for (const value of [].concat(head[key])) list.push([key, String(value)])
+    host(OP.request, stringify({ id, url: address, method: verb, headers: list, timeout: limit }), bytes)
+    return () => { if (waiting.delete(id)) { stop(timer); host(OP.abort, String(id)) } }
+  }
+
+  // Custom source API
+  const events = { request: 'request', inited: 'inited', updateAlert: 'updateAlert' }
+  const known = Object.keys(events)
+  let handler = null
+  let ready = false
+  let alerted = false
+  const lx = {
+    EVENT_NAMES: events,
+    version: '2.0.0',
+    env: 'desktop',
+    currentScriptInfo: about,
+    request,
+    send(name, data) {
+      return new Promise((resolve, reject) => {
+        if (!known.includes(name)) return reject(new Error('The event is not supported: ' + name))
+        if (name === events.inited) {
+          if (ready) return reject(new Error('Script is inited'))
+          ready = true
+          emit('inited', { data: data === undefined ? null : data })
+          return resolve()
+        }
+        if (name === events.updateAlert) {
+          if (alerted) return reject(new Error('The update alert can only be called once.'))
+          alerted = true
+          if (!data || typeof data !== 'object') return reject(new Error('parameter format error.'))
+          if (!data.log || typeof data.log !== 'string') return reject(new Error('log is required.'))
+          emit('update', { log: data.log.slice(0, 1024), url: /^https?:\/\/[^\s$.?#].[^\s]*$/.test(data.updateUrl) && data.updateUrl.length <= 1024 ? data.updateUrl : '' })
+          return resolve()
+        }
+        reject(new Error('Unknown event name: ' + name))
+      })
+    },
+    on(name, run) {
+      if (name !== events.request) return Promise.reject(new Error('The event is not supported: ' + name))
+      handler = run
+      return Promise.resolve()
+    },
+    utils: {
+      crypto: {
+        aesEncrypt(data, mode, key, iv) {
+          const hex = part => part == null || part === '' ? '' : decode(bytesOf(part), 'hex')
+          return new Buffer(host(OP.aes, [String(mode).toLowerCase(), hex(key), hex(iv)].join(':'), bytesOf(data)))
+        },
+        rsaEncrypt(data, key) { return new Buffer(host(OP.rsa, String(key && key.key ? key.key : key), bytesOf(data))) },
+        randomBytes(size) { return new Buffer(host(OP.random, String(size))) },
+        md5(data) { return host(OP.md5, '', bytesOf(data)) },
+      },
+      buffer: {
+        from: (...args) => Buffer.from(...args),
+        bufToString: (data, format) => (typeof data === 'string' ? Buffer.from(data, 'binary') : Buffer.from(data)).toString(format),
+      },
+      zlib: {
+        inflate: data => new Promise(resolve => { resolve(new Buffer(host(OP.inflate, '', bytesOf(data)))) }),
+        deflate: data => new Promise(resolve => { resolve(new Buffer(host(OP.deflate, '', bytesOf(data)))) }),
+      },
+    },
+  }
+
+  // Plugins of the user get the player in place of a platform.
+  const now = { track: null, playing: false, position: 0, volume: 0, line: null }
+  const hearers = { track: [], state: [], line: [] }
+  const actions = new Map()
+  const orders = new Map()
+  const kept = about.store && typeof about.store === 'object' ? about.store : {}
+  const safely = (run, ...args) => {
+    const fail = error => { emit('error', { message: message(error) }) }
+    try {
+      const result = run(...args)
+      if (result && typeof result.then === 'function') result.then(undefined, fail)
+    } catch (error) { fail(error) }
+  }
+  const save = () => { emit('store', { data: kept }) }
+  const player = {
+    version: '1.0.0',
+    info: { id: about.id, name: about.name, version: about.version },
+    now,
+    on(name, run) {
+      if (!hearers[name]) throw new Error('The event is not supported: ' + name)
+      if (typeof run !== 'function') throw new TypeError('A function is required')
+      hearers[name].push(run)
+      return () => { hearers[name] = hearers[name].filter(other => other !== run) }
+    },
+    run(cmd) {
+      const key = ++last
+      emit('run', { key, cmd: typeof cmd === 'string' ? { cmd } : cmd })
+      return new Promise((resolve, reject) => { orders.set(key, { resolve, reject }) })
+    },
+    notice(text) { emit('notice', { text: String(text) }) },
+    action(name, run) {
+      if (typeof run !== 'function') throw new TypeError('A function is required')
+      actions.set(String(name), run)
+      emit('actions', { names: Array.from(actions.keys()) })
+    },
+    store: {
+      get(key, other) { return Object.hasOwn(kept, key) ? parse(stringify(kept[key])) : other },
+      set(key, value) { if (value === undefined) delete kept[key]; else kept[key] = parse(stringify(value)); save() },
+      delete(key) { delete kept[key]; save() },
+    },
+    request,
+    // The same with a promise.
+    fetch: (url, options) => new Promise((resolve, reject) => { request(url, options, (error, response) => { error ? reject(error) : resolve(response) }) }),
+    utils: lx.utils,
+  }
+  const inform = ({ event, data, done, error, message: text, act }) => {
+    if (event) {
+      if (event === 'state') Object.assign(now, data)
+      else now[event] = data
+      for (const run of hearers[event] || []) safely(run, data)
+    } else if (done) {
+      const order = orders.get(done)
+      orders.delete(done)
+      if (order) error ? order.reject(new Error(error)) : order.resolve(text)
+    } else if (actions.has(act)) safely(actions.get(act))
+  }
+
+  // Browser globals
+  class TextEncoder {
+    get encoding() { return 'utf-8' }
+    encode(text = '') { return encode(text) }
+  }
+  class TextDecoder {
+    constructor(label = 'utf-8') { this.encoding = String(label).toLowerCase() }
+    decode(data) { return data === undefined ? '' : decode(bytesOf(data), 'label ' + this.encoding) }
+  }
+  class URLSearchParams {
+    constructor(from = '') {
+      this.list = []
+      if (typeof from === 'string') {
+        const read = text => { try { return decodeURIComponent(text.replace(/\+/g, ' ')) } catch { return text } }
+        for (const part of from.replace(/^\?/, '').split('&')) {
+          if (!part) continue
+          const at = part.indexOf('=')
+          this.list.push(at < 0 ? [read(part), ''] : [read(part.slice(0, at)), read(part.slice(at + 1))])
+        }
+      } else {
+        const pairs = from && typeof from[Symbol.iterator] === 'function' ? Array.from(from) : Object.entries(from || {})
+        this.list = pairs.map(([key, value]) => [String(key), String(value)])
+      }
+    }
+    get(key) { const found = this.list.find(pair => pair[0] === key); return found ? found[1] : null }
+    getAll(key) { return this.list.filter(pair => pair[0] === key).map(pair => pair[1]) }
+    has(key) { return this.list.some(pair => pair[0] === key) }
+    append(key, value) { this.list.push([String(key), String(value)]); this.changed() }
+    delete(key) { this.list = this.list.filter(pair => pair[0] !== key); this.changed() }
+    set(key, value) {
+      const found = this.list.find(pair => pair[0] === key)
+      if (!found) return this.append(key, value)
+      found[1] = String(value)
+      this.list = this.list.filter(pair => pair === found || pair[0] !== key)
+      this.changed()
+    }
+    sort() { this.list.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0); this.changed() }
+    changed() {}
+    forEach(run) { for (const [key, value] of this.list) run(value, key, this) }
+    keys() { return this.list.map(pair => pair[0])[Symbol.iterator]() }
+    values() { return this.list.map(pair => pair[1])[Symbol.iterator]() }
+    entries() { return this.list.map(pair => pair.slice())[Symbol.iterator]() }
+    [Symbol.iterator]() { return this.entries() }
+    toString() {
+      const write = text => encodeURIComponent(text).replace(/%20/g, '+').replace(/[!'()~]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())
+      return this.list.map(([key, value]) => write(key) + '=' + write(value)).join('&')
+    }
+  }
+  class URL {
+    constructor(address, base) {
+      let text = String(address).trim()
+      if (!/^[a-z][a-z\d+.-]*:/i.test(text)) {
+        if (base === undefined) throw new TypeError('Invalid URL: ' + text)
+        const from = new URL(base)
+        if (text.startsWith('//')) text = from.protocol + text
+        else if (text.startsWith('/')) text = from.origin + text
+        else if (text.startsWith('?')) text = from.origin + from.pathname + text
+        else if (text.startsWith('#') || !text) text = from.origin + from.pathname + from.search + text
+        else text = from.origin + from.pathname.replace(/[^/]*$/, '') + text
+      }
+      const parts = /^([a-z][a-z\d+.-]*:)(?:\/\/(?:([^/?#@]*)@)?([^/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$/i.exec(text)
+      if (!parts || (/^https?:$/i.test(parts[1]) && !parts[3])) throw new TypeError('Invalid URL: ' + text)
+      const [user = '', password = ''] = (parts[2] || '').split(':')
+      this.protocol = parts[1].toLowerCase()
+      this.username = user
+      this.password = password
+      const [, name, port = ''] = /^(\[[^\]]*\]|[^:]*)(?::(\d*))?$/.exec(parts[3] || '') || [null, parts[3] || '']
+      this.hostname = name.toLowerCase()
+      this.port = port === { 'http:': '80', 'https:': '443' }[this.protocol] ? '' : port
+      const path = []
+      for (const [i, part, all] of (parts[4] || '/').split('/').slice(1).map((part, i, all) => [i, part, all])) {
+        if (part === '..') path.pop()
+        if (part === '.' || part === '..') { if (i === all.length - 1) path.push('') } else path.push(part)
+      }
+      this.pathname = this.hostname ? '/' + path.map(part => encodeURI(part).replace(/%25/g, '%')).join('/') : parts[4]
+      this.hash = parts[6] && parts[6] !== '#' ? parts[6] : ''
+      this.query = parts[5] && parts[5] !== '?' ? encodeURI(parts[5]).replace(/%25/g, '%') : ''
+      this.params = null
+    }
+    get host() { return this.hostname + (this.port ? ':' + this.port : '') }
+    set host(value) { [this.hostname, this.port = ''] = String(value).split(':') }
+    get origin() { return this.protocol + '//' + this.host }
+    get search() { return this.query }
+    set search(value) { value = String(value).replace(/^\?/, ''); this.query = value && '?' + value; this.params = null }
+    get searchParams() {
+      if (!this.params) {
+        this.params = new URLSearchParams(this.query)
+        this.params.changed = () => { const text = this.params.toString(); this.query = text && '?' + text }
+      }
+      return this.params
+    }
+    get href() {
+      const user = this.username ? this.username + (this.password ? ':' + this.password : '') + '@' : ''
+      return this.protocol + (this.hostname ? '//' + user + this.host : '') + this.pathname + this.query + this.hash
+    }
+    toString() { return this.href }
+    toJSON() { return this.href }
+  }
+  const quiet = {}
+  for (const name of ['log', 'info', 'warn', 'error', 'debug', 'trace', 'group', 'groupEnd', 'groupCollapsed', 'table', 'time', 'timeEnd', 'dir', 'assert', 'clear', 'count']) quiet[name] = () => {}
+  if (about.plugin) {
+    const show = item => {
+      if (typeof item === 'string') return item
+      if (item instanceof Error) return message(item)
+      try { return stringify(item) ?? String(item) } catch { return String(item) }
+    }
+    for (const name of ['log', 'info', 'warn', 'error', 'debug']) quiet[name] = (...list) => { emit('log', { text: list.map(show).join(' ') }) }
+  }
+  const start = Date.now()
+  const about_browser = { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36', language: 'zh-CN', languages: ['zh-CN', 'zh'], platform: 'Win32', onLine: true }
+  const globals = {
+    lx: about.plugin ? player : lx,
+    window: global,
+    self: global,
+    Buffer,
+    TextEncoder,
+    TextDecoder,
+    URL,
+    URLSearchParams,
+    console: quiet,
+    navigator: about_browser,
+    performance: { now: () => Date.now() - start, timeOrigin: start },
+    atob(text) {
+      text = String(text).replace(/[\t\n\f\r ]/g, '').replace(/=+$/, '')
+      if (/[^A-Za-z\d+/]/.test(text) || text.length % 4 === 1) throw new TypeError('The string to be decoded is not correctly encoded.')
+      return decode(encode(text, 'base64'), 'latin1')
+    },
+    btoa(text) {
+      text = String(text)
+      if (/[^\0-\xff]/.test(text)) throw new TypeError('The string to be encoded contains characters outside of the Latin1 range.')
+      return decode(encode(text, 'latin1'), 'base64')
+    },
+    setTimeout: (run, time, ...args) => later(run, time, args),
+    setInterval: (run, time, ...args) => later(run, time, args, true),
+    setImmediate: (run, ...args) => later(run, 0, args),
+    clearTimeout: stop,
+    clearInterval: stop,
+    clearImmediate: stop,
+    queueMicrotask: run => { Promise.resolve().then(run) },
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  if (!global.crypto) {
+    globals.crypto = {
+      getRandomValues(target) { view(target).set(new Uint8Array(host(OP.random, String(target.byteLength)))); return target },
+      randomUUID() {
+        const bytes = new Uint8Array(host(OP.random, '16'))
+        bytes[6] = bytes[6] & 15 | 64
+        bytes[8] = bytes[8] & 63 | 128
+        return decode(bytes, 'hex').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')
+      },
+    }
+  }
+  for (const name of Object.keys(globals)) {
+    if (name === 'performance' && global.performance) continue
+    Object.defineProperty(global, name, { value: globals[name], writable: true, configurable: true, enumerable: false })
+  }
+
+  return (kind, text, bytes) => {
+    if (kind === 'timer') {
+      const id = Number(text)
+      const timer = timers.get(id)
+      if (!timer) return
+      if (timer.every) host(OP.timer, id + ':' + timer.every)
+      else timers.delete(id)
+      try { timer.run.apply(global, timer.args || []) } catch (error) { emit('error', { message: message(error) }) }
+    } else if (kind === 'response') {
+      const info = parse(text)
+      const finish = waiting.get(info.id)
+      if (!finish) return
+      if (info.error) return finish(new Error(info.error))
+      const raw = new Buffer(bytes)
+      let body = raw.toString()
+      try { body = parse(body) } catch {}
+      finish(null, { statusCode: info.status, statusMessage: info.reason, headers: info.headers, bytes: raw.length, raw, body })
+    } else if (kind === 'ask') {
+      if (about.plugin) return inform(parse(text))
+      const { key, source, action, info } = parse(text)
+      const answer = data => { emit('answer', Object.assign({ key }, data)) }
+      if (typeof handler !== 'function') return answer({ error: 'Request event is not defined' })
+      try {
+        Promise.resolve(handler.call(lx, { source, action, info })).then(value => { answer({ value: value === undefined ? null : value }) }).catch(error => { answer({ error: message(error) }) })
+      } catch (error) { answer({ error: message(error) }) }
+    }
+  }
+})

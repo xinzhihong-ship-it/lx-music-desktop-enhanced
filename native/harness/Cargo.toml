@@ -1,0 +1,44 @@
+[workspace]
+resolver = "2"
+exclude = ["vendor"]
+members = [
+    "crates/lx-contract",
+    "crates/lx-runtime",
+    "crates/lx-kernel",
+    "crates/lx-mcp",
+    "crates/lx-plugins-official",
+    "crates/lx-shell-web",
+    "crates/lx-shell-win32",
+    "apps/lx-harness",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+lx-contract = { path = "crates/lx-contract" }
+lx-runtime = { path = "crates/lx-runtime" }
+lx-kernel = { path = "crates/lx-kernel" }
+lx-mcp = { path = "crates/lx-mcp" }
+lx-plugins-official = { path = "crates/lx-plugins-official" }
+lx-shell-web = { path = "crates/lx-shell-web" }
+lx-shell-win32 = { path = "crates/lx-shell-win32" }
+
+# Lists the audio devices of macOS without crashing (vendor/cpal/README.md).
+[patch.crates-io]
+cpal = { path = "vendor/cpal" }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+opt-level = "s"
+
+# Key generation is far too slow without optimisation.
+[profile.dev.package.num-bigint-dig]
+opt-level = 3

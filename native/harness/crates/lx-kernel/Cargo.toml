@@ -1,0 +1,10 @@
+[package]
+name = "lx-kernel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+lx-contract = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

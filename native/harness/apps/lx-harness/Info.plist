@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>lx.music.native</string>
+<key>CFBundleName</key><string>LX Music</string>
+<key>CFBundleDisplayName</key><string>LX Music</string>
+<key>CFBundleExecutable</key><string>lx-harness</string>
+<key>CFBundleIconFile</key><string>app</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>NSHumanReadableCopyright</key><string>原生版预览。非官方的个人分支，与 LX Music 原作者无关。Apache License 2.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+<key>CFBundleLocalizations</key><array><string>zh_CN</string><string>zh_TW</string><string>en</string></array>
+<key>LSMinimumSystemVersion</key><string>11.0</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.music</string>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>LX Music</string><key>CFBundleURLSchemes</key><array><string>lxmusic</string></array></dict></array>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>听歌识曲和 K 歌音高要用麦克风，只在你打开它们时使用。声卡带录音输入时，macOS 在播放音乐时也会问这一次，这时程序没有在录音。</string>
+<key>NSAudioCaptureUsageDescription</key><string>听歌识曲要听电脑正在播放的声音，只在你点击识别后听 12 秒，不保存。</string>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
+</dict></plist>

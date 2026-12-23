@@ -1,0 +1,741 @@
+//! The lyrics page: a large cover beside large lines on a background in the colours of the cover.
+use super::*;
+use kit::{Pane, CENTER, LEFT};
+use lx_contract::{memo::Shared, Artwork, CommentAction, LyricLineDto, VideoAction};
+use std::time::{Duration, Instant};
+
+type Rgb = [f32; 3];
+const WHITE: Rgb = [255.; 3];
+/// The lines stay where the wheel put them for this long.
+const BROWSE: Duration = Duration::from_secs(4);
+
+/// Part of a line that fits the width.
+pub(super) struct Row {
+    pub from: usize,
+    pub to: usize,
+    pub width: i32,
+}
+struct Block {
+    top: i32,
+    height: i32,
+    rows: Vec<Row>,
+    translation: bool,
+    roman: bool,
+}
+
+#[derive(PartialEq)]
+struct Shape {
+    width: i32,
+    dpi: i32,
+    family: String,
+    size: u32,
+    /// Per cent of the usual size.
+    scale: i32,
+    translation: bool,
+    roman: bool,
+}
+
+pub(super) struct Stage {
+    /// Comments or the search for other lyrics take the place of the lines.
+    pub comments: (bool, bool, bool),
+    fonts: [HFONT; 2],
+    shape: Option<Shape>,
+    lines: Shared<LyricLineDto>,
+    blocks: Vec<Block>,
+    offset: f32,
+    drawn: Option<Instant>,
+    browsed: Option<Instant>,
+    cover: Option<(Arc<Artwork>, Rgb)>,
+    faces: scene::Faces,
+    pub sing: sing::Singing,
+    quick: Option<Quick>,
+}
+/// What the last whole picture said about the lines, so that they can move without the rest.
+struct Quick {
+    area: RECT,
+    view: RECT,
+    base: Rgb,
+    /// Where their places stand among those that can be clicked.
+    hits: (usize, usize),
+}
+impl Default for Stage {
+    fn default() -> Self {
+        Self {
+            comments: (false, false, false),
+            fonts: [null_mut(); 2],
+            shape: None,
+            lines: Default::default(),
+            blocks: Vec::new(),
+            offset: 0.,
+            drawn: None,
+            browsed: None,
+            cover: None,
+            faces: Default::default(),
+            sing: Default::default(),
+            quick: None,
+        }
+    }
+}
+impl Drop for Stage {
+    fn drop(&mut self) {
+        for font in self.fonts {
+            if !font.is_null() {
+                unsafe { DeleteObject(font as HGDIOBJ) };
+            }
+        }
+    }
+}
+
+fn mix(a: Rgb, b: Rgb, part: f32) -> Rgb {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * part)
+}
+fn solid(c: Rgb, alpha: u8) -> u32 {
+    argb_rgb(c[0] as u8, c[1] as u8, c[2] as u8, alpha)
+}
+fn hex(c: Rgb) -> String {
+    format!("#{:02X}{:02X}{:02X}", c[0] as u8, c[1] as u8, c[2] as u8)
+}
+fn bright(c: Rgb) -> f32 {
+    c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11
+}
+/// Dark enough for white text, whatever the picture looks like.
+fn dark(c: Rgb, level: f32) -> Rgb {
+    c.map(|v| v * level / bright(c).max(level))
+}
+
+/// The same colour as light.
+fn light(c: Rgb) -> Rgb {
+    mix(c.map(|v| (v * 170. / bright(c).max(12.)).min(255.)), WHITE, 0.25)
+}
+
+/// The colour that stands out in a picture. Greys count little, near black and near white less.
+fn dominant(art: &Artwork) -> Rgb {
+    let mut bins = [(0f32, [0f32; 3]); 64];
+    let step = (art.bgra.len() / 4 / 4096).max(1);
+    for p in art.bgra.chunks_exact(4).step_by(step) {
+        let c = [p[2] as f32, p[1] as f32, p[0] as f32];
+        let (hi, lo) = (c.iter().copied().fold(0., f32::max), c.iter().copied().fold(255., f32::min));
+        let weight = 0.04 + (hi - lo) / 255. * (hi / 255.);
+        let bin = &mut bins[(p[2] >> 6) as usize * 16 + (p[1] >> 6) as usize * 4 + (p[0] >> 6) as usize];
+        bin.0 += weight;
+        for i in 0..3 {
+            bin.1[i] += c[i] * weight;
+        }
+    }
+    let (weight, sum) = bins.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+    sum.map(|v| v / weight.max(0.001))
+}
+
+/// Break before a word that does not fit. Chinese breaks anywhere.
+pub(super) fn wrap(text: &str, max: i32, measure: impl Fn(&str) -> i32) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let (mut from, mut good, mut width) = (0, 0, 0);
+    let mut last = '\0';
+    for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        let may_break = at == text.len() || c == ' ' || c >= '\u{2e80}' || last >= '\u{2e80}';
+        // Closing marks stay with the word before them.
+        let bound = matches!(c, '，' | '。' | '！' | '？' | '、' | '」' | '』' | '）' | '》' | '；' | '：' | '…' | '”' | '’');
+        last = c;
+        if !may_break || (bound && at != text.len()) || at <= from {
+            continue;
+        }
+        let wide = measure(&text[from..at]);
+        if wide > max && good > from {
+            rows.push(Row { from, to: good, width });
+            from = good + text[good..].len() - text[good..].trim_start().len();
+            good = at.max(from);
+            width = measure(&text[from..good]);
+        } else {
+            (good, width) = (at, wide);
+        }
+    }
+    if good > from || rows.is_empty() {
+        rows.push(Row { from, to: text.len(), width });
+    }
+    rows
+}
+
+impl Stage {
+    pub fn wheel(&mut self, amount: i32) {
+        self.offset -= amount as f32;
+        self.browsed = Some(Instant::now());
+    }
+
+    unsafe fn arrange(&mut self, dc: HDC, shape: Shape, lines: &Shared<LyricLineDto>) {
+        if self.shape.as_ref() == Some(&shape) && Arc::ptr_eq(&self.lines, lines) {
+            return;
+        }
+        let new_song = !Arc::ptr_eq(&self.lines, lines);
+        let fonts_fit = self.shape.as_ref().is_some_and(|s| s.dpi == shape.dpi && s.family == shape.family && s.size == shape.size && s.scale == shape.scale);
+        if !fonts_fit {
+            for font in self.fonts {
+                if !font.is_null() {
+                    DeleteObject(font as HGDIOBJ);
+                }
+            }
+            typography::clear();
+            let family = if shape.family.trim().is_empty() { "Microsoft YaHei UI" } else { &shape.family };
+            let size = shape.size.clamp(15, 18) as i32;
+            self.fonts = [make_font(shape.dpi, (size + 13) * shape.scale / 100, 700, family), make_font(shape.dpi, (size + 1) * shape.scale / 100, 400, family)];
+        }
+        let px = |v| s(v, shape.dpi);
+        let font = self.fonts[0];
+        let measure = |t: &str| typography::width(dc, font, t);
+        let (row, note) = (px(ROW) * shape.scale / 100, px(NOTE) * shape.scale / 100);
+        let mut top = 0;
+        self.blocks = lines
+            .iter()
+            .map(|line| {
+                let rows = wrap(&line.text, shape.width - px(8), measure);
+                let has = |on: bool, text: &Option<String>| on && text.as_ref().is_some_and(|t| !t.trim().is_empty());
+                let (translation, roman) = (has(shape.translation, &line.translation), has(shape.roman, &line.roman));
+                let height = rows.len() as i32 * row + (translation as i32 + roman as i32) * note;
+                let block = Block { top, height, rows, translation, roman };
+                top += height + px(GAP);
+                block
+            })
+            .collect();
+        self.lines = lines.clone();
+        self.shape = Some(shape);
+        self.browsed = None;
+        if new_song {
+            self.drawn = None;
+        }
+    }
+}
+
+const ROW: i32 = 40;
+const NOTE: i32 = 25;
+const GAP: i32 = 20;
+
+
+unsafe fn gradient(g: *mut GpGraphics, r: RECT, top: u32, bottom: u32) {
+    let area = RectF { X: r.left as f32, Y: r.top as f32 - 0.5, Width: (r.right - r.left) as f32, Height: (r.bottom - r.top) as f32 + 1. };
+    let mut brush: *mut GpLineGradient = null_mut();
+    if GdipCreateLineBrushFromRect(&area, top, bottom, LinearGradientModeVertical, WrapModeTileFlipXY, &mut brush) == 0 {
+        GdipFillRectangleI(g, brush.cast(), r.left, r.top, r.right - r.left, r.bottom - r.top);
+        GdipDeleteBrush(brush.cast());
+    }
+}
+
+fn ground(base: Rgb) -> (Rgb, Rgb) {
+    (dark(base, 74.), dark(base, 34.))
+}
+/// Draws the lines alone. Only for a picture in which nothing else changed.
+pub(super) unsafe fn quick(st: &mut UiState, dc: HDC, part: RECT) -> bool {
+    let Some(mut quick) = st.stage.quick.take() else { return false };
+    let r = quick.view;
+    let within = part.left >= r.left - s(4, st.dpi) && part.top >= r.top && part.right <= quick.area.right && part.bottom <= r.bottom;
+    if !within || st.page != "lyrics" || st.popover != ActivePopover::None || st.notice_until.is_some() || quick.hits.1 > st.hits.len() {
+        return false;
+    }
+    let snap = st.kernel.lock().unwrap().snapshot("Windows Native · Apple & LX Full Plugins");
+    let mut g: *mut GpGraphics = null_mut();
+    if GdipCreateFromHDC(dc, &mut g) != 0 || g.is_null() {
+        return false;
+    }
+    GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+    GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
+    let (upper, lower) = ground(quick.base);
+    gradient(g, quick.area, solid(upper, 255), solid(lower, 255));
+    let after = st.hits.split_off(quick.hits.1);
+    st.hits.truncate(quick.hits.0);
+    let mut stage = std::mem::take(&mut st.stage);
+    lines(&mut Pane::new(dc, g, st, &snap, quick.area), &snap, &mut stage, quick.view, quick.base);
+    quick.hits.1 = st.hits.len();
+    st.hits.extend(after);
+    stage.quick = Some(quick);
+    st.stage = stage;
+    GdipDeleteGraphics(g);
+    true
+}
+
+/// `area` is everything beside the sidebar and the player bar.
+pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
+    if p.g.is_null() {
+        return;
+    }
+    let mut stage = std::mem::take(&mut p.st.stage);
+    stage.quick = None;
+    draw(&mut p, snap, &mut stage);
+    p.st.stage = stage;
+}
+
+unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
+    let a = p.area;
+    let play = &snap.playback;
+    let base = match &snap.artwork {
+        Some(art) => {
+            if !stage.cover.as_ref().is_some_and(|(old, _)| Arc::ptr_eq(old, art)) {
+                stage.cover = Some((art.clone(), dominant(art)));
+            }
+            stage.cover.as_ref().unwrap().1
+        }
+        None => {
+            stage.cover = None;
+            let (r, g, b) = parse_hex_rgb(&p.th.accent);
+            mix([r as f32, g as f32, b as f32], [90., 90., 110.], 0.45)
+        }
+    };
+    let (upper, lower) = ground(base);
+    let height = (a.bottom - a.top).max(1) as f32;
+    let back = |y: i32| mix(upper, lower, ((y - a.top) as f32 / height).clamp(0., 1.));
+    // The sections do not overlap, so that a partial picture costs little.
+    gradient(p.g, a, solid(upper, 255), solid(lower, 255));
+
+    let pad = p.px(28);
+    let bar = a.top + p.px(16);
+    let pill = |p: &mut Pane, r: RECT, label: &str, on: bool, action: HitAction| {
+        let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
+        p.fill(r, 13, Some(argb_rgb(255, 255, 255, if on { 230 } else if hover { 56 } else { 30 })), None);
+        let color = if on { hex(dark(base, 60.)) } else { "#FFFFFF".into() };
+        p.text(kit::CAPTION, r, label, &color, CENTER);
+        p.hit(r, action);
+    };
+    let r = rc(a.left + pad, bar, p.px(64), p.px(26));
+    pill(p, r, "收起", false, HitAction::ToggleLyricsStage);
+    let mut right = a.right - pad;
+    let offset = match play.lyric_offset_ms {
+        0 => "调整".to_string(),
+        ms => format!("{:+.1} 秒", ms as f32 / 1000.),
+    };
+    let talk = &snap.comments;
+    let finding = snap.lyric_finder.open && !talk.open && !snap.video.showing;
+    let tuning = snap.song_key.open && !talk.open && !finding && !snap.video.showing;
+    if stage.comments != (talk.open, finding, tuning) {
+        stage.comments = (talk.open, finding, tuning);
+        p.st.scroll_y = 0;
+    }
+    let film = &snap.video;
+    let full = p.st.screen.full.is_some();
+    let mut buttons = vec![(if full { "退出全屏" } else { "全屏" }.into(), if full { 80 } else { 54 }, false, HitAction::Later(PostAction::FullScreen))];
+    if film.showing {
+        if !film.qualities.is_empty() {
+            buttons.push((film.quality.clone(), 76, false, HitAction::Later(PostAction::VideoMenu)));
+        }
+    } else {
+        buttons.extend([
+            (style_name(snap).into(), 54, style_name(snap) != "滚动", HitAction::Later(PostAction::StageStyle)),
+            (offset, 64, play.lyric_offset_ms != 0, HitAction::Later(PostAction::StageMenu)),
+        ]);
+        if snap.lyric_finder.enabled && play.current_track.is_some() {
+            let action = if finding { lx_contract::LyricFinderAction::Close } else { lx_contract::LyricFinderAction::Open };
+            buttons.push(("换歌词".into(), 66, finding, HitAction::Run(finder::command(action))));
+        }
+        buttons.extend([
+            ("桌面歌词".into(), 80, play.desktop_lyrics_open, HitAction::ToggleDesktopLyrics),
+            ("罗马音".into(), 66, play.show_roman, HitAction::ToggleLyricRoman),
+            ("译文".into(), 54, play.show_translation, HitAction::ToggleLyricTrans),
+        ]);
+    }
+    if talk.enabled {
+        let action = if talk.open { CommentAction::Close } else { CommentAction::Open { track_id: None } };
+        buttons.push(("评论".into(), 54, talk.open, HitAction::Run(talk::command(action))));
+    }
+    if film.available && film.ready {
+        buttons.push(("视频".into(), 54, film.on, HitAction::Run(video::command(VideoAction::Show { on: !film.on }))));
+    }
+    for (label, w, on, action) in buttons {
+        if right - p.px(w) < a.left + pad + p.px(72) {
+            break;
+        }
+        let r = rc(right - p.px(w), bar, p.px(w), p.px(26));
+        pill(p, r, &label, on, action);
+        right = r.left - p.px(8);
+    }
+
+    let top = bar + p.px(40);
+    if sing::ready(snap) && !(talk.open || finding || tuning || film.showing) {
+        // Singing needs the whole width.
+        let foot = rc(a.left + pad, a.bottom - p.px(40), a.right - a.left - pad * 2, p.px(26));
+        let around = back(foot.top);
+        sing::keys(p, snap, &stage.sing, foot, &|level| hex(mix(around, WHITE, level)));
+        let view = RECT { left: foot.left, top, right: foot.right, bottom: foot.top - p.px(12) };
+        let from = p.st.hits.len();
+        lines(p, snap, stage, view, base);
+        stage.quick = Some(Quick { area: a, view, base, hits: (from, p.st.hits.len()) });
+        return;
+    }
+
+    // Cover and names.
+    let room = a.bottom - top - p.px(24);
+    let w = a.right - a.left - pad * 2;
+    let moving = bars::wanted(snap);
+    let names = p.px(if moving { 76 + 58 } else { 76 });
+    let side = (w * 38 / 100).min(room - names).clamp(p.px(120), p.px(400));
+    let cover = if film.showing {
+        // The picture takes the place of cover and lines, the comments stay beside it.
+        let width = if talk.open { w * 60 / 100 } else { w };
+        let r = video::fit(rc(a.left + pad, top, width, room - names), film.width, film.height);
+        RECT { left: a.left + pad + (width - (r.right - r.left)) / 2, ..r }
+    } else {
+        rc(a.left + pad, top + (room - side - names).max(0) / 2, side, side)
+    };
+    let side = cover.right - cover.left;
+    if full && film.showing && !talk.open {
+        // Nothing but the picture until the mouse moves.
+        let all = RECT { bottom: p.st.transport.bottom, ..a };
+        p.st.screen.area = Some(all);
+        p.hit(all, HitAction::Picture);
+        if p.st.screen.controls() {
+            let strip = RECT { bottom: top - p.px(8), ..a };
+            let bar = p.st.transport;
+            p.st.screen.holes.extend([strip, bar]);
+            // Those of the bar and the buttons come first again.
+            let cover = p.st.hits.pop().unwrap();
+            p.st.hits.insert(0, cover);
+        }
+        return;
+    }
+    gp_soft_shadow(p.g, cover, p.px(14) as f32, true);
+    if film.showing {
+        p.fill(cover, 0, Some(argb_rgb(0, 0, 0, 255)), None);
+        p.st.screen.area = Some(cover);
+    } else if !album_image(p.g, snap, cover, p.px(14) as f32) {
+        let index = play.current_track.as_ref().and_then(|c| snap.tracks.iter().position(|t| t.id == c.id)).unwrap_or(0);
+        draw_apple_art(p.g, p.dc, p.st.fonts[kit::TITLE], cover, index, "", p.px(14) as f32);
+    }
+    p.hit(cover, if film.showing { HitAction::Picture } else { HitAction::ToggleLyricsStage });
+    let under = back(cover.bottom + p.px(30));
+    let (title, artist) = match &play.current_track {
+        Some(t) => {
+            let parts: Vec<&str> = [t.artist.as_str(), t.album.as_str()].into_iter().filter(|v| !v.is_empty()).collect();
+            (t.title.clone(), parts.join(" — "))
+        }
+        None => ("LX Music".into(), "还没有播放歌曲".into()),
+    };
+    p.text(kit::HEADING, rc(cover.left, cover.bottom + p.px(18), side, p.px(30)), &title, "#FFFFFF", LEFT);
+    let line = rc(cover.left, cover.bottom + p.px(49), side, p.px(22));
+    let taken = key::label(p, snap, line, &|level| hex(mix(under, WHITE, level)));
+    p.text(kit::BODY, rc(cover.left, cover.bottom + p.px(48), side - taken, p.px(24)), &artist, &hex(mix(under, WHITE, 0.66)), LEFT);
+    // An open menu may lie above them.
+    if moving && p.st.popover == ActivePopover::None {
+        let dc = p.dc;
+        bars::place(p.st, dc, rc(cover.left, cover.bottom + p.px(86), side, p.px(44)));
+    }
+
+    if film.showing && !talk.open {
+        return;
+    }
+    // Lines.
+    let left = if film.showing { a.left + pad + w * 60 / 100 } else { cover.right } + p.px(56).min(w / 14);
+    let view = RECT { left, top, right: a.right - pad, bottom: a.bottom };
+    if view.right - view.left < p.px(80) {
+        return;
+    }
+    if talk.open {
+        let mut shown = std::mem::take(&mut p.st.talk);
+        let around = back((view.top + view.bottom) / 2);
+        let mut p2 = Pane::new(p.dc, p.g, &mut *p.st, snap, view);
+        talk::render(&mut p2, &mut shown, talk, view, |level| hex(mix(around, WHITE, level)));
+        p.st.talk = shown;
+        return;
+    }
+    if finding {
+        let around = back((view.top + view.bottom) / 2);
+        let mut p2 = Pane::new(p.dc, p.g, &mut *p.st, snap, view);
+        finder::render(&mut p2, snap, view, &|level| hex(mix(around, WHITE, level)));
+        return;
+    }
+    if tuning {
+        let around = back((view.top + view.bottom) / 2);
+        // The time in the panel moves on.
+        p.st.still_until = Some(play.position_ms / 1000 * 1000 + 1000);
+        let mut p2 = Pane::new(p.dc, p.g, &mut *p.st, snap, view);
+        key::render(&mut p2, snap, view, &key::Look { shade: &|level| hex(mix(around, WHITE, level)), card: None });
+        return;
+    }
+    if snap.lyrics_lines.is_empty() {
+        let middle = (view.top + view.bottom) / 2;
+        let text = if play.current_track.is_some() { "这首歌暂时没有歌词" } else { "播放歌曲后在这里显示歌词" };
+        p.text(kit::HEADING, rc(left, middle - p.px(20), view.right - left, p.px(40)), text, &hex(mix(back(middle), WHITE, 0.5)), LEFT);
+        if play.current_track.is_some() && snap.lyric_finder.enabled {
+            let r = rc(left, middle + p.px(24), p.px(92), p.px(28));
+            pill(p, r, "搜索歌词", false, HitAction::Run(finder::command(lx_contract::LyricFinderAction::Open)));
+            let r = rc(r.right + p.px(8), r.top, p.px(124), p.px(28));
+            pill(p, r, "导入本地歌词…", false, HitAction::Later(PostAction::LyricFile));
+        }
+        return;
+    }
+    let from = p.st.hits.len();
+    lines(p, snap, stage, view, base);
+    stage.quick = Some(Quick { area: a, view, base, hits: (from, p.st.hits.len()) });
+}
+
+/// The words of the song in `view`, on what is already drawn.
+unsafe fn lines(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage, view: RECT, base: Rgb) {
+    let a = p.area;
+    if sing::ready(snap) {
+        stage.faces.choose(if p.st.font_family.trim().is_empty() { "Microsoft YaHei UI" } else { &p.st.font_family });
+        // Covers without colours would leave the sung part white.
+        let (r, g, b) = parse_hex_rgb(&p.th.accent);
+        let accent = light([r as f32, g as f32, b as f32]);
+        return sing::draw(p, snap, &mut stage.sing, &mut stage.faces, view, accent.map(|v| v as u8));
+    }
+    let play = &snap.playback;
+    let (upper, lower) = ground(base);
+    let height = (a.bottom - a.top).max(1) as f32;
+    let back = |y: i32| mix(upper, lower, ((y - a.top) as f32 / height).clamp(0., 1.));
+    let shape = Shape {
+        width: view.right - view.left,
+        dpi: p.st.dpi,
+        family: p.st.font_family.clone(),
+        size: p.st.font_size,
+        scale: snap.options.lyric_size.into(),
+        translation: play.show_translation,
+        roman: play.show_roman,
+    };
+    stage.arrange(p.dc, shape, &snap.lyrics_lines);
+    if scene::is(&snap.options.lyric_view) {
+        return perform(p, snap, stage, view, light(base), &back);
+    }
+
+    let at = play.position_ms.saturating_add_signed(play.lyric_offset_ms as i64);
+    let passed = snap.lyrics_lines.partition_point(|l| l.time_ms <= at);
+    let active = passed.saturating_sub(1);
+    let screen = view.bottom - view.top;
+    let target = (stage.blocks[active].top - screen * 30 / 100) as f32;
+    let browsing = stage.browsed.is_some_and(|t| t.elapsed() < BROWSE);
+    let mut moving = false;
+    if browsing {
+        let last = stage.blocks.last().map_or(0, |b| b.top + b.height) - screen / 2;
+        stage.offset = stage.offset.clamp(-(screen as f32) * 0.3, last as f32);
+    } else {
+        let step = stage.drawn.map_or(1., |t| t.elapsed().as_secs_f32());
+        let far = (target - stage.offset).abs() > screen as f32 * 2.;
+        // The first picture after a pause starts the movement, it does not finish it.
+        let part = if stage.drawn.is_none() || far || p.st.still || p.st.is_screenshot { 1. } else { 1. - (-step.min(0.05) * 8.).exp() };
+        stage.offset += (target - stage.offset) * part;
+        moving = (target - stage.offset).abs() > 0.6;
+        if !moving {
+            stage.offset = target;
+        }
+    }
+    stage.drawn = Some(Instant::now());
+
+    let scale = snap.options.lyric_size as i32;
+    let (row_height, note_height) = (p.px(ROW) * scale / 100, p.px(NOTE) * scale / 100);
+    let by_word = snap.options.lyric_words;
+    let align = match snap.options.lyric_align.as_str() {
+        "center" => 1,
+        "right" => 2,
+        _ => 0,
+    };
+    let saved = SaveDC(p.dc);
+    IntersectClipRect(p.dc, view.left - p.px(4), view.top, a.right, view.bottom);
+    let edge = p.px(56);
+    let mut sweep = None;
+    for (i, block) in stage.blocks.iter().enumerate() {
+        let y = view.top + block.top - stage.offset.round() as i32;
+        if y + block.height < view.top {
+            continue;
+        }
+        if y > view.bottom {
+            break;
+        }
+        let line = &snap.lyrics_lines[i];
+        let on = i == active && passed > 0;
+        let around = back(y + block.height / 2);
+        // Lines fade towards the edges of the page.
+        let near = ((y - view.top).min(view.bottom - y - block.height) as f32 / edge as f32).clamp(0., 1.);
+        let near = if on { 1. } else { near };
+        let shade = |level: f32| colorref(&hex(mix(around, WHITE, level * near)));
+        let rest = if browsing { 0.62 } else { 0.4 };
+        let mut top = y;
+        for row in &block.rows {
+            let indent = ((view.right - view.left - row.width) * align / 2).max(0);
+            let r = rc(view.left + indent, top, row.width + p.px(8), row_height);
+            let text = &line.text[row.from..row.to];
+            let level = if on && (line.words.is_empty() || !by_word) { 1. } else if on { 0.45 } else { rest };
+            draw_plain(p.dc, stage.fonts[0], r, text, shade(level), LEFT);
+            if on && by_word && !line.words.is_empty() {
+                let end = typography::reach(p.dc, stage.fonts[0], line, (row.from, row.to), at - line.time_ms);
+                if end > 0 {
+                    let part = SaveDC(p.dc);
+                    IntersectClipRect(p.dc, r.left, r.top, r.left + end, r.bottom);
+                    draw_plain(p.dc, stage.fonts[0], r, text, 0xffffff, LEFT);
+                    RestoreDC(p.dc, part);
+                }
+            }
+            top += row_height;
+        }
+        if on && by_word && line.words.last().is_some_and(|w| line.time_ms + w.start + w.duration > at) {
+            sweep = Some(RECT { left: view.left, top: y, right: view.right, bottom: top });
+        }
+        let note = if on { 0.8 } else { rest * 0.85 };
+        let mut notes = [(block.translation, &line.translation), (block.roman, &line.roman)];
+        if snap.options.swap_lyrics {
+            notes.reverse();
+        }
+        for text in notes {
+            if let (true, Some(text)) = text {
+                draw_plain(p.dc, stage.fonts[1], rc(view.left, top, view.right - view.left, note_height), text, shade(note), [LEFT, CENTER, kit::RIGHT][align as usize]);
+                top += note_height;
+            }
+        }
+        let seek = line.time_ms.saturating_add_signed(-(play.lyric_offset_ms as i64));
+        let r = RECT { left: view.left, top: y.max(view.top), right: view.right, bottom: (y + block.height).min(view.bottom) };
+        if r.bottom > r.top {
+            p.st.hits.push(HitBox { rect: r, action: HitAction::SeekToMs(seek) });
+        }
+    }
+    RestoreDC(p.dc, saved);
+
+    // When the picture has to change as a whole again, as a position of the song.
+    let next = snap.lyrics_lines.get(passed).map_or(u64::MAX, |l| l.time_ms.saturating_add_signed(-(play.lyric_offset_ms as i64)));
+    let whole = RECT { left: view.left - p.px(4), ..view };
+    p.st.live = if moving {
+        Some((whole, next))
+    } else if let (Some(row), true) = (sweep, play.playing) {
+        Some((row, next))
+    } else {
+        p.st.still_until = Some(next);
+        None
+    };
+    if browsing {
+        // Go back to the playing line even while nothing plays.
+        p.st.live = Some((RECT { bottom: view.top + 1, ..whole }, next));
+        if stage.browsed.is_some_and(|t| t.elapsed() + Duration::from_millis(80) >= BROWSE) {
+            p.st.live = Some((whole, next));
+        }
+    }
+}
+
+/// One line at a time, with its translation and the next line below.
+unsafe fn perform(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage, view: RECT, accent: Rgb, back: &dyn Fn(i32) -> Rgb) {
+    let play = &snap.playback;
+    let at = play.position_ms.saturating_add_signed(play.lyric_offset_ms as i64);
+    let passed = snap.lyrics_lines.partition_point(|l| l.time_ms <= at);
+    let hall = RECT { bottom: view.bottom - (view.bottom - view.top) * 18 / 100, ..view };
+    stage.faces.choose(if p.st.font_family.trim().is_empty() { "Microsoft YaHei UI" } else { &p.st.font_family });
+    let order = scene::Order {
+        style: &snap.options.lyric_view,
+        lines: &snap.lyrics_lines,
+        at,
+        size: (hall.right - hall.left, hall.bottom - hall.top),
+        unit: p.st.dpi as f32 / 96.,
+        letters: 0.,
+        scale: snap.options.lyric_size as f32,
+        sparks: snap.options.lyric_sparks,
+    };
+    let scene = scene::set_up(&mut stage.faces, &order);
+    let mut state = 0;
+    GdipSaveGraphics(p.g, &mut state);
+    GdipSetClipRectI(p.g, view.left, view.top, view.right - view.left, view.bottom - view.top, CombineModeIntersect);
+    let bytes = |c: Rgb| c.map(|v| v as u8);
+    let sheet = scene::Sheet::of(p.dc, view);
+    scene::paint(p.g, &sheet, &scene, &mut stage.faces, (hall.left, hall.top), [255; 3], bytes(accent), 1., None);
+    GdipRestoreGraphics(p.g, state);
+
+    let mut y = view.bottom - p.px(24);
+    let mut foot = |text: &str, font, height: i32, level: f32| {
+        y -= height;
+        let color = colorref(&hex(mix(back(y), WHITE, level)));
+        draw_plain(p.dc, font, RECT { top: y, bottom: y + height, ..view }, text, color, CENTER);
+    };
+    if let Some(next) = snap.lyrics_lines.get(passed) {
+        foot(&next.text, stage.fonts[1], p.px(24), 0.32);
+    }
+    if let Some(line) = passed.checked_sub(1).map(|i| &snap.lyrics_lines[i]) {
+        let mut notes = [(play.show_roman, &line.roman), (play.show_translation, &line.translation)];
+        if snap.options.swap_lyrics {
+            notes.reverse();
+        }
+        for (on, text) in notes {
+            if let (true, Some(text)) = (on, text) {
+                foot(text, stage.fonts[1], p.px(26), 0.75);
+            }
+        }
+    }
+    if play.playing && !play.loading {
+        p.st.live = Some((view, u64::MAX));
+        p.st.live_rest = scene.wait;
+    } else {
+        p.st.still_until = Some(u64::MAX);
+    }
+    stage.drawn = None;
+}
+
+fn style_name(snap: &KernelSnapshot) -> &'static str {
+    if sing::on(snap) {
+        return "K 歌";
+    }
+    scene::STYLES.iter().find(|s| s.0 == snap.options.lyric_view).map_or("滚动", |s| s.1)
+}
+pub(super) unsafe fn styles(h: HWND) {
+    let Some(k) = tray::kernel() else { return };
+    let snap = k.lock().unwrap().snapshot("Windows");
+    let now = &snap.options;
+    let mark = |on: bool, text: &str| format!("{}{text}", if on { "✓  " } else { "     " });
+    let mut items = vec![(mark(style_name(&snap) == "滚动", "滚动"), serde_json::json!({ "lyric_view": "scroll" }))];
+    items.extend(scene::STYLES.map(|(id, name)| (mark(now.lyric_view == id, name), serde_json::json!({ "lyric_view": id }))));
+    if tray::enabled(&snap, sing::ID) {
+        items.push((mark(sing::on(&snap), "K 歌"), serde_json::json!({ "lyric_view": "sing" })));
+    }
+    items.push((String::new(), serde_json::Value::Null));
+    items.push((mark(now.lyric_sparks, "火花"), serde_json::json!({ "lyric_sparks": !now.lyric_sparks })));
+    let labels: Vec<String> = items.iter().map(|i| i.0.clone()).collect();
+    if let Some(chosen) = tray::menu(h, &labels).checked_sub(1) {
+        tray::run(h, tray::options(items.swap_remove(chosen).1));
+    }
+}
+
+pub(super) unsafe fn menu(h: HWND) {
+    let Some(k) = tray::kernel() else { return };
+    let snap = k.lock().unwrap().snapshot("Windows");
+    let ms = snap.playback.lyric_offset_ms;
+    let now = format!("恢复原始时间（现在 {:+.1} 秒）", ms as f32 / 1000.);
+    let labels = ["歌词提前 0.5 秒", "歌词延后 0.5 秒", "歌词提前 0.1 秒", "歌词延后 0.1 秒", &now, "", "搜索其他歌词…", "导入本地歌词…", "恢复自动歌词", "", "复制歌词", "导出歌词文件…"].map(String::from);
+    let (delta_ms, reset) = match tray::menu(h, &labels) {
+        1 => (500, false),
+        2 => (-500, false),
+        3 => (100, false),
+        4 => (-100, false),
+        5 => (0, true),
+        7 => return tray::run(h, finder::command(lx_contract::LyricFinderAction::Open)),
+        8 => return finder::import(h),
+        9 => return tray::run(h, finder::command(lx_contract::LyricFinderAction::Restore)),
+        11 => {
+            let (roman, translation) = (snap.playback.show_roman, snap.playback.show_translation);
+            let kinds = |l: &LyricLineDto| [Some(l.text.clone()), l.translation.clone().filter(|_| translation), l.roman.clone().filter(|_| roman)];
+            let text = snap.lyrics_lines.iter().flat_map(kinds).flatten().collect::<Vec<_>>().join("\r\n");
+            if !text.is_empty() {
+                tray::copy(h, &text);
+            }
+            return;
+        }
+        12 => return run_post_action(h, PostAction::ExportLrc),
+        _ => return,
+    };
+    tray::run(h, KernelCommand::AdjustLyricOffset { delta_ms, reset });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(text: &str, max: i32) -> Vec<String> {
+        // Chinese characters are two wide, others one.
+        let measure = |t: &str| t.chars().map(|c| if c >= '\u{2e80}' { 2 } else { 1 }).sum();
+        wrap(text, max, measure).iter().map(|r| text[r.from..r.to].to_string()).collect()
+    }
+
+    #[test]
+    fn breaks_lines_between_words() {
+        assert_eq!(rows("一二三四五", 6), ["一二三", "四五"]);
+        assert_eq!(rows("over the hills we go", 9), ["over the", "hills we", "go"]);
+        assert_eq!(rows("我说 hello，你好", 8), ["我说", "hello，", "你好"]);
+        assert_eq!(rows("incomprehensible", 5), ["incomprehensible"]);
+        assert_eq!(rows("", 5), [""]);
+    }
+
+    #[test]
+    fn finds_the_colour_of_a_cover() {
+        let mut bgra = [20u8, 20, 20, 255].repeat(700);
+        bgra.extend([200u8, 80, 30, 255].repeat(300));
+        let c = dominant(&Artwork { width: 100, height: 10, bgra });
+        assert!(c[2] > 150. && c[0] < 60., "{c:?}");
+        assert!(bright(dark(WHITE, 74.)) < 75.);
+        assert_eq!(dark([10., 10., 10.], 74.), [10.; 3]);
+    }
+}

@@ -1,0 +1,1118 @@
+//! Pure capability contracts for the LX Harness microkernel.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+mod accounts;
+mod appearance;
+mod effects;
+mod fuzzy;
+mod layout;
+mod lists;
+mod folia;
+mod comments;
+mod plaza;
+mod queue;
+mod wide;
+mod desktop;
+pub mod overlay;
+pub mod scene;
+mod options;
+mod moving;
+mod hotkeys;
+pub mod lang;
+mod lyric_finder;
+mod sing;
+pub mod jobs;
+mod mpv;
+mod song_key;
+mod search;
+mod sound;
+mod video;
+pub mod memo;
+mod sources;
+/// Name of a music platform for people.
+pub fn platform_name(source: &str) -> &'static str {
+    match source {
+        "wy" => "网易云音乐",
+        "tx" => "QQ 音乐",
+        "kg" => "酷狗音乐",
+        "kw" => "酷我音乐",
+        "mg" => "咪咕音乐",
+        "bili" => "哔哩哔哩",
+        "git" => "歌曲索引",
+        "qs" => "汽水音乐",
+        _ => "在线",
+    }
+}
+mod recognize;
+mod sync;
+mod download;
+pub use lang::LanguageDto;
+pub use layout::*;
+pub use lists::*;
+pub use queue::*;
+pub use accounts::*;
+pub use effects::*;
+pub use fuzzy::fuzzy;
+pub use recognize::*;
+pub use folia::*;
+pub use comments::*;
+pub use plaza::*;
+pub use desktop::*;
+pub use appearance::*;
+pub use options::*;
+pub use moving::*;
+pub use hotkeys::*;
+pub use lyric_finder::*;
+pub use sing::*;
+pub use jobs::JobDto;
+pub use mpv::*;
+pub use song_key::*;
+mod scripts;
+pub use scripts::*;
+pub use download::*;
+pub use search::*;
+pub use sound::*;
+pub use video::*;
+pub use memo::*;
+pub use sources::*;
+pub use sync::*;
+
+/// The pictures of menu entries: how they begin, then the inside of an SVG of 24 by 24.
+pub const MENU_ICONS: &str = include_str!("../assets/menu-icons.tsv");
+
+/// How to write plugins, for the plugin centre. A copy lies beside the plugins of the user.
+pub const PLUGIN_GUIDE: &str = include_str!("../../../PLUGINS.zh-CN.md");
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PluginGroup {
+    Theme,
+    Layout,
+    Library,
+    AudioEngine,
+    AudioDsp,
+    Source,
+    Lyrics,
+    Integration,
+    Language,
+    Custom(String),
+}
+
+impl PluginGroup {
+    pub fn built_in_all() -> &'static [PluginGroup] {
+        &[
+            PluginGroup::Theme,
+            PluginGroup::Layout,
+            PluginGroup::Library,
+            PluginGroup::AudioEngine,
+            PluginGroup::AudioDsp,
+            PluginGroup::Source,
+            PluginGroup::Lyrics,
+            PluginGroup::Integration,
+            PluginGroup::Language,
+        ]
+    }
+
+    pub fn id(&self) -> String {
+        match self {
+            PluginGroup::Theme => "theme".into(),
+            PluginGroup::Layout => "layout".into(),
+            PluginGroup::Library => "library".into(),
+            PluginGroup::AudioEngine => "audio-engine".into(),
+            PluginGroup::AudioDsp => "audio-dsp".into(),
+            PluginGroup::Source => "source".into(),
+            PluginGroup::Lyrics => "lyrics".into(),
+            PluginGroup::Integration => "integration".into(),
+            PluginGroup::Language => "language".into(),
+            PluginGroup::Custom(name) => format!("custom:{}", name),
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "theme" => PluginGroup::Theme,
+            "layout" => PluginGroup::Layout,
+            "library" => PluginGroup::Library,
+            "audio-engine" => PluginGroup::AudioEngine,
+            "audio-dsp" => PluginGroup::AudioDsp,
+            "source" => PluginGroup::Source,
+            "lyrics" => PluginGroup::Lyrics,
+            "integration" => PluginGroup::Integration,
+            "language" => PluginGroup::Language,
+            other => {
+                PluginGroup::Custom(other.strip_prefix("custom:").unwrap_or(other).to_string())
+            }
+        }
+    }
+
+    pub fn label_zh(&self) -> String {
+        match self {
+            PluginGroup::Theme => "主题与外观".into(),
+            PluginGroup::Layout => "界面与布局".into(),
+            PluginGroup::Library => "曲库与列表".into(),
+            PluginGroup::AudioEngine => "播放引擎".into(),
+            PluginGroup::AudioDsp => "音效与音频处理".into(),
+            PluginGroup::Source => "音源".into(),
+            PluginGroup::Lyrics => "歌词引擎".into(),
+            PluginGroup::Integration => "系统集成".into(),
+            PluginGroup::Language => "界面语言".into(),
+            PluginGroup::Custom(s) => s.clone(),
+        }
+    }
+
+    pub fn short_label(&self) -> String {
+        match self {
+            PluginGroup::Theme => "主题".into(),
+            PluginGroup::Layout => "布局".into(),
+            PluginGroup::Library => "列表".into(),
+            PluginGroup::AudioEngine => "播放引擎".into(),
+            PluginGroup::AudioDsp => "音频处理".into(),
+            PluginGroup::Source => "落雪源".into(),
+            PluginGroup::Lyrics => "歌词".into(),
+            PluginGroup::Integration => "MCP与同步".into(),
+            PluginGroup::Language => "语言".into(),
+            PluginGroup::Custom(s) => s.clone(),
+        }
+    }
+
+    pub fn is_exclusive(&self) -> bool {
+        matches!(
+            self,
+            PluginGroup::Theme | PluginGroup::Layout | PluginGroup::AudioEngine | PluginGroup::Language
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PluginRuntime {
+    NativeBuiltin,
+    DeclarativeFile,
+    SandboxedScript,
+    ExternalProcess,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "scope", rename_all = "kebab-case")]
+pub enum Permission {
+    Pure,
+    FsReadScoped(Vec<String>),
+    FsWriteOwnData,
+    NetDomains(Vec<String>),
+    AudioOutput,
+    /// Records system audio or the microphone after the user asks for it.
+    AudioCapture,
+    LocalLoopback,
+    UiSurface,
+    DesktopShell,
+}
+
+impl Permission {
+    pub fn badge(&self) -> String {
+        match self {
+            Permission::Pure => "无需任何权限".into(),
+            Permission::FsReadScoped(_) => "只读受限目录".into(),
+            Permission::FsWriteOwnData => "仅写自身数据区".into(),
+            Permission::NetDomains(domains) => {
+                if domains.is_empty() {
+                    "无网络权限".into()
+                } else {
+                    format!("白名单域名: {}", domains.join(", "))
+                }
+            }
+            Permission::AudioOutput => "音频输出".into(),
+            Permission::AudioCapture => "录音（仅识别时）".into(),
+            Permission::LocalLoopback => "仅本机回环".into(),
+            Permission::UiSurface => "界面渲染".into(),
+            Permission::DesktopShell => "系统托盘/热键".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SecurityLevel {
+    VerifiedOfficial,
+    SandboxedStrict,
+    ScopedTrusted,
+    Blocked(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginManifest {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub group: PluginGroup,
+    pub runtime: PluginRuntime,
+    pub author: String,
+    pub description: String,
+    pub provides: Vec<String>,
+    #[serde(default)]
+    pub requires: Vec<String>,
+    #[serde(default)]
+    pub permissions: Vec<Permission>,
+    #[serde(default)]
+    pub platforms: Vec<String>,
+    #[serde(default = "default_true")]
+    pub editable: bool,
+    #[serde(default)]
+    pub source_path: Option<String>,
+    #[serde(default)]
+    pub config: serde_json::Value,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginRecord {
+    pub manifest: PluginManifest,
+    pub enabled: bool,
+    pub active: bool,
+    pub security: SecurityLevel,
+    pub load_ms: u32,
+    #[serde(default)]
+    pub is_overridden: bool,
+    /// Comes with the player: it can be switched off but not removed.
+    #[serde(default)]
+    pub built_in: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThemeTokens {
+    pub dark: bool,
+    pub bg_canvas: String,
+    pub bg_sidebar: String,
+    pub bg_surface: String,
+    pub bg_surface_hover: String,
+    pub bg_footer: String,
+    pub border: String,
+    pub text_primary: String,
+    pub text_secondary: String,
+    pub text_muted: String,
+    pub accent: String,
+    pub accent_soft: String,
+    pub accent_text: String,
+    pub radius_px: u32,
+    pub font_family: String,
+    /// A picture behind the window: `builtin:name`, or a file below the plugin folder.
+    #[serde(default)]
+    pub picture: String,
+    /// How much of it the background colour covers, in percent.
+    #[serde(default)]
+    pub dim: u8,
+}
+
+impl Default for ThemeTokens {
+    fn default() -> Self {
+        Self {
+            dark: true,
+            bg_canvas: "#1C1C1E".into(),
+            bg_sidebar: "#242426".into(),
+            bg_surface: "#2C2C2E".into(),
+            bg_surface_hover: "#3A3A3C".into(),
+            bg_footer: "#28282B".into(),
+            border: "#38383A".into(),
+            text_primary: "#FFFFFF".into(),
+            text_secondary: "#AEAEB2".into(),
+            text_muted: "#8E8E93".into(),
+            accent: "#FA2D48".into(),
+            accent_soft: "#3B1F25".into(),
+            accent_text: "#FFFFFF".into(),
+            radius_px: 12,
+            font_family:
+                "SF Pro Display, Segoe UI Variable, Microsoft YaHei UI, system-ui, sans-serif"
+                    .into(),
+            picture: String::new(),
+            dim: 0,
+        }
+    }
+}
+
+/// Freely customizable sidebar navigation item (order, label, visibility — all editable in UI/JSON/MCP!).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SidebarNavItem {
+    pub id: String,
+    pub label: String,
+    #[serde(default = "default_true")]
+    pub visible: bool,
+}
+
+pub fn default_sidebar_items() -> Vec<SidebarNavItem> {
+    vec![
+        SidebarNavItem {
+            id: "home".into(),
+            label: "主页".into(),
+            visible: true,
+        },
+        SidebarNavItem {
+            id: "songlist".into(),
+            label: "歌单广场".into(),
+            visible: true,
+        },
+        SidebarNavItem {
+            id: "charts".into(),
+            label: "排行榜".into(),
+            visible: true,
+        },
+        SidebarNavItem {
+            id: "library".into(),
+            label: "我的曲库".into(),
+            visible: true,
+        },
+        SidebarNavItem {
+            id: "accounts".into(),
+            label: "平台音乐".into(),
+            visible: true,
+        },
+        SidebarNavItem {
+            id: "downloads".into(),
+            label: "下载管理".into(),
+            visible: true,
+        },
+        SidebarNavItem {
+            id: "effects".into(),
+            label: "音效".into(),
+            visible: true,
+        },
+        SidebarNavItem {
+            id: "recognize".into(),
+            label: "听歌识曲".into(),
+            visible: true,
+        },
+        SidebarNavItem {
+            id: "sync".into(),
+            label: "设备同步".into(),
+            visible: true,
+        },
+        SidebarNavItem {
+            id: "lyrics".into(),
+            label: "歌词舞台".into(),
+            visible: false, // Clicking the album cover in the player bar toggles Lyrics Stage! Users can enable here too.
+        },
+    ]
+}
+
+fn default_transport_pos() -> String {
+    "top".into()
+}
+
+fn default_sidebar_pos() -> String {
+    "left".into()
+}
+
+/// Customizable Layout tokens — freely editable by users in UI, JSON, or via AI MCP!
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LayoutTokens {
+    #[serde(default="default_font_size")]
+    pub font_size:u32,
+    #[serde(default)]
+    pub font_family:String,
+    pub sidebar_width: u32,
+    #[serde(default = "default_sidebar_pos")]
+    pub sidebar_position: String, // "left" | "right"
+    pub footer_height: u32,
+    pub row_height: u32,
+    #[serde(default = "default_true")]
+    pub show_plugin_badges: bool,
+    #[serde(default = "default_true")]
+    pub show_inspector: bool,
+    #[serde(default = "default_true")]
+    pub show_audio_bar: bool,
+    #[serde(default = "default_true")]
+    pub show_charts_shelf: bool,
+    #[serde(default = "default_true")]
+    pub show_platform_tabs: bool,
+    #[serde(default = "default_true")]
+    pub show_sidebar_playlists: bool,
+    #[serde(default = "default_transport_pos")]
+    pub transport_position: String, // "top" (Apple) | "bottom" (Classic LX)
+    pub density: String,
+    #[serde(default = "default_sidebar_items")]
+    pub sidebar_items: Vec<SidebarNavItem>,
+    /// Which parts stand in which zone, see `layout`.
+    #[serde(default)]
+    pub slots: BTreeMap<String, Vec<String>>,
+    /// Parts anywhere in the window, from 0 (left, top) to 1 (right, bottom).
+    #[serde(default)]
+    pub free: BTreeMap<String, [f32; 2]>,
+}
+
+fn default_font_size()->u32{16}
+
+impl Default for LayoutTokens {
+    fn default() -> Self {
+        Self {
+            font_size:default_font_size(),
+            font_family:String::new(),
+            sidebar_width: 224,
+            sidebar_position: "left".into(),
+            footer_height: 56,
+            row_height: 50,
+            show_plugin_badges: true,
+            show_inspector: true,
+            show_audio_bar: true,
+            show_charts_shelf: true,
+            show_platform_tabs: true,
+            show_sidebar_playlists: true,
+            transport_position: "top".into(),
+            density: "apple".into(),
+            sidebar_items: default_sidebar_items(),
+            slots: BTreeMap::new(),
+            free: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SourcePlatformDto {
+    pub id: String,        // "all" | "wy" | "tx" | "kg" | "kw" | "mg" | "bili"
+    pub label: String,     // "全网聚合" | "网易云" | "QQ音乐" | "酷狗" | "酷我" | "咪咕"
+    pub short: String,     // "聚合" | "网易" | "QQ" | "酷狗" | "酷我" | "咪咕"
+    pub plugin_id: String, // e.g. "source.netease-public"
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Track {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration_sec: u32,
+    pub source_plugin: String,
+    #[serde(default)]
+    pub platform: String,
+    #[serde(default)]
+    pub platform_badge: String,
+    pub quality: String,
+    pub liked: bool,
+    #[serde(default)]
+    pub playable_hint: String,
+    /// Picture address, or `file:` and a path for local songs.
+    #[serde(default)]
+    pub cover: String,
+    /// The page of the song on its platform.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub page: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PlaylistSummary {
+    pub id: String,
+    pub name: String,
+    pub count: usize,
+    pub provider_plugin: String,
+    #[serde(default)]
+    pub removable: bool,
+    /// The platform it came from, such as `wy`, and its page there.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub platform: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub page: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cover: String,
+    /// Updated at every start.
+    #[serde(default)]
+    pub follow: bool,
+    /// Seconds since 1970, 0 when it was never updated.
+    #[serde(default)]
+    pub updated: u64,
+    #[serde(default)]
+    pub updating: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChartItem {
+    pub id: u64,
+    #[serde(default)]
+    pub source: String,
+    pub name: String,
+    pub provider_plugin: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SonglistCardDto {
+    #[serde(with = "wide")]
+    pub id: u64,
+    pub source: String,
+    pub name: String,
+    pub author: String,
+    pub play_count: u64,
+    pub track_count: u64,
+    #[serde(default)]
+    pub cover: String,
+    /// Seconds since 1970 when it was made and last changed, 0 if unknown.
+    #[serde(default)]
+    pub created: u64,
+    #[serde(default)]
+    pub updated: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LyricWordDto{
+    pub start:u64,
+    pub duration:u64,
+    pub from:usize,
+    pub to:usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LyricLineDto {
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub words:Vec<LyricWordDto>,
+    pub time_ms: u64,
+    pub text: String,
+    pub translation: Option<String>,
+    #[serde(default)]
+    pub roman: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PlaybackSnapshot {
+    pub playing: bool,
+    pub loading: bool,
+    pub current_track: Option<Track>,
+    /// The lists of the library that hold the playing song, without those that fill by themselves.
+    #[serde(default)]
+    pub kept_in: Vec<String>,
+    pub position_sec: u32,
+    pub position_ms:u64,
+    pub duration_sec: u32,
+    pub volume: u8,
+    pub muted:bool,
+    pub mode: String,
+    pub active_mode_idx: usize,
+    pub speed_percent: u16,
+    pub active_eq_preset: usize,
+    pub active_device: String,
+    pub active_engine: String,
+    pub active_dsps: Vec<String>,
+    #[serde(default)]
+    pub preferred_quality: String,
+    /// The list that plays: its identifier, how many songs, and the place of the playing one.
+    #[serde(default)]
+    pub list: PlayingListDto,
+    #[serde(default)]
+    pub sleep_timer_rem_sec: Option<u32>,
+    #[serde(default)]
+    pub lyric_offset_ms: i32,
+    #[serde(default = "default_true")]
+    pub show_translation: bool,
+    #[serde(default = "default_true")]
+    pub show_roman: bool,
+    #[serde(default)]
+    pub desktop_lyrics_open: bool,
+    #[serde(default)]
+    pub queue_count: usize,
+    #[serde(default)]
+    pub active_lx_source: String,
+    #[serde(default = "default_true")]
+    pub auto_skip_on_error: bool,
+    #[serde(default)]
+    pub startup_auto_play: bool,
+    /// What the playing file really is, such as `Hi-Res`, empty while unknown.
+    #[serde(default)]
+    pub quality: String,
+    #[serde(default)]
+    pub quality_detail: String,
+    /// It is less than what was asked for.
+    #[serde(default)]
+    pub quality_lowered: bool,
+    /// Present while browsers play instead of this computer.
+    #[serde(default)]
+    pub browser: Option<BrowserSoundDto>,
+    /// This computer has a loudspeaker.
+    #[serde(default)]
+    pub host_sound: bool,
+    /// Why the chosen engine does not play, empty if it does. The usual one plays instead.
+    #[serde(default)]
+    pub engine_note: String,
+}
+/// What pages that play the sound have to do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct BrowserSoundDto {
+    /// Asked for at `/api/audio?sound=`. Zero while nothing plays.
+    pub sound: u64,
+    /// Grows whenever they have to go to the position of the player.
+    pub jump: u32,
+    pub heard: bool,
+}
+/// What a page says about the song it plays.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HeardDto {
+    pub sound: u64,
+    pub jump: u32,
+    /// Seconds.
+    pub position: f64,
+    pub duration: f64,
+    pub sounding: bool,
+    pub ended: bool,
+    pub failed: bool,
+}
+/// A song as it goes to a browser.
+pub struct SoundFile {
+    pub bytes: Box<dyn SoundBytes>,
+    pub length: u64,
+    pub mime: &'static str,
+}
+pub trait SoundBytes: std::io::Read + std::io::Seek + Send {}
+impl<T: std::io::Read + std::io::Seek + Send + ?Sized> SoundBytes for T {}
+/// Opens it. May take a while, so nothing should be locked meanwhile.
+pub type OpenSound = Box<dyn FnOnce() -> Result<SoundFile, String> + Send>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PresetConfig {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub exclusive_slots: BTreeMap<String, String>,
+    pub enabled_plugins: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SidebarGroupSummary {
+    pub id: String,
+    pub label: String,
+    pub short_label: String,
+    pub exclusive: bool,
+    pub total_count: usize,
+    pub enabled_count: usize,
+    pub active_names: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Artwork {
+    pub width:u32,
+    pub height:u32,
+    pub bgra:Vec<u8>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct KernelSnapshot {
+    pub app_name: String,
+    pub version: String,
+    pub platform: String,
+    /// The system it runs on: `windows`, `linux`, `macos`.
+    pub system: String,
+    pub active_preset: String,
+    pub presets: Shared<PresetConfig>,
+    pub theme: ThemeTokens,
+    #[serde(default)]
+    pub appearance: std::sync::Arc<AppearanceDto>,
+    #[serde(default)]
+    pub language: std::sync::Arc<LanguageDto>,
+    pub layout: LayoutTokens,
+    pub sidebar_groups: Shared<SidebarGroupSummary>,
+    pub platforms: Vec<SourcePlatformDto>,
+    pub plugins: Shared<PluginRecord>,
+    pub playlists: Shared<PlaylistSummary>,
+    pub active_playlist_id: String,
+    pub active_playlist_title: String,
+    pub playlist_filter: String,
+    pub tracks: Shared<Track>,
+    /// Songs played last, the newest first. Only the first ones.
+    #[serde(default)]
+    pub recent: Shared<Track>,
+    pub charts: Shared<ChartItem>,
+    pub plaza: PlazaDto,
+    pub search: SearchDto,
+    pub sound: SoundDto,
+    pub desktop_lyric: DesktopLyricDto,
+    #[serde(default)]
+    pub hotkeys: HotkeysDto,
+    #[serde(default)]
+    pub options: OptionsDto,
+    #[serde(default)]
+    pub last_search_query: String,
+    #[serde(default)]
+    pub last_search_source: String,
+    pub search_history:Vec<String>,
+    pub disliked_count:usize,
+    /// One rule per line: `歌名@歌手`, `歌名` or `@歌手`.
+    #[serde(default)]
+    pub dislike_rules: String,
+    #[serde(skip)]
+    pub artwork:Option<std::sync::Arc<Artwork>>,
+    #[serde(default)]
+    pub search_lists_mode: bool,
+    #[serde(default)]
+    pub catalog_loading: bool,
+    #[serde(default)]
+    pub search_songlists: Shared<SonglistCardDto>,
+    pub eq_presets: Vec<String>,
+    pub playback_modes: Vec<String>,
+    pub audio_devices: Shared<String>,
+    pub lyrics_lines: Shared<LyricLineDto>,
+    pub downloads: Shared<DownloadTaskDto>,
+    pub downloads_dir: String,
+    pub transfers: TransfersDto,
+    #[serde(default)]
+    pub lists: ListsDto,
+    pub effects: EffectsDto,
+    pub recognition: RecognitionDto,
+    #[serde(default)]
+    pub comments: CommentsDto,
+    pub lyric_finder: LyricFinderDto,
+    pub open_api: OpenApiDto,
+    /// Folder with the data of the original player, empty if there is none.
+    pub original_dir: String,
+    pub song_key: SongKeyDto,
+    #[serde(default)]
+    pub mpv: MpvDto,
+    #[serde(default)]
+    pub jobs: Vec<JobDto>,
+    #[serde(default)]
+    pub sing: SingDto,
+    /// Scripts of the user that run.
+    #[serde(default)]
+    pub scripts: Shared<ScriptDto>,
+    #[serde(default)]
+    pub video: VideoDto,
+    pub sources: SourcesDto,
+    pub accounts: AccountsDto,
+    pub sync: SyncDto,
+    pub cloud: CloudDto,
+    pub folia: FoliaDto,
+    pub playback: PlaybackSnapshot,
+    pub plugins_dir: String,
+    pub mcp_enabled: bool,
+    pub status_message: Option<String>,
+    pub audit_log: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "kebab-case")]
+pub enum KernelCommand {
+    Vst3 { action: EffectAction },
+    Recognize { action: RecognizeAction },
+    Comments { action: CommentAction },
+    LyricFinder { action: LyricFinderAction },
+    SongKey { action: SongKeyAction },
+    Mpv { action: MpvAction },
+    Script { action: ScriptAction },
+    Video { action: VideoAction },
+    Plaza { action: PlazaAction },
+    Account { action: AccountAction },
+    Sync { action: SyncAction },
+    Cloud { action: CloudAction },
+    Folia { action: FoliaAction },
+    Sources { action: SourceAction },
+    /// Delete a plugin of the user. Its files move to `plugins/.removed`.
+    RemoveUserPlugin { plugin_id: String },
+    /// Copy the script of a custom source to a file.
+    ExportSource { plugin_id: String, target_path: String },
+    ActivatePlugin { plugin_id: String },
+    TogglePlugin { plugin_id: String },
+    ApplyPreset { preset_id: String },
+    ReloadUserPlugins,
+    ForkPluginForEdit { plugin_id: String },
+    ResetPluginOverride { plugin_id: String },
+    UpdateLayout {
+        #[serde(default)]
+        font_size:Option<u32>,
+        #[serde(default)]
+        sidebar_width: Option<u32>,
+        #[serde(default)]
+        sidebar_position: Option<String>,
+        #[serde(default)]
+        row_height: Option<u32>,
+        #[serde(default)]
+        show_audio_bar: Option<bool>,
+        #[serde(default)]
+        show_charts_shelf: Option<bool>,
+        #[serde(default)]
+        show_platform_tabs: Option<bool>,
+        #[serde(default)]
+        show_sidebar_playlists: Option<bool>,
+        #[serde(default)]
+        transport_position: Option<String>,
+        #[serde(default)]
+        density: Option<String>,
+        #[serde(default)]
+        toggle_sidebar_item: Option<String>,
+        #[serde(default)]
+        move_sidebar_item_up: Option<String>,
+        #[serde(default)]
+        rename_sidebar_item: Option<(String, String)>,
+    },
+    OpenPlaylist { playlist_id: String },
+    CreatePlaylist { name: String },
+    RenamePlaylist { playlist_id: String, new_name: String },
+    DeletePlaylist { playlist_id: String },
+    SaveCurrentToPlaylist {
+        #[serde(default)]
+        name: Option<String>,
+    },
+    FilterCurrentPlaylist { keyword: String },
+    SearchOnline {
+        query: String,
+        source: String,
+        #[serde(default)]
+        search_lists: bool,
+    },
+    OpenChart {
+        #[serde(default)]
+        source: Option<String>,
+        name: String,
+        chart_id: u64,
+        /// Plays it as soon as it is here.
+        #[serde(default)]
+        play: bool,
+    },
+    OpenSonglist {
+        source: String,
+        name: String,
+        #[serde(with = "wide")]
+        playlist_id: u64,
+        #[serde(default)]
+        play: bool,
+    },
+    /// Plays the whole list on screen from its first song, or mixed.
+    PlayAll {
+        #[serde(default)]
+        shuffle: bool,
+    },
+    Queue { action: QueueAction },
+    Layout { action: LayoutAction },
+    ImportOnlinePlaylist { input: String },
+    LoadRelated { track_id: String, artist_only: bool },
+    PlayTrack { track_id: String },
+    AddToPlayQueue { track_id: String },
+    AddTrackToPlaylist { track_id: String, playlist_id: String },
+    RemoveTrackFromPlaylist { track_id: String },
+    TogglePlay,
+    NextTrack,
+    PrevTrack,
+    Seek { position_sec: u32 },
+    SeekMs {position_ms:u64},
+    SetMuted {muted:bool},
+    SetVolume { volume: u8 },
+    SetEqPreset { index: usize },
+    SetPlaybackMode { index: usize },
+    SetSpeed { speed_percent: u16 },
+    SetPreferredQuality { quality: String },
+    SetActiveLxSource { source_id: String },
+    SetAutoSkipOnError { enabled: bool },
+    SetStartupAutoPlay { enabled: bool },
+    SetSleepTimer { minutes: u32 },
+    SetAudioDevice { device: String },
+    AdjustLyricOffset {
+        delta_ms: i32,
+        #[serde(default)]
+        reset: bool,
+    },
+    ToggleLyricTranslation,
+    ToggleLyricRoman,
+    ToggleDesktopLyrics,
+    DesktopLyric { action: DesktopLyricAction },
+    /// Choices about playing and the window.
+    Options { action: OptionsAction },
+    /// `lxmusic://…`, or a start option `-search=…` or `-play=…`.
+    OpenLink { link: String },
+    Appearance { action: AppearanceAction },
+    /// Keyboard shortcuts.
+    Hotkeys { action: HotkeyAction },
+    ExportCurrentLrc { target_path: String },
+    ConvertTrackToWav { track_id: String },
+    ClearSearchHistory,
+    /// Popular words, suggestions and further results.
+    Search { action: SearchAction },
+    /// Equalizer, rooms, surround and pitch.
+    Sound { action: SoundAction },
+    ToggleDislike { track_id: String },
+    ClearDislikes,
+    SetDislikeRules { rules: String },
+    ToggleLike { track_id: String },
+    ImportLocalPaths { paths: Vec<String> },
+    /// From a page that plays the sound.
+    Heard { report: HeardDto },
+    ImportLxSourceScript { path: String },
+    ImportLxSourceOnline { url: String },
+    EnqueueDownload { track_id: String },
+    ControlDownload { task_id: i64, action: String },
+    Download { action: DownloadAction },
+    Lists { action: ListsAction },
+    #[serde(skip)]
+    BrowseWebDav {url:String,user:String,pass:String},
+    #[serde(skip)]
+    WebDav { url:String, user:String, pass:String, upload:bool },
+    ExportBackup { target_path: String },
+    ImportBackup { source_path: String },
+    /// From the original player, or settings from one computer to another.
+    Moving { action: MovingAction },
+    SaveUserPlugin {
+        relative_path: String,
+        content: String,
+    },
+    CreateUserPlugin {
+        group_id: String,
+        slug: String,
+        name: String,
+    },
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeProjection {
+    pub playlists: Shared<PlaylistSummary>,
+    pub active_playlist_id: String,
+    pub active_playlist_title: String,
+    pub playlist_filter: String,
+    pub tracks: Shared<Track>,
+    pub recent: Shared<Track>,
+    pub charts: Shared<ChartItem>,
+    pub plaza: PlazaDto,
+    pub search: SearchDto,
+    pub sound: SoundDto,
+    pub desktop_lyric: DesktopLyricDto,
+    pub hotkeys: HotkeysDto,
+    pub options: OptionsDto,
+    pub last_search_query: String,
+    pub last_search_source: String,
+    pub search_history:Vec<String>,
+    pub disliked_count:usize,
+    /// One rule per line: `歌名@歌手`, `歌名` or `@歌手`.
+    pub dislike_rules: String,
+    pub artwork:Option<std::sync::Arc<Artwork>>,
+    pub search_lists_mode: bool,
+    pub catalog_loading: bool,
+    pub search_songlists: Shared<SonglistCardDto>,
+    pub eq_presets: Vec<String>,
+    pub playback_modes: Vec<String>,
+    pub audio_devices: Shared<String>,
+    pub lyrics_lines: Shared<LyricLineDto>,
+    pub downloads: Shared<DownloadTaskDto>,
+    pub downloads_dir: String,
+    pub transfers: TransfersDto,
+    pub lists: ListsDto,
+    pub effects: EffectsDto,
+    pub comments: CommentsDto,
+    pub song_key: SongKeyDto,
+    pub mpv: MpvDto,
+    pub jobs: Vec<JobDto>,
+    pub sing: SingDto,
+    pub scripts: Shared<ScriptDto>,
+    pub lyric_finder: LyricFinderDto,
+    pub video: VideoDto,
+    pub recognition: RecognitionDto,
+    pub accounts: AccountsDto,
+    pub sync: SyncDto,
+    pub cloud: CloudDto,
+    pub folia: FoliaDto,
+    pub playing: bool,
+    pub loading: bool,
+    pub current_track: Option<Track>,
+    /// The lists of the library that hold the playing song, without those that fill by themselves.
+    pub kept_in: Vec<String>,
+    pub position_sec: u32,
+    pub position_ms:u64,
+    pub duration_sec: u32,
+    pub volume: u8,
+    pub muted:bool,
+    pub active_mode_idx: usize,
+    pub speed_percent: u16,
+    pub active_eq_preset: usize,
+    pub active_device: String,
+    pub preferred_quality: String,
+    pub sleep_timer_rem_sec: Option<u32>,
+    pub lyric_offset_ms: i32,
+    pub show_translation: bool,
+    pub show_roman: bool,
+    pub desktop_lyrics_open: bool,
+    pub queue_count: usize,
+    pub list: PlayingListDto,
+    pub active_lx_source: String,
+    pub auto_skip_on_error: bool,
+    pub startup_auto_play: bool,
+    pub quality: String,
+    pub quality_detail: String,
+    pub quality_lowered: bool,
+    pub browser: Option<BrowserSoundDto>,
+    pub host_sound: bool,
+    /// Why the chosen engine does not play, empty if it does. The usual one plays instead.
+    pub engine_note: String,
+    pub sources: SourcesDto,
+    pub status_message: Option<String>,
+}
+
+pub trait PluginGate {
+    fn is_plugin_enabled(&self, plugin_id: &str) -> bool;
+    fn active_in_group(&self, group_id: &str) -> Option<String>;
+    fn enabled_lx_script_paths(&self) -> Vec<std::path::PathBuf> {
+        self.lx_scripts().into_iter().filter(|s| s.enabled).map(|s| s.path).collect()
+    }
+    /// Every installed custom source.
+    fn lx_scripts(&self) -> Vec<ScriptInfo>;
+    /// Enabled plugins of the user that are scripts, without the custom sources.
+    fn user_scripts(&self) -> Vec<UserScript> {
+        Vec::new()
+    }
+}
+
+pub trait CapabilityRuntime: Send {
+    fn poll(&mut self, gate: &dyn PluginGate);
+    fn projection(&self, gate: &dyn PluginGate) -> RuntimeProjection;
+    fn handle(
+        &mut self,
+        cmd: &KernelCommand,
+        gate: &dyn PluginGate,
+    ) -> Result<Option<String>, String>;
+    /// Save state and stop helper processes before the application exits.
+    fn shutdown(&mut self) {}
+    /// Downloaded custom sources that the plugin host should install, once.
+    fn take_sources(&mut self) -> Vec<FetchedSource> {
+        Vec::new()
+    }
+    /// An engine that is ready now and was waited for, once.
+    fn take_engine(&mut self) -> Option<String> {
+        None
+    }
+    /// The list that plays, `count` songs of it from `first` on, or around the playing one.
+    fn queue(&self, _first: Option<usize>, _count: usize, _gate: &dyn PluginGate) -> PlayQueueDto {
+        Default::default()
+    }
+    /// A picture that comes with the official plugins.
+    fn asset(&self, _name: &str) -> Option<&'static [u8]> {
+        None
+    }
+    /// A picture of the user's, made small enough for a window.
+    fn picture(&self, _raw: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+    /// The song with this number, for a browser.
+    fn sound(&self, _sound: u64) -> Option<OpenSound> {
+        None
+    }
+    /// Does its part of moving in and says what the plugin host has to do.
+    fn moving(&mut self, _action: &MovingAction, _now: &KernelSnapshot) -> Result<Moved, String> {
+        Err("当前环境不支持导入设置".into())
+    }
+    fn original_dir(&self) -> String {
+        String::new()
+    }
+    /// Port of the open interface and whether the network may use it. Nothing while it is off.
+    fn open_api(&self) -> Option<(u16, bool)> {
+        None
+    }
+    /// What is heard right now, bars from low to high of 0 to 100. Nothing if another program plays.
+    fn spectrum(&self) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+pub fn parse_hex_rgb(hex: &str) -> (u8, u8, u8) {
+    let s = hex.trim().trim_start_matches('#');
+    if s.len() == 6 {
+        let r = u8::from_str_radix(&s[0..2], 16).unwrap_or(28);
+        let g = u8::from_str_radix(&s[2..4], 16).unwrap_or(28);
+        let b = u8::from_str_radix(&s[4..6], 16).unwrap_or(30);
+        (r, g, b)
+    } else {
+        (28, 28, 30)
+    }
+}

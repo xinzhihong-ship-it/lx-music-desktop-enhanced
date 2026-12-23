@@ -1,0 +1,28 @@
+pro-q	Pro-Q 3	FabFilter	Fx|EQ	y
+PROQ3	Pro-Q 3	FabFilter	Fx|EQ	y
+pro q	Pro-Q 3	FabFilter	Fx|EQ	y
+pq3	Pro-Q 3	FabFilter	Fx|EQ	y
+fab q	Pro-Q 3	FabFilter	Fx|EQ	y
+fabfilter	Pro-Q 3	FabFilter	Fx|EQ	y
+fabfiltar	Pro-Q 3	FabFilter	Fx|EQ	y
+均衡	Pro-Q 3	FabFilter	Fx|EQ	y
+均	Pro-Q 3	FabFilter	Fx|EQ	y
+混响	Pro-Q 3	FabFilter	Fx|EQ	n
+均衡	Frequency Shifter	Any	Fx|Modulation	n
+reverb	Pro-Q 3	FabFilter	Fx|EQ	n
+pro x	Pro-Q 3	FabFilter	Fx|EQ	n
+qp	Pro-Q 3	FabFilter	Fx|EQ	n
+vintage verb	ValhallaVintageVerb	Valhalla DSP	Fx|Reverb	y
+vvv	ValhallaVintageVerb	Valhalla DSP	Fx|Reverb	y
+valhala	ValhallaVintageVerb	Valhalla DSP	Fx|Reverb	y
+混响	ValhallaVintageVerb	Valhalla DSP		y
+cmprsr	Bus Compressor	Any		y
+comprassor	Bus Compressor	Any		y
+压缩	Bus Compressor	Any		y
+auto tune	Auto-Tune Pro	Antares	Fx|Pitch Shift	y
+autotune	Auto-Tune Pro	Antares		y
+修音	Auto-Tune Pro	Antares		y
+人声	人声处理	某公司		y
+-	Pro-Q 3	FabFilter		y
+zzz	ValhallaVintageVerb	Valhalla DSP	Fx|Reverb	n
+delay	Relief	Any		n
