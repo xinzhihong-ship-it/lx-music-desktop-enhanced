@@ -1,0 +1,393 @@
+//! Small widget set for the newer pages. Sizes are in DIPs and scaled here.
+use super::*;
+
+pub(super) const LEFT: u32 = DT_LEFT | DT_VCENTER | DT_SINGLELINE;
+pub(super) const RIGHT: u32 = DT_RIGHT | DT_VCENTER | DT_SINGLELINE;
+pub(super) const CENTER: u32 = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
+
+pub(super) const BODY: usize = 0;
+pub(super) const SMALL: usize = 1;
+pub(super) const TITLE: usize = 3;
+pub(super) const CAPTION: usize = 4;
+pub(super) const HEADING: usize = 5;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Tone {
+    Primary,
+    Soft,
+    Plain,
+    /// Text only.
+    Quiet,
+}
+
+pub(super) struct Pane<'a> {
+    pub dc: HDC,
+    pub g: *mut GpGraphics,
+    pub st: &'a mut UiState,
+    pub th: &'a lx_contract::ThemeTokens,
+    /// Rectangle the page may draw in, already scaled.
+    pub area: RECT,
+    saved: i32,
+}
+
+impl<'a> Pane<'a> {
+    pub fn new(
+        dc: HDC,
+        g: *mut GpGraphics,
+        st: &'a mut UiState,
+        snap: &'a KernelSnapshot,
+        area: RECT,
+    ) -> Self {
+        Self {
+            dc,
+            g,
+            st,
+            th: &snap.theme,
+            area,
+            saved: 0,
+        }
+    }
+    /// For a section of an older page, which has clipped and scrolled `area` already.
+    pub fn px(&self, v: i32) -> i32 {
+        s(v, self.st.dpi)
+    }
+    pub fn width(&self) -> i32 {
+        self.area.right - self.area.left
+    }
+    pub fn hairline(&self) -> u32 {
+        if self.th.dark {
+            argb_rgb(255, 255, 255, 24)
+        } else {
+            argb_rgb(0, 0, 0, 20)
+        }
+    }
+    pub unsafe fn text(&mut self, font: usize, r: RECT, text: &str, color: &str, flags: u32) {
+        draw_text(self.dc, self.st.fonts[font], r, text, colorref(color), flags);
+    }
+    /// Names of songs and people, lyrics: the same in every language.
+    pub unsafe fn plain(&mut self, font: usize, r: RECT, text: &str, color: &str, flags: u32) {
+        draw_plain(self.dc, self.st.fonts[font], r, text, colorref(color), flags);
+    }
+    pub unsafe fn fill(&mut self, r: RECT, radius: i32, fill: Option<u32>, line: Option<u32>) {
+        if !self.g.is_null() {
+            gp_round_rect(self.g, r, self.px(radius) as f32, fill, line);
+        }
+    }
+    pub unsafe fn card(&mut self, r: RECT) {
+        let line = self.hairline();
+        self.fill(r, 12, Some(argb(&self.th.bg_surface, themes::card_alpha(self.th))), Some(line));
+    }
+    /// A picture, or a coloured placeholder while it loads or when there is none.
+    pub unsafe fn art(&mut self, r: RECT, cover: &str, seed: usize, radius: i32) {
+        if self.g.is_null() || !self.visible(&r) {
+            return;
+        }
+        let radius = self.px(radius) as f32;
+        match covers::get(cover, (r.right - r.left).max(r.bottom - r.top)) {
+            Some(art) if draw_picture(self.g, &art, r, radius, true) => {}
+            _ => {
+                draw_apple_art(self.g, self.dc, self.st.fonts[CAPTION], r, seed, "", radius);
+            }
+        }
+    }
+    /// A square cover with a name and a note below, as laid out by `Grid`.
+    pub unsafe fn tile(&mut self, r: RECT, cover: &str, seed: usize, name: &str, note: &str, action: HitAction) {
+        if !self.visible(&r) {
+            return;
+        }
+        let th = self.th;
+        let side = r.right - r.left;
+        let art = rc(r.left, r.top, side, side);
+        self.art(art, cover, seed, 10);
+        let line = self.hairline();
+        self.fill(art, 10, None, Some(line));
+        if self.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
+            self.fill(art, 10, Some(argb_rgb(0, 0, 0, 46)), None);
+        }
+        self.plain(SMALL, rc(r.left, art.bottom + self.px(7), side, self.px(20)), name, &th.text_primary, LEFT);
+        self.text(CAPTION, rc(r.left, art.bottom + self.px(27), side, self.px(18)), note, &th.text_muted, LEFT);
+        self.hit(r, action);
+    }
+    /// A round button on a picture that plays all of it, while the mouse is over `r`.
+    pub unsafe fn play_over(&mut self, r: RECT, corner: (i32, i32), cmd: KernelCommand) {
+        if self.st.arrange.on || !self.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y) && pt_in(&self.area, x, y)) {
+            return;
+        }
+        let size = self.px(38);
+        let b = rc(corner.0 - size - self.px(9), corner.1 - size - self.px(9), size, size);
+        self.fill(b, 19, Some(argb(&self.th.accent, 255)), None);
+        if !self.g.is_null() {
+            draw_transport_icon(self.g, (b.left + b.right) as f32 / 2., (b.top + b.bottom) as f32 / 2., self.px(12) as f32, 0, argb(&self.th.accent_text, 255));
+        }
+        self.hit(b, HitAction::Run(cmd));
+    }
+    /// The buttons that play the whole list, up to `right`. Returns where they begin.
+    pub unsafe fn play_all(&mut self, right: i32, y: i32) -> i32 {
+        let mut x = right;
+        for (label, tone, shuffle) in [("随机播放", Tone::Plain, true), ("▶ 播放全部", Tone::Primary, false)] {
+            let w = self.chip_width(label);
+            x -= w;
+            self.button(rc(x, y, w, self.px(28)), label, tone, Some(HitAction::Run(KernelCommand::PlayAll { shuffle })));
+            x -= self.px(8);
+        }
+        x
+    }
+    /// What a page shows when its plugin is off.
+    pub unsafe fn disabled(&mut self, text: &str, plugin: &str) {
+        let th = self.th;
+        let r = rc(self.area.left, self.area.top, self.width(), self.px(64));
+        self.card(r);
+        let label = rc(r.left + self.px(16), r.top, self.width() - self.px(160), self.px(64));
+        self.text(SMALL, label, text, &th.text_secondary, LEFT);
+        let b = rc(r.right - self.px(108), r.top + self.px(18), self.px(92), self.px(28));
+        self.button(b, "启用插件", Tone::Primary, Some(HitAction::TogglePlugin(plugin.into())));
+    }
+    pub fn hit(&mut self, r: RECT, action: HitAction) {
+        // Rows scrolled out of the page must not catch clicks meant for the header.
+        let r = if self.saved != 0 {
+            RECT {
+                top: r.top.max(self.area.top),
+                bottom: r.bottom.min(self.area.bottom),
+                ..r
+            }
+        } else {
+            r
+        };
+        if r.bottom > r.top {
+            self.st.hits.push(HitBox { rect: r, action });
+        }
+    }
+    /// A small picture that can be pressed.
+    pub unsafe fn icon(&mut self, r: RECT, kind: AppleIcon, on: bool, action: HitAction) {
+        let th = self.th;
+        let hover = self.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
+        if hover {
+            let line = self.hairline();
+            self.fill(r, 7, Some(line), None);
+        }
+        let color = argb(if on { &th.accent } else if hover { &th.text_primary } else { &th.text_secondary }, 255);
+        if !self.g.is_null() {
+            draw_apple_icon(self.g, (r.left + r.right) as f32 / 2., (r.top + r.bottom) as f32 / 2., self.px(12) as f32, kind, color);
+        }
+        self.hit(r, action);
+    }
+    pub unsafe fn button(&mut self, r: RECT, label: &str, tone: Tone, action: Option<HitAction>) {
+        let th = self.th;
+        let hover = action.is_some() && self.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
+        let line = self.hairline();
+        let (fill, border, color) = match tone {
+            Tone::Primary => (Some(argb(&th.accent, 255)), None, &th.accent_text),
+            Tone::Soft => (Some(argb(&th.accent_soft, 255)), None, &th.accent),
+            Tone::Plain => (Some(argb(&th.bg_surface_hover, 150)), Some(line), &th.text_primary),
+            Tone::Quiet => (None, None, &th.text_secondary),
+        };
+        self.fill(r, 8, fill, border);
+        if hover {
+            let shade = if th.dark { 255 } else { 0 };
+            self.fill(r, 8, Some(argb_rgb(shade, shade, shade, 20)), None);
+        }
+        let color = if action.is_some() { color } else { &th.text_muted };
+        self.text(CAPTION, r, label, color, CENTER);
+        if let Some(action) = action {
+            self.hit(r, action);
+        }
+    }
+    pub unsafe fn chip_width(&self, label: &str) -> i32 {
+        language::width(self.dc, self.st.fonts[CAPTION], label) + self.px(24)
+    }
+    /// A round button as wide as its text. Returns that width.
+    pub unsafe fn chip(&mut self, x: i32, y: i32, label: &str, on: bool, action: HitAction) -> i32 {
+        let w = self.chip_width(label).min(self.area.right - x);
+        let r = rc(x, y, w, self.px(26));
+        let th = self.th;
+        let hover = self.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
+        let line = self.hairline();
+        let fill = argb(if on { &th.accent } else if hover { &th.bg_surface_hover } else { &th.bg_surface }, 255);
+        self.fill(r, 13, Some(fill), if on { None } else { Some(line) });
+        self.text(CAPTION, r, label, if on { &th.accent_text } else { &th.text_secondary }, CENTER);
+        self.hit(r, action);
+        w
+    }
+    pub unsafe fn segments_width(&self, items: &[(String, bool, HitAction)]) -> i32 {
+        items.iter().map(|i| self.chip_width(&i.0)).sum::<i32>() + self.px(4)
+    }
+    /// Choices that belong together, one of them raised.
+    pub unsafe fn segments(&mut self, x: i32, y: i32, items: &[(String, bool, HitAction)]) {
+        let th = self.th;
+        let all = rc(x, y, self.segments_width(items), self.px(30));
+        self.fill(all, 9, Some(argb(&th.bg_surface, 255)), None);
+        let mut x = x + self.px(2);
+        for (label, on, action) in items {
+            let r = rc(x, y + self.px(2), self.chip_width(label), self.px(26));
+            if *on {
+                let line = self.hairline();
+                self.fill(r, 7, Some(argb(&th.bg_surface_hover, 255)), Some(line));
+            }
+            self.text(CAPTION, r, label, if *on { &th.text_primary } else { &th.text_secondary }, CENTER);
+            self.hit(r, action.clone());
+            x = r.right;
+        }
+    }
+    /// Apple style switch, 38 x 22 DIPs.
+    pub unsafe fn switch(&mut self, x: i32, y: i32, on: bool, action: HitAction) {
+        let r = rc(x, y, self.px(38), self.px(22));
+        let off = if self.th.dark {
+            argb_rgb(120, 120, 128, 90)
+        } else {
+            argb_rgb(120, 120, 128, 60)
+        };
+        self.fill(r, 11, Some(if on { argb(&self.th.accent, 255) } else { off }), None);
+        if !self.g.is_null() {
+            let inset = self.px(11);
+            let cx = if on { r.right - inset } else { r.left + inset };
+            gp_circle(
+                self.g,
+                cx as f32,
+                y as f32 + self.px(22) as f32 / 2.,
+                self.px(18) as f32 / 2.,
+                argb_rgb(255, 255, 255, 255),
+            );
+        }
+        self.hit(r, action);
+    }
+    /// Where there is room beside the title of a page.
+    pub unsafe fn after(&self, row: &RECT, title: &str) -> i32 {
+        row.left + language::width(self.dc, self.st.fonts[TITLE], title) + self.px(20)
+    }
+    /// Page title with a rule below. The remaining area is what the page scrolls in.
+    pub unsafe fn header(&mut self, title: &str, note: &str) -> RECT {
+        let a = self.area;
+        let th = self.th;
+        let row = rc(a.left, a.top, self.width(), self.px(34));
+        self.text(TITLE, row, title, &th.text_primary, LEFT);
+        let used = self.after(&row, title) - a.left;
+        let sub = rc(a.left + used, a.top + self.px(6), self.width() - used, self.px(26));
+        self.text(CAPTION, sub, note, &th.text_muted, LEFT);
+        let line = self.hairline();
+        self.fill(rc(a.left, a.top + self.px(42), self.width(), 1), 0, Some(line), None);
+        self.area.top += self.px(52);
+        row
+    }
+    /// Clip to the page area and apply the wheel offset. Returns the first y to draw at.
+    pub unsafe fn scroll(&mut self, content: i32) -> i32 {
+        let a = self.area;
+        let visible = (a.bottom - a.top).max(1);
+        self.st.scroll_y = self.st.scroll_y.clamp(0, (content - visible).max(0));
+        self.saved = SaveDC(self.dc);
+        let pad = self.px(6);
+        IntersectClipRect(self.dc, a.left - pad, a.top, a.right + pad, a.bottom);
+        if !self.g.is_null() {
+            GdipSetClipRectI(self.g, a.left - pad, a.top, a.right - a.left + pad * 2, visible, CombineModeReplace);
+            if content > visible {
+                let track = visible - self.px(4);
+                let size = (track * visible / content).max(self.px(28));
+                let y = a.top + (track - size) * self.st.scroll_y / (content - visible);
+                let shade = if self.th.dark { 255 } else { 0 };
+                let bar = rc(a.right + self.px(2), y, self.px(3), size);
+                self.fill(bar, 2, Some(argb_rgb(shade, shade, shade, 60)), None);
+            }
+        }
+        a.top - self.st.scroll_y
+    }
+    pub unsafe fn end_scroll(&mut self) {
+        if self.saved != 0 {
+            if !self.g.is_null() {
+                GdipResetClip(self.g);
+            }
+            RestoreDC(self.dc, self.saved);
+            self.saved = 0;
+        }
+    }
+    pub fn visible(&self, r: &RECT) -> bool {
+        r.bottom > self.area.top && r.top < self.area.bottom
+    }
+}
+
+/// Positions of square tiles that fill the page width.
+pub(super) struct Grid {
+    columns: i32,
+    side: i32,
+    /// Height of the words below a picture.
+    text: i32,
+    rows: i32,
+    pub height: i32,
+}
+impl Grid {
+    const GAP: i32 = 18;
+    const TEXT: i32 = 62;
+    pub fn new(p: &Pane, count: usize) -> Self {
+        Self::with(p, count, 152)
+    }
+    /// Tiles at least `least` wide.
+    pub fn with(p: &Pane, count: usize, least: i32) -> Self {
+        let gap = p.px(Self::GAP);
+        let columns = ((p.width() + gap) / (p.px(least) + gap)).max(2);
+        let side = (p.width() - gap * (columns - 1)) / columns;
+        let rows = (count as i32 + columns - 1) / columns;
+        let text = p.px(Self::TEXT);
+        Self { columns, side, text, rows, height: rows * (side + text) }
+    }
+    /// Room for this many lines below a picture, two is usual.
+    pub fn lines(mut self, count: i32) -> Self {
+        self.text += self.text * 18 / Self::TEXT * (count - 2);
+        self.height = self.rows * (self.side + self.text);
+        self
+    }
+    pub fn columns(&self) -> i32 {
+        self.columns
+    }
+    pub fn cell(&self, p: &Pane, top: i32, index: usize) -> RECT {
+        let i = index as i32;
+        let x = p.area.left + i % self.columns * (self.side + p.px(Self::GAP));
+        rc(x, top + i / self.columns * (self.side + self.text), self.side, self.side + self.text - p.px(16))
+    }
+}
+
+/// A question asked before something is removed.
+#[derive(Clone)]
+pub(super) struct Confirm {
+    pub title: &'static str,
+    pub text: String,
+    pub button: &'static str,
+    pub command: KernelCommand,
+}
+impl Confirm {
+    pub unsafe fn ask(self, h: HWND) {
+        if form::show(h, self.title, &self.text, self.button, Vec::new(), &|_| Result::Ok(())).is_some() {
+            tray::run(h, self.command);
+        }
+    }
+}
+
+/// Modern folder dialog without pulling in COM bindings.
+pub(super) unsafe fn pick_folder(owner: HWND, title: &str) -> Option<String> {
+    use windows_sys::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED};
+    use windows_sys::Win32::UI::Shell::{
+        SHBrowseForFolderW, SHGetPathFromIDListW, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW,
+    };
+    CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
+    let title = wide(title);
+    let mut info: BROWSEINFOW = std::mem::zeroed();
+    info.hwndOwner = owner;
+    info.lpszTitle = title.as_ptr();
+    info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    let item = SHBrowseForFolderW(&info);
+    if item.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 1024];
+    let ok = SHGetPathFromIDListW(item, buf.as_mut_ptr()) != 0;
+    CoTaskMemFree(item as *const _);
+    let end = buf.iter().position(|c| *c == 0)?;
+    (ok && end > 0).then(|| String::from_utf16_lossy(&buf[..end]))
+}
+
+/// Writing to a file the user agreed to replace. The old one comes back when it fails.
+pub(super) fn replacing(path: &str, write: impl FnOnce() -> bool) {
+    let aside = format!("{path}.lx-old");
+    let had = Path::new(path).is_file() && std::fs::rename(path, &aside).is_ok();
+    let done = write();
+    if had {
+        let _ = if done { std::fs::remove_file(&aside) } else { std::fs::rename(&aside, path) };
+    }
+}

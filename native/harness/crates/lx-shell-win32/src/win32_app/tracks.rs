@@ -1,0 +1,202 @@
+//! Rows of songs, the same on every page.
+use super::*;
+use kit::{Pane, CAPTION, CENTER, LEFT, RIGHT, SMALL};
+use lx_contract::Track;
+
+const BOLD: usize = 2;
+/// Width of one action behind a row.
+const ACTION: i32 = 30;
+
+/// The small print: platform and what else is worth knowing.
+fn note(t: &Track) -> String {
+    let artist = if t.artist.is_empty() { "未知歌手" } else { &t.artist };
+    if t.playable_hint.is_empty() { artist.to_owned() } else { format!("{artist} · {}", t.playable_hint) }
+}
+
+pub(super) unsafe fn render(p: Pane, snap: &KernelSnapshot) {
+    around(p, snap, 0, 0, |_, _, _| {});
+}
+/// The rows between something `head` and something `foot` high, which scroll with them and are drawn from the
+/// given y on; the last value is true for what lies below.
+pub(super) unsafe fn around(mut p: Pane, snap: &KernelSnapshot, head: i32, foot: i32, mut draw: impl FnMut(&mut Pane, i32, bool)) {
+    let th = p.th;
+    if snap.tracks.is_empty() {
+        let label = if snap.catalog_loading {
+            "正在加载…"
+        } else if snap.active_playlist_id.is_empty() {
+            &snap.active_playlist_title
+        } else if !snap.playlist_filter.is_empty() {
+            "没有符合筛选的歌曲"
+        } else if snap.active_playlist_id == "native:favorites" {
+            "还没有喜欢的歌曲，点歌曲旁的爱心就会出现在这里"
+        } else {
+            "这里还没有歌曲"
+        };
+        let top = p.scroll(head + p.px(44) + foot);
+        draw(&mut p, top, false);
+        let end = top + head + p.px(44);
+        draw(&mut p, end, true);
+        let r = rc(p.area.left, top + head + p.px(8), p.width(), p.px(28));
+        p.text(SMALL, r, label, &th.text_secondary, LEFT);
+        return p.end_scroll();
+    }
+    let row_h = p.px((snap.layout.row_height as i32).clamp(40, 64));
+    // Results of a search go on below the last row.
+    let found = snap.active_playlist_id.starts_with("search:");
+    let v = &snap.search;
+    let tail = found && (v.more || v.loading_more || !v.error.is_empty());
+    let count = snap.tracks.len() as i32;
+    p.st.picked.follow(snap);
+    let picking = p.st.picked.active();
+    let end = if tail { p.px(44) } else { p.px(8) } + if picking { p.px(picked::BAR) } else { 0 };
+    let start = p.scroll(head + count * row_h + end + foot);
+    draw(&mut p, start, false);
+    let top = start + head;
+    let hidden = ((p.area.top - top) / row_h).max(0);
+    let platform = accounts::editable(snap);
+    let removable = platform.is_some() || snap.active_playlist_id.starts_with("native:") || snap.active_playlist_id.starts_with("doubles:");
+    for (i, t) in snap.tracks.iter().enumerate().skip(hidden as usize) {
+        let r = rc(p.area.left, top + i as i32 * row_h, p.width(), row_h);
+        if r.top >= p.area.bottom {
+            break;
+        }
+        row(&mut p, snap, t, i, r, removable, platform.map(|l| l.name.as_str()));
+    }
+    if tail {
+        let r = rc(p.area.left, top + count * row_h, p.width(), p.px(40));
+        let more = more(&mut p, snap, &r);
+        p.text(CAPTION, r, more, &th.text_muted, CENTER);
+    }
+    if foot > 0 {
+        let end = top + count * row_h + p.px(if tail { 44 } else { 8 });
+        draw(&mut p, end, true);
+    }
+    p.end_scroll();
+    if picking {
+        picked::bar(&mut p, snap);
+    }
+}
+
+/// The line below search results. Asks for the next page before it comes into view.
+pub(super) unsafe fn more(p: &mut Pane, snap: &KernelSnapshot, r: &RECT) -> &'static str {
+    let v = &snap.search;
+    let next = KernelCommand::Search { action: lx_contract::SearchAction::More };
+    if v.loading_more {
+        return "正在加载更多…";
+    }
+    if !v.error.is_empty() {
+        p.hit(*r, HitAction::Run(next));
+        return "加载失败，点这里重试";
+    }
+    if r.top < p.area.bottom + p.px(400) && !p.st.is_screenshot {
+        let _ = p.st.kernel.lock().unwrap().execute(next);
+    }
+    "正在加载更多…"
+}
+
+unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT, removable: bool, platform: Option<&str>) {
+    let th = p.th;
+    let height = r.bottom - r.top;
+    let current = snap.playback.current_track.as_ref().is_some_and(|c| c.id == t.id);
+    // Half visible rows count only where they can be seen.
+    let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y) && pt_in(&p.area, x, y));
+    let chosen = p.st.picked.has(&t.id);
+    if chosen {
+        let line = argb(&th.accent, 150);
+        p.fill(r, 8, Some(argb(&th.accent_soft, 255)), Some(line));
+    } else if current {
+        p.fill(r, 8, Some(argb(&th.accent_soft, 255)), None);
+    } else if hover {
+        p.fill(r, 8, Some(argb(&th.bg_surface_hover, 150)), None);
+    } else if i % 2 == 1 {
+        let shade = if th.dark { 255 } else { 0 };
+        p.fill(r, 8, Some(argb_rgb(shade, shade, shade, 7)), None);
+    }
+    p.hit(r, HitAction::PlayTrack(t.id.clone()));
+
+    let side = (height - p.px(12)).clamp(p.px(28), p.px(44));
+    let thumb = rc(r.left + p.px(8), r.top + (height - side) / 2, side, side);
+    if !(current && t.cover.is_empty() && !p.g.is_null() && album_image(p.g, snap, thumb, p.px(6) as f32)) {
+        p.art(thumb, &t.cover, i, 6);
+    }
+    if current && snap.playback.playing && !p.g.is_null() {
+        // Three bars over the cover mark the song that plays.
+        p.fill(thumb, 6, Some(argb_rgb(0, 0, 0, 120)), None);
+        let (w, gap) = (p.px(3), p.px(3));
+        let base = thumb.bottom - side * 3 / 10;
+        let mut x = thumb.left + (side - w * 3 - gap * 2) / 2;
+        for part in [6, 10, 4] {
+            let tall = side * part / 24;
+            p.fill(rc(x, base - tall, w, tall), 1, Some(argb_rgb(255, 255, 255, 255)), None);
+            x += w + gap;
+        }
+    }
+
+    let local = t.platform == "local";
+    let button = p.px(ACTION);
+    let clock = rc(r.right - p.px(56), r.top, p.px(46), height);
+    let time = if t.duration_sec > 0 { format!("{}:{:02}", t.duration_sec / 60, t.duration_sec % 60) } else { "–".into() };
+    p.text(CAPTION, clock, &time, &th.text_muted, RIGHT);
+
+    // What can be done with the song appears where its quality stood.
+    let actions = 4 + i32::from(removable);
+    let tools = clock.left - button * actions;
+    let place = |p: &Pane, n: i32| rc(tools + n * button, r.top + (height - p.px(28)) / 2, button, p.px(28));
+    if hover && !p.st.picked.active() {
+        let c = HitAction::AddToQueue(t.id.clone());
+        let at = place(p, 0);
+        p.icon(at, AppleIcon::Queue, false, c);
+        let at = place(p, 1);
+        p.icon(at, if t.liked { AppleIcon::HeartFull } else { AppleIcon::Heart }, t.liked, HitAction::ToggleLike(t.id.clone()));
+        let at = place(p, 2);
+        if !local {
+            p.icon(at, AppleIcon::Downloads, false, HitAction::EnqueueDownload(t.id.clone()));
+        }
+        if removable {
+            let at = place(p, 3);
+            let action = match platform {
+                None => HitAction::RemoveFromPlaylist(t.id.clone()),
+                Some(list) => HitAction::Later(PostAction::Confirm(Box::new(kit::Confirm {
+                    title: "从平台歌单移除",
+                    text: format!("把「{}」从平台歌单「{list}」中移除？手机等其他设备上也会一起移除。", t.title),
+                    button: "移除",
+                    command: KernelCommand::RemoveTrackFromPlaylist { track_id: t.id.clone() },
+                }))),
+            };
+            p.icon(at, AppleIcon::Remove, false, action);
+        }
+        let at = place(p, actions - 1);
+        p.icon(at, AppleIcon::More, false, HitAction::Later(PostAction::TrackMenu));
+    } else {
+        let w = language::width(p.dc, p.st.fonts[CAPTION], &t.quality) + p.px(12);
+        let tag = rc(clock.left - p.px(6) - w, r.top + (height - p.px(20)) / 2, w, p.px(20));
+        if !t.quality.is_empty() {
+            let line = p.hairline();
+            p.fill(tag, 5, None, Some(line));
+            p.text(CAPTION, tag, &t.quality, &th.text_muted, CENTER);
+        }
+        if t.liked {
+            let at = rc(clock.left - p.px(96), r.top, p.px(20), height);
+            if !p.g.is_null() {
+                draw_apple_icon(p.g, (at.left + at.right) as f32 / 2., (at.top + at.bottom) as f32 / 2., p.px(11) as f32, AppleIcon::HeartFull, argb(&th.accent, 255));
+            }
+        }
+    }
+
+    // The columns stay where they are when the pointer comes.
+    let right = clock.left - button * (4 + i32::from(removable));
+    let left = thumb.right + p.px(12);
+    let middle = left + (right - left) * 6 / 10;
+    let line = p.px(20);
+    let y = r.top + (height - line * 2) / 2;
+    let badge = language::width(p.dc, p.st.fonts[CAPTION], &t.platform_badge) + p.px(10);
+    let title = typography::width(p.dc, p.st.fonts[BOLD], &t.title).min(middle - left - badge - p.px(18)).max(0);
+    p.plain(BOLD, rc(left, y, title + p.px(2), line), &t.title, if current { &th.accent } else { &th.text_primary }, LEFT);
+    if !t.platform_badge.is_empty() {
+        let tag = rc(left + title + p.px(8), y + p.px(2), badge, p.px(16));
+        p.fill(tag, 4, Some(argb(&th.accent_soft, 220)), None);
+        p.text(CAPTION, tag, &t.platform_badge, &th.accent, CENTER);
+    }
+    p.text(SMALL, rc(left, y + line, middle - left - p.px(12), line), &note(t), &th.text_muted, LEFT);
+    p.plain(SMALL, rc(middle, r.top, right - middle - p.px(12), height), &t.album, &th.text_secondary, LEFT);
+}

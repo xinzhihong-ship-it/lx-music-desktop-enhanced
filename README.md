@@ -7,14 +7,43 @@
 
 <p align="center">简体中文 | <a href="./README.en.md">English</a></p>
 
-<p align="center">开源项目 <a href="https://github.com/lyswhut/lx-music-desktop">LX Music 桌面版</a> 的非官方增强分支：播放更稳、输出更讲究、歌词全部重做，另有听歌识曲和 Folia 歌词动画对接。</p>
+<p align="center">开源项目 <a href="https://github.com/lyswhut/lx-music-desktop">LX Music 桌面版</a> 的非官方增强分支：播放更稳、输出更讲究、歌词全部重做，另有听歌识曲和 Folia 歌词动画对接。现在还有用 Rust 重写的<a href="#rust-原生版预览">原生版</a>。</p>
 
 > [!IMPORTANT]
 > - 这是**非官方**的个人分支，与 LX Music 原作者及其项目没有关系，也没有得到原作者认可。本版本的问题请到 [本仓库的 Issues](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/issues) 反馈，不要去打扰原作者。
 > - 本软件自身**不提供任何音频、歌词或封面**。播放链接来自你自己导入的「自定义源」、你在软件里登录的你自己的账号，或你粘贴的链接；能播什么、是什么音质，取决于这些来源给你的权限。请只使用你有权访问的内容。
 > - 本分支新增和修改的代码（功能设计、实现、调试、文案）全部由 AI 编程助手完成，没有人工手写代码。仅供个人学习和技术交流。
 
-## 这个版本加了什么
+## 两个版本，选哪个
+
+| | 增强版 3.4.0（稳定） | 原生版 0.1.0（预览） |
+|---|---|---|
+| 适合谁 | 日常使用，想要装好就能用 | 想要更轻、更好看、能自由定制，愿意试用新东西 |
+| 技术 | Electron、Vue 3，在原项目代码上修改 | Rust 重写，不带 Chromium |
+| 打开方式 | 桌面应用 | Windows 原生窗口、macOS 应用、浏览器网页、NAS / Docker |
+| 安装包 | Windows、macOS、Linux | Windows x64、macOS（Apple 芯片），其他自己编译 |
+| 自动更新 | 有 | 没有，到 Releases 查看 |
+| 代码 | 仓库根目录 | [`native/harness`](native/harness) |
+
+两个版本可以同时安装，数据分开保存。原生版第一次启动时会把这台电脑上已有的歌单合并过去，不改动原来的数据。
+
+## Rust 原生版（预览）
+
+用 Rust 从头重写的播放器，功能对照原版逐项移植：
+
+- **轻**：程序约 25 MB，不带浏览器内核；在 macOS 上只运行服务时测得约 31 MB 内存。
+- **全部是插件**：播放引擎、平台、歌词、音效、主题、布局、语言都能单独停用、修改和替换。[插件开发说明](native/harness/PLUGINS.zh-CN.md)里有可以直接用的例子。
+- **界面重新设计**：19 套主题，播放栏、侧栏和主页的部件可以拖到任意位置并存成预设；支持简体、繁体和英文。
+- **K 歌模式**：逐字变色、开唱倒计时和音高条，可以用麦克风看音准，可以升降调和找伴奏。
+- **同一个播放器，到处打开**：应用窗口和网页看到的是同一份歌单和播放状态，手机浏览器也能用。
+- **能让 AI 控制**：内置 MCP，可以让 AI 助手搜歌、播放、管理歌单、调整外观和写插件。
+- 桌面歌词、歌词岛、听歌识曲、VST3 效果链、MPV、多端同步、WebDAV、Folia 对接也都有。
+
+还没有的：Audirvana 引擎和自动更新。它是预览版，有些功能没有充分测过，详见 [更新记录](native/harness/CHANGELOG.md)。安装、使用和编译方法见 [原生版说明](native/harness/README.md)。
+
+> 下面从「增强版加了什么」到「从源码构建」介绍的都是 Electron 版 3.4.0。
+
+## 增强版加了什么
 
 ### 播放更稳
 
@@ -70,7 +99,7 @@
 - **macOS**：`.dmg`
 - **Linux**：`.deb` / `.rpm` / `.AppImage` / `.pacman`
 
-覆盖安装会保留原有设置和列表。标着 Pre-release 的是测试版。
+覆盖安装会保留原有设置和列表。标着 Pre-release 的是测试版，其中名称里带「原生版」的是上面介绍的 Rust 原生版，文件名以 `LX-Music-native` 开头。
 
 ### 支持的系统
 
@@ -149,7 +178,7 @@ npm run download:mpv -- --platform=darwin --arch=arm64
 
 感谢每一位提交 Bug、建议和使用反馈的朋友，你们给的复现步骤和使用场景帮这个项目发现了很多问题。
 
-播放失败、显示异常、登录或音源问题、新功能建议，都欢迎在 [GitHub Issues](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/issues) 提出。报 Bug 时请尽量附上软件版本、操作系统、播放引擎、复现步骤，以及必要的日志或截图；**先遮掉账号、Cookie、密钥等隐私信息**。
+播放失败、显示异常、登录或音源问题、新功能建议，都欢迎在 [GitHub Issues](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/issues) 提出。报 Bug 时请尽量附上软件版本（写明是增强版还是原生版）、操作系统、播放引擎、复现步骤，以及必要的日志或截图；**先遮掉账号、Cookie、密钥等隐私信息**。
 
 本分支以个人使用为主，不保证和原项目同步，也没有官方支持渠道。原项目的通用问题可以先看 [原项目文档](https://lyswhut.github.io/lx-music-doc/)。
 
@@ -167,7 +196,7 @@ ACRCloud 是听歌识曲的**可选第二引擎**，用来认主引擎认不出�
 
 ## 与原项目的关系
 
-- 原项目：[lyswhut/lx-music-desktop](https://github.com/lyswhut/lx-music-desktop)。本仓库在它的代码上修改，原始代码的版权归原项目作者所有。
+- 原项目：[lyswhut/lx-music-desktop](https://github.com/lyswhut/lx-music-desktop)。本仓库的增强版在它的代码上修改，原生版对照它的功能重写，并沿用了部分数据格式和资源；原始代码的版权归原项目作者所有。
 - 本分支的改动由本仓库维护者负责，不代表原项目的立场。
 - 「LX Music」「洛雪音乐」的名称和图标属于原项目作者。本分支沿用它们只是为了说明代码的来源；如果原作者认为不妥，请在 Issues 联系，我们会更改。
 
@@ -243,6 +272,8 @@ ACRCloud 是听歌识曲的**可选第二引擎**，用来认主引擎认不出�
 | [vst3-rs](https://github.com/coupler-rs/vst3-rs) | coupler-rs | MIT / Apache-2.0 | VST3 接口绑定 |
 | [NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi) | Binaryify | MIT | 接口请求加密的实现参考 |
 | [ACRCloud](https://www.acrcloud.cn/) | ACRCloud | 商业服务（有免费额度） | 听歌识曲第二引擎（需自行申请密钥） |
+
+原生版另外使用 [QuickJS](https://github.com/quickjs-ng/quickjs)（MIT，运行自定义源和脚本）、[cpal](https://github.com/RustAudio/cpal)（Apache-2.0，声音输出）等 Rust 库，发布包里附有许可证原文。
 
 第三方许可原文见 [licenses/](licenses/)。Audirvana 是其所有者的产品，本项目只通过它公开的脚本接口调用，不捆绑它的程序。
 

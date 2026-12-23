@@ -1,0 +1,228 @@
+//! Themes: complete ones name every colour, simple ones only an accent and the rest follows.
+use crate::{parse_hex_rgb, ThemeTokens};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::sync::Arc;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThemeCardDto {
+    pub id: String,
+    pub name: String,
+    pub dark: bool,
+    /// For the small picture of it.
+    pub canvas: String,
+    pub sidebar: String,
+    pub accent: String,
+    /// Has a picture behind the window.
+    pub picture: bool,
+    /// Made by the user, so it can be changed and removed.
+    pub own: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppearanceDto {
+    /// The theme in use.
+    pub active: String,
+    /// Light and dark change with the system.
+    pub follow: bool,
+    /// The themes for the two.
+    pub light: String,
+    pub dark: String,
+    /// A browser follows its own system with these.
+    pub light_theme: ThemeTokens,
+    pub dark_theme: ThemeTokens,
+    pub themes: Arc<Vec<ThemeCardDto>>,
+    /// The settings of the theme in use, for the editor. Empty when it is not the user's own.
+    pub edited: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case")]
+pub enum AppearanceAction {
+    /// While following the system this is the choice for its own half, light or dark.
+    Use { id: String },
+    Follow { on: bool },
+    /// A new theme that starts as a copy of the one in use.
+    New {
+        #[serde(default)]
+        name: String,
+    },
+    /// Changes the user's own theme in use. `null` takes a colour back to what follows from the others.
+    /// `accent`, `dark`, `tint` (0-100), `dim` (0-100), `bg_canvas`, `bg_sidebar`, `text_primary`, …
+    Edit { theme: Value },
+    Rename { name: String },
+    /// A picture behind the window, from a file on this computer. Empty removes it.
+    Picture { path: String },
+    Remove { id: String },
+    /// What the system uses at the moment. Sent by the window.
+    #[serde(skip)]
+    System { dark: bool },
+}
+
+type Rgb = (u8, u8, u8);
+fn hex(c: Rgb) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.0, c.1, c.2)
+}
+/// `part` of `with` in `base`, both `#RRGGBB`.
+pub fn mix(base: &str, with: &str, part: f32) -> String {
+    let (a, b) = (parse_hex_rgb(base), parse_hex_rgb(with));
+    let one = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * part.clamp(0., 1.)).round() as u8;
+    hex((one(a.0, b.0), one(a.1, b.1), one(a.2, b.2)))
+}
+fn light(c: &str) -> f32 {
+    let one = |v: u8| {
+        let v = v as f32 / 255.;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    let c = parse_hex_rgb(c);
+    0.2126 * one(c.0) + 0.7152 * one(c.1) + 0.0722 * one(c.2)
+}
+/// How well two colours can be told apart, 1 to 21.
+pub fn contrast(a: &str, b: &str) -> f32 {
+    let (a, b) = (light(a), light(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+/// The colour, moved towards black or white until it stands out against `on`.
+fn readable(color: &str, on: &str, least: f32) -> String {
+    let end = if light(on) > 0.4 { "#000000" } else { "#FFFFFF" };
+    (0..20).map(|i| mix(color, end, i as f32 * 0.05)).find(|c| contrast(c, on) >= least).unwrap_or_else(|| end.into())
+}
+fn is_color(v: &Value) -> bool {
+    v.as_str().is_some_and(|s| s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit()))
+}
+const COLORS: [&str; 12] = [
+    "bg_canvas", "bg_sidebar", "bg_surface", "bg_surface_hover", "bg_footer", "border", "text_primary", "text_secondary", "text_muted", "accent", "accent_soft", "accent_text",
+];
+
+/// The colours that follow from an accent. `tint` is how much of it the greys take on.
+fn derived(dark: bool, accent: &str, tint: f32, own: impl Fn(&str) -> Option<String>) -> ThemeTokens {
+    let grey = |key: &str, base: &str, most: f32| own(key).unwrap_or_else(|| mix(base, accent, most * tint));
+    let canvas = grey("bg_canvas", if dark { "#1C1C1E" } else { "#FFFFFF" }, if dark { 0.10 } else { 0.03 });
+    let text = own("text_primary").unwrap_or_else(|| if dark { "#FFFFFF" } else { "#1D1D1F" }.into());
+    let (sidebar, surface, hover, footer, border) = if dark {
+        ("#242426", "#2C2C2E", "#3A3A3C", "#28282B", "#38383A")
+    } else {
+        ("#F5F5F7", "#FBFBFD", "#ECECEE", "#F9F9FB", "#E5E5EA")
+    };
+    // A background of the user's own takes the other surfaces along.
+    let near = |key: &str, base: &str, most: f32, step: f32| match (own(key), own("bg_canvas")) {
+        (Some(c), _) => c,
+        (None, Some(canvas)) => mix(&canvas, &text, step),
+        _ => mix(base, accent, most * tint),
+    };
+    let accent = readable(accent, &canvas, 3.);
+    let quiet = |key: &str, part: f32, least: f32| own(key).unwrap_or_else(|| readable(&mix(&text, &canvas, part), &canvas, least));
+    ThemeTokens {
+        dark,
+        bg_sidebar: near("bg_sidebar", sidebar, if dark { 0.12 } else { 0.14 }, 0.04),
+        bg_surface: near("bg_surface", surface, if dark { 0.14 } else { 0.05 }, if dark { 0.08 } else { 0.02 }),
+        bg_surface_hover: near("bg_surface_hover", hover, 0.18, 0.12),
+        bg_footer: near("bg_footer", footer, if dark { 0.12 } else { 0.06 }, 0.05),
+        border: near("border", border, 0.18, 0.14),
+        text_secondary: quiet("text_secondary", if dark { 0.28 } else { 0.34 }, 4.5),
+        text_muted: quiet("text_muted", if dark { 0.40 } else { 0.46 }, 3.8),
+        accent_soft: own("accent_soft").unwrap_or_else(|| mix(&canvas, &accent, if dark { 0.2 } else { 0.12 })),
+        accent_text: own("accent_text").unwrap_or_else(|| if contrast(&accent, "#FFFFFF") >= 2.8 { "#FFFFFF" } else { "#1D1D1F" }.into()),
+        accent,
+        bg_canvas: canvas,
+        text_primary: text,
+        ..Default::default()
+    }
+}
+/// The theme a plugin describes. Without `text_muted` and the like it is a simple one.
+pub fn theme_of(config: &Value) -> Option<ThemeTokens> {
+    let all = config.as_object()?;
+    if COLORS.iter().all(|c| all.contains_key(*c)) {
+        return serde_json::from_value(config.clone()).ok();
+    }
+    let own = |key: &str| all.get(key).filter(|v| is_color(v)).and_then(|v| v.as_str()).map(str::to_uppercase);
+    let dark = all.get("dark").and_then(Value::as_bool).unwrap_or(true);
+    let tint = all.get("tint").and_then(Value::as_f64).unwrap_or(40.).clamp(0., 100.) as f32 / 100.;
+    let mut theme = derived(dark, &own("accent").unwrap_or_else(|| "#F34462".into()), tint, own);
+    if let Some(font) = all.get("font_family").and_then(Value::as_str).filter(|f| !f.is_empty()) {
+        theme.font_family = font.into();
+    }
+    if let Some(radius) = all.get("radius_px").and_then(Value::as_u64) {
+        theme.radius_px = radius.min(24) as u32;
+    }
+    theme.picture = all.get("picture").and_then(Value::as_str).unwrap_or_default().into();
+    theme.dim = all.get("dim").and_then(Value::as_u64).unwrap_or(80).min(100) as u8;
+    Some(theme)
+}
+/// Replaces some settings of a simple theme.
+pub fn edit_theme(config: &mut Value, changes: &Value) -> Result<(), String> {
+    let changes = changes.as_object().ok_or("主题设置格式无效")?;
+    let mut new = config.as_object().cloned().unwrap_or_default();
+    for (key, value) in changes {
+        let fine = match key.as_str() {
+            _ if value.is_null() => key != "accent" && key != "dark",
+            "dark" => value.is_boolean(),
+            "tint" | "dim" => value.as_u64().is_some_and(|n| n <= 100),
+            "radius_px" => value.as_u64().is_some_and(|n| n <= 24),
+            "font_family" => value.as_str().is_some_and(|s| s.len() < 300 && !s.contains([';', '{', '}'])),
+            key if COLORS.contains(&key) => is_color(value),
+            _ => return Err(format!("主题没有「{key}」这个设置")),
+        };
+        if !fine {
+            return Err(format!("「{key}」的值无效"));
+        }
+        if value.is_null() {
+            new.remove(key);
+        } else {
+            new.insert(key.clone(), value.clone());
+        }
+    }
+    *config = Value::Object(new);
+    Ok(())
+}
+/// The few settings a copy starts with. The greys follow from the accent again.
+pub fn simple(theme: &ThemeTokens, config: &Value) -> Value {
+    let mut all = serde_json::json!({ "dark": theme.dark, "accent": theme.accent, "tint": 0 });
+    for key in ["accent", "tint", "picture", "dim", "font_family", "bg_canvas", "bg_sidebar", "text_primary"] {
+        // A complete theme names all of them, which would leave nothing to follow.
+        let complete = config.get("text_muted").is_some() && matches!(key, "bg_canvas" | "bg_sidebar" | "text_primary");
+        if let Some(value) = config.get(key).filter(|_| !complete) {
+            all[key] = value.clone();
+        }
+    }
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn everything_stays_readable() {
+        for accent in ["#000000", "#FFFFFF", "#F5AB35", "#F1828D", "#39654C", "#9EBE99", "#4F62D0", "#FFFF00", "#0000FF"] {
+            for (dark, tint) in [(true, 0), (true, 100), (false, 0), (false, 100)] {
+                let t = theme_of(&json!({ "dark": dark, "accent": accent, "tint": tint })).unwrap();
+                for (on, color, least) in [
+                    (&t.bg_canvas, &t.text_primary, 10.), (&t.bg_sidebar, &t.text_primary, 8.), (&t.bg_canvas, &t.text_secondary, 4.5), (&t.bg_canvas, &t.text_muted, 3.5),
+                    (&t.bg_canvas, &t.accent, 3.), (&t.accent, &t.accent_text, 2.7), (&t.bg_surface, &t.text_secondary, 3.8),
+                ] {
+                    let got = contrast(on, color);
+                    assert!(got >= least, "{accent} {dark} {tint}: {color} on {on} {got}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn a_theme_is_changed_step_by_step() {
+        let mut all = json!({ "dark": false, "accent": "#4DAF7C" });
+        edit_theme(&mut all, &json!({ "bg_canvas": "#102030", "text_primary": "#ffffff", "dark": true, "tint": 10 })).unwrap();
+        let t = theme_of(&all).unwrap();
+        assert_eq!((t.bg_canvas.as_str(), t.text_primary.as_str(), t.dark), ("#102030", "#FFFFFF", true));
+        assert!(contrast(&t.bg_sidebar, &t.bg_canvas) < 1.3);
+        edit_theme(&mut all, &json!({ "bg_canvas": null })).unwrap();
+        assert_ne!(theme_of(&all).unwrap().bg_canvas, "#102030");
+        for bad in [json!({ "accent": "red" }), json!({ "accent": null }), json!({ "tint": 101 }), json!({ "what": 1 }), json!([]), json!({ "font_family": "a;}b" }), json!({ "picture": "../x" })] {
+            assert!(edit_theme(&mut all, &bad).is_err(), "{bad}");
+        }
+        let complete = serde_json::to_value(ThemeTokens::default()).unwrap();
+        assert_eq!(theme_of(&complete).unwrap(), ThemeTokens::default());
+        assert_eq!(simple(&ThemeTokens::default(), &complete)["bg_canvas"], Value::Null);
+    }
+}

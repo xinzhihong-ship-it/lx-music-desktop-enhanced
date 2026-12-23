@@ -1,0 +1,326 @@
+//! Several songs chosen at once: Ctrl and Shift as everywhere in Windows, and a bar with what can be done.
+use super::*;
+use kit::{Pane, Tone, SMALL};
+use lx_contract::{ListsAction, Track};
+use std::collections::HashSet;
+use tray::Item;
+
+#[derive(Default)]
+pub(super) struct Picked {
+    /// The list the songs belong to.
+    list: String,
+    ids: Vec<String>,
+    anchor: String,
+    /// A click chooses instead of playing.
+    on: bool,
+}
+impl Picked {
+    pub fn active(&self) -> bool {
+        self.on || !self.ids.is_empty()
+    }
+    pub fn has(&self, id: &str) -> bool {
+        self.ids.iter().any(|i| i == id)
+    }
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+    /// Forgets songs that left the list on screen.
+    pub fn follow(&mut self, snap: &KernelSnapshot) {
+        if !self.active() {
+            return;
+        }
+        if self.list != snap.active_playlist_id {
+            return self.clear();
+        }
+        let here: HashSet<&str> = snap.tracks.iter().map(|t| t.id.as_str()).collect();
+        self.ids.retain(|id| here.contains(id.as_str()));
+    }
+    pub fn start(&mut self, snap: &KernelSnapshot, ids: Vec<String>) {
+        self.anchor = ids.last().cloned().unwrap_or_default();
+        *self = Self { list: snap.active_playlist_id.clone(), ids, on: true, anchor: std::mem::take(&mut self.anchor) };
+    }
+    pub fn click(&mut self, snap: &KernelSnapshot, id: &str, shift: bool) {
+        if self.list != snap.active_playlist_id {
+            *self = Self { list: snap.active_playlist_id.clone(), on: self.on, ..Default::default() };
+        }
+        let at = |id: &str| snap.tracks.iter().position(|t| t.id == id);
+        if let (true, Some(a), Some(b)) = (shift, at(&self.anchor), at(id)) {
+            for t in &snap.tracks[a.min(b)..=a.max(b)] {
+                if !self.has(&t.id) {
+                    self.ids.push(t.id.clone());
+                }
+            }
+            return;
+        }
+        self.anchor = id.into();
+        match self.ids.iter().position(|i| i == id) {
+            Some(i) => {
+                self.ids.remove(i);
+                // Nothing left means done, unless it was asked for in the menu.
+            }
+            None => self.ids.push(id.into()),
+        }
+    }
+    /// In the order of the list.
+    fn sorted(&self, snap: &KernelSnapshot) -> Vec<String> {
+        let all: HashSet<&str> = self.ids.iter().map(String::as_str).collect();
+        snap.tracks.iter().filter(|t| all.contains(t.id.as_str())).map(|t| t.id.clone()).collect()
+    }
+}
+
+pub(super) const BAR: i32 = 64;
+
+/// Drawn over the lower end of the list.
+pub(super) unsafe fn bar(p: &mut Pane, snap: &KernelSnapshot) {
+    let th = p.th;
+    let count = p.st.picked.ids.len();
+    let label = if count == 0 { "点击歌曲来选择".to_string() } else { format!("已选 {count} 首") };
+    let own = own_list(snap) || accounts::editable(snap).is_some();
+    let mut buttons: Vec<(&str, &'static str)> = vec![("全选", "all")];
+    if count > 0 {
+        buttons.extend([("下一首播放", "queue"), ("添加到…", "add")]);
+        if tray::enabled(snap, "integration.downloader") {
+            buttons.push(("下载", "download"));
+        }
+        if own {
+            buttons.push(("移除", "remove"));
+        }
+        buttons.push(("更多…", "more"));
+    }
+    buttons.push(("完成", "done"));
+    let text = language::width(p.dc, p.st.fonts[SMALL], &label) + p.px(4);
+    let widths: Vec<i32> = buttons.iter().map(|b| p.chip_width(b.0)).collect();
+    let gap = p.px(6);
+    let all = p.px(18) + text + p.px(12) + widths.iter().sum::<i32>() + gap * (buttons.len() as i32 - 1) + p.px(10);
+    let w = all.min(p.width());
+    let r = rc(p.area.left + (p.width() - w) / 2, p.area.bottom - p.px(56), w, p.px(46));
+    let line = p.hairline();
+    p.fill(RECT { top: r.top + p.px(2), bottom: r.bottom + p.px(3), ..r }, 14, Some(argb_rgb(0, 0, 0, if th.dark { 90 } else { 28 })), None);
+    p.fill(r, 14, Some(argb(if th.dark { &th.bg_surface_hover } else { &th.bg_surface }, 255)), Some(line));
+    p.hit(r, HitAction::Nothing);
+    p.text(SMALL, rc(r.left + p.px(18), r.top, text, p.px(46)), &label, &th.text_primary, kit::LEFT);
+    let mut x = r.left + p.px(18) + text + p.px(12);
+    for ((name, op), w) in buttons.into_iter().zip(widths) {
+        let tone = match op {
+            "done" => Tone::Primary,
+            "all" => Tone::Quiet,
+            _ => Tone::Plain,
+        };
+        p.button(rc(x, r.top + p.px(9), w, p.px(28)), name, tone, Some(HitAction::Later(PostAction::Picked(op))));
+        x += w + gap;
+    }
+}
+
+fn own_list(snap: &KernelSnapshot) -> bool {
+    snap.active_playlist_id.starts_with("native:") || snap.active_playlist_id.starts_with("doubles:")
+}
+fn lists(action: ListsAction) -> HitAction {
+    HitAction::Run(KernelCommand::Lists { action })
+}
+pub(super) fn state() -> Option<KernelSnapshot> {
+    let kernel = tray::kernel()?;
+    let snap = kernel.lock().unwrap_or_else(|e| e.into_inner()).snapshot("Win32");
+    Some(snap)
+}
+
+pub(super) unsafe fn act(h: HWND, op: &str) {
+    let Some(snap) = state() else { return };
+    let ids = STATE.with(|c| c.borrow().as_ref().map(|st| st.picked.sorted(&snap)).unwrap_or_default());
+    match op {
+        "all" => {
+            STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() {
+                let all: Vec<String> = snap.tracks.iter().map(|t| t.id.clone()).collect();
+                let full = st.picked.ids.len() == all.len();
+                st.picked.start(&snap, if full { Vec::new() } else { all });
+            });
+            InvalidateRect(h, null(), 0);
+            return;
+        }
+        "queue" => tray::act(h, lists(ListsAction::Queue { track_ids: ids })),
+        "add" => {
+            let Some(items) = targets(&snap, &ids, false) else { return };
+            if !tray::choose(h, items) {
+                return;
+            }
+        }
+        "download" => run_post_action(h, PostAction::DownloadAs(ids)),
+        "remove" => {
+            if !remove(h, &snap, ids) {
+                return;
+            }
+        }
+        "more" => {
+            if !tray::choose(h, menu(&snap, ids)) {
+                return;
+            }
+        }
+        _ => {}
+    }
+    STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() { st.picked.clear() });
+    InvalidateRect(h, null(), 0);
+}
+unsafe fn remove(h: HWND, snap: &KernelSnapshot, ids: Vec<String>) -> bool {
+    let text = match accounts::editable(snap) {
+        Some(list) => format!("把 {} 首歌曲从平台歌单「{}」中移除？手机等其他设备上也会一起移除。", ids.len(), list.name),
+        None if ids.len() > 1 => format!("从歌单移除 {} 首歌曲？音乐文件会保留。", ids.len()),
+        None => String::new(),
+    };
+    if !text.is_empty() && form::show(h, "移除歌曲", &text, "移除", Vec::new(), &|_| Result::Ok(())).is_none() {
+        return false;
+    }
+    tray::act(h, lists(ListsAction::Remove { track_ids: ids }));
+    true
+}
+
+/// The lists songs can go to.
+fn targets(snap: &KernelSnapshot, ids: &[String], take: bool) -> Option<Vec<Item>> {
+    if !tray::enabled(snap, "library.native-sqlite") {
+        return None;
+    }
+    let add = |list_id: &str| lists(ListsAction::Add { list_id: list_id.into(), track_ids: ids.to_vec(), take, new_list: String::new() });
+    let mut items = vec![Item::Do("新建歌单…".into(), HitAction::Later(PostAction::NewListOf(ids.to_vec(), take))), Item::Line];
+    let here = snap.active_playlist_id.trim_start_matches("doubles:").trim_start_matches("native:");
+    for list in snap.playlists.iter().filter(|l| l.id.starts_with("native:") && !["native:history", "native:queue"].contains(&l.id.as_str())) {
+        if !list.id.ends_with(here) || here.is_empty() {
+            items.push(Item::List(list.name.clone(), add(&list.id)));
+        }
+    }
+    Some(items)
+}
+/// Where the playing song is kept: any list of the library, and the lists of accounts.
+pub(super) unsafe fn collect(h: HWND) {
+    let Some(snap) = state() else { return };
+    let p = &snap.playback;
+    let Some(t) = &p.current_track else { return };
+    let mut items = vec![Item::Head(t.title.clone(), language::say("收藏到").into_owned(), t.cover.clone(), 0)];
+    if tray::enabled(&snap, "library.native-sqlite") {
+        for l in snap.playlists.iter().filter(|l| l.id.starts_with("native:") && !["native:history", "native:queue"].contains(&l.id.as_str())) {
+            let on = p.kept_in.contains(&l.id);
+            items.push(Item::Kept(l.name.clone(), on, lists(ListsAction::Put { list_id: l.id.clone(), track_id: t.id.clone(), on: !on })));
+        }
+        items.push(Item::Do("新建歌单…".into(), HitAction::Later(PostAction::NewListOf(vec![t.id.clone()], false))));
+    }
+    if snap.accounts.enabled {
+        items.push(Item::Line);
+        let mut any = false;
+        for a in snap.accounts.accounts.iter().filter(|a| a.source == t.platform || a.source != "bili") {
+            any = true;
+            let add = |list: &lx_contract::AccountPlaylistDto| HitAction::Run(KernelCommand::Account { action: lx_contract::AccountAction::Add { id: a.id.clone(), playlist: list.id.clone(), tracks: vec![t.id.clone()] } });
+            let mut inner: Vec<Item> = a.playlists.iter().filter(|l| l.editable).map(|l| Item::List(l.name.clone(), add(l))).collect();
+            if inner.is_empty() {
+                inner.push(Item::Note((if a.loading { "正在加载…" } else { "没有可以收藏的歌单" }).into()));
+            }
+            items.push(Item::Sub(format!("{} · {}", a.label, a.nickname), inner));
+        }
+        if !any {
+            items.push(Item::Do("登录平台账号，收藏到平台歌单…".into(), HitAction::SwitchPage("accounts".into())));
+        }
+    }
+    tray::choose(h, items);
+}
+pub(super) unsafe fn new_list(h: HWND, track_ids: Vec<String>, take: bool) {
+    if let Some(name) = form::ask(h, "新建歌单", "") {
+        tray::act(h, lists(ListsAction::Add { list_id: String::new(), track_ids, take, new_list: name }));
+    }
+}
+pub(super) unsafe fn place(h: HWND, track_ids: Vec<String>) {
+    let Some(snap) = state() else { return };
+    let now = snap.tracks.iter().position(|t| Some(&t.id) == track_ids.first()).map(|i| (i + 1).to_string()).unwrap_or_default();
+    let check = |v: &[String]| match v[0].trim().parse::<usize>() {
+        std::result::Result::Ok(n) if n > 0 => std::result::Result::Ok(()),
+        _ => Err("请输入大于 0 的数字".to_string()),
+    };
+    let fields = vec![form::Field::new("", now, form::Kind::Text)];
+    if let Some(position) = form::show(h, "移到第几位", "", "移动", fields, &check).and_then(|v| v[0].trim().parse().ok()) {
+        tray::act(h, lists(ListsAction::Place { track_ids, position }));
+    }
+}
+
+/// What the "…" button and the right mouse button show for one song or several.
+pub(super) fn menu(snap: &KernelSnapshot, ids: Vec<String>) -> Vec<Item> {
+    use Item::*;
+    let songs: Vec<&Track> = snap.tracks.iter().filter(|t| ids.contains(&t.id)).collect();
+    let Some(first) = songs.first() else { return Vec::new() };
+    let one = songs.len() == 1;
+    let id = || first.id.clone();
+    let run = HitAction::Run;
+    let later = HitAction::Later;
+    let library = tray::enabled(snap, "library.native-sqlite");
+    let mut items = Vec::new();
+    if one {
+        let seed = snap.tracks.iter().position(|t| t.id == first.id).unwrap_or(0);
+        items.push(Head(first.title.clone(), first.artist.clone(), first.cover.clone(), seed));
+        items.push(Do("播放".into(), run(KernelCommand::PlayTrack { track_id: id() })));
+    }
+    if library {
+        items.push(Do("下一首播放".into(), lists(ListsAction::Queue { track_ids: ids.clone() })));
+        if one {
+            items.push(Do((if first.liked { "取消喜欢" } else { "喜欢" }).into(), run(KernelCommand::ToggleLike { track_id: id() })));
+        }
+        items.push(Line);
+        items.extend(targets(snap, &ids, false).map(|t| Sub("添加到歌单".into(), t)));
+        if own_list(snap) {
+            items.extend(targets(snap, &ids, true).map(|t| Sub("移动到歌单".into(), t)));
+        }
+    }
+    let same = songs.iter().all(|t| t.platform == first.platform);
+    let mut platform = Vec::new();
+    for a in snap.accounts.accounts.iter().filter(|a| same && a.source == first.platform) {
+        for list in a.playlists.iter().filter(|p| p.editable) {
+            let action = lx_contract::AccountAction::Add { id: a.id.clone(), playlist: list.id.clone(), tracks: ids.clone() };
+            platform.push(List(format!("{} · {}", list.name, a.nickname), run(KernelCommand::Account { action })));
+        }
+    }
+    if !platform.is_empty() {
+        items.push(Sub("加入平台歌单".into(), platform));
+    }
+    if own_list(snap) || accounts::editable(snap).is_some() {
+        items.push(Do("从歌单移除".into(), later(PostAction::RemoveSongs(ids.clone()))));
+    }
+    if library && snap.active_playlist_id.starts_with("native:") && snap.active_playlist_id != "native:history" {
+        items.push(Do("调整位置…".into(), later(PostAction::PlaceSongs(ids.clone()))));
+    }
+    items.push(Line);
+    let local = songs.iter().all(|t| t.platform == "local");
+    if local && one && tray::enabled(snap, "dsp.wav-converter") {
+        items.push(Do("转换格式…".into(), later(PostAction::ConvertTrack(id()))));
+    }
+    if !local && tray::enabled(snap, "integration.downloader") {
+        items.push(Do("下载…".into(), later(PostAction::DownloadAs(ids.clone()))));
+    }
+    if one {
+        let name = if first.artist.is_empty() { first.title.clone() } else { format!("{} - {}", first.title, first.artist) };
+        items.push(Do("复制歌名".into(), later(PostAction::CopyText(name))));
+        if !first.page.is_empty() {
+            items.push(Do("在网页中打开".into(), later(PostAction::OpenUrl(first.page.clone()))));
+        }
+        items.push(Line);
+        let query = format!("{} {}", first.title, first.artist);
+        items.push(Do("搜索这首歌".into(), HitAction::RunOn(KernelCommand::SearchOnline { query, source: "all".into(), search_lists: false }, "search")));
+        items.push(Do("同歌手作品".into(), HitAction::RunOn(KernelCommand::LoadRelated { track_id: id(), artist_only: true }, "library")));
+        items.push(Do("相似歌曲".into(), HitAction::RunOn(KernelCommand::LoadRelated { track_id: id(), artist_only: false }, "library")));
+        items.push(Line);
+        items.push(Do("选择多首".into(), later(PostAction::PickSongs(ids.clone()))));
+    }
+    if tray::enabled(snap, "library.dislike-list") {
+        items.push(Do("不喜欢，以后跳过".into(), match one {
+            true => run(KernelCommand::ToggleDislike { track_id: id() }),
+            false => lists(ListsAction::Dislike { track_ids: ids }),
+        }));
+    }
+    items
+}
+pub(super) unsafe fn remove_songs(h: HWND, ids: Vec<String>) {
+    if let Some(snap) = state() {
+        remove(h, &snap, ids);
+    }
+}
+pub(super) unsafe fn pick(h: HWND, ids: Vec<String>) {
+    let Some(snap) = state() else { return };
+    STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() { st.picked.start(&snap, ids) });
+    InvalidateRect(h, null(), 0);
+}
+/// Songs the right mouse button was pressed on: all chosen ones when it is among them.
+pub(super) fn under(id: &str, snap: &KernelSnapshot) -> Vec<String> {
+    STATE.with(|c| c.borrow().as_ref().filter(|st| st.picked.has(id)).map(|st| st.picked.sorted(snap))).unwrap_or_else(|| vec![id.into()])
+}

@@ -1,0 +1,22 @@
+[package]
+name = "lx-harness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+lx-contract = { workspace = true }
+lx-kernel = { workspace = true }
+lx-mcp = { workspace = true }
+lx-plugins-official = { workspace = true }
+lx-runtime = { workspace = true }
+lx-shell-web = { workspace = true }
+lx-shell-win32 = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[features]
+# Uses the network code of Linux and macOS on Windows too, to try it there.
+portable-net = ["lx-runtime/portable-net"]

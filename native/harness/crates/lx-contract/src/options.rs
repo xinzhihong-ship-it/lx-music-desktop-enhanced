@@ -1,0 +1,221 @@
+//! Choices about playing and the window that belong to no page of their own.
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OptionsDto {
+    /// Go on where the last song was after a restart.
+    pub keep_position: bool,
+    /// The computer does not go to sleep while music plays.
+    pub keep_awake: bool,
+    pub stop_on_unplug: bool,
+    /// The sleep timer lets the song end first.
+    pub finish_song: bool,
+    /// Choosing a song forgets what the shuffled list has already played.
+    pub fresh_shuffle: bool,
+    /// Fetch the next song shortly before this one ends.
+    pub prepare_next: bool,
+    /// How often a song that failed is tried again as a whole.
+    pub retries: u8,
+    /// How many custom sources are asked for a song, 0 for all.
+    pub scripts: u8,
+    /// What changes first when a song has no address: `script`, `quality`, `platform`.
+    pub steps: Vec<String>,
+    /// A file of less quality than it was asked for counts as a failure.
+    pub strict_quality: bool,
+    /// Romanised text above the translation.
+    pub swap_lyrics: bool,
+    /// Show lyrics in traditional characters.
+    pub traditional: bool,
+    /// The lyrics page: `scroll` for a list, or one line at a time as `flow`, `steps` or `tilt`.
+    pub lyric_view: String,
+    /// Rays around words of these when they are sung.
+    pub lyric_sparks: bool,
+    /// Lines on the lyrics page: per cent of the usual size, `left`, `center` or `right`, and lit word by word.
+    pub lyric_size: u16,
+    pub lyric_align: String,
+    pub lyric_words: bool,
+    /// Which platform a song in a list is from.
+    pub show_platform: bool,
+    /// How many searches are remembered, 0 for none.
+    pub history: u8,
+    /// Leaving the search page empties the box.
+    pub clear_search: bool,
+    /// What a start shows: `window`, `browser`, or empty to ask.
+    pub start_in: String,
+    pub close_to_tray: bool,
+    /// The icon there: `app`, `origin`, `white`, `black`, or `auto` to stand out from the taskbar.
+    pub tray_icon: String,
+    pub taskbar_progress: bool,
+    /// The card of Windows with the song and its buttons.
+    pub media_card: bool,
+    /// macOS: the icon in the menu bar, and the sung line beside it.
+    pub menu_bar: bool,
+    pub menu_lyric: bool,
+    /// `lxmusic://` links open this program.
+    pub links: bool,
+    /// Requests to platforms go through `proxy`, an HTTP proxy such as `127.0.0.1:7890`.
+    pub proxy_on: bool,
+    pub proxy: String,
+    /// A list of the user's own songs on a server, and whether there is a token for it. Only `Index` changes them.
+    pub song_index: String,
+    pub song_index_token: bool,
+    /// Pages glide and fade.
+    pub animations: bool,
+    /// The MPV to use instead of the one beside this program. Names a program that is started, so only
+    /// the window on this computer sets it.
+    pub mpv_path: String,
+    /// More arguments for MPV, one each.
+    pub mpv_args: Vec<String>,
+    /// MPV leaves the sound as it is: no effects, no replay gain.
+    pub mpv_pure: bool,
+    /// MPV has the output device to itself.
+    pub mpv_exclusive: bool,
+    /// Sample rate MPV converts to, 0 for that of the file.
+    pub mpv_rate: u32,
+    /// The open interface also listens on a port of its own, as in the original player. Any web page
+    /// can use that one, and with `api_lan` any device in the network.
+    pub api_on: bool,
+    pub api_port: u16,
+    pub api_lan: bool,
+    /// The island at the top of the screen stays open, and where it was put: centre and top.
+    pub island_open: bool,
+    pub island_place: Option<[i32; 2]>,
+    /// The lyrics fill the screen after the start.
+    pub start_full: bool,
+    pub hot_search: bool,
+    /// The search page puts the cursor into the box.
+    pub focus_search: bool,
+    /// Left, top, width, height, and 1 for maximised.
+    pub window: Option<[i32; 5]>,
+}
+impl Default for OptionsDto {
+    fn default() -> Self {
+        Self {
+            keep_position: false,
+            keep_awake: true,
+            stop_on_unplug: false,
+            finish_song: true,
+            fresh_shuffle: false,
+            prepare_next: true,
+            retries: 1,
+            scripts: 0,
+            steps: STEPS.map(|(id, _)| id.into()).into(),
+            strict_quality: false,
+            swap_lyrics: false,
+            traditional: false,
+            lyric_view: "scroll".into(),
+            lyric_sparks: false,
+            lyric_size: 100,
+            lyric_align: "left".into(),
+            lyric_words: true,
+            show_platform: true,
+            history: 12,
+            clear_search: false,
+            start_in: String::new(),
+            close_to_tray: false,
+            tray_icon: "app".into(),
+            taskbar_progress: true,
+            media_card: true,
+            menu_bar: true,
+            menu_lyric: false,
+            links: false,
+            proxy_on: false,
+            proxy: String::new(),
+            song_index: String::new(),
+            song_index_token: false,
+            animations: true,
+            mpv_path: String::new(),
+            mpv_args: vec![],
+            mpv_pure: false,
+            mpv_exclusive: false,
+            mpv_rate: 0,
+            api_on: false,
+            api_port: 23330,
+            api_lan: false,
+            island_open: false,
+            island_place: None,
+            start_full: false,
+            hot_search: true,
+            focus_search: false,
+            window: None,
+        }
+    }
+}
+
+pub const STEPS: [(&str, &str); 3] = [("script", "换音源"), ("quality", "降低音质"), ("platform", "换平台")];
+
+/// The steps after `id` was chosen for one place. `None` leaves the place out.
+pub fn steps_with(steps: &[String], place: usize, id: Option<&str>) -> Vec<String> {
+    let mut all = steps.to_vec();
+    match id {
+        None if place < all.len() => {
+            all.remove(place);
+        }
+        None => {}
+        Some(id) => match all.iter().position(|s| s == id) {
+            Some(old) if place < all.len() => all.swap(old, place),
+            Some(_) => {}
+            None if place < all.len() => all[place] = id.into(),
+            None => all.push(id.into()),
+        },
+    }
+    all
+}
+
+/// The own port of the open interface.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OpenApiDto {
+    /// Empty while it is closed.
+    pub addresses: Vec<String>,
+    pub error: String,
+}
+
+/// The page that shows what a link brings.
+pub fn link_page(link: &str) -> Option<&'static str> {
+    match link.strip_prefix("lxmusic://") {
+        Some(rest) if rest.starts_with("music/search/") || rest.starts_with("music/search?") => Some("search"),
+        Some(rest) if rest.starts_with("songlist/") => Some("library"),
+        None if link.starts_with("-search=") => Some("search"),
+        None if link.starts_with("-play=") => Some("library"),
+        _ => None,
+    }
+}
+/// Links for the player work without bringing the window up.
+pub fn quiet_link(link: &str) -> bool {
+    link.starts_with("lxmusic://player/")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case")]
+pub enum OptionsAction {
+    /// Any of the fields of `OptionsDto`.
+    Set { settings: serde_json::Value },
+    /// The list of songs on a server. Without a `token` the one in use stays, unless the server is another.
+    Index {
+        url: String,
+        #[serde(default)]
+        token: Option<String>,
+    },
+    /// Everything but the place of the window and the song index.
+    Reset,
+}
+impl OptionsAction {
+    /// Browsers and AI assistants may not choose which program is started.
+    pub fn from_afar(&self) -> Result<(), String> {
+        match self {
+            Self::Set { settings } if settings.get("mpv_path").is_some() => Err("MPV 程序的位置只能在这台电脑的窗口里选择".into()),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[test]
+fn a_step_has_one_place() {
+    let all = OptionsDto::default().steps;
+    assert_eq!(steps_with(&all, 0, Some("platform")), ["platform", "quality", "script"]);
+    assert_eq!(steps_with(&all, 1, None), ["script", "platform"]);
+    assert_eq!(steps_with(&all[..1], 2, Some("platform")), ["script", "platform"]);
+    assert_eq!(steps_with(&all[..1], 0, Some("quality")), ["quality"]);
+    assert_eq!(steps_with(&all[..1], 2, None), ["script"]);
+}

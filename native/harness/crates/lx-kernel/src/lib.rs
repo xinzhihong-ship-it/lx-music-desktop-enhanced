@@ -1,0 +1,1338 @@
+//! LX Harness Microkernel (`lx-kernel`).
+
+pub mod preset;
+pub mod security;
+pub mod user_plugins;
+
+mod themes;
+pub use user_plugins::GUIDE_FILE;
+use lx_contract::{
+    default_sidebar_items, CapabilityRuntime, FetchedSource, KernelCommand, KernelSnapshot, LayoutTokens,
+    PlaybackSnapshot, PlaylistSummary, PluginGate, PluginGroup, PluginManifest, PluginRecord,
+    PresetConfig, RuntimeProjection, ScriptInfo, SecurityLevel, SidebarGroupSummary, SourcePlatformDto,
+    ThemeTokens, Track, Memo, Shared, Watched,
+};
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub trait PluginBundle {
+    fn manifests(&self) -> Vec<PluginManifest>;
+    fn initial_playlists(&self) -> Vec<PlaylistSummary> {
+        vec![]
+    }
+    fn initial_tracks(&self) -> Vec<Track> {
+        vec![]
+    }
+}
+
+struct GateView<'a> {
+    records: &'a BTreeMap<String, PluginRecord>,
+    plugins_dir: &'a Path,
+}
+
+impl<'a> PluginGate for GateView<'a> {
+    fn is_plugin_enabled(&self, plugin_id: &str) -> bool {
+        self.records
+            .get(plugin_id)
+            .is_some_and(|r| r.enabled && !matches!(r.security, SecurityLevel::Blocked(_)))
+    }
+    fn active_in_group(&self, group_id: &str) -> Option<String> {
+        self.records
+            .values()
+            .find(|r| r.manifest.group.id() == group_id && r.active)
+            .map(|r| r.manifest.id.clone())
+    }
+    fn lx_scripts(&self) -> Vec<ScriptInfo> {
+        let of = |rec: &PluginRecord| {
+            let m = &rec.manifest;
+            let path = self.plugins_dir.join(m.config["script_file"].as_str().filter(|rel| security::is_safe_plugin_relpath(rel))?);
+            Some(ScriptInfo {
+                id: m.id.clone(),
+                name: m.name.clone(),
+                version: m.version.clone(),
+                author: m.author.clone(),
+                description: m.description.clone(),
+                url: m.config["import_source"]["url"].as_str().unwrap_or_default().into(),
+                enabled: rec.enabled && !matches!(rec.security, SecurityLevel::Blocked(_)) && path.is_file(),
+                path,
+            })
+        };
+        self.records.values().filter(|r| r.manifest.group == PluginGroup::Source).filter_map(of).collect()
+    }
+    fn user_scripts(&self) -> Vec<lx_contract::UserScript> {
+        let of = |rec: &PluginRecord| {
+            let m = &rec.manifest;
+            let own = rec.enabled && m.runtime == lx_contract::PluginRuntime::SandboxedScript && m.group != PluginGroup::Source && !matches!(rec.security, SecurityLevel::Blocked(_));
+            let rel = m.config["script_file"].as_str().filter(|rel| own && security::is_safe_plugin_relpath(rel))?;
+            let domains = m.permissions.iter().filter_map(|p| if let lx_contract::Permission::NetDomains(d) = p { Some(d.clone()) } else { None }).flatten().collect();
+            Some(lx_contract::UserScript { id: m.id.clone(), name: m.name.clone(), version: m.version.clone(), path: self.plugins_dir.join(rel), domains })
+        };
+        self.records.values().filter_map(of).collect()
+    }
+}
+
+/// What a snapshot shows of the plugins, built again only when one of them changes.
+#[derive(Clone)]
+struct Views {
+    plugins: Shared<PluginRecord>,
+    groups: Shared<SidebarGroupSummary>,
+    theme: ThemeTokens,
+    appearance: Arc<lx_contract::AppearanceDto>,
+    language: Arc<lx_contract::LanguageDto>,
+    layout: LayoutTokens,
+}
+
+pub struct Kernel {
+    plugins_dir: PathBuf,
+    /// Nothing was chosen here before.
+    fresh: bool,
+    builtin_manifests: Vec<PluginManifest>,
+    builtin_ids: HashSet<String>,
+    records: Watched<BTreeMap<String, PluginRecord>>,
+    views: Memo<u64, Views>,
+    presets: Shared<PresetConfig>,
+    active_preset: String,
+    runtime: Option<Box<dyn CapabilityRuntime>>,
+    open_api_state: lx_contract::OpenApiDto,
+    fallback_playlists: Vec<PlaylistSummary>,
+    fallback_tracks: Vec<Track>,
+    audit_log: Vec<String>,
+    last_plugins_fingerprint: u64,
+    last_watch_check: std::time::Instant,
+    kernel_notice: Option<(String, std::time::Instant)>,
+    halves: themes::Halves,
+    /// Whether the system is dark, once a window has said so.
+    system_dark: Option<bool>,
+    /// Chosen plugins whose files are gone or cannot be read, in groups that need one.
+    gone: BTreeMap<PluginGroup, String>,
+}
+
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+struct PluginChoices {
+    preset: String,
+    changes: BTreeMap<String,bool>,
+    #[serde(default)]
+    themes: themes::Halves,
+}
+
+/// What the player speaks until another language is chosen.
+const USUAL_LANGUAGE: &str = "language.zh-cn";
+
+impl Kernel {
+    fn restore_choices(&mut self) {
+        let file = self.plugins_dir.join("active-plugins.json");
+        self.fresh = !file.exists();
+        let choices = std::fs::read(file).ok()
+            .and_then(|raw| serde_json::from_slice::<PluginChoices>(&raw).ok())
+            .unwrap_or_default();
+        self.halves = choices.themes.clone();
+        let preset = if self.presets.iter().any(|p|p.id==choices.preset) {
+            choices.preset
+        } else {self.active_preset.clone()};
+        self.apply_preset(&preset);
+        for (id, enabled) in choices.changes {
+            let Some(record) = self.records.get(&id) else {continue};
+            if record.enabled == enabled || matches!(record.security, SecurityLevel::Blocked(_)) {continue;}
+            if enabled { self.activate_plugin(&id); }
+            else if !record.manifest.group.is_exclusive() { self.toggle_plugin(&id); }
+        }
+        self.settle_theme();
+    }
+
+    fn save_choices(&mut self) {
+        self.gone.clear();
+        let Some(preset)=self.presets.iter().find(|p|p.id==self.active_preset) else {return};
+        let mut choices = PluginChoices { preset:self.active_preset.clone(), themes:self.halves.clone(), ..Default::default() };
+        for (id,record) in self.records.iter() {
+            if matches!(record.security, SecurityLevel::Blocked(_)) {continue;}
+            let exclusive=record.manifest.group.is_exclusive();
+            let default_on = preset.enabled_plugins.contains(id) ||
+                preset.exclusive_slots.values().any(|p|p==id) ||
+                (id.starts_with("user.source.") && preset.enabled_plugins.iter().any(|p|p=="source.lx-sandbox"));
+            if default_on != record.enabled && (!exclusive || record.enabled) {
+                choices.changes.insert(id.clone(),record.enabled);
+            }
+        }
+        let file=self.plugins_dir.join("active-plugins.json");
+        let temp=file.with_extension("json.tmp");
+        let result = (|| -> std::io::Result<()> {
+            std::fs::write(&temp,serde_json::to_vec_pretty(&choices)?)?;
+            std::fs::rename(&temp,file)
+        })();
+        if result.is_err() {self.set_notice("插件选择仅本次有效，无法写入插件目录");}
+        self.last_plugins_fingerprint=compute_dir_fingerprint(&self.plugins_dir);
+    }
+
+    pub fn new(plugins_dir: PathBuf) -> Self {
+        let mut kernel = Self {
+            plugins_dir,
+            fresh: false,
+            builtin_manifests: Vec::new(),
+            builtin_ids: HashSet::new(),
+            records: Watched::default(),
+            presets: preset::default_presets().into(),
+            views: Memo::default(),
+            active_preset: "preset.official-original".into(),
+            runtime: None,
+            open_api_state: Default::default(),
+            fallback_playlists: Vec::new(),
+            fallback_tracks: Vec::new(),
+            audit_log: Vec::new(),
+            last_plugins_fingerprint: 0,
+            last_watch_check: std::time::Instant::now(),
+            kernel_notice: None,
+            halves: Default::default(),
+            system_dark: None,
+            gone: BTreeMap::new(),
+        };
+        kernel.log("微内核启动 · lx-kernel v0.3 (无特权全插件 + MCP 协同)");
+        kernel
+    }
+
+    pub fn plugins_dir(&self) -> &Path {
+        &self.plugins_dir
+    }
+
+    pub fn is_mcp_enabled(&self) -> bool {
+        self.records
+            .get("integration.mcp-server")
+            .is_some_and(|r| r.enabled && !matches!(r.security, SecurityLevel::Blocked(_)))
+    }
+
+    pub fn mount_bundle(&mut self, bundle: &dyn PluginBundle) {
+        for mut manifest in bundle.manifests() {
+            // Every single plugin is editable (built-ins fork into plugins/overrides/ on demand!)
+            manifest.editable = true;
+            self.builtin_ids.insert(manifest.id.clone());
+            self.builtin_manifests.push(manifest.clone());
+            self.register_manifest(manifest, false);
+        }
+        self.fallback_playlists.extend(bundle.initial_playlists());
+        self.fallback_tracks.extend(bundle.initial_tracks());
+    }
+
+    pub fn mount_runtime(&mut self, runtime: Box<dyn CapabilityRuntime>) {
+        self.runtime = Some(runtime);
+        self.log("官方插件运行时已就绪");
+    }
+
+    pub fn bootstrap(&mut self) {
+        if let Err(e) = user_plugins::ensure_starter_user_plugins(&self.plugins_dir) {
+            self.log(format!("初始化用户插件目录失败: {}", e));
+        }
+        self.reload_user_plugins();
+        self.restore_choices();
+        self.poll_runtime();
+    }
+
+    pub fn poll_runtime(&mut self) {
+        // Automatic hot-reload whenever the user saves any plugin file in Notepad / IDE (~1.2s interval)
+        if self.last_watch_check.elapsed() >= std::time::Duration::from_millis(1200) {
+            self.last_watch_check = std::time::Instant::now();
+            let fp = compute_dir_fingerprint(&self.plugins_dir);
+            if self.last_plugins_fingerprint != 0 && fp != self.last_plugins_fingerprint {
+                self.last_plugins_fingerprint = fp;
+                self.reload_user_plugins();
+                self.log("检测到插件文件改动，已自动热重载");
+                self.kernel_notice = Some((
+                    "检测到插件源码保存，已自动热重载生效".into(),
+                    std::time::Instant::now(),
+                ));
+            } else {
+                self.last_plugins_fingerprint = fp;
+            }
+        }
+        let gate = GateView {
+            records: &self.records,
+            plugins_dir: &self.plugins_dir,
+        };
+        let Some(rt) = self.runtime.as_mut() else { return };
+        rt.poll(&gate);
+        let engine = rt.take_engine();
+        for FetchedSource { name, text, url } in rt.take_sources() {
+            let result = if url.is_empty() {
+                let mut hash = std::collections::hash_map::DefaultHasher::new();
+                std::hash::Hash::hash(&name, &mut hash);
+                let stem = format!("cloud-{:08x}", std::hash::Hasher::finish(&hash) as u32);
+                match self.install_lx_source_content(&text, &stem, None) {
+                    // Here already, only under another file name.
+                    Err(e) if e.contains("相同") => continue,
+                    result => result,
+                }
+            } else {
+                self.install_fetched_lx_source(&url, &text)
+            };
+            if let Err(e) = result {
+                self.set_notice(format!("音源「{name}」未能安装：{e}"));
+            }
+        }
+        if let Some(id) = engine {
+            self.activate_plugin(&id);
+            self.save_choices();
+        }
+    }
+
+    pub fn is_fresh(&self) -> bool {
+        self.fresh
+    }
+    pub fn sound(&self, sound: u64) -> Option<lx_contract::OpenSound> {
+        self.runtime.as_ref()?.sound(sound)
+    }
+
+    pub fn queue(&self, first: Option<usize>, count: usize) -> lx_contract::PlayQueueDto {
+        let gate = GateView { records: &self.records, plugins_dir: &self.plugins_dir };
+        self.runtime.as_ref().map(|r| r.queue(first, count, &gate)).unwrap_or_default()
+    }
+
+    pub fn open_api(&self) -> Option<(u16, bool)> {
+        self.records.get("integration.open-api").filter(|r| r.enabled)?;
+        self.runtime.as_ref()?.open_api()
+    }
+    /// Called by the service that answers on the port.
+    pub fn tell_open_api(&mut self, state: lx_contract::OpenApiDto) {
+        self.open_api_state = state;
+    }
+
+    pub fn spectrum(&self) -> Option<Vec<u8>> {
+        self.records.get("lyrics.visualizer").filter(|r| r.enabled)?;
+        self.runtime.as_ref()?.spectrum()
+    }
+
+    fn register_manifest(&mut self, mut manifest: PluginManifest, is_override: bool) {
+        manifest.editable = true;
+        // Built-in overrides retain VerifiedOfficial unless they downgrade to script/external
+        let security = if is_override && self.builtin_ids.contains(&manifest.id) {
+            match security::audit_manifest(&manifest) {
+                SecurityLevel::Blocked(r) => SecurityLevel::Blocked(r),
+                _ => SecurityLevel::SandboxedStrict,
+            }
+        } else {
+            security::audit_manifest(&manifest)
+        };
+        let id = manifest.id.clone();
+        let blocked = matches!(security, SecurityLevel::Blocked(_));
+        if let SecurityLevel::Blocked(ref reason) = security {
+            self.log(format!("安全拦截 [{}]: {}", id, reason));
+        }
+        let existing = self.records.get(&id).cloned();
+        let record = PluginRecord {
+            manifest,
+            enabled: if blocked {
+                false
+            } else {
+                existing.as_ref().is_some_and(|e| e.enabled)
+            },
+            active: if blocked {
+                false
+            } else {
+                existing.as_ref().is_some_and(|e| e.active)
+            },
+            security,
+            load_ms: 1,
+            is_overridden: is_override && self.builtin_ids.contains(&id),
+            built_in: self.builtin_ids.contains(&id),
+        };
+        self.records.insert(id, record);
+    }
+
+    pub fn reload_user_plugins(&mut self) {
+        let prev_states: BTreeMap<String, (bool, bool)> = self
+            .records
+            .iter()
+            .map(|(k, v)| (k.clone(), (v.enabled, v.active)))
+            .collect();
+        let chosen: Vec<(PluginGroup, String)> = self
+            .records
+            .values()
+            .filter(|r| r.active && r.manifest.group.is_exclusive())
+            .map(|r| (r.manifest.group.clone(), r.manifest.id.clone()))
+            .collect();
+
+        // Reset to built-in baselines first so deleted overrides cleanly restore factory defaults
+        self.records.clear();
+        for m in self.builtin_manifests.clone() {
+            let id = m.id.clone();
+            self.register_manifest(m, false);
+            if let Some(&(en, act)) = prev_states.get(&id) {
+                if let Some(rec) = self.records.get_mut(&id) {
+                    rec.enabled = en;
+                    rec.active = act;
+                }
+            }
+        }
+
+        // Overlay all user & override files from disk
+        let (disk_manifests, warnings) = user_plugins::scan_user_plugins(&self.plugins_dir);
+        for w in warnings {
+            self.log(w);
+        }
+        let count = disk_manifests.len();
+        for m in disk_manifests {
+            let id = m.id.clone();
+            let is_ov = self.builtin_ids.contains(&id);
+            self.register_manifest(m, is_ov);
+            if let Some(&(en, act)) = prev_states.get(&id) {
+                if let Some(rec) = self.records.get_mut(&id) {
+                    if !matches!(rec.security, SecurityLevel::Blocked(_)) {
+                        rec.enabled = en;
+                        rec.active = act;
+                    }
+                }
+            }
+        }
+        self.fill_groups(chosen);
+        self.last_plugins_fingerprint = compute_dir_fingerprint(&self.plugins_dir);
+        self.log(format!("热重载插件目录 ({} 个可编辑文件)", count));
+    }
+
+    /// Something has to be active in groups that hold one plugin. What was chosen returns with its file.
+    fn fill_groups(&mut self, chosen: Vec<(PluginGroup, String)>) {
+        let usable = |k: &Self, id: &str| k.records.get(id).is_some_and(|r| !matches!(r.security, SecurityLevel::Blocked(_)));
+        for (group, id) in chosen {
+            if !usable(self, &id) {
+                self.gone.entry(group).or_insert(id);
+            }
+        }
+        for group in PluginGroup::built_in_all().iter().filter(|g| g.is_exclusive()) {
+            if let Some(id) = self.gone.get(group).filter(|id| usable(self, id)).cloned() {
+                self.gone.remove(group);
+                self.activate_plugin(&id);
+                continue;
+            }
+            if self.records.values().any(|r| r.manifest.group == *group && r.active) {
+                continue;
+            }
+            let of_preset = self.presets.iter().find(|p| p.id == self.active_preset).into_iter().flat_map(|p| p.exclusive_slots.values());
+            let usual = self.records.get(USUAL_LANGUAGE).map(|r| &r.manifest.id);
+            let id = of_preset
+                .chain(usual)
+                .chain(self.records.values().filter(|r| r.manifest.group == *group).map(|r| &r.manifest.id))
+                .find(|id| usable(self, id) && self.records[id.as_str()].manifest.group == *group)
+                .cloned();
+            if let Some(id) = id {
+                self.activate_plugin(&id);
+            }
+        }
+    }
+
+    /// Return the best absolute file path to open in an external editor when the user
+    /// clicks 「编辑源码」: imported LX `.js` source plugins open their `.js` script directly;
+    /// all other plugins materialize/open their `.plugin.json` manifest.
+    pub fn editable_file_for_user(&mut self, plugin_id: &str) -> Result<PathBuf, String> {
+        if let Some(rel_js) = self
+            .records
+            .get(plugin_id)
+            .and_then(|r| r.manifest.config.get("script_file"))
+            .and_then(|v| v.as_str())
+            .map(String::from)
+        {
+            let full_js = self.plugins_dir.join(&rel_js);
+            if full_js.is_file() {
+                self.kernel_notice = Some((
+                    format!("已在编辑器打开脚本 plugins/{}（保存后自动热重载）", rel_js),
+                    std::time::Instant::now(),
+                ));
+                return Ok(full_js);
+            }
+        }
+        let rel = self.fork_plugin_for_edit(plugin_id)?;
+        self.kernel_notice = Some((
+            format!("已在编辑器打开 plugins/{}（保存后自动热重载）", rel),
+            std::time::Instant::now(),
+        ));
+        Ok(self.plugins_dir.join(rel))
+    }
+
+    /// Materialize ANY plugin (even built-in official ones) to an editable file on disk
+    /// so every single plugin in Plugin Hub supports "编辑源码" and AI MCP editing!
+    pub fn fork_plugin_for_edit(&mut self, plugin_id: &str) -> Result<String, String> {
+        let rec = self
+            .records
+            .get(plugin_id)
+            .ok_or_else(|| format!("未找到插件: {}", plugin_id))?
+            .clone();
+        if let Some(rel) = rec.manifest.source_path {
+            return Ok(rel);
+        }
+        let safe_name: String = plugin_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let rel_path = format!("overrides/{}.plugin.json", safe_name);
+        let mut manifest = rec.manifest;
+        manifest.editable = true;
+        manifest.source_path = Some(rel_path.clone());
+        let json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+        user_plugins::write_user_plugin_file(&self.plugins_dir, &rel_path, &json)?;
+        self.reload_user_plugins();
+        self.log(format!("已导出可编辑源码: plugins/{}", rel_path));
+        Ok(rel_path)
+    }
+
+    pub fn reset_plugin_override(&mut self, plugin_id: &str) -> Result<String, String> {
+        if !self.builtin_ids.contains(plugin_id) {
+            return Err("仅官方内置插件支持恢复出厂默认".into());
+        }
+        if let Some(rel) = self
+            .records
+            .get(plugin_id)
+            .and_then(|r| r.manifest.source_path.clone())
+        {
+            let full = self.plugins_dir.join(&rel);
+            if full.exists() {
+                std::fs::remove_file(&full).map_err(|e| e.to_string())?;
+            }
+            self.reload_user_plugins();
+            self.log(format!("已恢复官方默认实现: {}", plugin_id));
+            return Ok(format!("已恢复 {} 默认配置", plugin_id));
+        }
+        Ok("当前已是官方默认配置".into())
+    }
+
+    pub fn apply_preset(&mut self, preset_id: &str) {
+        let Some(preset) = self.presets.iter().find(|p| p.id == preset_id).cloned() else {
+            self.log(format!("未找到预设: {}", preset_id));
+            return;
+        };
+
+        // A preset is about how the player looks and works, not which language it speaks.
+        for rec in self.records.values_mut().filter(|r| r.manifest.group != PluginGroup::Language) {
+            rec.enabled = false;
+            rec.active = false;
+        }
+
+        for (_slot, pid) in &preset.exclusive_slots {
+            if let Some(rec) = self.records.get_mut(pid) {
+                if !matches!(rec.security, SecurityLevel::Blocked(_)) {
+                    rec.enabled = true;
+                    rec.active = true;
+                }
+            }
+        }
+
+        for pid in &preset.enabled_plugins {
+            if let Some(rec) = self.records.get_mut(pid) {
+                if !matches!(rec.security, SecurityLevel::Blocked(_)) {
+                    rec.enabled = true;
+                    rec.active = true;
+                }
+            }
+        }
+
+        // Keep user-imported LX .js sources enabled whenever the preset enables `source.lx-sandbox`
+        if preset.enabled_plugins.iter().any(|p| p == "source.lx-sandbox") {
+            for rec in self.records.values_mut() {
+                if rec.manifest.id.starts_with("user.source.")
+                    && rec.manifest.config.get("script_file").is_some()
+                    && !matches!(rec.security, SecurityLevel::Blocked(_))
+                {
+                    rec.enabled = true;
+                    rec.active = true;
+                }
+            }
+        }
+
+        for group in PluginGroup::built_in_all() {
+            if group.is_exclusive() {
+                let has_active = self
+                    .records
+                    .values()
+                    .any(|r| r.manifest.group == *group && r.active);
+                if !has_active {
+                    let fits = |r: &PluginRecord| r.manifest.group == *group && !matches!(r.security, SecurityLevel::Blocked(_));
+                    let usual = self.records.values().find(|r| r.manifest.id == USUAL_LANGUAGE && fits(r)).map(|r| r.manifest.id.clone());
+                    if let Some(first) = self.records.values_mut().find(|r| fits(r) && usual.as_ref().is_none_or(|id| *id == r.manifest.id)) {
+                        first.enabled = true;
+                        first.active = true;
+                    }
+                }
+            }
+        }
+
+        self.active_preset = preset.id.clone();
+        self.log(format!("已切换预设: {}", preset.name));
+    }
+
+    pub fn activate_plugin(&mut self, plugin_id: &str) {
+        let Some((group, blocked, name)) = self.records.get(plugin_id).map(|r| {
+            (
+                r.manifest.group.clone(),
+                matches!(r.security, SecurityLevel::Blocked(_)),
+                r.manifest.name.clone(),
+            )
+        }) else {
+            return;
+        };
+        if blocked {
+            self.log(format!("无法启用被安全拦截的插件: {}", name));
+            return;
+        }
+        if group.is_exclusive() {
+            for rec in self.records.values_mut() {
+                if rec.manifest.group == group {
+                    rec.active = false;
+                    rec.enabled = false;
+                }
+            }
+        }
+        if let Some(rec) = self.records.get_mut(plugin_id) {
+            rec.enabled = true;
+            rec.active = true;
+        }
+        self.log(format!("槽位热切换 [{}] -> {}", group.short_label(), name));
+    }
+
+    pub fn toggle_plugin(&mut self, plugin_id: &str) {
+        let Some((group, currently_enabled, blocked, name)) = self.records.get(plugin_id).map(|r| {
+            (
+                r.manifest.group.clone(),
+                r.enabled,
+                matches!(r.security, SecurityLevel::Blocked(_)),
+                r.manifest.name.clone(),
+            )
+        }) else {
+            return;
+        };
+        if blocked {
+            self.log(format!("安全门禁拒绝启用: {}", name));
+            return;
+        }
+        if group.is_exclusive() {
+            self.activate_plugin(plugin_id);
+            return;
+        }
+        if let Some(rec) = self.records.get_mut(plugin_id) {
+            rec.enabled = !currently_enabled;
+            rec.active = rec.enabled;
+        }
+        self.log(format!(
+            "{}插件 [{}]: {}",
+            if currently_enabled { "已卸载/停用" } else { "已挂载" },
+            group.short_label(),
+            name
+        ));
+    }
+
+    /// Save plugin state and stop helper processes. Call once before exiting.
+    pub fn shutdown(&mut self) {
+        if let Some(rt) = self.runtime.as_mut() {
+            rt.shutdown();
+        }
+    }
+
+    /// Failures are also shown in the status bar, so shells need not repeat them.
+    pub fn execute(&mut self, cmd: KernelCommand) -> Result<String, String> {
+        let result = self.dispatch(cmd);
+        if let Err(e) = &result {
+            self.set_notice(e.clone());
+        }
+        result
+    }
+
+    fn dispatch(&mut self, cmd: KernelCommand) -> Result<String, String> {
+        match cmd {
+            KernelCommand::ActivatePlugin { plugin_id } => {
+                self.activate_plugin(&plugin_id);
+                self.theme_chosen();
+                self.save_choices();
+                self.poll_runtime();
+                if self.records.get(&plugin_id).is_some_and(|r| r.manifest.group == PluginGroup::AudioEngine) {
+                    let note = self.snapshot("").playback.engine_note;
+                    if !note.is_empty() {
+                        return Ok(note);
+                    }
+                }
+                Ok("ok".into())
+            }
+            KernelCommand::TogglePlugin { plugin_id } => {
+                self.toggle_plugin(&plugin_id);
+                self.theme_chosen();
+                self.save_choices();
+                self.poll_runtime();
+                Ok("ok".into())
+            }
+            KernelCommand::ApplyPreset { preset_id } => {
+                self.apply_preset(&preset_id);
+                self.theme_chosen();
+                self.save_choices();
+                self.poll_runtime();
+                Ok("ok".into())
+            }
+            KernelCommand::Appearance { action } => self.change_appearance(action),
+            KernelCommand::Moving { action } => {
+                let now = self.snapshot("");
+                let moved = self.runtime.as_mut().ok_or("运行时未就绪")?.moving(&action, &now)?;
+                let failed = moved.commands.into_iter().filter(|c| !matches!(c, KernelCommand::Moving { .. })).filter_map(|c| self.execute(c).err()).count();
+                let text = if failed > 0 { format!("{}，{failed} 项设置在这里用不了，已跳过", moved.text) } else { moved.text };
+                self.set_notice(text.clone());
+                Ok(text)
+            }
+            KernelCommand::ReloadUserPlugins => {
+                self.reload_user_plugins();
+                Ok("ok".into())
+            }
+            KernelCommand::ForkPluginForEdit { plugin_id } => self.fork_plugin_for_edit(&plugin_id),
+            KernelCommand::ResetPluginOverride { plugin_id } => {
+                self.reset_plugin_override(&plugin_id)
+            }
+            KernelCommand::UpdateLayout {
+                font_size,
+                sidebar_width,
+                sidebar_position,
+                row_height,
+                show_audio_bar,
+                show_charts_shelf,
+                show_platform_tabs,
+                show_sidebar_playlists,
+                transport_position,
+                density,
+                toggle_sidebar_item,
+                move_sidebar_item_up,
+                rename_sidebar_item,
+            } => {
+                let mut layout = self.active_layout();
+                if let Some(size)=font_size{layout.font_size=size.clamp(15,18);}
+                if let Some(w) = sidebar_width {
+                    layout.sidebar_width = w.clamp(180, 320);
+                }
+                if let Some(spos) = sidebar_position {
+                    if spos == "left" || spos == "right" {
+                        layout.sidebar_position = spos;
+                    }
+                }
+                if let Some(h) = row_height {
+                    layout.row_height = h.clamp(38, 68);
+                }
+                if let Some(b) = show_audio_bar {
+                    layout.show_audio_bar = b;
+                }
+                if let Some(b) = show_charts_shelf {
+                    layout = layout.with(&serde_json::json!({ "show_charts_shelf": b }))?;
+                }
+                if let Some(b) = show_platform_tabs {
+                    layout.show_platform_tabs = b;
+                }
+                if let Some(b) = show_sidebar_playlists {
+                    layout.show_sidebar_playlists = b;
+                }
+                if let Some(pos) = transport_position {
+                    if pos == "top" || pos == "bottom" {
+                        layout.transport_position = pos;
+                    }
+                }
+                if let Some(d) = density {
+                    layout.density = d;
+                }
+                if let Some(item_id) = toggle_sidebar_item {
+                    if let Some(it) = layout.sidebar_items.iter_mut().find(|i| i.id == item_id) {
+                        it.visible = !it.visible;
+                    }
+                }
+                if let Some(item_id) = move_sidebar_item_up {
+                    if let Some(idx) = layout.sidebar_items.iter().position(|i| i.id == item_id) {
+                        if idx > 0 {
+                            layout.sidebar_items.swap(idx, idx - 1);
+                        } else if layout.sidebar_items.len() > 1 {
+                            let first = layout.sidebar_items.remove(0);
+                            layout.sidebar_items.push(first);
+                        }
+                    }
+                }
+                if let Some((item_id, new_lbl)) = rename_sidebar_item {
+                    let trimmed = new_lbl.trim();
+                    if !trimmed.is_empty() {
+                        if let Some(it) = layout.sidebar_items.iter_mut().find(|i| i.id == item_id) {
+                            it.label = trimmed.to_string();
+                        }
+                    }
+                }
+                self.write_layout(&layout)?;
+                Ok("布局已实时更新".into())
+            }
+            KernelCommand::Layout { action } => self.change_layout(action),
+            KernelCommand::SaveUserPlugin {
+                relative_path,
+                content,
+            } => {
+                user_plugins::write_user_plugin_file(&self.plugins_dir, &relative_path, &content)?;
+                self.reload_user_plugins();
+                self.log(format!("已保存并热重载插件: {}", relative_path));
+                Ok(relative_path)
+            }
+            KernelCommand::CreateUserPlugin {
+                group_id,
+                slug,
+                name,
+            } => {
+                let (pid, rel) =
+                    user_plugins::scaffold_user_plugin(&self.plugins_dir, &group_id, &slug, &name)?;
+                self.reload_user_plugins();
+                self.activate_plugin(&pid);
+                self.save_choices();
+                self.log(format!("已新建插件「{}」", name));
+                Ok(rel)
+            }
+            KernelCommand::ImportLxSourceScript { path } => {
+                let src = PathBuf::from(&path);
+                if !src.is_file() {
+                    return Err(format!("找不到落雪源文件: {}", path));
+                }
+                let raw = std::fs::read(&src).map_err(|e| format!("读取失败: {}", e))?;
+                let raw = String::from_utf8_lossy(&raw);
+                let stem = src
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("lx-source");
+                self.install_lx_source_content(&raw, stem, None)
+            }
+            KernelCommand::RemoveUserPlugin { plugin_id } => {
+                if self.builtin_ids.contains(&plugin_id) {
+                    return Err("官方插件不能删除，可以停用".into());
+                }
+                let rec = self.records.get(&plugin_id).ok_or("插件不存在")?;
+                let name = rec.manifest.name.clone();
+                let files = [rec.manifest.source_path.as_deref(), rec.manifest.config["script_file"].as_str()];
+                for rel in files.into_iter().flatten() {
+                    user_plugins::remove_user_plugin_file(&self.plugins_dir, rel)?;
+                }
+                self.reload_user_plugins();
+                self.save_choices();
+                self.poll_runtime();
+                let message = format!("已删除「{name}」，文件保留在插件目录的 .removed 文件夹");
+                self.set_notice(message.clone());
+                Ok(message)
+            }
+            KernelCommand::ExportSource { plugin_id, target_path } => {
+                let gate = GateView { records: &self.records, plugins_dir: &self.plugins_dir };
+                let script = gate.lx_scripts().into_iter().find(|s| s.id == plugin_id).ok_or("音源不存在")?;
+                std::fs::copy(&script.path, &target_path).map_err(|e| format!("导出失败：{e}"))?;
+                let message = format!("已导出音源「{}」", script.name);
+                self.set_notice(message.clone());
+                Ok(message)
+            }
+            other => {
+                if let KernelCommand::SetActiveLxSource { ref source_id } = other {
+                    if source_id.starts_with("user.source.") {
+                        self.activate_plugin(source_id);
+                    }
+                }
+                self.kernel_notice = None;
+                let gate = GateView {
+                    records: &self.records,
+                    plugins_dir: &self.plugins_dir,
+                };
+                if let Some(rt) = self.runtime.as_mut() {
+                    let res = rt.handle(&other, &gate)?;
+                    rt.poll(&gate);
+                    if let Some(note) = res {
+                        self.log(note.clone());
+                        return Ok(note);
+                    }
+                    Ok("ok".into())
+                } else {
+                    Err("当前未挂载播放与曲库运行时插件".into())
+                }
+            }
+        }
+    }
+
+    pub fn set_notice(&mut self, msg: impl Into<String>) {
+        let m = msg.into();
+        self.log(m.clone());
+        self.kernel_notice = Some((m, std::time::Instant::now()));
+    }
+
+    pub fn install_fetched_lx_source(&mut self, url: &str, raw: &str) -> Result<String, String> {
+        let trimmed = url.trim();
+        let url_no_query = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
+        let tail = url_no_query
+            .rsplit('/')
+            .next()
+            .unwrap_or("online-lx-source.js");
+        let stem = tail.strip_suffix(".js").unwrap_or(tail);
+        let stem = if stem.trim().is_empty() {
+            "online-lx-source"
+        } else {
+            stem
+        };
+        self.install_lx_source_content(raw, stem, Some(trimmed))
+    }
+
+    fn install_lx_source_content(
+        &mut self,
+        raw: &str,
+        stem: &str,
+        online_url: Option<&str>,
+    ) -> Result<String, String> {
+        let about = user_plugins::script_header(raw)?;
+        let field = |key: &str| about.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+        let name = field("name").unwrap_or_else(|| stem.to_string());
+
+        let mut slug: String =
+            stem.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(60).collect();
+        if slug.trim_matches('_').is_empty() {
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(stem, &mut hash);
+            slug = format!("lx-src-{:08x}", std::hash::Hasher::finish(&hash) as u32);
+        }
+        let gate = GateView { records: &self.records, plugins_dir: &self.plugins_dir };
+        let present = gate.lx_scripts();
+        for script in &present {
+            if std::fs::read(&script.path).is_ok_and(|old| old == raw.as_bytes()) && script.name == name {
+                return Err(format!("脚本内容与已有的音源「{}」相同", script.name));
+            }
+        }
+        // A script of the same name is an update. Others keep their place: many scripts are called `index.js`.
+        let base = slug.clone();
+        let mut n = 1;
+        while present.iter().any(|s| s.id == format!("user.source.{slug}") && s.name != name) {
+            n += 1;
+            slug = format!("{base}-{n}");
+        }
+        let pid = format!("user.source.{slug}");
+        let updated = present.iter().any(|s| s.id == pid);
+        let js_rel = format!("sources/{slug}.js");
+        user_plugins::write_user_plugin_file(&self.plugins_dir, &js_rel, raw)?;
+
+        let manifest_rel = format!("sources/{slug}.plugin.json");
+        let manifest = PluginManifest {
+            id: pid.clone(),
+            name: name.clone(),
+            version: field("version").unwrap_or_default(),
+            group: PluginGroup::Source,
+            runtime: lx_contract::PluginRuntime::SandboxedScript,
+            author: field("author").unwrap_or_default(),
+            description: field("description").unwrap_or_else(|| "自定义音源".into()),
+            provides: vec!["media.source.lx".into()],
+            requires: vec![],
+            permissions: vec![lx_contract::Permission::NetDomains(vec!["user-imported-lx-source".into()])],
+            platforms: ["windows", "macos", "linux", "web", "docker"].map(String::from).to_vec(),
+            editable: true,
+            source_path: Some(manifest_rel.clone()),
+            config: serde_json::json!({
+                "lx_api_version": "2.0",
+                "script_file": js_rel,
+                "homepage": field("homepage").unwrap_or_default(),
+                "import_source": match online_url {
+                    Some(u) => serde_json::json!({ "type": "online", "url": u }),
+                    None => serde_json::json!({ "type": "local" }),
+                },
+            }),
+        };
+        let json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+        user_plugins::write_user_plugin_file(&self.plugins_dir, &manifest_rel, &json)?;
+        self.reload_user_plugins();
+        self.activate_plugin(&pid);
+        self.save_choices();
+        // Ask the newest one first, and learn what it can do.
+        let _ = self.execute(KernelCommand::SetActiveLxSource { source_id: pid.clone() });
+        self.poll_runtime();
+        let _ = self.execute(KernelCommand::Sources { action: lx_contract::SourceAction::Start { id: pid } });
+        self.log(format!("已导入音源「{name}」({js_rel})"));
+        let notice = if updated { format!("已更新音源「{name}」") } else { format!("已导入音源「{name}」，优先使用") };
+        self.kernel_notice = Some((notice.clone(), std::time::Instant::now()));
+        Ok(notice)
+    }
+
+    pub fn read_plugin_source(&self, rel_path: &str) -> Result<String, String> {
+        user_plugins::read_user_plugin_file(&self.plugins_dir, rel_path)
+    }
+
+    fn active_layout_id(&self) -> String {
+        self.records.values().find(|r| r.manifest.group == PluginGroup::Layout && r.active).map_or_else(|| "layout.apple-music".into(), |r| r.manifest.id.clone())
+    }
+    pub fn active_layout(&self) -> LayoutTokens {
+        let used = self.records.values().filter(|r| r.manifest.group == PluginGroup::Layout && r.active);
+        let mut tokens = used.filter_map(|r| serde_json::from_value::<LayoutTokens>(r.manifest.config.clone()).ok()).next().unwrap_or_default();
+        // Pages added by an update also appear in layouts saved before it.
+        for item in default_sidebar_items() {
+            if !tokens.sidebar_items.iter().any(|i| i.id == item.id) {
+                tokens.sidebar_items.push(item);
+            }
+        }
+        tokens.settle();
+        tokens
+    }
+    /// Into the file of the layout in use. An official one gets a file of its own first.
+    fn write_layout(&mut self, layout: &LayoutTokens) -> Result<(), String> {
+        let id = self.active_layout_id();
+        let rel_path = self.fork_plugin_for_edit(&id)?;
+        let mut m = self.records.get(&id).ok_or("当前布局不存在")?.manifest.clone();
+        m.config = serde_json::to_value(layout).map_err(|e| e.to_string())?;
+        let json = serde_json::to_string_pretty(&m).map_err(|e| e.to_string())?;
+        user_plugins::write_user_plugin_file(&self.plugins_dir, &rel_path, &json)?;
+        self.reload_user_plugins();
+        self.log(format!("布局已保存到 plugins/{rel_path}"));
+        Ok(())
+    }
+    fn change_layout(&mut self, action: lx_contract::LayoutAction) -> Result<String, String> {
+        use lx_contract::LayoutAction::*;
+        let mut layout = self.active_layout();
+        match action {
+            Set { layout: change } => {
+                self.write_layout(&layout.with(&change)?)?;
+                Ok("ok".into())
+            }
+            Move { part, zone, place, x, y } => {
+                layout.put_part(&part, &zone, place, [x, y])?;
+                self.write_layout(&layout)?;
+                Ok("ok".into())
+            }
+            Save { name } => {
+                let name: String = name.trim().chars().take(40).collect();
+                if name.is_empty() {
+                    return Err("请填写预设名称".into());
+                }
+                // The same name again means the same preset, as long as it is one of the user's.
+                let own = |r: &&PluginRecord| r.manifest.group == PluginGroup::Layout && !self.builtin_ids.contains(&r.manifest.id);
+                let known = self.records.values().filter(own).find(|r| r.manifest.name == name).map(|r| r.manifest.id.clone());
+                let id = match known {
+                    Some(id) => id,
+                    None => {
+                        let slug = (1..).map(|n| format!("my-{n}")).find(|s| !self.records.contains_key(&format!("user.layout.{s}")) && !self.plugins_dir.join(format!("layouts/{s}.plugin.json")).exists()).expect("a free number");
+                        let (id, _) = user_plugins::scaffold_user_plugin(&self.plugins_dir, "layout", &slug, &name)?;
+                        self.reload_user_plugins();
+                        id
+                    }
+                };
+                self.activate_plugin(&id);
+                self.write_layout(&layout)?;
+                self.save_choices();
+                let message = format!("已保存布局预设「{name}」");
+                self.set_notice(message.clone());
+                Ok(message)
+            }
+            Reset => {
+                let id = self.active_layout_id();
+                if self.builtin_ids.contains(&id) {
+                    self.reset_plugin_override(&id)?;
+                } else {
+                    self.write_layout(&LayoutTokens::default())?;
+                }
+                self.set_notice("布局已恢复默认");
+                Ok("布局已恢复默认".into())
+            }
+        }
+    }
+
+    fn active_audio_engine_name(&self) -> String {
+        self.records
+            .values()
+            .find(|r| r.manifest.group == PluginGroup::AudioEngine && r.active)
+            .map(|r| r.manifest.name.clone())
+            .unwrap_or_else(|| "未挂载播放引擎".into())
+    }
+
+    fn active_dsp_names(&self) -> Vec<String> {
+        self.records
+            .values()
+            .filter(|r| r.manifest.group == PluginGroup::AudioDsp && r.enabled)
+            .map(|r| r.manifest.name.clone())
+            .collect()
+    }
+
+    fn views(&self) -> Views {
+        let mut group_order: Vec<PluginGroup> = PluginGroup::built_in_all().to_vec();
+        for rec in self.records.values() {
+            if !group_order.contains(&rec.manifest.group) {
+                group_order.push(rec.manifest.group.clone());
+            }
+        }
+
+        let sidebar_groups: Vec<SidebarGroupSummary> = group_order
+            .into_iter()
+            .map(|g| {
+                let members: Vec<&PluginRecord> = self
+                    .records
+                    .values()
+                    .filter(|r| r.manifest.group == g)
+                    .collect();
+                let enabled_count = members.iter().filter(|r| r.enabled).count();
+                let active_names = members
+                    .iter()
+                    .filter(|r| r.active)
+                    .map(|r| r.manifest.name.clone())
+                    .collect();
+                SidebarGroupSummary {
+                    id: g.id(),
+                    label: g.label_zh(),
+                    short_label: g.short_label(),
+                    exclusive: g.is_exclusive(),
+                    total_count: members.len(),
+                    enabled_count,
+                    active_names,
+                }
+            })
+            .collect();
+        Views {
+            plugins: Arc::new(self.records.values().cloned().collect()),
+            groups: Arc::new(sidebar_groups),
+            theme: self.active_theme(),
+            appearance: Arc::new(self.appearance()),
+            language: Arc::new(self.records.values().find(|r| r.manifest.group == PluginGroup::Language && r.active).map(|r| lx_contract::LanguageDto::of(&r.manifest.id, &r.manifest.config)).unwrap_or_default()),
+            layout: self.active_layout(),
+        }
+    }
+
+    pub fn snapshot(&mut self, platform_label: &str) -> KernelSnapshot {
+        self.poll_runtime();
+
+        let views = self.views.get(self.records.version(), || self.views());
+
+        let proj: RuntimeProjection = {
+            let gate = GateView {
+                records: &self.records,
+                plugins_dir: &self.plugins_dir,
+            };
+            if let Some(rt) = self.runtime.as_ref() {
+                rt.projection(&gate)
+            } else {
+                RuntimeProjection {
+                    playlists: self.fallback_playlists.clone().into(),
+                    active_playlist_id: "default".into(),
+                    active_playlist_title: "曲库".into(),
+                    tracks: self.fallback_tracks.clone().into(),
+                    volume: 75,
+                    speed_percent: 100,
+                    ..Default::default()
+                }
+            }
+        };
+
+        let mode_label = proj
+            .playback_modes
+            .get(proj.active_mode_idx)
+            .cloned()
+            .unwrap_or_else(|| "顺序播放".into());
+
+        let is_on = |pid: &str| {
+            self.records
+                .get(pid)
+                .is_some_and(|r| r.enabled && !matches!(r.security, SecurityLevel::Blocked(_)))
+        };
+        let plat_specs = [
+            ("wy", "网易云音乐", "网易云", "source.netease-public"),
+            ("tx", "QQ音乐", "QQ音乐", "source.qq-public"),
+            ("kg", "酷狗音乐", "酷狗", "source.kugou-public"),
+            ("kw", "酷我音乐", "酷我", "source.kuwo-public"),
+            ("mg", "咪咕音乐", "咪咕", "source.migu-public"),
+            ("qs", "汽水音乐", "汽水", "source.soda-public"),
+            ("bili", "哔哩哔哩", "B站", "source.bilibili-public"),
+            ("git", "歌曲索引", "索引", "source.song-index"),
+        ];
+        let any_plat = plat_specs.iter().any(|(_, _, _, pid)| is_on(pid));
+        let mut platforms = Vec::new();
+        for (id, label, short, pid) in plat_specs {
+            platforms.push(SourcePlatformDto {
+                id: id.into(),
+                label: label.into(),
+                short: short.into(),
+                plugin_id: pid.into(),
+                enabled: is_on(pid) && (id != "git" || !proj.options.song_index.is_empty()),
+            });
+        }
+        platforms.push(SourcePlatformDto {
+            id: "all".into(),
+            label: "聚合搜索".into(),
+            short: "聚合".into(),
+            plugin_id: "source.lx-sandbox".into(),
+            enabled: any_plat,
+        });
+
+        KernelSnapshot {
+            app_name: "LX Music".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            platform: platform_label.into(),
+            system: std::env::consts::OS.into(),
+            active_preset: self.active_preset.clone(),
+            presets: self.presets.clone(),
+            theme: views.theme,
+            appearance: views.appearance,
+            language: views.language,
+            layout: views.layout,
+            sidebar_groups: views.groups,
+            platforms,
+            plugins: views.plugins,
+            playlists: proj.playlists,
+            recent: proj.recent,
+            active_playlist_id: proj.active_playlist_id,
+            active_playlist_title: proj.active_playlist_title,
+            playlist_filter: proj.playlist_filter,
+            tracks: proj.tracks,
+            charts: proj.charts,
+            plaza: proj.plaza,
+            search: proj.search,
+            sound: proj.sound,
+            desktop_lyric: proj.desktop_lyric,
+            hotkeys: proj.hotkeys,
+            options: proj.options,
+            last_search_query: proj.last_search_query,
+            last_search_source: proj.last_search_source,
+            search_history:proj.search_history,
+            disliked_count:proj.disliked_count,
+            dislike_rules: proj.dislike_rules,
+            artwork:proj.artwork,
+            search_lists_mode: proj.search_lists_mode,
+            catalog_loading: proj.catalog_loading,
+            search_songlists: proj.search_songlists,
+            eq_presets: proj.eq_presets,
+            playback_modes: proj.playback_modes,
+            audio_devices: proj.audio_devices,
+            lyrics_lines: proj.lyrics_lines,
+            downloads: proj.downloads,
+            downloads_dir: proj.downloads_dir,
+            transfers: proj.transfers,
+            lists: proj.lists,
+            effects: proj.effects,
+            recognition: proj.recognition,
+            comments: proj.comments,
+            lyric_finder: proj.lyric_finder,
+            open_api: self.open_api_state.clone(),
+            original_dir: self.runtime.as_ref().map(|rt| rt.original_dir()).unwrap_or_default(),
+            song_key: proj.song_key,
+            mpv: proj.mpv,
+            jobs: proj.jobs,
+            sing: proj.sing,
+            scripts: proj.scripts,
+            video: proj.video,
+            sync: proj.sync,
+            cloud: proj.cloud,
+            folia: proj.folia,
+            accounts: proj.accounts,
+            sources: proj.sources,
+            playback: PlaybackSnapshot {
+                playing: proj.playing,
+                loading: proj.loading,
+                current_track: proj.current_track,
+                kept_in: proj.kept_in,
+                position_sec: proj.position_sec,
+                position_ms:proj.position_ms,
+                duration_sec: proj.duration_sec,
+                volume: proj.volume,
+                muted:proj.muted,
+                mode: mode_label,
+                active_mode_idx: proj.active_mode_idx,
+                speed_percent: proj.speed_percent,
+                active_eq_preset: proj.active_eq_preset,
+                active_device: proj.active_device,
+                active_engine: self.active_audio_engine_name(),
+                active_dsps: self.active_dsp_names(),
+                preferred_quality: if proj.preferred_quality.is_empty() {
+                    "320k".into()
+                } else {
+                    proj.preferred_quality
+                },
+                sleep_timer_rem_sec: proj.sleep_timer_rem_sec,
+                lyric_offset_ms: proj.lyric_offset_ms,
+                show_translation: proj.show_translation,
+                show_roman: proj.show_roman,
+                desktop_lyrics_open: proj.desktop_lyrics_open,
+                queue_count: proj.queue_count,
+                list: proj.list,
+                active_lx_source: if proj.active_lx_source.is_empty() {
+                    "auto".into()
+                } else {
+                    proj.active_lx_source
+                },
+                auto_skip_on_error: proj.auto_skip_on_error,
+                startup_auto_play: proj.startup_auto_play,
+                quality: proj.quality,
+                quality_detail: proj.quality_detail,
+                quality_lowered: proj.quality_lowered,
+                browser: proj.browser,
+                host_sound: proj.host_sound,
+                engine_note: proj.engine_note,
+            },
+            plugins_dir: self.plugins_dir.to_string_lossy().into_owned(),
+            mcp_enabled: self.is_mcp_enabled(),
+            status_message: self
+                .kernel_notice
+                .as_ref()
+                .filter(|(_, ts)| ts.elapsed() < std::time::Duration::from_secs(8))
+                .map(|(m, _)| m.clone())
+                .or(proj.status_message),
+            audit_log: self.audit_log.iter().rev().take(16).cloned().collect(),
+        }
+    }
+
+    fn log(&mut self, entry: impl Into<String>) {
+        self.audit_log.push(entry.into());
+        if self.audit_log.len() > 64 {
+            let drain = self.audit_log.len() - 64;
+            self.audit_log.drain(0..drain);
+        }
+    }
+}
+
+fn compute_dir_fingerprint(dir: &Path) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    fn walk(path: &Path, items: &mut Vec<(String, u64, u128)>) {
+        let Ok(rd) = std::fs::read_dir(path) else {
+            return;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                walk(&p, items);
+            } else if p.is_file() {
+                let name = p.to_string_lossy().to_string();
+                if name.ends_with(".plugin.json") || name.ends_with(".js") {
+                    if let Ok(meta) = entry.metadata() {
+                        let mtime = meta
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_nanos())
+                            .unwrap_or(0);
+                        items.push((name, meta.len(), mtime));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut items = Vec::new();
+    walk(dir, &mut items);
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut hasher = DefaultHasher::new();
+    items.hash(&mut hasher);
+    hasher.finish().max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn security_blocks_wildcard_domain_in_sandboxed_script() {
+        let bad = PluginManifest {
+            id: "bad.source".into(),
+            name: "Bad".into(),
+            version: "0.1.0".into(),
+            group: PluginGroup::Source,
+            runtime: lx_contract::PluginRuntime::SandboxedScript,
+            author: "x".into(),
+            description: "x".into(),
+            provides: vec!["media.source".into()],
+            requires: vec![],
+            permissions: vec![lx_contract::Permission::NetDomains(vec!["*".into()])],
+            platforms: vec![],
+            editable: true,
+            source_path: None,
+            config: serde_json::json!({}),
+        };
+        assert!(matches!(
+            security::audit_manifest(&bad),
+            SecurityLevel::Blocked(_)
+        ));
+    }
+}

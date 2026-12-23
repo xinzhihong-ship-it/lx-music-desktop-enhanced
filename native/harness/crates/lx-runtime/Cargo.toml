@@ -1,0 +1,57 @@
+[package]
+name = "lx-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+lofty = "0.22"
+base64 = "0.22"
+flate2 = "1"
+encoding_rs = "0.8"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+hound = "3.5"
+qrcodegen = "1.8"
+aes = "0.8"
+rsa = "0.9"
+sha1 = "0.10"
+sha2 = "0.10"
+roxmltree = "0.20"
+rodio = { version = "0.21.1", features = ["symphonia-alac"] }
+
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+webpki-roots = { version = "1", optional = true }
+
+[features]
+# The network of the other systems on Windows too, to try it there.
+portable-net = ["dep:rustls", "dep:webpki-roots"]
+
+[target.'cfg(not(windows))'.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+cc = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Storage_FileSystem",
+    "Win32_Networking_WinHttp",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_UI_Shell",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_Power",
+    "Win32_Media_Audio",
+] }

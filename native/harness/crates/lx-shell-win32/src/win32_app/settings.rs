@@ -1,0 +1,801 @@
+//! Settings: sections at the top, below them cards of rows with one control each.
+use super::kit::*;
+use super::slide::Slide;
+use super::*;
+use serde_json::json;
+
+const ROW: i32 = 46;
+const NOTED: i32 = 60;
+/// Width of the box with a shortcut.
+const KEY: i32 = 168;
+
+enum Control {
+    Switch(bool, HitAction),
+    /// Current value of a list that opens.
+    List(String, ActivePopover),
+    Choice(Vec<(String, bool, HitAction)>),
+    Buttons(Vec<(String, HitAction)>),
+    /// Position, where the filled part begins, shown value.
+    Slide(f32, f32, String, Slide),
+    /// Shortcuts of an action in the window and everywhere.
+    Keys(lx_contract::HotkeyDto, bool, bool),
+    /// Field of the desktop lyrics and its colour.
+    Color(&'static str, String),
+    /// Themes to choose from, the one in use, and those for light and dark.
+    Themes(Arc<Vec<lx_contract::ThemeCardDto>>, String, Option<(String, String)>, i32),
+    Nothing,
+}
+struct Line {
+    name: String,
+    note: String,
+    control: Control,
+}
+fn line(name: impl Into<String>, control: Control) -> Line {
+    Line { name: name.into(), note: String::new(), control }
+}
+impl Line {
+    fn note(mut self, note: impl Into<String>) -> Self {
+        self.note = note.into();
+        self
+    }
+    fn height(&self) -> i32 {
+        match self.control {
+            Control::Themes(.., height) => height,
+            _ if self.note.is_empty() => ROW,
+            _ => NOTED,
+        }
+    }
+}
+struct Group {
+    title: &'static str,
+    lines: Vec<Line>,
+}
+fn plugin(snap: &KernelSnapshot, id: &str) -> bool {
+    tray::enabled(snap, id)
+}
+fn run(cmd: KernelCommand) -> HitAction {
+    HitAction::Run(cmd)
+}
+fn button(label: &str, action: HitAction) -> Control {
+    Control::Buttons(vec![(label.into(), action)])
+}
+
+const TABS: [(&str, &str); 6] = [("play", "播放"), ("look", "外观"), ("desktop", "桌面歌词"), ("download", "下载"), ("keys", "快捷键"), ("link", "连接与备份")];
+
+pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
+    let head = p.header("设置", "");
+    let tabs: Vec<_> = TABS.iter().map(|(id, name)| (name.to_string(), p.st.settings_tab == *id, HitAction::SettingsTab(id))).collect();
+    let x = p.after(&head, "设置");
+    p.segments(x, head.top + p.px(2), &tabs);
+    let groups = match p.st.settings_tab {
+        "look" => look(snap, p.width() * 96 / p.st.dpi),
+        "desktop" => desktop(snap),
+        "download" => download(snap),
+        "keys" => shortcuts(snap),
+        "link" => link(snap, p.st.web_url.as_deref()),
+        _ => play(snap),
+    };
+    let folia = p.st.settings_tab == "link";
+    let total: i32 = groups.iter().map(|g| 30 + 16 + g.lines.iter().map(Line::height).sum::<i32>()).sum();
+    let mut y = p.scroll(p.px(total + if folia { folia::height(&snap.folia) } else { 0 } + 16));
+    for group in groups {
+        let th = p.th;
+        let r = rc(p.area.left, y, p.width(), p.px(24));
+        p.text(SMALL, r, group.title, &th.text_secondary, LEFT);
+        if matches!(group.lines[0].control, Control::Keys(..)) {
+            for (i, name) in ["窗口内", "所有程序"].into_iter().enumerate() {
+                let column = rc(r.right - p.px(16 + KEY * (2 - i as i32) + 8 * (1 - i as i32)), y, p.px(KEY), p.px(24));
+                p.text(CAPTION, column, name, &th.text_muted, CENTER);
+            }
+        }
+        y += p.px(30);
+        let height = group.lines.iter().map(|l| p.px(l.height())).sum();
+        let card = rc(p.area.left, y, p.width(), height);
+        if p.visible(&card) {
+            p.card(card);
+            let mut top = y;
+            for (i, line) in group.lines.into_iter().enumerate() {
+                let r = rc(card.left, top, card.right - card.left, p.px(line.height()));
+                if i > 0 {
+                    let color = p.hairline();
+                    p.fill(rc(r.left + p.px(16), r.top, r.right - r.left - p.px(16), 1), 0, Some(color), None);
+                }
+                if p.visible(&r) {
+                    draw(&mut p, r, line);
+                }
+                top = r.bottom;
+            }
+        }
+        y += height + p.px(16);
+    }
+    if folia {
+        y -= p.px(16);
+        folia::section(&mut p, y, &snap.folia);
+    }
+    p.end_scroll();
+}
+
+unsafe fn draw(p: &mut Pane, r: RECT, line: Line) {
+    let th = p.th;
+    let (left, right, mid) = (r.left + p.px(16), r.right - p.px(16), (r.top + r.bottom) / 2);
+    let mut edge = right;
+    match line.control {
+        Control::Nothing => {}
+        Control::Themes(themes, active, halves, _) => return themes::tiles(p, r, &themes, &active, halves),
+        Control::Switch(on, action) => {
+            edge = right - p.px(38);
+            p.switch(edge, mid - p.px(11), on, action);
+        }
+        Control::List(value, popover) => {
+            let w = (language::width(p.dc, p.st.fonts[SMALL], &value) + p.px(40)).clamp(p.px(120), p.px(300));
+            edge = right - w;
+            let b = rc(edge, mid - p.px(14), w, p.px(28));
+            let open = p.st.popover == popover;
+            let border = if open { argb(&th.accent, 200) } else { p.hairline() };
+            p.fill(b, 7, Some(argb(&th.bg_surface_hover, 150)), Some(border));
+            let text = RECT { left: b.left + p.px(12), right: b.right - p.px(24), ..b };
+            p.text(SMALL, text, &value, &th.text_primary, LEFT);
+            let mark = RECT { left: b.right - p.px(24), right: b.right - p.px(8), ..b };
+            p.text(CAPTION, mark, "▾", &th.text_muted, CENTER);
+            p.hit(b, HitAction::OpenDropdown(popover, b));
+        }
+        Control::Choice(items) => {
+            edge = right - p.segments_width(&items);
+            p.segments(edge, mid - p.px(15), &items);
+        }
+        Control::Buttons(items) => {
+            for (label, action) in items.into_iter().rev() {
+                let w = p.chip_width(&label);
+                edge -= w;
+                p.button(rc(edge, mid - p.px(14), w, p.px(28)), &label, Tone::Plain, Some(action));
+                edge -= p.px(8);
+            }
+        }
+        Control::Slide(at, from, value, kind) => {
+            let number = rc(right - p.px(56), r.top, p.px(56), r.bottom - r.top);
+            p.text(SMALL, number, &value, &th.text_primary, RIGHT);
+            let w = p.px(240);
+            edge = number.left - p.px(12) - w;
+            p.slider(rc(edge, mid - p.px(14), w, p.px(28)), at, from, kind);
+        }
+        Control::Keys(keys, local, global) => {
+            use lx_contract::HotkeyScope::*;
+            for (scope, key, on) in [(Global, &keys.global, global), (Local, &keys.local, local)] {
+                edge -= p.px(KEY);
+                let b = rc(edge, mid - p.px(14), p.px(KEY), p.px(28));
+                let waits = hotkeys::recording(scope, &keys.action);
+                let border = if waits { argb(&th.accent, 220) } else { p.hairline() };
+                p.fill(b, 7, Some(argb(if waits { &th.accent } else { &th.bg_surface_hover }, if waits { 28 } else { 130 })), Some(border));
+                let label = match key.as_str() {
+                    _ if waits => "请按下按键…".into(),
+                    "" => "未设置".into(),
+                    key => lx_contract::hotkey_label(key),
+                };
+                let color = if waits { &th.accent } else if key.is_empty() || !on { &th.text_muted } else { &th.text_primary };
+                p.text(SMALL, b, &label, color, CENTER);
+                p.hit(b, HitAction::Later(PostAction::RecordKey(scope, keys.action.clone())));
+                edge -= p.px(8);
+            }
+        }
+        Control::Color(key, now) => {
+            let other = !desk::COLORS.iter().any(|(hex, _)| *hex == now) && now != "#000000";
+            let mut dots: Vec<(String, bool)> = desk::COLORS.iter().filter(|(hex, _)| key == "played" || !hex.is_empty()).map(|(hex, _)| (hex.to_string(), *hex == now)).collect();
+            if key == "shadow" {
+                dots.push(("#000000".into(), now == "#000000"));
+            }
+            edge -= p.px(52);
+            let b = rc(edge, mid - p.px(13), p.px(52), p.px(26));
+            p.button(b, "其他…", if other { Tone::Soft } else { Tone::Quiet }, Some(HitAction::Later(PostAction::LyricColor(key))));
+            for (hex, on) in dots.into_iter().rev() {
+                edge -= p.px(28);
+                let (cx, cy, size) = (edge + p.px(13), mid, p.px(18));
+                let ring = rc(cx - size / 2 - p.px(3), cy - size / 2 - p.px(3), size + p.px(6), size + p.px(6));
+                if on {
+                    p.fill(ring, 12, None, Some(argb(&th.text_primary, 230)));
+                }
+                let dot = rc(cx - size / 2, cy - size / 2, size, size);
+                let border = p.hairline();
+                p.fill(dot, 9, Some(argb(if hex.is_empty() { &th.accent } else { &hex }, 255)), Some(border));
+                if hex.is_empty() {
+                    p.text(CAPTION, dot, "A", &th.accent_text, CENTER);
+                }
+                p.hit(ring, run(match key.strip_prefix("theme.") {
+                    Some(key) => themes::edit(json!({ key: hex })),
+                    None => desk::set(json!({ key: hex })),
+                }));
+            }
+        }
+    }
+    let text = RECT { left, right: edge - p.px(12), ..r };
+    if line.note.is_empty() {
+        p.text(BODY, text, &line.name, &th.text_primary, LEFT);
+    } else {
+        p.text(BODY, RECT { top: r.top + p.px(9), bottom: r.top + p.px(31), ..text }, &line.name, &th.text_primary, LEFT);
+        let left = text.left + if line.name.starts_with('　') { p.px(15) } else { 0 };
+        p.text(CAPTION, RECT { left, top: r.top + p.px(32), bottom: r.top + p.px(50), ..text }, &line.note, &th.text_muted, LEFT);
+    }
+}
+
+fn flag(name: &str, key: &str, on: bool) -> Line {
+    line(name, Control::Switch(on, run(tray::options(json!({ key: !on })))))
+}
+fn number(key: &str, now: u8, all: &[(u8, &str)]) -> Control {
+    Control::Choice(all.iter().map(|(n, name)| (name.to_string(), *n == now, run(tray::options(json!({ key: n }))))).collect())
+}
+pub(super) unsafe fn sleep_time(h: HWND) {
+    let field = form::Field::new("多少分钟后停止", "", form::Kind::Text);
+    let check = |v: &[String]| match v[0].trim().parse::<u32>() {
+        Result::Ok(1..=1440) => Result::Ok(()),
+        _ => Err("请输入 1 到 1440 之间的整数".to_string()),
+    };
+    if let Some(minutes) = form::show(h, "定时停止播放", "", "确定", vec![field], &check).and_then(|v| v[0].trim().parse().ok()) {
+        tray::run(h, KernelCommand::SetSleepTimer { minutes });
+    }
+}
+
+fn play(snap: &KernelSnapshot) -> Vec<Group> {
+    let now = &snap.playback;
+    let mode = snap.playback_modes.get(now.active_mode_idx).cloned().unwrap_or_default();
+    let o = &snap.options;
+    let mut trouble = vec![line("重试次数", number("retries", o.retries, &[(0, "不重试"), (1, "1"), (2, "2"), (3, "3"), (5, "5")])).note("播放失败时，同一首歌再试几次")];
+    trouble.push(line("每首歌询问的音源", number("scripts", o.scripts, &[(1, "1 个"), (2, "2 个"), (3, "3 个"), (0, "全部")])).note("一个音源没有找到时，最多问几个"));
+    for place in 0..lx_contract::STEPS.len().min(o.steps.len() + 1) {
+        let choices = lx_contract::STEPS.iter().map(|(id, name)| (Some(*id), *name)).chain([(None, "无")]).map(|(id, name)| {
+            let on = o.steps.get(place).map(String::as_str) == id;
+            (name.to_string(), on, run(tray::options(json!({ "steps": lx_contract::steps_with(&o.steps, place, id) }))))
+        });
+        let row = line(["先尝试", "然后", "最后"][place], Control::Choice(choices.collect()));
+        trouble.push(if place == 0 { row.note("换平台：播放其他平台上的同一首歌") } else { row });
+    }
+    if !o.steps.is_empty() {
+        trouble.push(flag("严格音质", "strict_quality", o.strict_quality).note("实际音质低于音源所说的音质时，按上面的顺序继续尝试"));
+    }
+    trouble.push(line("仍然失败时自动切歌", Control::Switch(now.auto_skip_on_error, HitAction::SetAutoSkipOnError(!now.auto_skip_on_error))));
+    let mut all = vec![
+        Group {
+            title: "声音",
+            lines: vec![
+                line("播放引擎", Control::List(now.active_engine.clone(), ActivePopover::SettingsEngine)),
+                line("输出设备", Control::List(now.active_device.clone(), ActivePopover::SettingsDevice)),
+                line("优先音质", Control::List(quality_full_label(&now.preferred_quality).into(), ActivePopover::SettingsQuality)).note("歌曲没有这个音质时，按下面「无法播放时」的顺序处理"),
+                line("音源", Control::List(active_lx_source_display(snap), ActivePopover::SettingsSource)).note("音源负责提供歌曲的播放地址"),
+                line("音效", button("打开", HitAction::SwitchPage("effects".into()))),
+            ],
+        },
+        Group {
+            title: "播放",
+            lines: vec![
+                line("播放模式", Control::List(mode, ActivePopover::SettingsMode)),
+                line("播放速度", Control::List(format!("{:.2}x", now.speed_percent as f32 / 100.), ActivePopover::SettingsSpeed)),
+                line("启动后自动播放", Control::Switch(now.startup_auto_play, HitAction::SetStartupAutoPlay(!now.startup_auto_play))),
+                flag("记住播放进度", "keep_position", o.keep_position).note("下次启动时从上次的位置继续"),
+                flag("提前加载下一首", "prepare_next", o.prepare_next).note("切到下一首时不用等待"),
+                flag("播放时阻止电脑睡眠", "keep_awake", o.keep_awake).note("屏幕仍然可以关闭"),
+                flag("输出设备断开时暂停", "stop_on_unplug", o.stop_on_unplug).note("关闭时改用系统默认设备继续播放"),
+                flag("定时停止前播完当前歌曲", "finish_song", o.finish_song).note("时间到了也先把这首歌放完"),
+                flag("手动选歌后重新随机", "fresh_shuffle", o.fresh_shuffle).note("随机播放会放完整个歌单再重复，开启后每次选歌都重新开始"),
+            ],
+        },
+        Group { title: "无法播放时", lines: trouble },
+        Group {
+            title: "歌单与搜索",
+            lines: vec![flag("显示歌曲的平台", "show_platform", o.show_platform).note("在歌曲列表里标出来自哪个平台"),
+                line("搜索记录", number("history", o.history, &[(0, "不保存"), (12, "12 条"), (30, "30 条"), (50, "50 条")])),
+                flag("显示热门搜索", "hot_search", o.hot_search),
+                flag("打开搜索页时定位到搜索框", "focus_search", o.focus_search),
+                flag("离开搜索页时清空搜索框", "clear_search", o.clear_search),
+                line("新添加的歌曲", Control::Choice([("放在顶部", true), ("放在底部", false)].map(|(name, on)| {
+                (name.to_string(), snap.lists.add_first == on, HitAction::Run(KernelCommand::Lists { action: lx_contract::ListsAction::AddFirst { on } }))
+            }).into()))],
+        },
+    ];
+    if let Some(wanted) = mpv_wanted(&snap.mpv) {
+        all[0].lines.insert(1, wanted);
+    }
+    if let Some(mpv) = mpv(snap) {
+        all.insert(1, mpv);
+    }
+    all
+}
+
+/// Changes the user's own theme while looking at it.
+fn theme_editor(snap: &KernelSnapshot) -> Option<Group> {
+    use lx_contract::AppearanceAction::*;
+    let (a, th) = (&snap.appearance, &snap.theme);
+    let now = a.themes.iter().find(|t| t.id == a.active && t.own)?;
+    let e = &a.edited;
+    let part = |name: &str, key: &'static str, full: &'static str, color: &str| {
+        let own = e[key].is_string();
+        let mut all = vec![(if own { color.to_owned() } else { "选择…".into() }, HitAction::Later(PostAction::LyricColor(full)))];
+        if own {
+            all.push(("自动".into(), run(themes::edit(json!({ key: null })))));
+        }
+        line(name, Control::Buttons(all))
+    };
+    let slide = |value: u64, kind| Control::Slide(value as f32 / 100., 0., format!("{value}%"), kind);
+    let mut lines = vec![
+        line("名称", button(&now.name, HitAction::Later(PostAction::ThemeName))),
+        line("深色", Control::Switch(th.dark, run(themes::edit(json!({ "dark": !th.dark }))))),
+        line("主题色", Control::Color("theme.accent", e["accent"].as_str().unwrap_or_default().to_uppercase())),
+        line("界面染色", slide(e["tint"].as_u64().unwrap_or(0), Slide::ThemeTint)).note("背景带多少主题色"),
+        part("背景颜色", "bg_canvas", "theme.bg_canvas", &th.bg_canvas),
+        part("侧栏颜色", "bg_sidebar", "theme.bg_sidebar", &th.bg_sidebar),
+        part("文字颜色", "text_primary", "theme.text_primary", &th.text_primary),
+    ];
+    let mut picture = vec![("选择…".to_string(), HitAction::Later(PostAction::ThemePicture))];
+    if now.picture {
+        picture.push(("移除".into(), run(themes::act(Picture { path: String::new() }))));
+    }
+    lines.push(line("背景图片", Control::Buttons(picture)));
+    if now.picture {
+        lines.push(line("图片遮盖", slide(th.dim.into(), Slide::ThemeDim)).note("越高文字越清楚"));
+    }
+    lines.push(line("删除这个主题", button("删除…", HitAction::Later(PostAction::ThemeRemove))));
+    Some(Group { title: "编辑主题", lines })
+}
+
+fn look(snap: &KernelSnapshot, width: i32) -> Vec<Group> {
+    use lx_contract::AppearanceAction::*;
+    let a = &snap.appearance;
+    let halves = a.follow.then(|| (a.light.clone(), a.dark.clone()));
+    let choose = |key: &str, now: &str, items: &[(&str, &str)]| Control::Choice(items.iter().map(|(id, name)| (name.to_string(), *id == now, run(tray::options(json!({ key: id }))))).collect());
+    let mut groups = vec![Group { title: "主题", lines: vec![
+        line("跟随系统深浅色", Control::Switch(a.follow, run(themes::act(Follow { on: !a.follow })))).note(if a.follow { "分别选择一个浅色主题和一个深色主题" } else { "Windows 切换深浅色时，自动更换主题" }),
+        line("", Control::Themes(a.themes.clone(), a.active.clone(), halves, themes::height(a.themes.len(), width))),
+        line("新建主题", button("新建", run(themes::act(New { name: String::new() })))).note("以正在使用的主题为起点，改动立即可见"),
+    ] }];
+    groups.extend(theme_editor(snap));
+    let mut views = vec![("scroll", "滚动"), ("flow", "流动"), ("steps", "阶梯"), ("tilt", "倾诉")];
+    if snap.sing.enabled {
+        views.push(("sing", "K 歌"));
+    }
+    let sizes = [(15, "小"), (16, "标准"), (18, "大")].map(|(n, name)| (name.to_string(), snap.layout.font_size == n, HitAction::FontSize(n)));
+    let presets = snap.presets.iter().map(|preset| {
+        let control = button(if preset.id == snap.active_preset { "恢复" } else { "应用" }, HitAction::ApplyPreset(preset.id.clone()));
+        line(&preset.name, control).note(&preset.description)
+    });
+    groups.extend([
+        Group { title: "文字", lines: vec![
+            line("界面语言", Control::Choice(snap.plugins.iter().filter(|p| p.manifest.group.id() == "language").map(|p| (p.manifest.name.clone(), p.active, run(KernelCommand::ActivatePlugin { plugin_id: p.manifest.id.clone() }))).collect())),
+            line("字号", Control::Choice(sizes.into())),
+        ] },
+        Group { title: "歌词", lines: vec![
+            line("歌词页字号", Control::Choice([70u16, 85, 100, 120, 140, 170, 200].map(|n| (format!("{n}%"), n == snap.options.lyric_size, run(tray::options(json!({ "lyric_size": n }))))).into())),
+            line("显示方式", choose("lyric_view", &snap.options.lyric_view, &views)).note("滚动显示整首歌词，流动、阶梯、倾诉每次演一句，K 歌显示音高和下一句的开始时间"),
+            flag("火花", "lyric_sparks", snap.options.lyric_sparks).note("每个字唱出时向四周散开，滚动时不显示"),
+            line("对齐", choose("lyric_align", &snap.options.lyric_align, &[("left", "靠左"), ("center", "居中"), ("right", "靠右")])),
+            flag("逐字点亮", "lyric_words", snap.options.lyric_words).note("关闭后整行一起点亮"),
+            flag("显示繁体字", "traditional", snap.options.traditional),
+            flag("罗马音放在译文上方", "swap_lyrics", snap.options.swap_lyrics),
+            line("频谱", Control::Switch(plugin(snap, bars::ID), HitAction::TogglePlugin(bars::ID.into()))).note("在歌词页随音乐起伏"),
+        ] },
+        Group { title: "窗口", lines: vec![
+            flag("动画", "animations", snap.options.animations).note("关闭后页面直接到位，也更省电"),
+            line("启动方式", choose("start_in", &snap.options.start_in, &[("", "每次询问"), ("window", "应用窗口"), ("browser", "网页")])).note("网页在浏览器里打开，程序留在托盘"),
+            flag("启动时全屏显示歌词", "start_full", snap.options.start_full),
+            flag("关闭窗口时收到托盘", "close_to_tray", snap.options.close_to_tray).note("继续在后台播放，从托盘图标打开或退出"),
+            line("托盘图标", choose("tray_icon", &snap.options.tray_icon, &[("app", "软件图标"), ("origin", "原版绿色"), ("white", "白色"), ("black", "黑色"), ("auto", "跟随系统深浅")])),
+            flag("在任务栏图标上显示进度", "taskbar_progress", snap.options.taskbar_progress),
+            flag("在系统媒体面板中显示", "media_card", snap.options.media_card),
+        ] },
+        Group { title: "预设", lines: presets.collect() },
+        Group { title: "插件", lines: vec![line("插件中心", button("打开", HitAction::SwitchPage("plugins".into()))).note(&snap.plugins_dir)] },
+    ]);
+    groups
+}
+
+fn island(snap: &KernelSnapshot) -> Group {
+    let on = plugin(snap, island::ID);
+    let mut lines = vec![line("显示歌词岛", Control::Switch(on, HitAction::TogglePlugin(island::ID.into()))).note("屏幕顶部的黑色胶囊，鼠标停留时展开成迷你播放器")];
+    if on {
+        lines.push(flag("保持展开", "island_open", snap.options.island_open));
+        if snap.options.island_place.is_some() {
+            lines.push(line("位置", button("放回屏幕顶部", run(tray::options(json!({ "island_place": null }))))));
+        }
+    }
+    Group { title: "歌词岛", lines }
+}
+
+fn desktop(snap: &KernelSnapshot) -> Vec<Group> {
+    let id = "lyrics.desktop-overlay";
+    if !plugin(snap, id) {
+        return vec![island(snap), Group { title: "桌面歌词", lines: vec![line("桌面歌词插件已停用", button("启用插件", HitAction::TogglePlugin(id.into())))] }];
+    }
+    let d = &snap.desktop_lyric;
+    let set = |key: &str, value: serde_json::Value| run(desk::set(json!({ key: value })));
+    let flag = |name: &str, key: &str, on: bool| line(name, Control::Switch(on, set(key, json!(!on))));
+    let pick = |key: &str, now: &str, items: &[(&str, &str)]| Control::Choice(items.iter().map(|(id, name)| (name.to_string(), *id == now, set(key, json!(id)))).collect());
+    let slide = |now: u16, low: u16, high: u16, unit: &str, kind| Control::Slide((now.saturating_sub(low)) as f32 / (high - low) as f32, 0., format!("{now}{unit}"), kind);
+    let split = d.mode != "single";
+    vec![
+        island(snap),
+        Group {
+            title: "桌面歌词",
+            lines: vec![
+                line("显示桌面歌词", Control::Switch(snap.playback.desktop_lyrics_open, HitAction::ToggleDesktopLyrics)),
+                line("显示方式", pick("mode", &d.mode, &desk::MODES)),
+                line("排列方向", Control::Choice([("横排", false), ("竖排", true)].map(|(name, on)| (name.into(), d.vertical == on, run(desk::set(json!({ "vertical": on, "place": null }))))).into())),
+                line("对齐", pick("align", &d.align, &[("left", "靠左"), ("center", if split { "左右错开" } else { "居中" }), ("right", "靠右")])),
+                flag("逐字点亮", "words", d.words),
+            ],
+        },
+        Group {
+            title: "样式",
+            lines: vec![
+                line("字体", button(if d.font.is_empty() { "跟随主题" } else { &d.font }, HitAction::Later(PostAction::LyricFont))),
+                line("字号", slide(d.size, 12, 96, "", Slide::LyricSize)),
+                line("行距", slide(d.gap, 0, 80, "", Slide::LyricGap)),
+                line("不透明度", slide(d.opacity as u16, 10, 100, "%", Slide::LyricOpacity)),
+                line("已唱颜色", Control::Color("played", d.played.clone())),
+                line("未唱颜色", Control::Color("color", d.color.clone())),
+                line("阴影颜色", Control::Color("shadow", d.shadow.clone())),
+            ],
+        },
+        Group {
+            title: "窗口",
+            lines: vec![
+                flag("锁定歌词", "locked", d.locked).note("鼠标穿透。把鼠标移到歌词上，点出现的锁即可解锁"),
+                flag("总在其他窗口之上", "on_top", d.on_top),
+                flag("自动刷新置顶", "raise", d.raise).note("置顶后仍被某些程序遮挡时开启"),
+                flag("不能拖出屏幕", "inside", d.inside),
+                flag("有程序全屏时隐藏", "fullscreen_hide", d.fullscreen_hide),
+                flag("暂停时变淡", "pause_fade", d.pause_fade),
+                flag("锁定后鼠标移入时变淡", "hover_fade", d.hover_fade),
+                flag("在任务栏显示", "taskbar", d.taskbar).note("录屏软件找不到歌词窗口时开启"),
+                line("恢复默认", Control::Buttons(vec![
+                    ("窗口位置".into(), run(KernelCommand::DesktopLyric { action: lx_contract::DesktopLyricAction::ResetWindow })),
+                    ("全部设置".into(), run(KernelCommand::DesktopLyric { action: lx_contract::DesktopLyricAction::Reset })),
+                ])),
+            ],
+        },
+    ]
+}
+
+fn shortcuts(snap: &KernelSnapshot) -> Vec<Group> {
+    use lx_contract::{HotkeyAction, HotkeyScope::*};
+    if !plugin(snap, hotkeys::ID) {
+        return vec![Group { title: "快捷键", lines: vec![line("快捷键插件已停用", button("启用插件", HitAction::TogglePlugin(hotkeys::ID.into())))] }];
+    }
+    let keys = &snap.hotkeys;
+    let act = |action| run(KernelCommand::Hotkeys { action });
+    let mut groups = vec![Group {
+        title: "开关",
+        lines: vec![
+            line("窗口内快捷键", Control::Switch(keys.local_on, act(HotkeyAction::Enable { scope: Local, on: !keys.local_on }))),
+            line("全局快捷键", Control::Switch(keys.global_on, act(HotkeyAction::Enable { scope: Global, on: !keys.global_on }))).note("在其他程序里也能使用"),
+            if system::has_card() {
+                line("键盘上的播放键", Control::Nothing).note("由系统媒体面板处理，可在「外观」中关闭面板后单独设置")
+            } else {
+                line("键盘上的播放键", Control::Switch(keys.media, act(HotkeyAction::Media { on: !keys.media })))
+            },
+        ],
+    }];
+    for title in ["播放", "桌面歌词", "窗口"] {
+        let lines = keys.list.iter().filter(|k| k.group == title).map(|k| {
+            let row = line(&k.name, Control::Keys(k.clone(), keys.local_on, keys.global_on));
+            if k.taken { row.note("全局快捷键已被其他程序占用") } else { row }
+        });
+        groups.push(Group { title, lines: lines.collect() });
+    }
+    groups.push(Group { title: "修改", lines: vec![line("恢复默认快捷键", button("恢复默认", act(HotkeyAction::Reset))).note("点按上面的按键框，再按下新的按键。Delete 清除，Esc 取消。")] });
+    groups
+}
+
+fn download(snap: &KernelSnapshot) -> Vec<Group> {
+    let (loads, turns) = ("integration.downloader", "dsp.wav-converter");
+    if !plugin(snap, loads) {
+        return vec![Group { title: "下载", lines: vec![line("下载中心插件已停用", button("启用插件", HitAction::TogglePlugin(loads.into())))] }];
+    }
+    let d = &snap.transfers.settings;
+    let set = |key: &str, value: serde_json::Value| run(transfers::set(json!({ key: value })));
+    let flag = |name: &str, key: &str, on: bool| line(name, Control::Switch(on, set(key, json!(!on))));
+    let mut place = vec![("更改…".to_string(), HitAction::Later(PostAction::DownloadPlace)), ("打开".to_string(), HitAction::Later(PostAction::OpenFolder(PathBuf::from(&snap.downloads_dir))))];
+    if !d.folder.is_empty() {
+        place.push(("恢复默认".into(), set("folder", json!(""))));
+    }
+    let names = ["歌名 - 歌手", "歌手 - 歌名", "歌名"];
+    let mut naming: Vec<_> = names.iter().map(|n| (n.to_string(), d.name == *n, set("name", json!(n)))).collect();
+    naming.push(("自定义…".into(), !names.contains(&d.name.as_str()), HitAction::Later(PostAction::DownloadName)));
+    let count = (1..=6u8).map(|n| (n.to_string(), d.parallel == n, set("parallel", json!(n)))).collect();
+    // What else goes in shows once the lyrics themselves do.
+    let kinds = |title: &str, prefix: &str, note: &str, on: [bool; 4]| {
+        let mut all = vec![flag(title, &format!("{prefix}_lyrics"), on[0]).note(note)];
+        if on[0] {
+            for (name, key, note, on) in [
+                ("　包含翻译", "translation", "外语歌词下面加上中文翻译", on[1]),
+                ("　包含罗马音", "roman", "标出日语、韩语、粤语等歌词的读音", on[2]),
+                ("　包含逐字歌词", "words", "用 LX Music 播放时能逐字点亮", on[3]),
+            ] {
+                all.push(flag(name, &format!("{prefix}_{key}"), on).note(note));
+            }
+        }
+        all
+    };
+    let mut inside = vec![flag("嵌入封面", "picture", d.picture).note("封面图片存进歌曲文件里，在其他播放器、手机和车机上也能看到")];
+    inside.extend(kinds("嵌入歌词", "tag", "歌词存进歌曲文件里，支持的播放器能直接显示", [d.tag_lyrics, d.tag_translation, d.tag_roman, d.tag_words]));
+    let mut beside = kinds("同时保存歌词文件", "file", "在歌曲旁边存一个同名的 .lrc 文件，给不显示内嵌歌词的播放器用", [d.file_lyrics, d.file_translation, d.file_roman, d.file_words]);
+    if d.file_lyrics {
+        let codes = [("UTF-8", false), ("GBK", true)].map(|(name, on)| (name.to_string(), d.gbk == on, set("gbk", json!(on))));
+        beside.push(line("歌词文件编码", Control::Choice(codes.into())).note("某些设备上中文乱码时选择 GBK"));
+    }
+    let mut after = vec![];
+    if plugin(snap, turns) {
+        after.push(flag("下载无损歌曲后转换格式", "convert", d.convert).note("例如把 FLAC 转成 MP3，文件更小"));
+        if d.convert {
+            let name = snap.transfers.formats.iter().find(|f| f.id == d.format).map_or(d.format.as_str(), |f| &f.name);
+            after.push(line("目标格式", button(name, HitAction::Later(PostAction::DownloadFormat))));
+            after.push(flag("转换成功后删除原文件", "delete_source", d.delete_source).note("只留下转换后的文件"));
+        }
+    } else {
+        after.push(line("音频格式转换插件已停用", button("启用插件", HitAction::TogglePlugin(turns.into()))));
+    }
+    vec![
+        Group {
+            title: "保存",
+            lines: vec![
+                line("下载目录", Control::Buttons(place)).note(&snap.downloads_dir),
+                flag("按歌单分文件夹", "by_list", d.by_list).note("每个歌单的歌曲放进一个同名文件夹"),
+                line("文件命名", Control::Choice(naming)).note(format!("例如：{}", lx_runtime::download::example(&d.name))),
+                flag("跳过同名文件", "skip_existing", d.skip_existing).note("关闭后会覆盖原有文件"),
+            ],
+        },
+        Group {
+            title: "下载",
+            lines: vec![
+                line("同时下载", Control::Choice(count)).note("数量过多可能会被音源限制"),
+                flag("自动换源", "other_source", d.other_source).note("原平台无法下载时，用其他平台的同一首歌"),
+            ],
+        },
+        Group { title: "写进歌曲文件的内容", lines: inside },
+        Group { title: "歌词文件", lines: beside },
+        Group { title: "格式转换", lines: after },
+    ]
+}
+
+pub(super) unsafe fn proxy(h: HWND) {
+    let Some(snap) = picked::state() else { return };
+    let fields = vec![form::Field::new("主机:端口", &snap.options.proxy, form::Kind::Text)];
+    let check = |all: &[String]| lx_runtime::net::tidy_proxy(&all[0]).map(|_| ()).map_err(|e| e.to_string());
+    if let Some(proxy) = form::show(h, "HTTP 代理", "例如 127.0.0.1:7890。清空后不使用代理。", "确定", fields, &check).and_then(|mut all| all.pop()) {
+        let on = !proxy.trim().is_empty();
+        tray::run(h, tray::options(json!({ "proxy": proxy, "proxy_on": on })));
+    }
+}
+
+pub(super) unsafe fn song_index(h: HWND) {
+    let Some(snap) = picked::state() else { return };
+    let o = &snap.options;
+    let fields = vec![
+        form::Field::new("列表地址", &o.song_index, form::Kind::Text),
+        form::Field::new(if o.song_index_token { "访问令牌（留空沿用已保存的）" } else { "访问令牌（公开的地址不用填）" }, "", form::Kind::Secret),
+    ];
+    let check = |all: &[String]| lx_runtime::song_index::check(&all[0], &all[1]).map(|_| ()).map_err(|e| e.to_string());
+    let note = "列表是一个 JSON 文件，格式与原版的 GitCode 音乐索引相同，歌曲路径从它所在的位置算起。清空地址后不再使用。";
+    if let Some(all) = form::show(h, "歌曲索引", note, "确定", fields, &check) {
+        let token = Some(all[1].trim().to_string()).filter(|t| !t.is_empty());
+        tray::run(h, KernelCommand::Options { action: lx_contract::OptionsAction::Index { url: all[0].clone(), token } });
+    }
+}
+
+pub(super) unsafe fn save_lists(h: HWND) {
+    let filter = "洛雪歌单 (*.lxmc)\0*.lxmc\0JSON (*.json)\0*.json\0文本 (*.txt)\0*.txt\0表格 (*.csv)\0*.csv\0\0";
+    if let Some(path) = pick_file_named(h, "导出全部歌单", filter, true, "lxmc", "LX Music 歌单.lxmc") {
+        lists::save(h, &path, KernelCommand::ExportBackup { target_path: path.clone() });
+    }
+}
+pub(super) unsafe fn save_settings(h: HWND) {
+    if let Some(path) = pick_file_named(h, "导出设置", "设置 (*.json)\0*.json\0\0", true, "json", "LX Music 设置.json") {
+        lists::save(h, &path, KernelCommand::Moving { action: lx_contract::MovingAction::SaveSettings { path: path.clone() } });
+    }
+}
+pub(super) unsafe fn move_in(h: HWND) {
+    let Some(snap) = picked::state() else { return };
+    let folder = if snap.original_dir.is_empty() {
+        match kit::pick_folder(h, "选择原版 LX Music 的数据文件夹") {
+            Some(folder) => folder,
+            None => return,
+        }
+    } else {
+        String::new()
+    };
+    let fields = lx_contract::PARTS.map(|(_, name)| form::Field::new(name, "1", form::Kind::Switch)).into();
+    let check = |all: &[String]| if all.iter().any(|v| v == "1") { Result::Ok(()) } else { Err("请至少选择一项".to_string()) };
+    let note = "已有的歌单会保留，只补充新的歌曲。原版的数据不会改动。";
+    if let Some(all) = form::show(h, "从原版 LX Music 导入", note, "导入", fields, &check) {
+        let parts = lx_contract::PARTS.iter().zip(all).filter(|(_, on)| on == "1").map(|((id, _), _)| id.to_string()).collect();
+        tray::run(h, KernelCommand::Moving { action: lx_contract::MovingAction::Original { folder, parts } });
+    }
+}
+pub(super) unsafe fn api_port(h: HWND) {
+    let Some(snap) = picked::state() else { return };
+    let fields = vec![form::Field::new("1024 到 65535", snap.options.api_port.to_string(), form::Kind::Text)];
+    let port = |all: &[String]| all[0].trim().parse::<u16>().ok().filter(|p| *p >= 1024);
+    let check = |all: &[String]| port(all).map(|_| ()).ok_or("请填写 1024 到 65535 之间的数字".to_string());
+    if let Some(all) = form::show(h, "开放 API 端口", "原版使用 23330。", "确定", fields, &check) {
+        tray::run(h, tray::options(json!({ "api_port": port(&all) })));
+    }
+}
+pub(super) unsafe fn mpv_path(h: HWND) {
+    if let Some(path) = pick_single_file(h, "选择 MPV 程序", "MPV\0mpv.exe;mpv.com\0", false, "exe") {
+        tray::run(h, tray::options(json!({ "mpv_path": path })));
+    }
+}
+pub(super) unsafe fn mpv_args(h: HWND) {
+    let Some(snap) = picked::state() else { return };
+    let split = |all: &str| all.lines().map(str::to_string).collect::<Vec<_>>();
+    let fields = vec![form::Field::new("每行一个参数", snap.options.mpv_args.join("\r\n"), form::Kind::Lines)];
+    let check = |all: &[String]| lx_runtime::mpv::check_args(&split(&all[0])).map(|_| ());
+    let note = "例如 --audio-buffer=0.5 或 --audio-channels=stereo。只接受声音输出和缓冲相关的参数。";
+    if let Some(text) = form::show(h, "MPV 启动参数", note, "确定", fields, &check).and_then(|mut all| all.pop()) {
+        tray::run(h, tray::options(json!({ "mpv_args": split(&text) })));
+    }
+}
+/// Fetching MPV, as long as there is none.
+fn mpv_wanted(m: &lx_contract::MpvDto) -> Option<Line> {
+    if m.found {
+        return None;
+    }
+    Some(if m.installing {
+        line("MPV", button("取消", run(KernelCommand::Mpv { action: lx_contract::MpvAction::Stop }))).note(&m.note)
+    } else if m.megabytes == 0 {
+        line("MPV", Control::Nothing).note(&m.offer)
+    } else {
+        let what = if m.failed { "重试" } else { "下载安装…" };
+        line("MPV", button(what, HitAction::ActivatePlugin(lx_contract::MPV_ENGINE.into()))).note(if m.note.is_empty() { "另一个播放引擎，能独占输出设备、指定采样率，也用来播放 MV" } else { &m.note })
+    })
+}
+/// Its engine was chosen and there is no MPV.
+pub(super) unsafe fn install_mpv(h: HWND) {
+    let Some(m) = picked::state().map(|snap| snap.mpv) else { return };
+    if m.installing {
+        return;
+    }
+    if m.megabytes == 0 {
+        form::show(h, "没有找到 MPV", &m.offer, "好", vec![], &|_| Result::Ok(()));
+    } else if form::show(h, "没有找到 MPV，要现在安装吗？", &m.offer, "下载安装", vec![], &|_| Result::Ok(())).is_some() {
+        tray::run(h, KernelCommand::Mpv { action: lx_contract::MpvAction::Install { then_use: true } });
+    }
+}
+/// Only while MPV is the engine, others have nothing to set.
+fn mpv(snap: &KernelSnapshot) -> Option<Group> {
+    let o = &snap.options;
+    if !snap.playback.active_engine.contains("MPV") {
+        return None;
+    }
+    let mut place = vec![("选择…".to_string(), HitAction::Later(PostAction::MpvPath))];
+    if !o.mpv_path.is_empty() {
+        place.insert(0, ("自动查找".into(), HitAction::Run(tray::options(json!({ "mpv_path": "" })))));
+    }
+    let rates = [(0, "跟随歌曲"), (44100, "44.1k"), (48000, "48k"), (96000, "96k"), (192000, "192k")];
+    Some(Group {
+        title: "MPV",
+        lines: vec![
+            flag("原样输出", "mpv_pure", o.mpv_pure).note("不使用音效和音量均衡"),
+            flag("独占输出设备", "mpv_exclusive", o.mpv_exclusive).note("播放时其他程序没有声音"),
+            line("采样率", Control::Choice(rates.map(|(hz, name)| (name.to_string(), o.mpv_rate == hz, HitAction::Run(tray::options(json!({ "mpv_rate": hz }))))).into())),
+            line("启动参数", button(&if o.mpv_args.is_empty() { "填写…".to_string() } else { format!("{} 个", o.mpv_args.len()) }, HitAction::Later(PostAction::MpvArgs))),
+            line("程序位置", Control::Buttons(place)).note(if o.mpv_path.is_empty() { "自动找到的 MPV" } else { &o.mpv_path }),
+        ],
+    })
+}
+
+const HOME: &str = "https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced";
+fn link(snap: &KernelSnapshot, web: Option<&str>) -> Vec<Group> {
+    let mut reach = vec![match web {
+        Some(url) => line("网页版", button("在浏览器中打开", HitAction::OpenWebUrl(url.into()))).note(url),
+        None => line("网页版", Control::Nothing).note("启动时加 --web 开启"),
+    }];
+    reach.push(line("MCP", Control::Switch(snap.mcp_enabled, HitAction::TogglePlugin("integration.mcp-server".into()))).note("让 AI 助手搜歌、播放和修改设置"));
+    if plugin(snap, instance::ID) {
+        reach.push(flag("打开 lxmusic:// 链接", "links", snap.options.links).note("点击网页里的链接时搜索、打开歌单或播放"));
+    }
+    let o = &snap.options;
+    if plugin(snap, "integration.open-api") {
+        let state = &snap.open_api;
+        let note = if !state.error.is_empty() { state.error.clone() } else if state.addresses.is_empty() { "供直播歌词等第三方程序读取播放状态和控制播放。开启后任何网页都能使用".into() } else { state.addresses.join("　") };
+        reach.push(flag("开放 API 端口", "api_on", o.api_on).note(note));
+        if o.api_on {
+            reach.push(flag("局域网内的设备也能使用", "api_lan", o.api_lan));
+            reach.push(line("端口", button(&o.api_port.to_string(), HitAction::Later(PostAction::ApiPort))));
+        }
+    }
+    let mut network = vec![
+        flag("使用代理", "proxy_on", o.proxy_on).note("关闭时按系统设置连接。局域网内的地址不经过代理"),
+        line("代理地址", button(if o.proxy.is_empty() { "填写…" } else { &o.proxy }, HitAction::Later(PostAction::Proxy))),
+    ];
+    if plugin(snap, "source.song-index") {
+        network.push(line("歌曲索引", button(if o.song_index.is_empty() { "填写…" } else { "修改…" }, HitAction::Later(PostAction::SongIndex))).note(if o.song_index.is_empty() { "搜索和播放自己服务器或代码仓库里的歌曲" } else { &o.song_index }));
+    }
+    let mut keep = vec![];
+    if plugin(snap, "integration.webdav-sync") {
+        keep.push(line("导入备份", button("选择文件…", HitAction::ImportBackupPicker)).note("歌单或设置，也可以是原版导出的文件"));
+        keep.push(line("导出", Control::Buttons(vec![("歌单…".into(), HitAction::ExportBackupPicker), ("设置…".into(), HitAction::Later(PostAction::SaveSettings))])).note("歌单可以存成 LXMC、JSON、文本或表格"));
+    }
+    if plugin(snap, "library.legacy-lxdb-ro") {
+        let note = if snap.original_dir.is_empty() { "没有在这台电脑上找到，可以选择它的文件夹" } else { &snap.original_dir };
+        keep.push(line("从原版 LX Music 导入", button("导入…", HitAction::Later(PostAction::MoveIn))).note(note));
+    }
+    keep.push(line("设备同步与 WebDAV", button("打开", HitAction::SwitchPage("sync".into()))));
+    if plugin(snap, "library.dislike-list") {
+        let count = if snap.disliked_count > 0 { format!("{} 条", snap.disliked_count) } else { "没有规则".into() };
+        keep.push(line("不喜欢的歌曲", button("编辑…", HitAction::Later(PostAction::EditDislikes))).note(count));
+    }
+    let site = |name: &str, page: &str| (name.to_string(), HitAction::OpenWebUrl(format!("{HOME}{page}")));
+    let mut about = vec![
+        line(concat!("LX Music 原生版 ", env!("CARGO_PKG_VERSION")), Control::Buttons(vec![site("项目主页", ""), site("下载新版本", "/releases"), site("反馈问题", "/issues")])).note(format!("预览版 · Apache License 2.0 · 内存占用 {:.0} MB", process_memory_mib())),
+        line("声明", Control::Nothing).note("非官方的个人分支，与 LX Music 原作者无关。播放器本身不提供音频、歌词和封面，代码由 AI 编程助手完成。"),
+    ];
+    if let Some(dir) = lx_runtime::store::path().ok().and_then(|p| p.parent().map(PathBuf::from)) {
+        let note = dir.display().to_string();
+        about.push(line("数据文件夹", button("打开", HitAction::Later(PostAction::OpenFolder(dir)))).note(note));
+    }
+    vec![
+        Group { title: "连接方式", lines: reach },
+        Group { title: "网络", lines: network },
+        Group { title: "数据", lines: keep },
+        Group { title: "关于", lines: about },
+    ]
+}
+
+/// Shows a section from elsewhere, such as from the lyrics above the desktop.
+pub(super) unsafe fn open(h: HWND, tab: &'static str) {
+    STATE.with(|cell| {
+        if let Some(st) = cell.borrow_mut().as_mut() {
+            st.settings_tab = tab;
+            st.page = "settings".into();
+            st.prev_page = st.page.clone();
+            st.scroll_y = 0;
+        }
+    });
+    tray::show(h);
+    InvalidateRect(h, null(), 0);
+}
+
+pub(super) unsafe fn color(h: HWND, key: &'static str) {
+    if let Some(key) = key.strip_prefix("theme.") {
+        return themes::color(h, key);
+    }
+    let Some(kernel) = tray::kernel() else { return };
+    let d = kernel.lock().unwrap().snapshot("Win32").desktop_lyric;
+    let old = match key {
+        "played" => d.played,
+        "shadow" => d.shadow,
+        _ => d.color,
+    };
+    if let Some(hex) = desk::pick_color(h, &old) {
+        tray::run(h, desk::set(json!({ key: hex })));
+    }
+}
+
+/// Fonts that are installed and have Chinese characters.
+unsafe fn fonts() -> Vec<String> {
+    unsafe extern "system" fn found(font: *const LOGFONTW, _: *const TEXTMETRICW, _: u32, list: LPARAM) -> i32 {
+        let name = String::from_utf16_lossy(&(*font).lfFaceName);
+        let name = name.trim_end_matches('\0').split('\0').next().unwrap_or_default().to_string();
+        let list = &mut *(list as *mut Vec<String>);
+        // Names with @ are the same fonts turned for vertical text.
+        if !name.starts_with('@') && !list.contains(&name) {
+            list.push(name);
+        }
+        1
+    }
+    let mut list: Vec<String> = Vec::new();
+    let dc = GetDC(null_mut());
+    let ask = LOGFONTW { lfCharSet: GB2312_CHARSET, ..std::mem::zeroed() };
+    EnumFontFamiliesExW(dc, &ask, Some(found), &mut list as *mut _ as LPARAM, 0);
+    ReleaseDC(null_mut(), dc);
+    list.sort_by_key(|n| (n.is_ascii(), n.clone()));
+    list.truncate(60);
+    list
+}
+pub(super) unsafe fn font(h: HWND) {
+    let now = tray::kernel().map(|k| k.lock().unwrap().snapshot("Win32").desktop_lyric.font.clone()).unwrap_or_default();
+    let mut names = vec![String::new()];
+    names.extend(fonts());
+    let labels: Vec<String> = names.iter().map(|n| format!("{}{}", if *n == now { "✓  " } else { "     " }, if n.is_empty() { "跟随主题" } else { n })).collect();
+    let i = tray::menu(h, &labels);
+    if i > 0 {
+        let name = &names[i - 1];
+        tray::run(h, desk::set(json!({ "font": name })));
+    }
+}

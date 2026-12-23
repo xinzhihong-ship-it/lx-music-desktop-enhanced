@@ -1,0 +1,20 @@
+services:
+  lx-music:
+    build:
+      context: .
+      # args: { FFMPEG: 1 }          # 需要转换下载格式时打开
+    image: lx-music-native
+    container_name: lx-music
+    restart: unless-stopped
+    ports: ["19520:19520"]
+    volumes:
+      - ./data:/data                 # 歌单、设置、下载、插件。程序以这个文件夹的主人身份运行
+      # - /volume1/music:/music:ro   # 本地音乐，配合下面的 command
+    # command: ["/music"]            # 启动时导入这个文件夹
+    environment:
+      TZ: Asia/Shanghai
+      # LX_WEB_TOKEN: 换成自己的口令     # 首次打开 http://主机:19520/?token=口令
+      # LX_WEB_HOSTS: music.example.com   # 用域名或反向代理访问时填写
+    # 默认由浏览器播放。让主机自己的声卡播放时打开下面两行，再在设置里选“Rust 原生引擎”
+    # devices: ["/dev/snd"]
+    # group_add: ["audio"]

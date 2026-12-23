@@ -1,0 +1,37 @@
+//! What takes a while and goes on behind the pages. Every shell shows it on all of them.
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct JobDto {
+    /// `mpv` or `songs`.
+    pub id: String,
+    pub title: String,
+    /// How much is there, how fast it goes and how long it takes. Or why it failed.
+    pub detail: String,
+    pub percent: u8,
+    /// `running`, `failed` or `done`.
+    pub state: String,
+}
+
+/// Bytes the way people read them: `12.3 MB`.
+pub fn amount(bytes: u64) -> String {
+    let mb = bytes as f64 / 1e6;
+    if mb >= 1000. { format!("{:.2} GB", mb / 1000.) } else if mb >= 1. { format!("{mb:.1} MB") } else { format!("{:.0} KB", bytes as f64 / 1000.) }
+}
+/// `12.3 / 47.9 MB · 3.1 MB/s · 还要 12 秒`
+pub fn progress(done: u64, total: u64, speed: u64) -> String {
+    let mut text = format!("{:.1} / {:.1} MB", done as f64 / 1e6, total as f64 / 1e6);
+    if speed > 0 {
+        let left = total.saturating_sub(done).div_ceil(speed);
+        text += &format!(" · {}/s · ", amount(speed));
+        text += &if left < 60 { format!("还要 {left} 秒") } else { format!("还要 {} 分钟", left.div_ceil(60)) };
+    }
+    text
+}
+
+#[test]
+fn progress_in_words() {
+    assert_eq!(progress(12_300_000, 47_900_000, 3_100_000), "12.3 / 47.9 MB · 3.1 MB/s · 还要 12 秒");
+    assert_eq!(progress(0, 47_900_000, 0), "0.0 / 47.9 MB");
+    assert_eq!(progress(0, 47_900_000, 200_000), "0.0 / 47.9 MB · 200 KB/s · 还要 4 分钟");
+}

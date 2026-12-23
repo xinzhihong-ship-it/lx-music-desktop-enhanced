@@ -1,0 +1,11 @@
+# 编译产物
+target/
+*.o
+*.log
+
+# 运行时的数据和插件
+/data/
+/plugins/
+
+# 只在本机有用的笔记
+HANDOFF.local.md

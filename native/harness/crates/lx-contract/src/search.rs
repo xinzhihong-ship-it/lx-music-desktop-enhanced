@@ -1,0 +1,35 @@
+//! Around the search box: popular words, suggestions while typing, and the next page of the results.
+use crate::memo::Shared;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HotWordsDto {
+    pub source: String,
+    /// Name of the platform.
+    pub name: String,
+    pub words: Vec<String>,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SearchDto {
+    pub hot: Shared<HotWordsDto>,
+    pub hot_loading: bool,
+    /// The beginning the suggestions belong to.
+    pub tips_for: String,
+    pub tips: Vec<String>,
+    /// Another page of the results exists.
+    pub more: bool,
+    pub loading_more: bool,
+    /// Why the last search or the last page came to nothing.
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case")]
+pub enum SearchAction {
+    /// Popular words of a platform, or of `all`.
+    Hot { source: String },
+    /// How `text` may go on. Empty text ends the suggestions.
+    Tips { source: String, text: String },
+    /// The next page of what was searched last.
+    More,
+}
