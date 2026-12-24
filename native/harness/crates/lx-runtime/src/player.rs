@@ -202,6 +202,10 @@ impl Default for Status {
 }
 
 pub fn devices() -> Result<Vec<String>> {
+    Ok(crate::recognize::once(own_names()?.iter().filter_map(|n| crate::recognize::title(n, false))))
+}
+/// As the system names them.
+fn own_names() -> Result<Vec<String>> {
     use rodio::cpal::traits::{DeviceTrait, HostTrait};
     #[cfg(target_os = "linux")]
     quiet_alsa();
@@ -281,7 +285,7 @@ impl Output for Speaker {
         } else {
             let device = rodio::cpal::default_host()
                 .output_devices()?
-                .find(|d| d.name().is_ok_and(|s| s == name))
+                .find(|d| d.name().is_ok_and(|s| crate::recognize::title(&s, false).is_some_and(|t| t == name)))
                 .ok_or("输出设备不可用，请重新选择系统默认设备")?;
             OutputStreamBuilder::from_device(device)?.with_error_callback(report).open_stream_or_fallback()
         }
@@ -324,7 +328,7 @@ impl Output for Speaker {
         }
         let old = self.usual.as_ref()?;
         let new = usual_device()?;
-        (new != *old).then(|| !devices().is_ok_and(|all| all.contains(old)))
+        (new != *old).then(|| !own_names().is_ok_and(|all| all.contains(old)))
     }
 }
 
@@ -393,7 +397,7 @@ impl AudioFile {
 struct Local<O> {
     file: AudioFile,
     spec: Option<crate::quality::Spec>,
-    sink: Sink,
+    sink: std::sync::Arc<Sink>,
     stream: O,
     view: View,
     index: usize,
@@ -405,6 +409,8 @@ struct Local<O> {
     held: bool,
     /// Second to go to as soon as it has arrived.
     want: Option<f64>,
+    /// The output takes no more sound.
+    stuck: bool,
 }
 impl<O: Output> Local<O> {
     fn position(&self) -> f64 {
@@ -448,12 +454,30 @@ impl<O: Output> Local<O> {
                 }
             }
         }
-        if let Some(to) = self.want.take() {
-            self.sink.try_seek(Duration::from_secs_f64(to.clamp(0., self.duration) / self.sink.speed() as f64))?;
+        if let Some(to) = self.want {
+            self.go(to)?;
+            self.want = None;
         }
         self.held = false;
         self.set_sink();
         Ok(())
+    }
+    /// The answer comes from whoever takes the sound away, so an output that rests has to be woken for it,
+    /// and one that is gone must not be waited for.
+    fn go(&mut self, to: f64) -> Result<()> {
+        self.stream.rest(false);
+        let (sink, to) = (self.sink.clone(), Duration::from_secs_f64(to.clamp(0., self.duration) / self.sink.speed() as f64));
+        let (tell, answer) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tell.send(sink.try_seek(to).map_err(|e| e.to_string()));
+        });
+        match answer.recv_timeout(Duration::from_secs(5)) {
+            Ok(done) => Ok(done?),
+            Err(_) => {
+                self.stuck = true;
+                Err("声音输出没有回应，请重新播放".into())
+            }
+        }
     }
     /// Reopen the current file at the same position, on another device or signal path.
     fn rebuild(&mut self, stream: Option<O>, cfg: &Settings) -> Result<()> {
@@ -465,7 +489,8 @@ impl<O: Output> Local<O> {
         sink.set_speed(self.sink.speed());
         cfg.feed(&sink, decoder);
         self.sink.stop();
-        self.sink = sink;
+        self.sink = sink.into();
+        self.stuck = false;
         if let Some(stream) = stream {
             self.stream = stream;
         }
@@ -816,7 +841,7 @@ impl<O: Output> Player<O> {
             .unwrap_or_default();
         if let Self::Local(old) = self {
             old.sink.stop();
-            old.sink = Sink::connect_new(old.stream.mixer());
+            old.sink = Sink::connect_new(old.stream.mixer()).into();
             old.sink.set_volume(volume as f32 / 100.);
             old.sink.set_speed(speed);
             settings.feed(&old.sink, decoder);
@@ -826,7 +851,9 @@ impl<O: Output> Player<O> {
             old.duration = duration;
             old.file = file;
             old.spec = spec;
-            (old.paused, old.held, old.want) = (false, false, None);
+            (old.paused, old.held, old.want, old.stuck) = (false, false, None, false);
+            // It may have rested with the last song.
+            old.set_sink();
         } else {
             let stream = O::open(&settings.device)?;
             if let Self::Remote(bridge) = self {
@@ -840,7 +867,7 @@ impl<O: Output> Player<O> {
                 file,
                 spec,
                 stream,
-                sink,
+                sink: sink.into(),
                 view,
                 index,
                 song: std::sync::Arc::new(song),
@@ -848,6 +875,7 @@ impl<O: Output> Player<O> {
                 paused: false,
                 held: false,
                 want: None,
+                stuck: false,
             }));
         }
         Ok(())
@@ -1395,7 +1423,7 @@ pub fn spawn(
             };
             let moved = player.follow(&mut cfg);
             if let Err(e) = result {
-                if starting || matches!(&player,Player::Local(p) if p.sink.empty()) {
+                if starting || matches!(&player,Player::Local(p) if p.sink.empty() || p.stuck) {
                     player = Player::Idle
                 }
                 if tx.send(Err((turn, e.to_string()))).is_err() {
@@ -1438,6 +1466,73 @@ mod tests {
         }
         fn mixer(&self) -> &Mixer {
             &self.0
+        }
+    }
+    /// The output of a phone: it takes nothing while it rests, and one that is gone never does again.
+    struct Phone(Mixer, Arc<std::sync::atomic::AtomicU8>);
+    static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    impl Output for Phone {
+        fn open(_: &str) -> Result<Self> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let (m, mut s) = mixer(1, 8000);
+            let rests = Arc::new(std::sync::atomic::AtomicU8::new(0));
+            let look = Arc::downgrade(&rests);
+            std::thread::spawn(move || {
+                while let Some(rests) = look.upgrade() {
+                    if rests.load(SeqCst) == 0 && !GONE.load(SeqCst) {
+                        s.by_ref().take(80).for_each(drop);
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+            Ok(Self(m, rests))
+        }
+        fn mixer(&self) -> &Mixer {
+            &self.0
+        }
+        fn rest(&self, on: bool) {
+            self.1.store(on as u8, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    /// A song that is stopped lets the output of a phone rest. Going to a second, fetching it again after a
+    /// source was added, and the next song must not wait for it.
+    #[test]
+    fn a_resting_output_stops_nobody() {
+        use crate::transfer::{direct, tests::{server, wave}};
+        let (done, waits) = mpsc::channel();
+        std::thread::spawn(move || {
+            let song = |v: Vec<u8>| { let mut s = direct(&server(v, false)).unwrap(); s.length = "00:01".into(); s };
+            let arrive = |p: &mut Player<Phone>, cfg: &Settings| for _ in 0..300 {
+                std::thread::sleep(Duration::from_millis(10));
+                p.advance(cfg).unwrap();
+                if matches!(p, Player::Local(_)) { break }
+            };
+            let mut cfg = Settings::default();
+            let mut p = Player::<Phone>::Idle;
+            let view = Library::Songs(Arc::new(vec![song(wave())])).search("").unwrap();
+            p.command(Command::Play(view, 0, false), &mut cfg).unwrap();
+            arrive(&mut p, &cfg);
+            p.command(Command::Pause(true), &mut cfg).unwrap();
+            done.send("paused").unwrap();
+            p.command(Command::Seek(0.5), &mut cfg).unwrap();
+            let status = p.status(70).unwrap();
+            assert!(!status.playing && (0.45..0.55).contains(&status.position), "{status:?}");
+            assert!(matches!(&p, Player::Local(l) if l.stream.1.load(std::sync::atomic::Ordering::SeqCst) == 1), "awake for nothing");
+            done.send("went on").unwrap();
+            // The next song is here already, and takes over an output that rests.
+            let next = Library::Songs(Arc::new(vec![song(wave())])).search("").unwrap();
+            let file = crate::transfer::buffer(&next.song(0).unwrap(), None, true).unwrap().wait(Duration::from_secs(5)).unwrap();
+            let file = AudioFile { path: file.path.clone(), _buffer: Some(file) };
+            p.play_file(next.clone(), 0, next.song(0).unwrap(), file, &cfg).unwrap();
+            std::thread::sleep(Duration::from_millis(60));
+            assert!(p.status(70).unwrap().position > 0., "the next song does not start");
+            done.send("next").unwrap();
+            GONE.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = p.command(Command::Seek(0.2), &mut cfg);
+            done.send("gone").unwrap();
+        });
+        for what in ["paused", "went on", "next", "gone"] {
+            assert_eq!(waits.recv_timeout(Duration::from_secs(8)), Ok(what), "waits for ever before: {what}");
         }
     }
     fn render(p: &mut Player<Offline>, samples: usize) -> f32 {

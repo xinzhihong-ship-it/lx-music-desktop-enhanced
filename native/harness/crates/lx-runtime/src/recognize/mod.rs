@@ -8,6 +8,7 @@ mod signature;
 mod tap;
 
 use crate::{secret, Result};
+pub(crate) use capture::{once, title};
 pub use capture::{choose_microphone, find_microphones, level, microphones, want_microphones, Ear, Input, Microphones};
 #[cfg(target_os = "macos")]
 pub use tap::serve as listen;

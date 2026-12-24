@@ -1566,7 +1566,7 @@ async function acrSettings() {
 const atHome = () => ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
 const PAGES = {
   settings(s) {
-    return heading('设置', '') + `<div class="plaza-bar">${seg([['play', '播放'], ['look', '外观'], ...(hasOverlay() ? [['desktop', '桌面歌词']] : []), ['download', '下载'], ...(onPhone() ? [] : [['keys', '快捷键']]), ['link', '连接与备份']], settingsTab, 'settingsTab', '分类')}</div>` + SETTINGS[settingsTab](s)
+    return heading('设置', '') + `<div class="plaza-bar">${seg([['play', '播放'], ['look', '外观'], ...(hasOverlay() ? [['desktop', '桌面歌词']] : []), ['download', '下载'], ...(onPhone() ? [] : [['keys', '快捷键']]), ['link', '连接与备份']], settingsTab, 'settingsTab', '分类')}</div>` + tryDraw(() => SETTINGS[settingsTab](s), wrongPage)
   },
   downloads(s) {
     const on = id => s.plugins.find(x => x.manifest.id === id)?.enabled

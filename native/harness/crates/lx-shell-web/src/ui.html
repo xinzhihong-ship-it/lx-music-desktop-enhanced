@@ -43,6 +43,8 @@
   /* Chinese comes with one bold there, and 600 is none yet. */
   .android { --semi: 700; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  /* A finger leaves a light grey, not the blue of the system. */
+  html { -webkit-tap-highlight-color: rgba(128,128,128,.18); }
   html, body {
     height: 100%; overflow: hidden;
     background: var(--bg-canvas); color: var(--text-primary);
@@ -582,7 +584,10 @@
     .playing-page .topbar, .playing-page .tabs { display: none; } .playing-page .stage { grid-row: 1 / 5 !important; padding: 0; }
     .lyr-top { left: 14px; right: 14px; top: calc(8px + var(--safe-top)); align-items: center; overflow-x: auto; scrollbar-width: none; } .lyr-top .btn { flex: none; padding: 7px 13px; }
     .lyr-body { display: flex; flex-direction: column; gap: 0; padding: calc(58px + var(--safe-top)) 24px calc(16px + var(--safe-bottom)); }
-    .lyr-song { align-self: stretch; padding: 0; display: flex; flex-direction: column; min-height: 0; } .lyr-art { max-width: min(100%, 46dvh); margin: auto; } .lyr-song strong { font-size: 22px; margin-top: 16px; } .lyr-bars { max-width: none; height: 30px; flex: none; } .lyr-song .lyr-key { float: none; align-self: flex-start; margin-top: 8px; }
+    .lyr-song { align-self: stretch; padding: 0; display: flex; flex-direction: column; min-height: 0; } .lyr-art { max-width: min(100%, min(46dvh, max(96px, calc(100dvh - 392px - var(--safe-top) - var(--safe-bottom))))); margin: auto; } .lyr-song strong { font-size: 22px; margin-top: 16px; } .lyr-bars { max-width: none; height: 30px; flex: none; } .lyr-song .lyr-key { float: none; align-self: flex-start; margin-top: 8px; }
+    .lyr-song strong, .lyr-song small { flex: none; }
+    /* On a low one the names take a line each, and the cover what is left. */
+    @media (max-height: 720px) { .lyr-song strong, .lyr-song small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
     .playing-page ~ .toast { bottom: auto; top: calc(56px + var(--safe-top)); }
     .lyr.sing .lyr-body { padding: calc(58px + var(--safe-top)) 14px calc(16px + var(--safe-bottom)); } .lyr.sing .lyr-song { display: flex; } .sing-keys small, .sing-tune em { display: none; } .sing-keys { overflow-x: auto; }
     .lyr-body > :nth-child(2) { display: none; } .lyr.words .lyr-body > :nth-child(2) { display: block; flex: 1; min-height: 0; padding-bottom: 20px; }
@@ -601,6 +606,7 @@
     .on-phone .part[data-part=mcp] { display: none; }
     .on-phone:not(.car) .sidebar { padding: calc(14px + var(--safe-top)) 10px calc(12px + var(--safe-bottom)) calc(10px + var(--safe-left)); }
     .on-phone:not(.car) .shell:not(.bar-bottom) .topbar { padding-top: calc(8px + var(--safe-top)); } .on-phone:not(.car) .shell.bar-bottom .topbar { padding-bottom: calc(8px + var(--safe-bottom)); } .on-phone:not(.car) .shell.bar-bottom .stage { padding-top: calc(16px + var(--safe-top)); }
+    .on-phone:not(.car) .shell:not(.bar-bottom) .stage:not(.hub-mode):not(.lyr-mode) { padding-bottom: calc(42px + var(--safe-bottom)); } .on-phone:not(.car) .shell:not(.bar-bottom) .hub-main { padding-bottom: calc(18px + var(--safe-bottom)); }
   }
   /* A phone held sideways, and a screen in a car: tabs at the side, the player below, the song beside its lyrics. */
   .car body { overscroll-behavior: none; }
@@ -622,13 +628,21 @@
   .car .tabs button { display: grid; justify-items: center; gap: 3px; padding: 6px 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 11.5px; } .car .tabs button.on { color: var(--accent); }
   .car .shell.shell ~ #queuePanel { border-radius: 22px 0 0 22px; inset: 0 0 0 auto; width: min(420px, 62vw); z-index: 60; padding: var(--safe-top) var(--safe-right) var(--safe-bottom) 0; } .car .q-row { min-height: 50px; } .car .q-row .icon-mini { width: 40px; height: 40px; }
   .car .shell ~ .toast, .car .shell ~ .jobs:not(:empty) ~ .toast { left: 50%; right: auto; bottom: calc(76px + var(--safe-bottom)); transform: translateX(-50%); } .car .shell.shell ~ .jobs { bottom: calc(70px + var(--safe-bottom)); }
+  /* On a small one both bars float, clear of the bars of the system. */
+  @media (max-width: 760px) {
+    .car .shell.shell { --bar: calc(66px + var(--safe-bottom)); } .car .shell.shell .topbar { margin-bottom: calc(8px + var(--safe-bottom)); padding-bottom: 0; }
+    .car .tabs { margin: calc(8px + var(--safe-top)) 8px calc(8px + var(--safe-bottom)) calc(8px + var(--safe-left)); padding: 4px 0; border: 0; }
+  }
   .car .menu-pane button { min-height: 44px; font-size: 16px; } .car .shell::after { display: none; }
   .car .hub { grid-template-columns: 190px minmax(0, 1fr); grid-template-rows: none; } .car .hub-nav { flex-direction: column; overflow: hidden auto; border: 0; border-right: 1px solid var(--hairline); padding: 14px 8px; } .car .hub-nav > * { white-space: normal; }
   /* The player. */
   .car .playing-page .topbar, .car .playing-page .tabs { display: none; } .car .shell.playing-page .stage { grid-row: 1 / 4 !important; grid-column: 1 / 3; padding: 0; }
   .car .lyr-top { left: calc(20px + var(--safe-left)); right: calc(20px + var(--safe-right)); top: calc(10px + var(--safe-top)); overflow-x: auto; scrollbar-width: none; } .car .lyr-top .btn, .car .lyr-top .tb-select { flex: none; }
   .car .lyr .lyr-body { display: grid; grid-template-columns: minmax(0, 42%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 0 4%; padding: calc(52px + var(--safe-top)) calc(24px + var(--safe-right)) calc(8px + var(--safe-bottom)) calc(24px + var(--safe-left)); }
-  .car .lyr .lyr-song { grid-area: 1 / 1; display: flex; flex-direction: column; justify-content: center; align-self: stretch; min-height: 0; padding: 0; } .car .lyr .lyr-song .lyr-art { display: block; flex: 0 1 auto; width: auto; max-width: 100%; min-height: 0; height: min(56dvh, 34vw); aspect-ratio: 1; margin: 0 auto; }
+  .car .lyr .lyr-song { grid-area: 1 / 1; display: flex; flex-direction: column; justify-content: center; align-self: stretch; min-height: 0; padding: 0; } .car .lyr .lyr-song .lyr-art { display: block; flex: none; width: var(--art); height: var(--art); margin: 0 auto; }
+  /* A square that leaves room for the bars, two lines of words and the keys; a long name must not push them over each other. */
+  .car { --art: max(48px, min(56dvh, 34vw, calc(100dvh - 296px - var(--safe-top) - var(--safe-bottom)))); } .drive.car { --art: max(48px, min(56dvh, 34vw, calc(100dvh - 342px - var(--safe-top) - var(--safe-bottom)))); }
+  .car .lyr .lyr-song strong, .car .lyr .lyr-song small { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .car .lyr .lyr-song strong { font-size: 22px; margin-top: 12px; } .car .lyr .lyr-song small { font-size: 15px; } .car .lyr .lyr-bars, .car .lyr .lyr-key { display: none; }
   .car .lyr .lyr-body > .now { display: block; grid-area: 2 / 1; } .car .lyr .lyr-body > :nth-child(2) { display: block; grid-area: 1 / 2 / 3 / 3; min-height: 0; padding-bottom: 0; }
   .car .lyr-line { font-size: calc(26px * var(--lyr, 1)); } .car .lyr-line:first-child { padding-top: 12dvh; } .car .lyr-lines { padding-bottom: 50dvh !important; }
@@ -640,7 +654,8 @@
   .car .playing-page ~ .toast { bottom: auto; top: calc(56px + var(--safe-top)); }
   /* Low: the cover stands beside the title. */
   @media (max-height: 500px) {
-    .car .lyr:not(.film-on) .lyr-song { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; justify-content: start; gap: 2px 14px; } .car .lyr:not(.film-on) .lyr-song .lyr-art { grid-row: 1 / 3; width: min(34dvh, 17vw); height: min(34dvh, 17vw); margin: 0; }
+    .car { --art: max(48px, min(34dvh, 17vw, calc(100dvh - 206px - var(--safe-top) - var(--safe-bottom)))); } .drive.car { --art: max(48px, min(34dvh, 17vw, calc(100dvh - 236px - var(--safe-top) - var(--safe-bottom)))); }
+    .car .lyr:not(.film-on) .lyr-song { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; justify-content: start; gap: 2px 14px; } .car .lyr:not(.film-on) .lyr-song .lyr-art { grid-row: 1 / 3; margin: 0; }
     .car .lyr .lyr-song strong { font-size: 19px; margin: 0; align-self: end; } .car .lyr .lyr-song small { font-size: 13.5px; align-self: start; } .car .lyr-line { font-size: calc(22px * var(--lyr, 1)); } .car .now-keys { margin-bottom: 0; }
   }
   /* For driving: an arm's length away, on a road that shakes. */
@@ -896,25 +911,36 @@ async function uploadLxSourceFile(input){
   else toast(res.message||'落雪源导入成功');
 }
 
-let revision=0, pageId;
-async function load(){
+let revision=0, pageId, owed=false;
+// `calm`: somebody types or chooses. What plays is followed all the same, but nothing under the hands is made anew.
+async function load(calm){
   const request = ++revision;
-  const state = await (await fetch('/api/snapshot?have='+have())).json();
+  if(!calm) owed = true;
+  const answer = await fetch('/api/snapshot?have='+have());
+  // Refused, for example without the token: that is said, instead of a page with nothing in it.
+  if(!answer.ok){ const why=await answer.text(); document.getElementById('stage').innerHTML=`<div class="page-h1"><span>无法连接播放器</span></div><p class="p-note" data-raw>${html(why.slice(0,300))}</p>`; return; }
+  const state = await answer.json();
   if(request!==revision) return;
-  take(state);
-  if(document.visibilityState==='visible'){ applyTheme(); render(); }
+  // One that came later than a whole drawing somebody asked for does it in its place.
+  calm &&= !owed; owed = false;
+  take(state, calm);
+  if(document.visibilityState!=='visible') return;
+  // Another song and its words are shown everywhere at once, unless somebody is busy on the page itself.
+  const other = snap.playback.current_track?.id !== songDrawn || page==='lyrics' && snap.lyrics_lines !== wordsDrawn;
+  if(calm && !(other && editingPath===null && !document.activeElement?.closest('#stage input, #stage textarea, #stage select'))) return drawPlaying();
+  applyTheme(); render();
 }
 // Lists the server left out because they did not change come from the state before.
 const at = (o, path) => path.split('.').reduce((v, k) => v?.[k], o);
 function have(){ return snap?.stamps ? Object.entries(snap.stamps).map(([k, v]) => k + ':' + v).join(',') : 'x:0'; }
-function take(state){
+function take(state, calm){
   for(const path of state.same||[]){
     const keys=path.split('.'), last=keys.pop();
     (keys.length ? at(state, keys.join('.')) : state)[last]=at(snap, path);
   }
   // The program was updated: the page is loaded again when nobody is in the middle of something.
   pageId??=state.page_id;
-  if(state.page_id && state.page_id!==pageId && !desk.on && !webOut && !document.querySelector('dialog[open]') && !document.activeElement?.matches('input,textarea')) return location.reload();
+  if(state.page_id && state.page_id!==pageId && !calm && !desk.on && !webOut && !document.querySelector('dialog[open]') && !document.activeElement?.matches('input,textarea')) return location.reload();
   snap=state; snapAt=performance.now(); nameTab(); playHere(); speak(snap.language);
 }
 // The tab says what plays, also while another one is looked at.
@@ -930,14 +956,16 @@ let ticker = null;
 const tick = () => {
   ticker?.terminate(); ticker = null;
   if(document.visibilityState==='visible' || !window.Worker) return;
-  const code = URL.createObjectURL(new Blob([`setInterval(()=>fetch('${location.origin}/api/title').then(r=>r.json()).then(d=>postMessage(d)).catch(()=>{}),2000)`],{type:'text/javascript'}));
+  const code = URL.createObjectURL(new Blob([`setInterval(()=>fetch('${location.origin}/api/title',{credentials:'same-origin'}).then(r=>r.json()).then(d=>postMessage(d)).catch(()=>{}),2000)`],{type:'text/javascript'}));
   ticker = new Worker(code);
   ticker.onmessage = e => { if(document.visibilityState!=='visible') sayTab(e.data); };
 };
 document.addEventListener('visibilitychange', tick); tick();
 async function sendCmd(p){
-  if(onPhone() && !await phoneMay(needOf(p))) return {ok:false};
-  const d = await (await fetch('/api/command?have='+have(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)})).json();
+  if(onPhone()) for(const need of needsOf(p)) if(!await phoneMay(need)) return {ok:false};
+  const d = await fetch('/api/command?have='+have(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)})
+    // Refused with a sentence, or nobody there: said as well, or a button seems to do nothing.
+    .then(async r=>{ const text=await r.text(); try { return JSON.parse(text) } catch { return {ok:false, error:text.slice(0,200)||r.status} } }, ()=>({ok:false, error:say('无法连接播放器')}));
   if(d.snapshot){ ++revision; take(d.snapshot); applyTheme(); render(); }
   // The player answers a moment later.
   if(webOut) setTimeout(load, 120);
@@ -1115,19 +1143,58 @@ function keepInner(back){
     all.forEach((e,i)=>{ const [x,y]=inners.get(key)?.[i]||[0,0]; if(e.scrollLeft!==x) e.scrollLeft=x; if(e.scrollTop!==y) e.scrollTop=y; });
   }
 }
+// One place that cannot be drawn, as on a web view that lacks something, must not hold back the others.
+const wrongs = new Set();
+function tryDraw(does, instead){
+  try { return does(); }
+  catch(e){
+    const text = String(e?.message||e);
+    if(!wrongs.has(text)){ wrongs.add(text); console.error(e); toast(`${say('界面有一处没有显示出来：')}${text}`); }
+    return instead?.(`${text}\n${String(e?.stack||'').split('\n').slice(0,4).join('\n')}\n${navigator.userAgent}`);
+  }
+}
+const wrongPage = text => `<div class="page-h1"><span>这个页面没有显示出来</span></div><p class="p-note">其他页面不受影响。把下面的内容拍下来反馈，就能找到原因。</p><pre class="ask-text" data-raw>${html(text)}</pre>`;
 function render(){
   if(!snap || desk.drag || fingerOn) return;
   const box=document.getElementById('stage');
   if(placeNow!==null) places.set(placeNow, box.scrollTop);
   document.documentElement.classList.toggle('still', !snap.options.animations);
   phoneLook();
-  keepInner(false); draw(); Own.pass(); keepInner(true);
+  const top=box.scrollTop;
+  tryDraw(()=>keepInner(false)); draw(); tryDraw(()=>Own.pass()); tryDraw(()=>keepInner(true));
   const place=page==='library'?`library ${snap.active_playlist_id}`:page==='search'?`search ${searchSrc} ${searchLists} ${snap.last_search_query}`:page==='settings'?`settings ${settingsTab}`:page;
   if(place!==placeNow){ placeNow=place; box.scrollTop=page==='lyrics'?0:places.get(place)||0; }
+  else if(page!=='lyrics' && box.scrollTop<top) box.scrollTop=top;
+}
+/** The song, how far it is and whether it plays. */
+let songDrawn, wordsDrawn;
+function drawPlaying(){
+  const pb=snap.playback, cur=pb.current_track;
+  songDrawn = cur?.id;
+  const cIdx = cur ? Math.max(0, snap.tracks.findIndex(t=>t.id===cur.id)) : 0;
+  const artEl = document.getElementById('lcdArt');
+  const art = `background:${playingArt(cur, cIdx)}`;
+  if(artEl.dataset.art!==art){ artEl.dataset.art=art; artEl.style.cssText+=';'+art; }
+  artEl.textContent = '';
+  document.getElementById('lcdTitle').textContent = pb.loading ? '正在加载...' : (cur ? cur.title : 'LX Music');
+  document.getElementById('lcdSub').textContent = pb.loading ? (snap.status_message||'') : (cur ? compact() ? cur.artist : `${cur.artist} · ${fmtSec(pb.position_sec)} / ${fmtSec(pb.duration_sec)}${pb.quality?` · ${pb.quality}${pb.quality_lowered?'（低于请求）':''}`:''}` : '点击左侧封面展开歌词舞台');
+  drawKey();
+  const more = lcdMore(cur), moreEl = document.getElementById('lcdMore');
+  if(moreEl.dataset.has!==more){ moreEl.dataset.has=more; moreEl.innerHTML=more; }
+  document.getElementById('lcdFill').style.width = `${pb.duration_sec ? Math.min(100, (pb.position_sec/pb.duration_sec)*100) : 0}%`;
+  document.getElementById('playBtn').innerHTML = pb.playing
+    ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
+    : '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
 }
 function draw(){
   document.body.style.fontSize=Math.min(18,Math.max(15,snap.layout.font_size||16))+'px';
-  placeParts(); drawJobs(snap.jobs);
+  for(const does of [placeParts, ()=>drawJobs(snap.jobs), drawSide, drawPlaying, drawChoices, drawParts, drawQueue, phoneVisit, phoneParts, phoneSearch]) tryDraw(does);
+  tryDraw(drawPage, text=>{
+    const stage=document.getElementById('stage'), body=wrongPage(text);
+    if(stage.lastPage!==body){ stage.className='stage'; stage.innerHTML=body; stage.lastPage=body; }
+  });
+}
+function drawSide(){
   document.getElementById('pluginCount').textContent = snap.plugins.filter(p=>p.enabled).length;
 
   const enPlats = (snap.platforms||[]).filter(p=>p.enabled);
@@ -1147,19 +1214,10 @@ function draw(){
       <span class="nav-left">${pl.id==='native:favorites'?`<span class="pl-mini love">${listIcon(pl,17)}</span>`:`<span class="pl-mini" style="background:${GRADS[(i+1)%GRADS.length]}"></span>`}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${html(pl.name)}</span></span>
       <span class="nav-cnt">${pl.updating?'↻':pl.count}${pl.id.startsWith('native:')?` <span class="nav-more" title="更多" onclick="event.stopPropagation();listMenu(${html(JSON.stringify(pl.id))})">${ICONS.more}</span>`:''}</span>
     </div>`).join('');
-
-  const pb=snap.playback, cur=pb.current_track;
-  const cIdx = cur ? Math.max(0, snap.tracks.findIndex(t=>t.id===cur.id)) : 0;
-  const artEl = document.getElementById('lcdArt');
-  const art = `background:${playingArt(cur, cIdx)}`;
-  if(artEl.dataset.art!==art){ artEl.dataset.art=art; artEl.style.cssText+=';'+art; }
-  artEl.textContent = '';
-  document.getElementById('lcdTitle').textContent = pb.loading ? '正在加载...' : (cur ? cur.title : 'LX Music');
-  document.getElementById('lcdSub').textContent = pb.loading ? (snap.status_message||'') : (cur ? compact() ? cur.artist : `${cur.artist} · ${fmtSec(pb.position_sec)} / ${fmtSec(pb.duration_sec)}${pb.quality?` · ${pb.quality}${pb.quality_lowered?'（低于请求）':''}`:''}` : '点击左侧封面展开歌词舞台');
-  drawKey();
-  const more = lcdMore(cur), moreEl = document.getElementById('lcdMore');
-  if(moreEl.dataset.has!==more){ moreEl.dataset.has=more; moreEl.innerHTML=more; }
-  document.getElementById('lcdFill').style.width = `${pb.duration_sec ? Math.min(100, (pb.position_sec/pb.duration_sec)*100) : 0}%`;
+}
+function drawChoices(){
+  const pb=snap.playback;
+  wordsDrawn = snap.lyrics_lines;
   document.getElementById('volRange').value = pb.muted ? 0 : pb.volume;
   drawMute(pb);
   const modes = document.getElementById('modeSelect'), names = snap.playback_modes.join('\n');
@@ -1169,16 +1227,11 @@ function draw(){
   drawMode(pb.active_mode_idx);
   document.getElementById('speedSelect').value = String(pb.speed_percent);
   document.getElementById('qualSelect').value = pb.preferred_quality || '320k';
-  document.getElementById('playBtn').innerHTML = pb.playing
-    ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
-    : '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
-
-  drawParts(); drawQueue();
   const quick = ['quick-left','quick-right'].some(z=>(snap.layout.slots[z]||[]).some(partFits)), onPage = ['home','shelf','search','library','charts','songlist'].includes(page);
   document.getElementById('audioBar').classList.toggle('hidden', !(desk.on || snap.layout.show_audio_bar && quick && onPage));
-
+}
+function drawPage(){
   const stage = document.getElementById('stage');
-  phoneVisit(); phoneParts(); phoneSearch();
   if(page.startsWith('own:')) return Own.draw(stage);
   if(PAGES[page]){
     stage.className=page==='lyrics'?'stage lyr-mode':'stage';
@@ -1219,20 +1272,22 @@ function draw(){
   }
 
   stage.className='stage';
+  // Drawn again only when something changed: old web views go back to the top each time.
+  const put = body => { if(stage.lastPage!==body || !stage.querySelector(':scope > .page-h1')){ stage.innerHTML=body; stage.lastPage=body; } };
   if(page==='home'){
-    stage.innerHTML = homeHtml(snap);
+    put(homeHtml(snap));
   } else if(page==='shelf'){
     const body = shelfHtml(snap);
     if(stage.lastPage!==body || !stage.querySelector('.shelf')){ stage.innerHTML = body; stage.lastPage = body; }
   } else if(page==='charts'){
     const names = [...new Set(snap.charts.map(c=>c.source))];
     const filtered = snap.charts.filter(c=>chartTab==='all' || c.source===chartTab);
-    stage.innerHTML = `
+    put(`
       <div class="page-h1"><span>排行榜</span></div>
       <div class="chart-tabs">${[['all','全部'],...names.map(id=>[id,PLATFORM_NAMES[id]||id])].map(([id,lbl])=>`<button class="pill-btn ${chartTab===id?'on':''}" onclick="chartTab='${id}';render()">${lbl}</button>`).join('')}</div>
-      ${filtered.length===0?'<p style="color:var(--text-muted)">这个平台的插件已停用，请在插件中心启用。</p>':`<div class="chart-grid">${filtered.map(chartCard).join('')}</div>`}`;
+      ${filtered.length===0?'<p style="color:var(--text-muted)">这个平台的插件已停用，请在插件中心启用。</p>':`<div class="chart-grid">${filtered.map(chartCard).join('')}</div>`}`);
   } else if(page==='library'){
-    stage.innerHTML = `
+    put(`
       <div class="page-h1">
         ${searchLists && snap.search_songlists.some(s=>snap.active_playlist_id===`songlist:${s.source}:${s.id}`)?`<button class="back-btn" onclick="setPage('search')">‹ 搜索结果</button>`:''}
         ${snap.active_playlist_id.startsWith('account:')?`<button class="back-btn" onclick="setPage('accounts')">‹ 平台音乐</button>`:''}
@@ -1246,7 +1301,7 @@ function draw(){
         </div>
       </div>
       ${snap.status_message?`<div style="font-size:12px;color:var(--text-muted);margin-bottom:10px">${html(snap.status_message)}</div>`:''}
-      ${trackRowsHtml(snap.tracks)}`;
+      ${trackRowsHtml(snap.tracks)}`);
   }
 }
 
@@ -1268,14 +1323,18 @@ async function submitCreate(){
 
 /*PAGES*/
 load();
+// A list that was chosen from with the mouse is done with: it would hold the page back for as long as it has the focus.
+let byMouse=false;
+addEventListener('pointerdown', ()=>{ byMouse=true; }, true); addEventListener('keydown', ()=>{ byMouse=false; }, true);
+addEventListener('change', e=>{ if(byMouse && e.target.matches?.('select')) e.target.blur(); });
 setInterval(()=>{
   const actTag = document.activeElement ? document.activeElement.tagName : '';
   const modalOpen = document.getElementById('onlineSourceModal').classList.contains('open')
-    || document.getElementById('createModal').classList.contains('open') || !!desk.drag || !!menuOpen;
+    || document.getElementById('createModal').classList.contains('open') || !!menuOpen;
   if(webOut && document.visibilityState!=='visible') return load();
-  if(document.visibilityState==='visible' && editingPath===null && !modalOpen && (document.activeElement?.id==='globalSearch' || !['INPUT','SELECT','TEXTAREA','IFRAME'].includes(actTag) || actTag==='IFRAME')){
-    Own.look() || load();
-  }
+  if(document.visibilityState!=='visible' || desk.drag) return;
+  if(editingPath===null && !modalOpen && (document.activeElement?.id==='globalSearch' || !['INPUT','SELECT','TEXTAREA'].includes(actTag))) Own.look() || load();
+  else load(true);
 }, 1000);
 </script>
 </body>

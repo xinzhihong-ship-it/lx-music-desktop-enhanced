@@ -218,7 +218,8 @@ public final class PlayerService extends MediaBrowserService implements Core.Lis
         int w = points.getInt(), h = points.getInt();
         if (w <= 0 || h <= 0 || all.length - 8 < (long) w * h * 4) return null;
         Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        b.copyPixelsFromBuffer(points.slice());
+        // Android 8 frees the wrong place, and the app with it, when a buffer does not begin where its array does.
+        b.copyPixelsFromBuffer(ByteBuffer.wrap(java.util.Arrays.copyOfRange(all, points.position(), all.length)));
         // It travels to other programs and over Bluetooth.
         int most = Math.max(w, h);
         return most <= 512 ? b : Bitmap.createScaledBitmap(b, w * 512 / most, h * 512 / most, true);

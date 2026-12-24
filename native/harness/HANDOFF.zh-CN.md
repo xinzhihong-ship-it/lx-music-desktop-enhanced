@@ -121,11 +121,15 @@
 
 ### 手机和车机
 
+- **旧网页组件**：Chrome 58–104 的浏览器和 WebView（按 User-Agent 判断）拿到的是 `crates/lx-shell-web/src/old.html.gz`，由 `crates/lx-shell-web/old/make.mjs` 从现在的网页自动转换：postcss 改样式（`gap`、`:has`、`inset`、`color-mix`、`min()` 等），esbuild 把脚本降到 `chrome58`，`old.js` 补上缺少的接口。**改过 `ui.html` 或任何网页脚本以后要重新运行它**，忘了时单元测试 `old_browsers_have_a_page_of_their_own` 会失败。用真正的 Chromium 61 对比过车机、手机和桌面三种版式。
+- **旧网页组件的登录凭证**：72 版以前 `fetch` 默认不带 cookie，应用里和设了访问令牌的网页会全部得到 401；`old/old.js` 替它补上 `credentials: 'same-origin'`。80 版左右以前，因为页面声明了 `no-referrer`，发命令时的 `Origin` 是 `null`，会被当成别的网站拒绝（403）；同一处给发往自己的请求加上 `referrerPolicy: 'origin'`。在旧浏览器里测试时要设 `LX_WEB_TOKEN`，中间也不能有改写 `Origin` 的代理，否则测不出来。
+- **真实点按**：`verify_taps.mjs` 在安卓模拟器里用手指点按打开每个页面、设置分类、下拉框、播放列表和歌词，分平板、车机、车机大字三种界面。发安卓包前在安卓 8.1（自带 WebView 61）和新系统上各跑一遍。
 - 应用只有一层薄壳：`lx_mobile::start` 启动播放器和只在本机可见的网页（随机端口和口令），应用用 WebView 打开它。`state` 等到有变化才返回，应用据此更新锁屏卡片、悬浮歌词和常亮；`act`、`play`、`browse` 处理按键、语音和汽车屏幕上的列表。安卓经 JNI（`android.rs` ↔ `Core.java`），iOS 经 C（`ios.rs` ↔ `Core.h`）。
 - 网页那一侧在 `phone.js`。网页要应用做事：`POST /api/window?do=need-files|need-all-files|need-microphone|need-overlay|quit`。应用对网页说话：`phoneSays(事, 是否允许)`、`phoneBack()`、`phoneEdges(上, 右, 下, 左)`。
 - 应用在 User-Agent 后面加 `LXMusicApp/版本`，车机再加 `LXMusicCar`。`html` 上的 `on-phone`、`car`、`drive` 三个 class 决定样子：`car` 是横屏的车机布局，`drive` 是车机里的正在播放页。
 - 只有电脑才有的设置用 `hasDesk()` 隐藏，手机也有悬浮歌词的用 `hasOverlay()`。加设置时想一下手机上有没有意义。
 - iOS 更新应用后数据目录的路径会变，`store.rs` 的 `relocate` 启动时把歌单里的旧路径换成新的。
+- 安卓 8 的 `copyPixelsFromBuffer` 只能收从数组开头开始的缓冲区；`slice()` 过的会让系统释放错误的地址，应用随机退出。
 - 安卓 14 起，窗口不在前面时录音要有 `microphone` 类型的前台服务，`PlayerService` 在 `state.mic` 为真时加上。
 - CarPlay 的歌单界面写在 `ios/LXMusic/Car.swift`，默认不启用：需要付费开发者账号向苹果申请 `com.apple.developer.carplay-audio`，批准后把工程的 `CODE_SIGN_ENTITLEMENTS` 设为 `CarPlay.entitlements`。没有它时「正在播放」和方向盘按键照样能用。
 

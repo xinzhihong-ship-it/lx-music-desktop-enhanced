@@ -4,7 +4,19 @@ const onPhone = () => ['android', 'ios'].includes(snap?.system)
 const html0 = document.documentElement
 
 // Held sideways a phone has no room above and below the list, and in a car everything has to be big.
-const flat = matchMedia('(orientation: landscape) and (min-width: 560px)'), low = matchMedia('(max-height: 500px) and (hover: none)')
+const byFinger = /LXMusicApp/.test(navigator.userAgent) && /Android|iPhone|iPad/.test(navigator.userAgent)
+const flat = matchMedia('(orientation: landscape) and (min-width: 560px)'), low = matchMedia('(max-height: 500px)' + (byFinger ? '' : ' and (hover: none)'))
+// Boards made for cars often tell of a mouse that nobody has. In the app the styles for fingers always count.
+if (byFinger && !matchMedia('(hover: none)').matches) {
+  const turn = rules => {
+    for (const rule of rules) {
+      const text = rule.media ? rule.media.mediaText : ''
+      if (text.includes('hover: hover')) rule.media.mediaText = 'not all'
+      else if (text.includes('hover: none')) rule.media.mediaText = text.replace(/\(hover: none\) and /, '').replace(/ and \(hover: none\)/, '').replace('(hover: none)', 'all')
+    }
+  }
+  for (const sheet of document.styleSheets) turn(sheet.cssRules)
+}
 // A browser in a car can be told with ?car, which the page keeps for as long as it is open.
 if (new URLSearchParams(location.search).has('car')) sessionStorage.setItem('car', '1')
 const inCar = /LXMusicCar|Tesla|QtCarBrowser/.test(navigator.userAgent) || sessionStorage.getItem('car') === '1'
@@ -39,14 +51,17 @@ function phoneSays(what, ok) {
   // An older system knows one question for all files.
   for (const name of what === 'files' ? ['files', 'all-files'] : [what]) for (const done of asks[name]?.splice(0) || []) done(ok)
 }
-const REFUSED = { microphone: '没有麦克风权限，请在系统设置里允许', overlay: '没有悬浮窗权限，请在系统设置里允许', files: '没有读取音乐的权限，请在系统设置里允许', 'all-files': '没有读取文件的权限，请在系统设置里允许' }
-/** The permission that a command has no use without. */
+const REFUSED = { save: '没有存储权限，请在系统设置里允许', microphone: '没有麦克风权限，请在系统设置里允许', overlay: '没有悬浮窗权限，请在系统设置里允许', files: '没有读取音乐的权限，请在系统设置里允许', 'all-files': '没有读取文件的权限，请在系统设置里允许' }
+// Until Android 10 the folder for downloads and recordings is closed as well.
+const oldFiles = /Android ([5-9]|10)\b/.test(navigator.userAgent)
+/** The permissions that a command has no use without. */
+const needsOf = p => [needOf(p), oldFiles && snap.system === 'android' && (p.cmd === 'record' && ['start', 'toggle'].includes(p.action.op) && !snap.record.on || p.cmd === 'download' && ['add', 'start', 'convert', 'retry-conversion'].includes(p.action.op)) && 'save'].filter(Boolean)
 function needOf({ cmd, action: a }) {
   if (cmd === 'recognize' && a.op === 'start' || cmd === 'record' && (a.op === 'test' && a.on || ['start', 'toggle'].includes(a.op) && !snap.record.on && snap.record.settings.what !== 'music')) return 'microphone'
   if (snap.system === 'android' && (cmd === 'toggle-desktop-lyrics' && !snap.playback.desktop_lyrics_open || cmd === 'desktop-lyric' && a.op === 'show' && a.on)) return 'overlay'
 }
 async function phoneMay(what) {
-  if (!what || await phoneNeeds(what)) return true
+  if (!what || await phoneNeeds(what === 'save' ? 'files' : what)) return true
   toast(say(REFUSED[what]))
   return false
 }
@@ -54,7 +69,7 @@ async function phoneMay(what) {
 // A finger on a slider. Until it lets go nothing may draw the page again or move the slider, or the browser
 // thinks that nothing was changed and forgets the touch.
 let fingerOn = null
-document.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' && e.target.matches?.('input[type=range]')) fingerOn = e.target }, true)
+document.addEventListener('pointerdown', e => { fingerOn = e.pointerType !== 'mouse' && e.target.matches?.('input[type=range]') ? e.target : null }, true)
 for (const kind of ['pointerup', 'pointercancel']) document.addEventListener(kind, () => {
   const bar = fingerOn
   // The new value is told after this.

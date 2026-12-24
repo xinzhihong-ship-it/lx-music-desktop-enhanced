@@ -74,12 +74,23 @@ try {
   await click([640, 300]); await until(`snap.playback.playing`, 'a click goes on')
   await until(`document.documentElement.classList.contains('rest')`, 'hides'); await mouse('mouseMoved', [500, 320])
   await until(`!document.documentElement.classList.contains('rest')`, 'comes back')
+  // An open menu stops nothing behind it: the clock goes on, and so does what somebody else changes.
+  await click('.full-more .btn:nth-child(2)'); await until(`!!menuOpen`, 'menu')
+  const began = await ev(`songTime()`); await sleep(4500)
+  assert.ok(await ev(`songTime()`) - began > 5500, 'the song goes on behind a menu ' + began + ' ' + await ev(`songTime()`))
+  await cmd('toggle-play'); await until(`!snap.playback.playing && !!menuOpen && document.querySelectorAll('.menu button').length > 3`, 'stops behind the menu')
+  await cmd('toggle-play'); await until(`snap.playback.playing && !!menuOpen`, 'plays behind the menu')
+  await key('Escape', 27); await until(`!menuOpen`, 'menu closed')
   await click('.full-more .btn:nth-child(3)'); await until(`!film.wide && document.querySelector('.lyr-body > :nth-child(2)').getBoundingClientRect().width > 200`, 'lyrics beside the picture')
   await click('.full-more .btn:nth-child(3)'); await until(`film.wide`, 'only the picture')
   await click([640, 300], 2); await until(`!full.on && !document.fullscreenElement && page === 'lyrics' && !film.wide && fullBar().hidden`, 'two clicks leave')
   assert.equal(await ev(`snap.playback.playing`), true)
   await sleep(300); await click(FULL); await until(`full.on`, 'again')
   await click('.lyr-top .btn'); await until(`!full.on && !document.fullscreenElement && page !== 'lyrics'`, 'closing the page leaves too')
+  // Nor does a field that keeps the focus: what plays is shown, and so is that it stopped.
+  await ev(`document.getElementById('modeSelect').focus()`)
+  await cmd('toggle-play'); await until(`document.activeElement.id === 'modeSelect' && document.getElementById('playBtn').innerHTML.includes('M8 5v14')`, 'stopped')
+  await cmd('toggle-play'); await until(`document.activeElement.id === 'modeSelect' && !document.getElementById('playBtn').innerHTML.includes('M8 5v14')`, 'plays')
   assert.deepEqual(errors, [])
   console.log('whole screen: position, speed, volume, keys, clicks, hiding, way back')
 } finally {
