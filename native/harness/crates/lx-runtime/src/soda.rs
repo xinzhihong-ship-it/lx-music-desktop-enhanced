@@ -24,10 +24,13 @@ const WHO: &str = "device_platform=web&aid=386088";
 /// The numbers of the platform are too large for a page in a browser, so charts have short ones here.
 const CHARTS: [u64; 4] = [7036274230471712007, 7060812597884869927, 7061475546400005410, 7415959718721494311];
 
-fn checked(v: Value) -> Result<Value> {
+pub(crate) fn checked(v: Value) -> Result<Value> {
     let code = v["status_code"].as_i64().unwrap_or(0);
     if code == 0 {
         return Ok(v);
+    }
+    if code == 1000016 {
+        return Err("汽水音乐的登录已失效，请重新登录".into());
     }
     Err(match v["status_info"]["status_msg"].as_str() {
         Some("ERR_RESOURCE_NOT_FOUND") => "汽水音乐上没有找到，可能已经删除或没有公开".into(),
@@ -37,9 +40,13 @@ fn checked(v: Value) -> Result<Value> {
 }
 /// The first address that has an answer.
 fn ask(urls: &[String]) -> Result<Value> {
+    ask_as("", urls)
+}
+/// `who` is a line with the cookies of an account, or empty.
+fn ask_as(who: &str, urls: &[String]) -> Result<Value> {
     let mut error = None;
     for url in urls {
-        let answer = net::catalog_fetch(url, "GET", AGENT, &[], LIMIT)
+        let answer = net::catalog_fetch(url, "GET", &format!("{AGENT}{who}"), &[], LIMIT)
             .and_then(|raw| serde_json::from_slice(&raw).map_err(|_| "汽水音乐返回的资料无法读取".into()))
             .and_then(checked);
         match answer {
@@ -50,7 +57,7 @@ fn ask(urls: &[String]) -> Result<Value> {
     Err(error.unwrap_or_else(|| "汽水音乐没有回应".into()))
 }
 
-fn picture(v: &Value) -> String {
+pub(crate) fn picture(v: &Value) -> String {
     let (host, path) = (v["urls"][0].as_str().unwrap_or_default(), v["uri"].as_str().unwrap_or_default());
     if host.is_empty() || path.is_empty() {
         return String::new();
@@ -152,11 +159,24 @@ pub(crate) fn chart(chart: u64) -> Result<Vec<Song>> {
 
 /// A playlist with everything in it that is public.
 pub(crate) fn playlist(id: u64) -> Result<Shared> {
+    let list = list(id, "")?;
+    if list.songs.is_empty() {
+        return Err("歌单为空或曲目未公开".into());
+    }
+    Ok(list)
+}
+/// A playlist as the account behind `who` sees it.
+pub(crate) fn list(id: u64, who: &str) -> Result<Shared> {
     let mut out = Shared { source: ID.into(), ..Default::default() };
     let mut cursor = String::new();
     for _ in 0..50 {
         let query = format!("playlist/detail?playlist_id={id}&{WHO}&count=100&cursor={}", net::encode(&cursor));
-        let v = ask(&[format!("{WEB}/{query}"), format!("{APP}/pc/{query}")])?;
+        let mut urls = [format!("{WEB}/{query}"), format!("{APP}/pc/{query}")];
+        if !who.is_empty() {
+            // The session belongs to the second one alone.
+            urls.swap(0, 1);
+        }
+        let v = ask_as(who, if who.is_empty() { &urls } else { &urls[..1] })?;
         if cursor.is_empty() {
             let list = &v["playlist"];
             out.name = Some(string(&list["public_title"])).filter(|t| !t.is_empty()).unwrap_or_else(|| string(&list["title"]));
@@ -171,9 +191,6 @@ pub(crate) fn playlist(id: u64) -> Result<Shared> {
             break;
         }
         cursor = next;
-    }
-    if out.songs.is_empty() {
-        return Err("歌单为空或曲目未公开".into());
     }
     Ok(out)
 }

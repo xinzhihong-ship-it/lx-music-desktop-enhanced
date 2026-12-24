@@ -181,6 +181,13 @@ pub(crate) fn find(song: &Song, wanted: &str, other: bool, playing: bool) -> Res
     let plan = plan();
     let info = song.info()?;
     let source = info["source"].as_str().unwrap_or_default().to_owned();
+    let mut refused = None;
+    match crate::bus::place(song, wanted, playing) {
+        Some(Ok(place)) => return Ok(place),
+        // Only its own plugin knows what is wrong with a song of such a platform.
+        Some(Err(e)) if crate::bus::platform(&source).is_some() => refused = Some(e),
+        _ => {}
+    }
     let mut steps = plan.steps;
     steps.retain(|s| other || *s != Step::Platform);
     let mut scripts = lx_source::in_order();
@@ -214,6 +221,9 @@ pub(crate) fn find(song: &Song, wanted: &str, other: bool, playing: bool) -> Res
         }
     }
     let none = || format!("{}的歌曲需要启用支持该平台的自定义音源（.js）", crate::catalog::platform_label(&source)).into();
+    if let Some(e) = refused {
+        return Err(e);
+    }
     Err(search.error.filter(|_| public(&source) || lx_source::covers(&source)).unwrap_or_else(none))
 }
 

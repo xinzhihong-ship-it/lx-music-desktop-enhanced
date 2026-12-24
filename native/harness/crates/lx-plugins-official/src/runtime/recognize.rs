@@ -107,6 +107,7 @@ impl Recognition {
             enabled: true,
             stage: stage.into(),
             progress,
+            seconds: lx_runtime::limits::LISTEN.get() as u8,
             message,
             result: view.result.map(dto),
             alternatives: view.alternatives.into_iter().map(dto).collect(),

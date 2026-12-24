@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>LX Music 直播歌词</title>
+<style>html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; } canvas { display: block; width: 100%; height: 100%; }</style>
+<body><canvas></canvas>
+<script>
+// The song running by on a transparent page, for the browser source of a streaming program. The place in it runs
+// on by itself between two looks at the player. `?bg=00ff00` fills the page, `?size=60` sets the letters, `?band=0`
+// leaves out the notes below the words.
+const query = new URLSearchParams(location.search), canvas = document.querySelector('canvas'), narrow = { matches: false }
+const say = text => { const [, count, more] = text.match(/^([\d.]+) 秒(后开始唱)?$/) || []; return count ? now[more ? 'soon' : 'seconds'].replace('{}', count) : text }
+let song = { key: '', lines: [], texts: [] }, now = null, seen = 0, faces = '', back = query.get('bg') || ''
+if (/^#?[0-9a-f]{3,8}$/i.test(back)) document.body.style.background = '#' + back.replace('#', ''); else back = ''
+async function look() {
+  try {
+    const s = await (await fetch(`/api/live?have=${encodeURIComponent(song.key)}&locale=${navigator.language}`)).json()
+    if (s.lines) song = { key: s.key, lines: s.lines.map((l, line) => ({ ...l, line })), texts: s.lines }
+    now = s; seen = performance.now()
+    canvas.style.fontFamily = s.font; canvas.style.opacity = s.opacity / 100
+    const own = s.fonts.map(f => `@font-face{font-family:${JSON.stringify(f.family)};src:url("/api/font?id=${encodeURIComponent(f.plugin)}")}`).join('')
+    if (own !== faces) { faces = own; document.head.append(Object.assign(document.createElement('style'), { textContent: own })) }
+  } catch { now = null }
+  setTimeout(look, 400)
+}
+function draw() {
+  requestAnimationFrame(draw)
+  const at = now && now.at + (now.playing ? Math.min(3000, performance.now() - seen) * now.speed / 100 : 0)
+  Sing.draw(canvas, now ? song.lines : [], song.texts, now ? { at, scale: 1, letters: +query.get('size') || now.size, ink: now.color, accent: now.played, shade: now.shadow, ground: back ? 1 : 0.55, band: query.get('band') !== '0', title: now.title } : { at: 0 })
+}
+addEventListener('load', () => { look(); draw() })
+</script>

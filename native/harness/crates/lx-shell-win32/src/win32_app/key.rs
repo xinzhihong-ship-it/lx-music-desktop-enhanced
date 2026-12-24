@@ -55,6 +55,16 @@ pub(super) unsafe fn in_bar(p: &mut Pane, snap: &KernelSnapshot, r: RECT) -> i32
         p.hit(b, HitAction::OpenDropdown(ActivePopover::Key, b));
         left = b.left;
     }
+    if snap.video.ready && snap.video.available && r.right - r.left > p.px(270) {
+        let w = language::width(p.dc, p.st.fonts[CAPTION], "视频") + p.px(16);
+        let b = rc(left - w - p.px(5), top + p.px(4), w, p.px(20));
+        let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&b, x, y));
+        let quiet = p.hairline();
+        p.fill(b, 10, Some(if snap.video.on { argb(&th.accent, if hover { 64 } else { 36 }) } else { quiet }), None);
+        p.text(CAPTION, b, "视频", if snap.video.on { &th.accent } else { &th.text_muted }, CENTER);
+        p.hit(b, HitAction::Later(PostAction::Film));
+        left = b.left;
+    }
     r.right - left
 }
 
@@ -104,7 +114,7 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, loo
     p.hit(shut, if look.card.is_some() { HitAction::ClosePopover } else { set(Action::Close) });
 
     p.area.top = view.top + p.px(42);
-    let mut y = p.scroll(p.px(480) + d.segments.len() as i32 / 4 * p.px(34));
+    let mut y = p.scroll(p.px(560) + d.segments.len() as i32 / 4 * p.px(34));
     let at = snap.playback.position_ms;
     let now = d.at(at);
     let (name, about) = match now.map(|i| &d.segments[i]) {
@@ -127,6 +137,13 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, loo
 
     let modes = [("整首统一", true), ("分段设置", false)].map(|(name, on)| (name.into(), d.whole == on, set(Action::Whole { on })));
     y = chips(p, view, y, look, modes.into()) + p.px(if d.whole { 8 } else { 20 });
+    if d.own {
+        let which = [("我设置的", true), ("自动识别", false)].map(|(name, own)| (name.into(), own != d.auto, set(Action::Use { own })));
+        y = chips(p, view, y - p.px(if d.whole { 0 } else { 12 }), look, which.into()) + p.px(8);
+    }
+    let kept = if !d.own { "改过的调会记住，以后播放这首歌都用它" } else if d.auto { "这首歌现在用自动识别的结果，你设置的调还留着" } else { "已记住，以后播放这首歌都用你设置的调" };
+    p.text(CAPTION, rc(view.left, y - p.px(if d.whole || d.own { 0 } else { 12 }), width, p.px(22)), kept, &soft, LEFT);
+    y += p.px(if d.whole { 22 } else { 32 });
     if d.whole {
         p.text(CAPTION, rc(view.left, y, width, p.px(22)), "整首歌用同一个调，Auto-Tune 中途不会换调", &soft, LEFT);
         y += p.px(38);
@@ -167,8 +184,8 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, loo
     }
     y += high + p.px(16);
     let mut all = vec![("重新识别".into(), false, set(Action::Listen))];
-    if d.origin == "user" {
-        all.push(("恢复自动结果".into(), false, set(Action::Restore)));
+    if d.own {
+        all.push(("删除我设置的".into(), false, set(Action::Restore)));
     }
     y = chips(p, view, y, look, all) + p.px(24);
 
@@ -199,7 +216,7 @@ pub(super) unsafe fn card(p: &mut Pane, snap: &KernelSnapshot, above: bool) {
     p.hit(all, HitAction::ClosePopover);
     let (gap, wide) = (p.px(8), p.px(400));
     let room = if above { from.top - all.top } else { all.bottom - from.bottom } - gap * 2;
-    let r = rc(((from.left + from.right - wide) / 2).clamp(all.left + gap, (all.right - wide - gap).max(all.left + gap)), 0, wide, room.min(p.px(if snap.song_key.whole { 452 } else { 540 })));
+    let r = rc(((from.left + from.right - wide) / 2).clamp(all.left + gap, (all.right - wide - gap).max(all.left + gap)), 0, wide, room.min(p.px(if snap.song_key.whole { 520 } else { 600 })));
     let high = r.bottom;
     let r = RECT { top: if above { from.top - gap - high } else { from.bottom + gap }, bottom: if above { from.top - gap } else { from.bottom + gap + high }, ..r };
     p.st.screen.holes.push(r);

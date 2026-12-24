@@ -54,6 +54,7 @@ struct Template {
 
 const WIDTH: i32 = 452;
 const PAD: i32 = 24;
+const HEAD: i32 = 62;
 const FIRST_FIELD: usize = 100;
 
 pub(super) unsafe fn show(
@@ -77,7 +78,7 @@ pub(super) unsafe fn show(
         check,
         accepted: false,
         canvas: CreateSolidBrush(colorref(&theme.bg_canvas)),
-        surface: CreateSolidBrush(colorref(&theme.bg_surface)),
+        surface: CreateSolidBrush(colorref(&field_color(&theme))),
         theme,
         fonts,
     };
@@ -112,7 +113,8 @@ unsafe fn create(h: HWND, form: &mut Form<'_>) {
     let dpi = GetDpiForWindow(h).max(96) as i32;
     let px = |v| s(v, dpi);
     let (left, inner) = (px(PAD), px(WIDTH - PAD * 2));
-    let mut y = px(20);
+    // The name of the form stands where a title bar would be.
+    let mut y = px(HEAD);
     let mut first: HWND = null_mut();
     for (i, field) in form.fields.iter().enumerate() {
         let id = (FIRST_FIELD + i) as HMENU;
@@ -204,7 +206,7 @@ unsafe fn create(h: HWND, form: &mut Form<'_>) {
     }
     let mut frame = rc(0, 0, px(WIDTH), y + px(34 + 20));
     AdjustWindowRectEx(&mut frame, GetWindowLongPtrW(h, GWL_STYLE) as u32, 0, 0);
-    let (w, height) = (frame.right - frame.left, frame.bottom - frame.top);
+    let (w, height) = (frame.right - frame.left, frame.bottom);
     let mut parent = RECT::default();
     GetWindowRect(GetParent(h), &mut parent);
     SetWindowPos(
@@ -214,7 +216,7 @@ unsafe fn create(h: HWND, form: &mut Form<'_>) {
         ((parent.top + parent.bottom - height) / 2).max(0),
         w,
         height,
-        SWP_NOZORDER,
+        SWP_NOZORDER | SWP_FRAMECHANGED,
     );
     let dark = i32::from(form.theme.dark);
     DwmSetWindowAttribute(
@@ -235,13 +237,14 @@ unsafe fn paint(h: HWND, dc: HDC, form: &Form<'_>) {
     GetClientRect(h, &mut all);
     FillRect(dc, &all, form.canvas);
     let th = &form.theme;
-    let line = if th.dark { argb_rgb(255, 255, 255, 34) } else { argb_rgb(0, 0, 0, 34) };
     let mut g: *mut GpGraphics = null_mut();
     GdipCreateFromHDC(dc, &mut g);
     if !g.is_null() {
         GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
     }
-    let radius = s(8, GetDpiForWindow(h) as i32) as f32;
+    let dpi = GetDpiForWindow(h) as i32;
+    let radius = s(12, dpi) as f32;
+    draw_text(dc, form.fonts[kit::HEADING], rc(s(PAD, dpi), s(18, dpi), s(WIDTH - PAD * 2, dpi), s(30, dpi)), form.title, colorref(&th.text_primary), kit::LEFT);
     for (field, (label, input)) in form.fields.iter().zip(&form.places) {
         let (font, color) = if field.kind == Kind::Switch {
             (kit::SMALL, &th.text_primary)
@@ -250,7 +253,7 @@ unsafe fn paint(h: HWND, dc: HDC, form: &Form<'_>) {
         };
         draw_text(dc, form.fonts[font], *label, field.label, colorref(color), kit::LEFT);
         if field.kind != Kind::Switch && !g.is_null() {
-            gp_round_rect(g, *input, radius, Some(argb(&th.bg_surface, 255)), Some(line));
+            gp_round_rect(g, *input, radius, Some(argb(&field_color(th), 255)), None);
         }
     }
     if !g.is_null() {
@@ -293,12 +296,11 @@ unsafe fn paint_button(item: &DRAWITEMSTRUCT, form: &Form<'_>, dpi: i32) {
         gp_circle(g, cx as f32, 1. + s(11, dpi) as f32, s(9, dpi) as f32, argb_rgb(255, 255, 255, 255));
     } else {
         let main = id == 1;
-        let line = if th.dark { argb_rgb(255, 255, 255, 34) } else { argb_rgb(0, 0, 0, 34) };
         let body = RECT { right: r.right - 1, bottom: r.bottom - 1, ..r };
-        let fill = if main { &th.accent } else { &th.bg_surface };
-        gp_round_rect(g, body, s(8, dpi) as f32, Some(argb(fill, 255)), ring.or((!main).then_some(line)));
+        let round = (body.bottom - body.top) as f32 / 2.;
+        gp_round_rect(g, body, round, Some(if main { argb(&th.accent, 255) } else { argb(&th.text_primary, 22) }), ring);
         if item.itemState & ODS_SELECTED != 0 {
-            gp_round_rect(g, body, s(8, dpi) as f32, Some(argb_rgb(0, 0, 0, 50)), None);
+            gp_round_rect(g, body, round, Some(argb_rgb(0, 0, 0, 50)), None);
         }
         let label = if main { form.confirm } else { "取消" };
         let color = if main { &th.accent_text } else { &th.text_primary };
@@ -308,6 +310,11 @@ unsafe fn paint_button(item: &DRAWITEMSTRUCT, form: &Form<'_>, dpi: i32) {
 }
 
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> isize {
+    if msg == WM_NCCALCSIZE {
+        let done = frame::size(h, w, l);
+        SetWindowLongPtrW(h, 0, done);
+        return 1;
+    }
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(h, GWLP_USERDATA, l);
         create(h, &mut *(l as *mut Form<'_>));
@@ -318,6 +325,14 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
         return 0;
     }
     match msg {
+        // It can be moved by the place of its name.
+        WM_NCHITTEST => {
+            let mut at = POINT { x: l as i16 as i32, y: (l >> 16) as i16 as i32 };
+            ScreenToClient(h, &mut at);
+            let bar = at.y >= 0 && at.y < s(HEAD - 6, GetDpiForWindow(h) as i32);
+            SetWindowLongPtrW(h, 0, if bar { HTCAPTION as isize } else { DefWindowProcW(h, msg, w, l) });
+            1
+        }
         WM_ERASEBKGND => {
             paint(h, w as HDC, &*ptr);
             // A dialog procedure hands message results back through this slot.
@@ -326,7 +341,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
         }
         WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
             SetTextColor(w as HDC, colorref(&(*ptr).theme.text_primary));
-            SetBkColor(w as HDC, colorref(&(*ptr).theme.bg_surface));
+            SetBkColor(w as HDC, colorref(&field_color(&(*ptr).theme)));
             (*ptr).surface as isize
         }
         WM_CTLCOLORBTN => (*ptr).canvas as isize,

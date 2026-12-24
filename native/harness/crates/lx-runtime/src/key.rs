@@ -36,10 +36,16 @@ pub struct Keys {
     /// One key for all of the song, or its segments, once the user changed something in this song.
     #[serde(default)]
     pub united: Option<bool>,
+    /// What was heard, while `segments` are those of the user.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub found: Vec<Segment>,
+    /// The user wants what was found, and keeps the own choice for later.
+    #[serde(default)]
+    pub auto: bool,
 }
 impl Keys {
     pub fn new(origin: Origin, segments: Vec<Segment>) -> Self {
-        Self { origin, segments, whole: None, own: None, united: None }
+        Self { origin, segments, whole: None, own: None, united: None, found: Vec::new(), auto: false }
     }
     /// The one key for all of the song. Without an own choice or an answer, the one that lasts longest.
     pub fn one(&self) -> Option<Segment> {
@@ -57,6 +63,12 @@ impl Keys {
     /// The user chose something in this song.
     pub fn is_own(&self) -> bool {
         self.origin == Origin::User || self.own.is_some()
+    }
+    /// Without what the user chose. Without segments when nobody listened yet.
+    pub fn automatic(&self, song: &Song) -> Self {
+        let segments = if self.origin == Origin::User { self.found.clone() } else { self.segments.clone() };
+        let heard = Self { whole: self.whole, ..Self::new(Origin::Analysis, segments) };
+        Self { united: self.united, ..listed(song).unwrap_or(heard) }
     }
 }
 

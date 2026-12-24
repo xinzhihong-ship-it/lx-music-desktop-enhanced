@@ -79,6 +79,15 @@ try {
     console.log('files and text')
 
     // Every song has its own shift.
+    // Exactly there, a step of any size, and the usual one as a choice of the user.
+    s = await cmd('adjust-lyric-offset', { to_ms: -1230 })
+    assert.equal(s.playback.lyric_offset_ms, -1230)
+    s = await cmd('adjust-lyric-offset', { delta_ms: 50 })
+    assert.equal(s.playback.lyric_offset_ms, -1180)
+    assert.equal(s.options.lyric_step, 500)
+    s = await cmd('options', { action: { op: 'set', settings: { lyric_step: 250 } } })
+    assert.equal(s.options.lyric_step, 250)
+    await cmd('adjust-lyric-offset', { reset: true })
     await cmd('adjust-lyric-offset', { delta_ms: 1500, reset: false })
     await play(two)
     s = await first('第二首')

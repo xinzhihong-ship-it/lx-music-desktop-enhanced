@@ -119,14 +119,14 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
         p.st.live = Some((card, u64::MAX));
     }
     let (title, detail) = match rec.stage.as_str() {
-        "listening" => ("正在聆听…".to_string(), format!("已录取 {:.0} 秒，共 12 秒", rec.progress * 12.)),
+        "listening" => ("正在聆听…".to_string(), format!("已录取 {:.0} 秒，共 {} 秒", rec.progress * f32::from(rec.seconds), rec.seconds)),
         "identifying" => ("正在比对曲库…".into(), "向识曲服务查询中".into()),
         "matched" => ("识别完成".into(), String::new()),
         "uncertain" => ("可能是这首歌".into(), "只有平台指纹匹配，请核对候选结果".into()),
         "not-found" => ("没有找到匹配的歌曲".into(), "换一段副歌或人声清晰的部分再试".into()),
         "failed" => ("识别失败".into(), rec.message.clone()),
-        _ if p.st.recognize_mic => ("靠近音源后开始".into(), "通过系统默认麦克风录取 12 秒，录音不会保存".into()),
-        _ => ("播放歌曲后开始".into(), "录取 12 秒电脑播放的声音，录音不会保存".into()),
+        _ if p.st.recognize_mic => ("靠近音源后开始".into(), format!("通过系统默认麦克风录取 {} 秒，录音不会保存", rec.seconds)),
+        _ => ("播放歌曲后开始".into(), format!("录取 {} 秒电脑播放的声音，录音不会保存", rec.seconds)),
     };
     p.text(HEADING, rc(left, y + p.px(86), w, p.px(28)), &title, &th.text_primary, CENTER);
     let detail = if detail.is_empty() {

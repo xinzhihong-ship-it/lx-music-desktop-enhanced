@@ -3,11 +3,14 @@
 use super::*;
 pub(super) use lx_contract::scene::*;
 use std::{collections::HashMap, rc::Rc};
+use windows_sys::Win32::Graphics::Gdi as gdi;
 
 /// What was measured, so that a picture needs neither GDI nor new outlines.
 #[derive(Default)]
 pub(super) struct Faces {
     family: String,
+    /// For a picture that is turned afterwards: Chinese letters lie on their side here.
+    upright: bool,
     dc: HDC,
     fonts: [HFONT; 3],
     widths: HashMap<(Cut, Rc<str>), f64>,
@@ -79,6 +82,27 @@ impl Sheet {
     }
 }
 
+/// Soft and dark behind a text that is drawn afterwards. `x` is its middle.
+pub(super) struct Shade {
+    pub sheet: Sheet,
+    pub color: [u8; 3],
+    /// Pixels of a DIP, and where the picture begins.
+    pub unit: f64,
+    pub origin: (f64, f64),
+}
+impl Shade {
+    pub unsafe fn lay(&self, g: *mut GpGraphics, faces: &mut Faces, (cut, text): (Cut, &Rc<str>), size: f64, x: f64, y: f64, force: f64) {
+        if force < 0.02 || text.is_empty() {
+            return;
+        }
+        if let Some(halo) = faces.halo(cut, text, false) {
+            // GDI+ may have work waiting for the same memory.
+            GdipFlush(g, FlushIntentionSync);
+            self.sheet.soak(&halo, self.origin.0 + x * self.unit, self.origin.1 + y * self.unit, size * self.unit / SMALL as f64, self.color, force * 0.75);
+        }
+    }
+}
+
 struct Outline(*mut GpPath, f32);
 impl Drop for Outline {
     fn drop(&mut self) {
@@ -106,15 +130,19 @@ impl Faces {
         self.dc = null_mut();
     }
     pub fn choose(&mut self, family: &str) {
-        if self.family == family && !self.dc.is_null() {
+        self.choose_as(family, false);
+    }
+    pub fn choose_as(&mut self, family: &str, upright: bool) {
+        if self.family == family && self.upright == upright && !self.dc.is_null() {
             return;
         }
+        self.upright = upright;
         self.close();
         self.widths.clear();
         self.paths.clear();
         self.halos.clear();
         self.family = family.into();
-        let name = wide(family);
+        let name = wide(&format!("{}{family}", if upright { "@" } else { "" }));
         unsafe {
             self.dc = CreateCompatibleDC(null_mut());
             self.fonts = [(700, 0), (400, 0), (400, 1)].map(|(weight, italic)| CreateFontW(-EM, 0, 0, 0, weight, italic, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY as u32, 0, name.as_ptr()));
@@ -148,6 +176,11 @@ impl Faces {
         }
         if self.paths.len() > 400 {
             self.paths.clear();
+        }
+        if self.upright {
+            let (path, middle) = self.lying(cut, text)?;
+            self.paths.insert((cut, text.clone()), Outline(path, middle));
+            return Some((path, middle));
         }
         let (mut family, mut format, mut path) = (null_mut(), null_mut(), null_mut());
         // Some fonts are unknown to GDI+.
@@ -184,6 +217,29 @@ impl Faces {
         let middle = (up as f32 + down as f32) / em.max(1) as f32 * EM as f32 / 2.;
         self.paths.insert((cut, text.clone()), Outline(path, middle));
         Some((path, middle))
+    }
+    /// GDI knows how to lay the letters of a vertical line, commas and brackets as well.
+    unsafe fn lying(&self, cut: Cut, text: &Rc<str>) -> Option<(*mut GpPath, f32)> {
+        let words = wide(text);
+        let mut size: TEXTMETRICW = std::mem::zeroed();
+        SelectObject(self.dc, self.fonts[cut as usize] as HGDIOBJ);
+        GetTextMetricsW(self.dc, &mut size);
+        SetBkMode(self.dc, TRANSPARENT as _);
+        gdi::BeginPath(self.dc);
+        gdi::TextOutW(self.dc, 0, 0, words.as_ptr(), words.len() as i32 - 1);
+        gdi::EndPath(self.dc);
+        let count = gdi::GetPath(self.dc, null_mut(), null_mut(), 0).max(0);
+        let (mut points, mut kinds) = (vec![POINT::default(); count as usize], vec![0u8; count as usize]);
+        gdi::GetPath(self.dc, points.as_mut_ptr(), kinds.as_mut_ptr(), count);
+        let points: Vec<PointF> = points.iter().map(|p| PointF { X: p.x as f32, Y: p.y as f32 }).collect();
+        // Begin 6, line 2, curve 4, and 1 for the last of a figure; there 0, 1, 3 and 128.
+        for k in &mut kinds {
+            let end = if *k & 1 != 0 { 128 } else { 0 };
+            *k = match *k & 6 { 6 => 0, 2 => 1, _ => 3 } | end;
+        }
+        let mut path = null_mut();
+        let made = GdipCreatePath2(points.as_ptr(), kinds.as_ptr(), count, FillModeWinding, &mut path) == 0;
+        (made && !path.is_null()).then_some((path, size.tmHeight as f32 / 2.))
     }
     unsafe fn halo(&mut self, cut: Cut, text: &Rc<str>, light: bool) -> Option<Rc<Halo>> {
         let key = (cut, text.clone(), light);

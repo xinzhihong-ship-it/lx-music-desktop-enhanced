@@ -1,6 +1,6 @@
-use std::cell::RefCell;
 use std::cmp;
 use std::convert::TryInto;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use std::vec::IntoIter as VecIntoIter;
 
@@ -23,7 +23,7 @@ mod convert;
 mod java_interface;
 
 use self::android_media::{get_audio_record_min_buffer_size, get_audio_track_min_buffer_size};
-use self::ndk::audio::AudioStream;
+use self::ndk::audio::{AudioStream, AudioStreamState};
 
 // Android Java API supports up to 8 channels
 // TODO: more channels available in native AAudio
@@ -41,7 +41,32 @@ pub struct Host;
 pub struct Device(Option<AudioDeviceInfo>);
 pub enum Stream {
     Input(AudioStream),
-    Output(AudioStream),
+    Output(Arc<Held>),
+}
+/// Used from two threads, but only for requests that AAudio takes from any thread.
+pub struct Held(AudioStream);
+unsafe impl Send for Held {}
+unsafe impl Sync for Held {}
+
+static OUTPUTS: Mutex<Vec<Weak<Held>>> = Mutex::new(Vec::new());
+/// Pauses every output, so that the phone can sleep while nothing is heard, or lets them go on.
+/// False when one of them does not go on.
+pub fn rest_outputs(on: bool) -> bool {
+    let mut all = OUTPUTS.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|s| s.strong_count() > 0);
+    let mut fine = true;
+    for stream in all.iter().filter_map(Weak::upgrade) {
+        // Asked again and again. One that runs already calls another start an error.
+        let runs = || matches!(stream.0.state(), AudioStreamState::Started | AudioStreamState::Starting);
+        if on {
+            if runs() {
+                let _ = stream.0.request_pause();
+            }
+        } else {
+            fine &= runs() || stream.0.request_start().is_ok() || runs();
+        }
+    }
+    fine
 }
 
 // AAudioStream is safe to be send, but not sync.
@@ -302,6 +327,8 @@ where
             (error_callback)(StreamError::from(error))
         }))
         .open_stream()?;
+    let stream = Arc::new(Held(stream));
+    OUTPUTS.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&stream));
     Ok(Stream::Output(stream))
 }
 
@@ -472,7 +499,7 @@ impl StreamTrait for Stream {
     fn play(&self) -> Result<(), PlayStreamError> {
         match self {
             Self::Input(stream) => stream.request_start().map_err(PlayStreamError::from),
-            Self::Output(stream) => stream.request_start().map_err(PlayStreamError::from),
+            Self::Output(stream) => stream.0.request_start().map_err(PlayStreamError::from),
         }
     }
 
@@ -482,7 +509,7 @@ impl StreamTrait for Stream {
                 description: "Pause called on the input stream.".to_owned(),
             }
             .into()),
-            Self::Output(stream) => stream.request_pause().map_err(PauseStreamError::from),
+            Self::Output(stream) => stream.0.request_pause().map_err(PauseStreamError::from),
         }
     }
 }

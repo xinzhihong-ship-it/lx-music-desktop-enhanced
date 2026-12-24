@@ -1,6 +1,6 @@
 //! Lyrics above the desktop. The position runs on by itself between two looks at the player.
 use super::{above::*, draw::*, *};
-use lx_contract::{memo::Shared, overlay::{self, Button}, scene, DesktopLyricDto, KernelSnapshot, LyricLineDto};
+use lx_contract::{karaoke::{self, Board}, memo::{self, Shared}, overlay::{self, Button}, scene, seconds, sing_sheet, RecordDto, DesktopLyricDto, KernelSnapshot, LyricLineDto, SingLineDto};
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
 
@@ -25,6 +25,8 @@ enum Pull {
 struct Grab {
     mouse: (f64, f64),
     from: Place,
+    /// The part of it without the buttons.
+    lyrics: Place,
     pull: Pull,
     button: Option<Button>,
     moved: bool,
@@ -45,8 +47,10 @@ struct Shot {
     size: (f64, f64),
     over: Option<Button>,
     bar: Bar,
+    before: Option<bool>,
     fade: u8,
     playing: bool,
+    recording: bool,
     set: DesktopLyricDto,
     accent: String,
     family: String,
@@ -58,6 +62,9 @@ struct Desk {
     accent: String,
     family: String,
     lines: Shared<LyricLineDto>,
+    /// The lines with their ends and notes, for live.
+    sheet: Shared<SingLineDto>,
+    board: Board,
     title: String,
     swap: bool,
     second: bool,
@@ -68,9 +75,17 @@ struct Desk {
     strips: Vec<Rc<Strip>>,
     faces: Faces,
     spots: Vec<(Place, Button)>,
+    hover: overlay::Hover<Button>,
+    record: RecordDto,
+    /// By how much a press moves the lyrics, and how far they are moved, in milliseconds.
+    shift: (i32, i32),
+    /// What stands beside the button that records, and until when.
+    news: Option<(String, Instant)>,
     rows: Vec<Row>,
     scene: Option<scene::Scene>,
     bar: Bar,
+    /// The side of the buttons, see `overlay::bar_before`. None until the window has a place.
+    before: Option<bool>,
     over: Option<Button>,
     shot: Option<Shot>,
     fade: f64,
@@ -107,6 +122,7 @@ pub unsafe fn follow(snap: &KernelSnapshot, when: Instant) {
     if !now.desktop_lyrics_open {
         // The window goes after the state, since it may still want to draw.
         if let Some(d) = DESK.with(|cell| cell.try_borrow_mut().ok().and_then(|mut d| d.take())) {
+            hint::hide(d.window);
             drop_window(d.window);
         }
         return;
@@ -114,6 +130,8 @@ pub unsafe fn follow(snap: &KernelSnapshot, when: Instant) {
     let fresh = DESK.with(|cell| cell.borrow().is_none());
     if fresh {
         let (window, view) = panel("LXDesktopLyrics", 25, true);
+        // Programs that record list windows by their names.
+        send!(window, "setTitle:", Id => text("桌面歌词 - LX Music"); ());
         let made = Desk {
             window,
             view,
@@ -121,6 +139,8 @@ pub unsafe fn follow(snap: &KernelSnapshot, when: Instant) {
             accent: String::new(),
             family: String::new(),
             lines: Default::default(),
+            sheet: Default::default(),
+            board: Default::default(),
             title: String::new(),
             swap: false,
             second: true,
@@ -131,9 +151,14 @@ pub unsafe fn follow(snap: &KernelSnapshot, when: Instant) {
             strips: vec![],
             faces: Default::default(),
             spots: vec![],
+            hover: Default::default(),
+            record: Default::default(),
+            shift: (500, 0),
+            news: None,
             rows: vec![],
             scene: None,
             bar: Bar::Hidden,
+            before: None,
             over: None,
             shot: None,
             fade: 1.,
@@ -154,13 +179,24 @@ pub unsafe fn follow(snap: &KernelSnapshot, when: Instant) {
             if d.set.shadow != new.shadow {
                 d.faces.forget_shadows();
             }
+            if d.set.vertical != new.vertical {
+                d.before = None;
+            }
             d.set = new.clone();
             d.style();
             d.arrange(placed);
         }
         d.accent = snap.theme.accent.clone();
         d.family = if d.set.font.is_empty() { snap.theme.font_family.clone() } else { d.set.font.clone() };
+        let new = !memo::same(&d.lines, &snap.lyrics_lines) || d.sheet.is_empty();
         d.lines = snap.lyrics_lines.clone();
+        if !d.live() {
+            d.sheet = Default::default();
+        } else if !snap.sing.lines.is_empty() {
+            d.sheet = snap.sing.lines.clone();
+        } else if new {
+            d.sheet = Arc::new(sing_sheet(&d.lines, now.current_track.as_ref().map_or("", |t| &t.title)));
+        }
         d.swap = snap.options.swap_lyrics;
         d.second = now.show_translation || now.show_roman;
         d.title = match &now.current_track {
@@ -168,6 +204,11 @@ pub unsafe fn follow(snap: &KernelSnapshot, when: Instant) {
             Some(t) => format!("{} - {}", t.title, t.artist),
             None => "LX Music".into(),
         };
+        if let Some(news) = snap.record.news(&d.record, &|text| say(text)) {
+            d.news = Some((news, Instant::now() + Duration::from_secs(6)));
+        }
+        d.record = snap.record.clone();
+        d.shift = (snap.options.lyric_step.into(), now.lyric_offset_ms);
         d.playing = now.playing && !now.loading;
         d.speed = now.speed_percent as f64 / 100.;
         d.at = (now.position_ms.saturating_add_signed(now.lyric_offset_ms as i64), when);
@@ -200,7 +241,27 @@ impl Desk {
         scene::is(&self.set.mode)
     }
     fn upright(&self) -> bool {
-        self.set.vertical && !self.staged()
+        self.set.vertical
+    }
+    fn live(&self) -> bool {
+        self.set.mode == "live"
+    }
+    /// Where the lyrics begin in the window.
+    fn origin(&self) -> (f64, f64) {
+        match (self.before.unwrap_or(true), self.upright()) {
+            (false, _) => (0., 0.),
+            (_, true) => (BAR, 0.),
+            _ => (0., BAR),
+        }
+    }
+    /// Where they begin seen from the place in the settings, whatever side the buttons are on.
+    fn home(&self) -> (f64, f64) {
+        if self.upright() { (0., 0.) } else { (0., BAR) }
+    }
+    /// What the settings call the place of the window.
+    fn spot(&self) -> (i32, i32) {
+        let ((dx, dy), (hx, hy)) = (self.origin(), self.home());
+        ((self.place.x + dx - hx) as i32, (self.place.y + dy - hy) as i32)
     }
     fn count(&self) -> f64 {
         if self.set.mode == "single" { 1. } else { 2. }
@@ -211,6 +272,9 @@ impl Desk {
     /// Size along and across the text, without the buttons.
     fn paper(&self) -> (f64, f64) {
         let (long, size) = (self.set.width as f64, self.set.size as f64);
+        if self.live() {
+            return (long, karaoke::height(size));
+        }
         if self.staged() {
             return (long, size * 6.5);
         }
@@ -224,17 +288,19 @@ impl Desk {
             _ => 101,
         };
         send!(self.window, "setLevel:", isize => level; ());
-        spaces(self.window, self.set.fullscreen_hide);
+        spaces(self.window, self.set.fullscreen_hide && !self.live());
     }
     /// Gives the window its size and, if asked, its place.
     unsafe fn arrange(&mut self, placed: bool) {
+        // Everything is about the lyrics; the buttons are not to keep them from the edge of the screen.
         let (along, across) = self.paper();
-        let (w, h) = if self.upright() { (across + BAR, along) } else { (along, across + BAR) };
-        let mut p = Place { w, h, ..self.place };
+        let (w, h) = if self.upright() { (across, along) } else { (along, across) };
+        let from = self.origin();
+        let mut p = Place { x: self.place.x + from.0, y: self.place.y + from.1, w, h };
         if placed {
             (p.x, p.y) = match (self.set.place, screens().first()) {
-                (Some((x, y)), _) => (x as f64, y as f64),
-                (_, Some(s)) if self.upright() => (s.free.x + s.free.w - w - 60., s.free.y + (s.free.h - h) / 2.),
+                (Some((x, y)), _) => (x as f64 + self.home().0, y as f64 + self.home().1),
+                (_, Some(s)) if self.upright() => (s.free.x + s.free.w - w - 24., s.free.y + (s.free.h - h) / 2.),
                 (_, Some(s)) => (s.free.x + (s.free.w - w) / 2., s.free.y + s.free.h - h - 24.),
                 _ => (p.x, p.y),
             };
@@ -248,14 +314,27 @@ impl Desk {
             }
         }
         (p.x, p.y) = (p.x.round(), p.y.round());
-        self.place = p;
-        put(self.window, p);
+        self.around(p);
+        put(self.window, self.place);
+    }
+    /// The window for lyrics in this place, with the buttons on the side that has room.
+    unsafe fn around(&mut self, lyrics: Place) {
+        if let Some(s) = screen_of(&lyrics) {
+            let (middle, from, long) = if self.upright() { (lyrics.x + lyrics.w / 2., s.all.x, s.all.w) } else { (lyrics.y + lyrics.h / 2., s.all.y, s.all.h) };
+            self.before = Some(overlay::bar_before(self.before, middle, from, from + long));
+        }
+        let (dx, dy) = self.origin();
+        let (w, h) = if self.upright() { (lyrics.w + BAR, lyrics.h) } else { (lyrics.w, lyrics.h + BAR) };
+        self.place = Place { x: lyrics.x - dx, y: lyrics.y - dy, w, h };
     }
 
     unsafe fn strip(&mut self, line: Option<usize>, words: &str) -> Rc<Strip> {
+        self.strip_of(line, words, self.set.size as f64)
+    }
+    unsafe fn strip_of(&mut self, line: Option<usize>, words: &str, size: f64) -> Rc<Strip> {
         let look = Look {
             family: self.family.clone(),
-            size: self.set.size as f64,
+            size,
             upright: self.upright(),
             scale: send!(self.window, "backingScaleFactor"; f64).max(1.),
             plain: rgb(&self.set.color),
@@ -272,27 +351,47 @@ impl Desk {
             None => Rc::new(Strip::new(timed, words, look)),
         };
         self.strips.insert(0, strip.clone());
-        self.strips.truncate(4);
+        self.strips.truncate(5);
         strip
     }
 
     fn place_buttons(&mut self) {
         self.spots.clear();
-        let (long, start) = if self.upright() { (self.place.h, self.place.w - BAR) } else { (self.place.w, 0.) };
+        let (long, end) = if self.upright() { (self.place.h, self.place.w) } else { (self.place.w, self.place.h) };
+        let start = if self.before.unwrap_or(true) { 0. } else { end - BAR };
         let shown = match self.bar {
             Bar::Hidden => return,
             Bar::Unlock => vec![Button::Lock],
-            Bar::Full => overlay::buttons(((long - 16.) / CELL) as usize),
+            Bar::Full => overlay::buttons(((long - 16.) / CELL) as usize, self.live() && self.record.enabled),
         };
         let (from, inset) = ((long - shown.len() as f64 * CELL) / 2., (BAR - CELL) / 2.);
         for (i, button) in shown.into_iter().enumerate() {
             let at = from + i as f64 * CELL;
-            let (x, y) = if self.upright() { (start + inset, at) } else { (at, inset) };
+            let (x, y) = if self.upright() { (start + inset, at) } else { (at, start + inset) };
             self.spots.push((Place { x, y, w: CELL, h: CELL }, button));
         }
     }
     fn hit(&self, at: (f64, f64)) -> Option<Button> {
         self.spots.iter().find(|(p, _)| p.has(at)).map(|(_, b)| *b)
+    }
+
+    /// What the buttons show.
+    fn state<'a>(&'a self, record: &'a Option<String>) -> overlay::Now<'a> {
+        overlay::Now { record: record.as_deref(), playing: self.playing, locked: self.set.locked, upright: self.upright(), mode: &self.set.mode, played: self.played() }
+    }
+    /// Says what the button does once the mouse has rested on it.
+    unsafe fn hint(&mut self) {
+        let over = self.over.filter(|_| self.grab.as_ref().is_none_or(|g| !g.moved));
+        let rested = self.hover.see(over, Instant::now());
+        let news = self.news.take_if(|n| n.1 < Instant::now() || self.record.on).map_or(self.news.as_ref(), |_| None);
+        let shown = if news.is_some() { Some(Button::Record) } else { rested };
+        let time = self.record.time();
+        let wish = self.spots.iter().find(|s| shown == Some(s.1)).map(|(p, button)| {
+            let words = news.map_or_else(|| overlay::hint(*button, &self.state(&time), &|text| say(text)), |n| n.0.clone());
+            let button_there = Place { x: p.x + self.place.x, y: p.y + self.place.y, ..*p };
+            (words, hint::Side { button: button_there, upright: self.upright(), before: self.before.unwrap_or(true) })
+        });
+        hint::show(self.window, wish, &self.family);
     }
 
     /// Decides what the window shows now and when to look again.
@@ -306,13 +405,14 @@ impl Desk {
         };
         self.place_buttons();
         self.over = self.hit((m.0 - self.place.x, m.1 - self.place.y));
+        self.hint();
         // Locked, the mouse only finds the button that unlocks.
         let through = self.set.locked && self.over.is_none();
         if through != self.through || self.shot.is_none() {
             self.through = through;
             send!(self.window, "setIgnoresMouseEvents:", bool => through; ());
         }
-        let to = if (self.set.locked && self.set.hover_fade && inside) || (self.set.pause_fade && !self.playing && !inside) { 0.12 } else { 1. };
+        let to = if (self.set.locked && self.set.hover_fade && inside) || (self.set.pause_fade && !self.live() && !self.playing && !inside) { 0.12 } else { 1. };
         let fading = (self.fade - to).abs() > 0.01;
         self.fade = if fading { self.fade + (to - self.fade) * 0.3 } else { to };
 
@@ -328,21 +428,29 @@ impl Desk {
                 rest = scene.wait.clamp(33, 150) as f64 / 1000.;
             }
             self.scene = Some(scene);
+        } else if self.live() {
+            self.board.open(&self.sheet, &self.lines);
+            if self.playing && !self.board.is_empty() {
+                // The band glides.
+                rest = 1. / 60.;
+            }
         } else {
             let texts = sheet.rows(now);
             self.set_rows(texts, now);
         }
         let alive = self.playing && self.set.words && self.rows.iter().any(|r| !r.strip.words.is_empty());
-        self.wake(if fading || alive { 0.033 } else if inside { rest.min(0.06) } else if self.playing { rest } else { 0.25 });
+        self.wake(if fading || alive { rest.min(0.033) } else if inside { rest.min(0.06) } else if self.playing { rest } else { 0.25 });
 
         let shot = Shot {
             rows: self.rows.iter().map(|r| (r.strip.text.clone(), (r.sung * 2.) as i64, r.dim)).collect(),
-            at: if self.scene.is_some() { now } else { 0 },
+            at: if self.scene.is_some() || self.live() { now } else { 0 },
             size: (self.place.w, self.place.h),
             over: self.over,
             bar: self.bar,
+            before: self.before,
             fade: (self.fade * 255.) as u8,
             playing: self.playing,
+            recording: self.record.on,
             set: self.set.clone(),
             accent: self.accent.clone(),
             family: self.family.clone(),
@@ -385,7 +493,7 @@ impl Desk {
         }
     }
     unsafe fn stage(&mut self, now: u64, below: &str) -> scene::Scene {
-        self.faces.choose(&self.family);
+        self.faces.choose(&self.family, self.set.vertical);
         let (along, across) = self.paper();
         let name = [LyricLineDto { words: vec![], time_ms: 0, text: self.title.clone(), translation: None, roman: None }];
         // Without lyrics the title stands there, long since sung.
@@ -408,12 +516,16 @@ impl Desk {
     unsafe fn paint(&mut self, c: Id) {
         let (w, h) = (self.place.w, self.place.h);
         const GREY: Rgb = [24, 24, 28];
+        if !self.set.backdrop.is_empty() {
+            round_box(c, Rect(0., 0., w, h), 0., rgb(&self.set.backdrop), 1.);
+        }
         match self.bar {
             Bar::Full => round_box(c, Rect(0., 0., w, h), 12., GREY, 0.59),
             Bar::Unlock => self.spots.iter().for_each(|(p, _)| round_box(c, Rect(p.x, p.y, p.w, p.h), 15., GREY, 0.78)),
             Bar::Hidden => {}
         }
-        let now = overlay::Now { playing: self.playing, locked: self.set.locked, upright: self.upright(), mode: &self.set.mode, played: self.played() };
+        let time = self.record.time();
+        let now = self.state(&time);
         for (p, button) in &self.spots {
             if self.over == Some(*button) {
                 round_box(c, Rect(p.x, p.y, p.w, p.h), 8., WHITE, 0.17);
@@ -423,17 +535,37 @@ impl Desk {
         let level = self.fade * self.set.opacity as f64 / 100.;
         let (along, across) = self.paper();
         CGContextSaveGState(c);
+        let (left, top) = self.origin();
+        CGContextTranslateCTM(c, left, top);
         if self.upright() {
             // A quarter turn: the text runs down, the first row is on the right.
             CGContextConcatCTM(c, Matrix(0., 1., -1., 0., across, 0.));
-        } else {
-            CGContextTranslateCTM(c, 0., BAR);
         }
         CGContextClipToRect(c, Rect(0., 0., along, across));
         if let Some(scene) = self.scene.take() {
             let tones = Tones { ink: rgb(&self.set.color), accent: rgb(self.played()), shade: rgb(&self.set.shadow), level };
             perform(c, &scene, &mut self.faces, &tones);
             self.scene = Some(scene);
+        }
+        if self.live() {
+            self.faces.choose(&self.family, self.set.vertical);
+            let order = karaoke::Order {
+                size: (along, across),
+                at: self.now() as f64,
+                still: !self.playing,
+                letters: self.set.size as f64,
+                scale: 1.,
+                ink: rgb(&self.set.color),
+                accent: rgb(if self.set.played.is_empty() { &self.accent } else { &self.set.played }),
+                level,
+                // Half of a colour that is to be cut out would stay in the recording.
+                ground: if self.set.backdrop.is_empty() { 0.55 } else { 1. },
+                voice: &[],
+                note: "",
+                title: &self.title,
+                say: &|text| say(text),
+            };
+            self.board.draw(&mut Song { c, faces: &mut self.faces, shade: rgb(&self.set.shadow) }, &order);
         }
         for row in &self.rows {
             // Lines not sung yet are a little weaker.
@@ -454,7 +586,12 @@ unsafe extern "C" fn down(view: Id, _: Sel, event: Id) {
     with(|d| {
         let (along, long) = if d.upright() { (at.1, d.place.h) } else { (at.0, d.place.w) };
         let pull = if along < EDGE { Pull::Begin } else if along >= long - EDGE { Pull::End } else { Pull::Whole };
-        d.grab = Some(Grab { mouse: mouse(), from: d.place, pull, button: d.hit(at), moved: false });
+        let ((x, y), (long, across)) = (d.origin(), d.paper());
+        let (w, h) = if d.upright() { (across, long) } else { (long, across) };
+        let lyrics = Place { x: d.place.x + x, y: d.place.y + y, w, h };
+        d.hover.hush();
+        hint::hide(d.window);
+        d.grab = Some(Grab { mouse: mouse(), from: d.place, lyrics, pull, button: d.hit(at), moved: false });
     });
 }
 unsafe extern "C" fn dragged(_: Id, _: Sel, _: Id) {
@@ -468,7 +605,9 @@ unsafe extern "C" fn dragged(_: Id, _: Sel, _: Id) {
         g.moved = true;
         let mut p = g.from;
         if g.pull == Pull::Whole {
-            (p.x, p.y) = (p.x + by.0, p.y + by.1);
+            let lyrics = g.lyrics;
+            d.around(Place { x: lyrics.x + by.0, y: lyrics.y + by.1, ..lyrics });
+            p = d.place;
         } else {
             let (old, by) = if upright { (g.from.h, by.1) } else { (g.from.w, by.0) };
             let long = (if g.pull == Pull::End { old + by } else { old - by }).clamp(240., 3000.).round();
@@ -488,7 +627,7 @@ unsafe extern "C" fn up(view: Id, _: Sel, event: Id) {
         if g.moved {
             d.arrange(false);
             // Nothing else has changed, so the next look at the player leaves the window here.
-            d.set.place = Some((d.place.x as i32, d.place.y as i32));
+            d.set.place = Some(d.spot());
             return Some(Err(set(json!({ "place": d.set.place, "width": d.set.width }))));
         }
         g.button.filter(|b| d.hit(at) == Some(*b)).map(Ok)
@@ -525,12 +664,18 @@ unsafe extern "C" fn wheel(_: Id, _: Sel, event: Id) {
 
 /// Runs without holding on to the state, since menus and commands come back here.
 unsafe fn press(button: Button) {
-    let Some(now) = with(|d| d.set.clone()) else { return };
+    let Some((now, record, (step, moved))) = with(|d| {
+        d.hover.hush();
+        hint::hide(d.window);
+        (d.set.clone(), d.record.clone(), d.shift)
+    }) else { return };
+    let recording = |op: &str| json!({ "cmd": "record", "action": { "op": op } });
     let close = json!({ "cmd": "desktop-lyric", "action": { "op": "show", "on": false } });
     act_now(match button {
         Button::Prev => json!({ "cmd": "prev-track" }),
         Button::Play => json!({ "cmd": "toggle-play" }),
         Button::Next => json!({ "cmd": "next-track" }),
+        Button::Record => recording("toggle"),
         Button::Lock => set(json!({ "locked": !now.locked })),
         Button::Mode => {
             let i = overlay::MODES.iter().position(|m| m.0 == now.mode).map_or(0, |i| (i + 1) % overlay::MODES.len());
@@ -549,6 +694,19 @@ unsafe fn press(button: Button) {
             let entry = |name: &str, on: bool, command| (say(name), on, Some(Pick::Act(command)));
             let rule = || (String::new(), false, None);
             let mut items: Vec<_> = overlay::MODES.iter().map(|(id, name)| entry(name, now.mode == *id, set(json!({ "mode": id })))).collect();
+            if record.enabled && now.mode == "live" {
+                items.extend([
+                    rule(),
+                    entry(if record.on { "停止录音" } else { "开始录音" }, false, recording("toggle")),
+                ]);
+                if !record.on {
+                    items.extend(lx_contract::RECORDS.map(|(id, name)| entry(name, record.settings.what == id, json!({ "cmd": "record", "action": { "op": "set", "settings": { "what": id } } }))));
+                }
+                items.extend([
+                    entry("打开录音所在位置", false, recording("reveal")),
+                    (say("录音设置…"), false, Some(Pick::Settings)),
+                ]);
+            }
             items.extend([
                 rule(),
                 entry("逐字点亮", now.words, set(json!({ "words": !now.words }))),
@@ -556,8 +714,13 @@ unsafe fn press(button: Button) {
                 entry("总在最前", now.on_top, set(json!({ "on_top": !now.on_top }))),
                 entry("锁定歌词", now.locked, set(json!({ "locked": !now.locked }))),
                 rule(),
-                entry("歌词提前 0.1 秒", false, json!({ "cmd": "adjust-lyric-offset", "delta_ms": 100, "reset": false })),
-                entry("歌词延后 0.1 秒", false, json!({ "cmd": "adjust-lyric-offset", "delta_ms": -100, "reset": false })),
+                entry(&format!("歌词提前 {} 秒", seconds(step, false)), false, json!({ "cmd": "adjust-lyric-offset", "delta_ms": step })),
+                entry(&format!("歌词延后 {} 秒", seconds(step, false)), false, json!({ "cmd": "adjust-lyric-offset", "delta_ms": -step })),
+            ]);
+            if moved != 0 {
+                items.push(entry(&format!("恢复原来的时间（现在 {} 秒）", seconds(moved, true)), false, json!({ "cmd": "adjust-lyric-offset", "reset": true })));
+            }
+            items.extend([
                 rule(),
                 (say("桌面歌词设置…"), false, Some(Pick::Settings)),
                 entry("关闭桌面歌词", false, close),

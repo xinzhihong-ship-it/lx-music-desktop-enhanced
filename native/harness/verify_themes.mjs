@@ -105,7 +105,7 @@ try {
     assert.equal(r.status, 200)
     assert.deepEqual([...new Uint8Array(await r.arrayBuffer())].slice(0, 2), [0xff, 0xd8])
     await refused('picture', { path: join(root, 'text.jpg') }, /图片/)
-    await refused('picture', { path: join(root, 'missing.jpg') }, /图片/)
+    await refused('picture', { path: join(root, 'missing.jpg') }, /无法读取/)
     assert.ok((await state()).theme.picture)
     s = await ok('edit', { theme: { dim: 40 } })
     assert.equal(s.theme.dim, 40)

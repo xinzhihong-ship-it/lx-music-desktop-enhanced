@@ -37,6 +37,10 @@ pub fn audit_manifest(manifest: &PluginManifest) -> SecurityLevel {
                             }
                         }
                     }
+                    // The runtime refuses what belongs to the user alone.
+                    Permission::Commands(_) => {}
+                    // Nothing runs before the user has agreed.
+                    Permission::Programs(names) if names.iter().all(|n| !n.trim().is_empty() && n.len() < 400 && !n.chars().any(char::is_control)) => {}
                     other => {
                         return SecurityLevel::Blocked(format!(
                             "沙箱脚本禁止申请系统权限: {}",

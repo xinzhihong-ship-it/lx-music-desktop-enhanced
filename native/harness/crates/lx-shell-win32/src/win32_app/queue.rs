@@ -155,13 +155,22 @@ unsafe fn line(p: &mut Pane, r: RECT, t: &Track, no: &str, now: bool, play: Opti
     let moving = p.st.queue.held.as_ref().is_some_and(|h| h.moved);
     let hover = !moving && p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y) && pt_in(&p.area, x, y));
     if now || hover {
-        p.fill(r, 8, Some(argb(if now { &th.accent_soft } else { &th.bg_surface_hover }, if now { 255 } else { 150 })), None);
+        let fill = p.tint(false);
+        p.fill(r, 12, Some(fill), None);
     }
     let color = if now { &th.accent } else { &th.text_muted };
     if hover && away.is_some() && !p.g.is_null() {
         grip(p, r, color);
     } else {
-        p.text(CAPTION, rc(r.left, r.top, p.px(38), r.bottom - r.top), no, color, CENTER);
+        let sign = match no {
+            "▶" => Some(AppleIcon::Start),
+            "❚❚" => Some(AppleIcon::Pause),
+            _ => None,
+        };
+        match sign {
+            Some(icon) if !p.g.is_null() => draw_apple_icon(p.g, (r.left + p.px(19)) as f32, (r.top + r.bottom) as f32 / 2., p.px(12) as f32, icon, argb(color, 255)),
+            _ => p.text(CAPTION, rc(r.left, r.top, p.px(38), r.bottom - r.top), no, color, CENTER),
+        }
     }
     let (x, w) = (r.left + p.px(42), r.right - r.left - p.px(42 + 58));
     p.plain(BODY, rc(x, r.top + p.px(5), w, p.px(20)), &t.title, if now { &th.accent } else { &th.text_primary }, LEFT);
@@ -187,19 +196,20 @@ unsafe fn grip(p: &mut Pane, r: RECT, color: &str) {
 pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
     let th = p.th;
     let w = p.px(WIDE).min(stage.right - stage.left);
-    let r = RECT { left: stage.right - w, ..stage };
+    // A sheet of its own above the page.
+    let gap = p.px(8);
+    let r = RECT { left: stage.right - w - gap, top: stage.top + gap, right: stage.right - gap, bottom: stage.bottom - gap };
     p.st.screen.holes.push(r);
     if !p.g.is_null() {
-        gp_soft_shadow(p.g, r, 1., th.dark);
+        gp_soft_shadow(p.g, r, p.px(16) as f32, th.dark);
     }
     let hair = p.hairline();
-    p.fill(r, 0, Some(argb(&th.bg_sidebar, 255)), None);
-    p.fill(rc(r.left, r.top, 1, r.bottom - r.top), 0, Some(hair), None);
+    p.fill(r, 16, Some(argb(&th.bg_surface, 255)), Some(hair));
     p.hit(r, HitAction::Nothing);
 
     let pb = &snap.playback;
     let row = p.px(ROW);
-    let body = RECT { top: r.top + p.px(HEAD), left: r.left + p.px(8), right: r.right - p.px(8), ..r };
+    let body = RECT { top: r.top + p.px(HEAD), left: r.left + p.px(8), right: r.right - p.px(8), bottom: r.bottom - p.px(8) };
     p.st.queue.area = body;
     let room = body.bottom - body.top;
     let playing = pb.current_track.as_ref().map(|t| t.id.clone()).unwrap_or_default();
@@ -232,7 +242,6 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
     let note = format!("{} · {}", language::say(&format!("{} 首", q.total)), language::say(mode));
     p.plain(CAPTION, rc(r.left + p.px(16), r.top + p.px(31), w - p.px(70), p.px(18)), &note, &th.text_muted, LEFT);
     p.icon(rc(r.right - p.px(42), r.top + p.px(12), p.px(30), p.px(30)), AppleIcon::Remove, false, HitAction::QueuePanel(false));
-    p.fill(rc(r.left, body.top - 1, w, 1), 0, Some(hair), None);
 
     p.area = body;
     let page = std::mem::replace(&mut p.st.scroll_y, p.st.queue.scroll);
@@ -304,7 +313,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
         if !p.g.is_null() {
             gp_soft_shadow(p.g, r, p.px(8) as f32, th.dark);
         }
-        p.fill(r, 8, Some(argb(&th.bg_surface, 255)), Some(hair));
+        p.fill(r, 12, Some(argb(&th.bg_surface, 255)), Some(hair));
         line(&mut p, r, &t, "", now, None, None);
         if !p.g.is_null() {
             grip(&mut p, r, if now { &th.accent } else { &th.text_muted });

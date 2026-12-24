@@ -18,7 +18,16 @@ use std::{
     time::Instant,
 };
 
-const MAX_AUDIO: u64 = 512 * 1024 * 1024;
+fn max_audio() -> u64 {
+    crate::limits::FILE_MB.get() << 20
+}
+/// The address of a file that can be played, not of a page.
+pub fn is_media(url: &str) -> bool {
+    let url = url.trim();
+    let name = Path::new(url.split(['?', '#']).next().unwrap_or_default());
+    let sound = || name.extension().and_then(|e| e.to_str()).is_some_and(|e| ["mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "ape", "wma"].iter().any(|k| e.eq_ignore_ascii_case(k)));
+    !url.contains(char::is_whitespace) && url.starts_with("https://") && net::address(url).is_ok() && (crate::video::is_video(name) || sound())
+}
 pub fn direct(url: &str) -> Result<Song> {
     let (host, _, path, _) = net::address(url)?;
     let name = path
@@ -156,8 +165,8 @@ fn receive(
     } else {
         (0, response.len())
     };
-    if total.is_some_and(|n| n > MAX_AUDIO || n == 0) {
-        return Err("只接受 512 MiB 以内的非空音频".into());
+    if total.is_some_and(|n| n > max_audio() || n == 0) {
+        return Err(if total == Some(0) { "收到的文件是空的".into() } else { format!("文件超过 {} MB 的上限，可以在插件中心编辑「下载中心」调整", crate::limits::FILE_MB.get()) }.into());
     }
     let mut file = OpenOptions::new()
         .create(true)
@@ -177,7 +186,7 @@ fn receive(
             break;
         }
         done += n as u64;
-        if done > total.unwrap_or(MAX_AUDIO) {
+        if done > total.unwrap_or_else(max_audio) {
             return Err("超过音频大小限制".into());
         }
         file.write_all(&buf[..n])?;

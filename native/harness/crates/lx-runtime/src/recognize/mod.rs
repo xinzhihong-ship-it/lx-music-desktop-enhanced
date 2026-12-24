@@ -1,12 +1,14 @@
 //! Song recognition from system audio or the microphone.
 pub(crate) mod capture;
 mod engines;
+#[cfg(windows)]
+mod own;
 mod signature;
 #[cfg(target_os = "macos")]
 mod tap;
 
 use crate::{secret, Result};
-pub use capture::Input;
+pub use capture::{choose_microphone, find_microphones, level, microphones, want_microphones, Ear, Input, Microphones};
 #[cfg(target_os = "macos")]
 pub use tap::serve as listen;
 use serde::{Deserialize, Serialize};

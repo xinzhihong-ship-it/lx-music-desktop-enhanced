@@ -114,11 +114,13 @@ async function openDav() {
 // The plugin centre.
 const pluginState = (rec, script) => {
   const m = rec.manifest, own = m.runtime === 'sandboxed-script' && m.group !== 'source'
+  if (rec.problem) return ['文件有错：' + rec.problem, true]
   if (m.id === MPV && snap.mpv.note) return [snap.mpv.note, snap.mpv.failed]
   if (rec.active && m.group === 'audio-engine' && snap.playback.engine_note) return [snap.playback.engine_note, true]
+  if (rec.asks.length) return [`要运行 ${rec.asks.join('、')}，还没有允许`, rec.active || rec.enabled]
   if (own && !m.config?.script_file) return ['没有脚本，启用后不起作用', true]
   if (own && !script) return ['脚本插件 · 未启用', false]
-  if (own) return script.state === 'failed' ? ['已停止：' + script.error, true] : [script.log.at(-1) || '正在运行', false]
+  if (own) return script.state === 'failed' ? ['已停止：' + script.error, true] : [script.does || script.log.at(-1) || '正在运行', false]
   return [`${{ 'native-builtin': '内置原生', 'declarative-file': '配置文件', 'sandboxed-script': '沙箱脚本' }[m.runtime] || '独立进程'} · v${m.version}`, false]
 }
 const MPV = 'audio.mpv-adapter'
@@ -154,9 +156,25 @@ setInterval(async () => {
 }, 500)
 // A list that was chosen from keeps the focus, and the page would wait for it.
 document.addEventListener('change', e => { if (e.target.matches?.('select')) e.target.blur() })
+/** The user decides whether a plugin runs programs of this computer. */
+async function allowPrograms(id) {
+  const { asks, manifest } = snap.plugins.find(p => p.manifest.id === id)
+  if (!await question(`<strong>允许「${html(manifest.name)}」运行这台电脑上的程序？</strong><pre class="ask-text" data-raw>${html(asks.join('\n'))}</pre><p class="p-note">程序能读写你的文件，也能上网。只允许你信任的插件。脚本改过以后要重新允许。</p>${ends('允许')}`, () => true)) return false
+  return (await sendCmd({ cmd: 'allow-program', plugin_id: id, allow: true })).ok
+}
+async function usePlugin(id) {
+  const rec = snap.plugins.find(p => p.manifest.id === id), one = snap.sidebar_groups.find(g => g.id === rec.manifest.group)?.exclusive, on = rec.active || rec.enabled
+  if (rec.asks.length && (!await allowPrograms(id) || on)) return
+  if (rec.manifest.group === 'audio-engine') return useEngine(id)
+  await sendCmd({ cmd: one ? 'activate-plugin' : 'toggle-plugin', plugin_id: id })
+}
 /** Changes the engine. Without an MPV it is offered first, and the engine changes when it is there. */
 async function useEngine(id, box) {
   const old = snap.plugins.find(p => p.manifest.group === 'audio-engine' && p.active)?.manifest.id
+  if (snap.plugins.find(p => p.manifest.id === id).asks.length) {
+    if (box) { box.value = old; box.blur() }
+    if (!await allowPrograms(id)) return
+  }
   if (id !== MPV || snap.mpv.found) return sendCmd({ cmd: 'activate-plugin', plugin_id: id })
   if (box) { box.value = old; box.blur() }
   if (snap.mpv.installing) return toast(snap.mpv.note)
@@ -169,23 +187,51 @@ async function useEngine(id, box) {
 const mpvRow = m => m.found ? '' : m.installing ? row('MPV', `<progress max="100" value="${m.percent}"></progress><button class="btn" onclick="mpvCmd('stop')">取消</button>`, m.note)
   : row('MPV', m.megabytes ? `<button class="btn" onclick="useEngine(MPV)">${m.failed ? '重试' : '下载安装…'}</button>` : '', m.note || (m.megabytes ? '另一个播放引擎，能独占输出设备和指定采样率。这台电脑还没有安装' : m.offer))
 const pluginAct = (id, name) => sendCmd({ cmd: 'script', action: { op: 'act', id, name } }).then(() => setTimeout(load, 300))
+// The group a plugin belongs to, as the list of groups names it.
+const groupOf = m => typeof m.group === 'string' ? m.group : 'custom:' + m.group.custom
 const pluginCard = (s, rec, exclusive) => {
   const m = rec.manifest, id = html(JSON.stringify(m.id)), script = s.scripts.find(x => x.id === m.id)
-  const fits = !m.platforms?.length || m.platforms.includes(s.system), on = fits && (rec.active || rec.enabled)
-  const label = !fits ? '仅 ' + m.platforms.map(x => ({ windows: 'Windows', macos: 'macOS', linux: 'Linux' })[x]).filter(Boolean).join('、') : exclusive ? (rec.active ? '使用中' : '使用') : on ? '已启用' : '启用'
+  const fits = !m.platforms?.length || m.platforms.includes(s.system) || m.platforms.includes('web'), on = fits && (rec.active || rec.enabled)
+  const label = !fits ? '仅 ' + m.platforms.map(x => ({ windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android', ios: 'iOS' })[x]).filter(Boolean).join('、') : on && rec.asks.length ? '允许…' : exclusive ? (rec.active ? '使用中' : '使用') : on ? '已启用' : '启用'
   const official = rec.built_in, badge = rec.is_overridden ? '已修改' : official ? '' : '自定义', [note, bad] = pluginState(rec, script)
-  return `<div class="p-card ${exclusive && on ? 'on' : ''}"><div class="p-head"><strong>${html(m.name)}</strong>${badge ? `<span class="p-badge">${badge}</span>` : ''}</div>
+  return `<div class="p-card ${exclusive && on ? 'on' : ''}" oncontextmenu="event.preventDefault();pluginMenu(${id})"><div class="p-head"><strong>${html(m.name)}</strong>${badge ? `<span class="p-badge">${badge}</span>` : ''}</div>
     <p>${html(m.description)}</p><small${bad ? ' class="bad"' : ''}>${html(note)}</small>
-    <div class="p-do"><button class="btn ${on ? 'btn-accent' : ''}" ${fits ? '' : 'disabled'} onclick="${m.group === 'audio-engine' ? `useEngine(${id})` : `sendCmd({cmd:'${exclusive ? 'activate' : 'toggle'}-plugin',plugin_id:${id}})`}">${label}</button><button class="btn" onclick="editPluginById(${id})">${m.config?.script_file ? '编辑脚本' : '编辑'}</button>${script?.actions.length ? `<button class="btn" onclick="pluginAct(${id},${html(JSON.stringify(script.actions[0]))})">${html(script.actions[0])}</button>` : ''}${rec.is_overridden || !official ? `<button class="icon-mini" title="更多" onclick="pluginMenu(${id})">${ICONS.more}</button>` : ''}</div></div>`
+    <div class="p-do"><button class="btn ${on ? 'btn-accent' : ''}" ${fits ? '' : 'disabled'} onclick="usePlugin(${id})">${label}</button><button class="btn" onclick="editPluginById(${id})">${m.config?.script_file ? '编辑脚本' : '编辑'}</button>${script?.actions.length ? `<button class="btn" onclick="pluginAct(${id},${html(JSON.stringify(script.actions[0]))})">${html(script.actions[0])}</button>` : ''}<button class="icon-mini" title="更多" aria-label="更多" onclick="pluginMenu(${id})">${ICONS.more}</button></div></div>`
 }
 function pluginMenu(id) {
   const rec = snap.plugins.find(p => p.manifest.id === id), script = snap.scripts.find(x => x.id === id), items = []
   if (!rec) return
   if (script) items.push(...script.actions.map(name => [name, () => pluginAct(id, name)]), null, ['查看日志', () => showText('最近的输出', script.log.slice(-20).join('\n') || '还没有输出。脚本里用 console.log 输出内容。')])
+  if (!onPhone()) items.push(null, ['打开所在位置', () => revealPlugin(id)])
+  if (!rec.asks.length && rec.manifest.permissions.some(p => p.kind === 'programs')) items.push(['不再允许运行程序', () => sendCmd({ cmd: 'allow-program', plugin_id: id, allow: false })])
+  const own = snap.sidebar_groups.filter(g => g.own)
+  items.push(['放进分类', [...own.map(g => { const on = g.plugins.includes(id); return [g.label, () => categoryCmd('put', { id: g.id, plugin_id: id, on: !on }), on, FOLDER] }), null, ['新建分类…', () => newCategory(id)]], undefined, FOLDER], null)
   if (rec.manifest.config?.script_file) items.push(['编辑清单', () => editPluginById(id, true)])
-  if (rec.is_overridden) items.push(['恢复默认', () => sendCmd({ cmd: 'reset-plugin-override', plugin_id: id })])
-  else items.push(['删除插件', async () => { if (await sure(`删除「${rec.manifest.name}」？文件会移到插件目录的 .removed 文件夹。`)) sendCmd({ cmd: 'remove-user-plugin', plugin_id: id }) }])
+  if (rec.is_overridden || rec.built_in && rec.problem) items.push(['恢复默认', async () => { if (await sure(`把「${rec.manifest.name}」恢复成默认？名称、说明和它的设置都会还原。`)) sendCmd({ cmd: 'reset-plugin-override', plugin_id: id }) }])
+  else if (!rec.built_in) items.push(['删除插件', async () => { if (await sure(`删除「${rec.manifest.name}」？文件会移到插件目录的 .removed 文件夹。`)) sendCmd({ cmd: 'remove-user-plugin', plugin_id: id }) }])
   menu(rec.manifest.name, items)
+}
+const FOLDER = '<path d="M3.500 7A2 2 0 0 1 5.500 5h4l2 2.500h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>'
+const revealPlugin = id => sendCmd({ cmd: 'reveal-plugin', plugin_id: id })
+// Groups the user makes. While `hubPick` all plugins are shown, to be put into the one on the page.
+let hubPick = false
+const categoryCmd = (op, args) => sendCmd({ cmd: 'category', action: { op, ...args } })
+async function newCategory(plugin) {
+  const name = (await ask('分类名称'))?.trim()
+  if (!name) return
+  const r = await categoryCmd('new', { name, plugins: plugin ? [plugin] : [] })
+  if (!r.ok || plugin) return
+  setGroup(snap.sidebar_groups.filter(g => g.own).at(-1).id)
+  hubPick = true; render()
+}
+function categoryMenu(id) {
+  const g = snap.sidebar_groups.find(g => g.id === id)
+  menu(g.label, [
+    ['添加插件…', () => { setGroup(id); hubPick = true; render() }],
+    ['重命名…', async () => { const name = (await ask('分类名称', g.label))?.trim(); if (name && name !== g.label) categoryCmd('rename', { id, name }) }],
+    null,
+    ['删除分类…', async () => { if (await sure(`删除分类「${g.label}」？里面的插件不会删除，仍在原来的分组。`)) { if (pluginGroup === id) setGroup('theme'); categoryCmd('remove', { id }) } }],
+  ])
 }
 // What is looked for among all plugins, and the guide for people who write some.
 let hubText = '', hubGuide = ''
@@ -193,7 +239,7 @@ const findPlugin = text => {
   keepInner(false)
   hubText = text; hubGuide = ''
   document.querySelector('.hub-main').innerHTML = hubHtml(snap, snap.sidebar_groups.find(g => g.id === pluginGroup) || snap.sidebar_groups[0])
-  document.querySelectorAll('.hub-nav .nav-item').forEach(n => n.classList.toggle('active', !text && n.getAttribute('onclick') === `setGroup('${pluginGroup}')`))
+  document.querySelectorAll('.hub-nav .nav-item').forEach(n => n.classList.toggle('active', (!text || hubPick) && n.dataset.group === pluginGroup))
   document.getElementById('stage').lastPage = null
   keepInner(true)
 }
@@ -219,17 +265,23 @@ const guideHtml = text => {
   return out.join('')
 }
 const hubHtml = (s, group) => {
-  const words = hubText.trim().toLowerCase()
-  if (words) {
-    const kinds = Object.fromEntries(s.sidebar_groups.map(g => [g.id, g]))
-    const found = s.plugins.filter(p => [p.manifest.name, p.manifest.description, p.manifest.id, kinds[p.manifest.group]?.label].join(' ').toLowerCase().includes(words))
-    return `<div class="page-h1"><span>查找插件</span></div><p class="p-note" style="margin:-4px 0 16px">${found.length ? `找到 ${found.length} 个插件` : '没有找到这样的插件'}</p><div class="p-grid">${found.map(rec => pluginCard(s, rec, kinds[rec.manifest.group]?.exclusive)).join('')}</div>`
+  const words = hubText.trim().toLowerCase(), kinds = Object.fromEntries(s.sidebar_groups.map(g => [g.id, g])), kind = p => kinds[groupOf(p.manifest)]
+  const found = s.plugins.filter(p => [p.manifest.name, p.manifest.description, p.manifest.id, kind(p)?.label].join(' ').toLowerCase().includes(words))
+  if (group.own && hubPick) {
+    const order = Object.keys(kinds), at = p => order.indexOf(groupOf(p.manifest))
+    return `<div class="page-h1"><span data-raw>${html(group.label)}</span><span class="p-actions"><button class="btn btn-accent" onclick="hubPick=false;hubText='';render()">完成</button></span></div>
+      <p class="p-note" style="margin:-4px 0 16px">选择要放进这个分类的插件，可以在左边查找。插件仍在原来的分组，用法不变</p>
+      <div class="p-pick">${found.sort((a, b) => at(a) - at(b)).map(p => { const on = group.plugins.includes(p.manifest.id)
+        return `<button class="p-row ${on ? 'on' : ''}" aria-pressed="${on}" onclick="categoryCmd('put',${html(JSON.stringify({ id: group.id, plugin_id: p.manifest.id, on: !on }))})"><i>${on ? line('<path d="m5 12.500 4.500 4.500L19 7.500"/>') : ''}</i><span class="p-main"><strong>${html(p.manifest.name)}</strong><small>${html(kind(p)?.label || '')}</small></span></button>` }).join('') || '<p class="p-note">没有找到这样的插件</p>'}</div>`
   }
-  const note = { source: '各平台可以逐个开关，音源脚本在「管理音源」里排序和测试', theme: '同一时间使用其中一个。编辑后保存，立即生效', language: '同一时间使用其中一个。编辑后保存，立即生效；没有译文的内容保持原样', layout: '同一时间使用其中一个。编辑后保存，立即生效', 'audio-engine': '同一时间使用其中一个' }[group.id] || '可以用 JavaScript 开发自己的插件。编辑后保存，立即生效'
-  const members = s.plugins.filter(p => p.manifest.group === group.id).sort((a, b) => a.built_in - b.built_in)
-  const make = group.id === 'source' ? `<button class="btn btn-accent" onclick="setPage('sources')">管理音源</button>` : group.id === 'audio-engine' ? '' : '<button class="btn btn-accent" onclick="openCreate()">新建插件</button><button class="btn" onclick="openGuide()">开发文档</button>'
-  return `<div class="page-h1"><span>${html(group.label)}</span><span class="p-actions">${make}${button('刷新', { cmd: 'reload-user-plugins' })}</span></div><p class="p-note" style="margin:-4px 0 16px">${note}</p>
-    <div class="p-grid">${members.map(rec => pluginCard(s, rec, group.exclusive)).join('')}</div>`
+  if (words) {
+    return `<div class="page-h1"><span>查找插件</span></div><p class="p-note" style="margin:-4px 0 16px">${found.length ? `找到 ${found.length} 个插件` : '没有找到这样的插件'}</p><div class="p-grid">${found.map(rec => pluginCard(s, rec, kind(rec)?.exclusive)).join('')}</div>`
+  }
+  const note = group.own ? '自己建的分类。插件同时也在原来的分组里，用法不变' : { source: '各平台可以逐个开关，音源脚本在「管理音源」里排序和测试', theme: '同一时间使用其中一个。编辑后保存，立即生效', font: '整个界面的字体，同一时间使用其中一个。导入的字体文件会成为这里的插件，也能用在桌面歌词上', language: '同一时间使用其中一个。编辑后保存，立即生效；没有译文的内容保持原样', layout: '同一时间使用其中一个。编辑后保存，立即生效', 'audio-engine': '同一时间使用其中一个' }[group.id] || '可以用 JavaScript 开发自己的插件。编辑后保存，立即生效'
+  const members = s.plugins.filter(p => group.own ? group.plugins.includes(p.manifest.id) : groupOf(p.manifest) === group.id).sort((a, b) => a.built_in - b.built_in)
+  const make = group.id === 'source' ? `<button class="btn btn-accent" onclick="setPage('sources')">管理音源</button>` : group.own ? `<button class="btn btn-accent" onclick="hubPick=true;render()">添加插件…</button><button class="btn" onclick="openCreate()">新建插件</button><button class="btn" title="更多" onclick="categoryMenu('${group.id}')">更多</button>` : group.id === 'font' ? '<button class="btn btn-accent" onclick="pickFont()">选择字体…</button><button class="btn" onclick="openGuide()">开发文档</button>' : '<button class="btn btn-accent" onclick="openCreate()">新建插件</button><button class="btn" onclick="openGuide()">开发文档</button>'
+  return `<div class="page-h1"><span ${group.own ? 'data-raw' : ''}>${html(group.label)}</span><span class="p-actions">${make}${button('刷新', { cmd: 'reload-user-plugins' })}</span></div><p class="p-note" style="margin:-4px 0 16px">${note}</p>
+    <div class="p-grid">${members.map(rec => pluginCard(s, rec, kind(rec)?.exclusive)).join('') || '<p class="p-note">这个分类里还没有插件</p>'}</div>`
 }
 
 // Sound effects. A slider shows its value at once and sends it while it moves; the page is only
@@ -317,7 +369,7 @@ const soundBar = x => {
     (x.rooms.enabled ? pick([{ id: '', name: '关闭' }, ...x.rooms.list], x.rooms.active, 'room', '混响') : '')
 }
 
-const ACCOUNT_PLATFORMS = [['wy', '网易云音乐'], ['tx', 'QQ 音乐'], ['kg', '酷狗音乐'], ['bili', '哔哩哔哩']]
+const ACCOUNT_PLATFORMS = [['wy', '网易云音乐'], ['tx', 'QQ 音乐'], ['kg', '酷狗音乐'], ['bili', '哔哩哔哩'], ['qs', '汽水音乐']]
 async function pasteCookie() {
   const source = document.getElementById('cookie-source').value
   const cookie = document.getElementById('cookie-text').value.trim()
@@ -389,12 +441,65 @@ const playingArt = (track, i) => {
 }
 let lyricPause = 0
 let lyricShown = -1
-const lyricTime = () => {
+const lyricTime = () => Math.max(0, songTime() + (snap.playback.lyric_offset_ms || 0))
+const songTime = () => {
   const p = snap.playback
   const since = p.playing && !p.loading ? Math.min(3000, performance.now() - snapAt) * p.speed_percent / 100 : 0
-  return Math.max(0, p.position_ms + since + (p.lyric_offset_ms || 0))
+  return p.position_ms + since
 }
+// The picture of a song that has one. It has no sound of its own and goes along with the player's, so
+// it can come and go while the song plays. The element lies above its place on the page, which is made
+// anew more often than a film should start again.
+const film = { v: null, url: '', bad: '', wide: false, jumped: 0 }
+const filmHas = s => s.video.enabled && s.video.available && film.bad !== s.playback.current_track?.id
+const filmOn = s => s.video.on && filmHas(s)
+const showFilm = on => { film.bad = ''; if (on && page !== 'lyrics') toggleLyricsStage(); sendCmd({ cmd: 'video', action: { op: 'show', on } }) }
+function filmEnd() {
+  if (!film.v) return
+  film.v.remove(); film.v.removeAttribute('src'); film.v.load(); film.v = null; film.url = ''
+}
+async function filmFails(url, id) {
+  if (film.url !== url) return
+  film.bad = id; filmEnd()
+  let why = '浏览器放不了这种格式的视频，继续只放声音'
+  try { const r = await fetch(url, { headers: { Range: 'bytes=0-1' } }); if (!r.ok) why = (await r.text()) || why } catch {}
+  toast(why); render()
+}
+function filmFrame() {
+  const place = document.querySelector('.lyr-film'), p = snap.playback, id = p.current_track?.id
+  if (!place || !id) return filmEnd()
+  const url = `/api/film?song=${encodeURIComponent(id)}&quality=${encodeURIComponent(snap.video.wanted)}`
+  if (film.url !== url) {
+    filmEnd()
+    const v = film.v = document.createElement('video')
+    v.className = 'film'; v.muted = true; v.playsInline = true; v.disableRemotePlayback = true; v.preload = 'auto'; v.src = film.url = url
+    v.onerror = () => filmFails(url, id)
+    film.at = ''
+  }
+  const v = film.v
+  if (!v.isConnected) document.getElementById('stage').append(v)
+  const box = place.getBoundingClientRect(), base = v.parentNode.getBoundingClientRect()
+  const at = [box.left - base.left, box.top - base.top, box.width, box.height].map(n => Math.round(n)).join()
+  if (film.at !== at) { film.at = at; const [x, y, w, h] = at.split(','); v.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px` }
+  v.style.visibility = v.readyState > 1 ? '' : 'hidden'
+  if (v.videoWidth && place.dataset.ratio !== String(v.videoWidth / v.videoHeight)) { place.dataset.ratio = v.videoWidth / v.videoHeight; place.style.aspectRatio = place.dataset.ratio; film.ratio = place.dataset.ratio }
+  if (!v.readyState) return
+  const runs = p.playing && !p.loading, speed = p.speed_percent / 100
+  if (runs === v.paused) runs ? v.play().catch(() => {}) : v.pause()
+  // While it still loads it is not hurried, that would only start the loading again.
+  const now = performance.now(), want = Math.min(songTime() / 1000, v.duration || Infinity), off = v.currentTime - want
+  if (v.seeking || runs && v.readyState < 3 && Math.abs(off) < 5) return
+  if (Math.abs(off) > (runs ? 1.5 : .06)) {
+    if (now - film.jumped > 900) { film.jumped = now; v.currentTime = want + (runs ? .15 : 0) }
+  } else if (runs) {
+    const rate = speed * (Math.abs(off) < .05 ? 1 : Math.min(1.5, Math.max(.6, 1 - off)))
+    if (Math.abs(v.playbackRate - rate) > .02) v.playbackRate = rate
+  }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) film.v?.pause() })
+const filmQuality = e => menu('画质', ['auto', ...snap.video.qualities].map(q => [q === 'auto' ? '自动' : q, () => sendCmd({ cmd: 'video', action: { op: 'quality', quality: q } }), q === snap.video.wanted]))
 function lyricFrame() {
+  if (snap) filmFrame()
   const box = document.querySelector('.lyr-lines')
   if (!box || !snap) { lyricShown = -1; if (snap) nowFrame(); return }
   const now = lyricTime()
@@ -427,14 +532,158 @@ const VIEWS = [['scroll', '滚动'], ['flow', '流动'], ['steps', '阶梯'], ['
 const views = () => snap.sing.enabled ? [...VIEWS, ['sing', 'K 歌']] : VIEWS
 const viewNow = () => snap.options.lyric_view === 'sing' && !snap.sing.enabled ? 'scroll' : snap.options.lyric_view
 const semitones = () => Math.round(12 * Math.log2(snap.sound.pitch.percent / 100))
+// Recording the voice and what the computer plays.
+const recordAct = (op, args = {}) => ({ cmd: 'record', action: { op, ...args } })
+const RECORDS = [['both', '两者都录'], ['voice', '只录麦克风'], ['music', '只录播放器'], ['split', '分成两个文件']]
+const RECORD_SOURCES = [['player', '只有播放器'], ['computer', '电脑的全部声音']]
+const recordFormats = s => s.transfers.formats.filter(f => f.usable || f.id === s.record.settings.format).map(f => [f.id, f.name])
+// What to record, right beside the button that does it.
+function recordMenu() {
+  const d = snap.record.settings, set = key => ([id, name]) => [name, () => sendCmd(recordAct('set', { settings: { [key]: id } })), d[key] === id]
+  Mic.look()
+  menu('录什么', [...RECORDS.map(set('what')), null, d.what !== 'music' && ['麦克风', micItems()], ['格式', recordFormats(snap).map(set('format'))], d.what !== 'voice' && !onPhone() && ['音乐来自', RECORD_SOURCES.map(set('source'))], !onPhone() && ['打开录音所在位置', () => sendCmd(recordAct('reveal'))]].filter(it => it !== false), { plain: true })
+}
+// How far the lyrics of this song are moved, and by how much one press moves them.
+const secs = (ms, sign) => (sign && ms > 0 ? '+' : '') + ms / 1000
+const typedSecs = text => { const v = parseFloat(String(text ?? '').replace(/[，,]/, '.').replace('－', '-')); return Number.isFinite(v) ? Math.round(v * 1000) : null }
+const lyricStep = ms => sendCmd({ ...options(), action: { op: 'set', settings: { lyric_step: ms } } })
+const moveLyric = args => sendCmd({ cmd: 'adjust-lyric-offset', ...args })
+function lyricSteps() {
+  const now = snap.options.lyric_step, usual = [50, 100, 200, 500, 1000, 2000, 5000]
+  return [...[...new Set([...usual, now])].sort((a, b) => a - b).map(ms => [secs(ms) + ' 秒', () => lyricStep(ms), ms === now]), null,
+    ['自定义…', async () => { const ms = typedSecs(await ask('每按一次移动多少秒', secs(now), 'inputmode="decimal"')); if (ms > 0) lyricStep(ms) }]]
+}
+function lyricTimes() {
+  const at = snap.playback.lyric_offset_ms || 0, step = snap.options.lyric_step
+  return [[`歌词提前 ${secs(step)} 秒`, () => moveLyric({ delta_ms: step })], [`歌词延后 ${secs(step)} 秒`, () => moveLyric({ delta_ms: -step })],
+    ['填写秒数…', async () => { const ms = typedSecs(await ask('歌词提前多少秒，延后填负数', secs(at), 'inputmode="decimal"')); if (ms !== null) moveLyric({ to_ms: ms }) }],
+    ['恢复原来的时间', at ? () => moveLyric({ reset: true }) : null], null, ['每次移动多少', lyricSteps()]]
+}
+function lyricTimeMenu() {
+  const at = snap.playback.lyric_offset_ms || 0
+  menu(at ? `现在 ${secs(at, true)} 秒` : '歌词时间', lyricTimes(), { plain: true })
+}
+const recordTime = r => {
+  const t = r.started ? Math.max(0, Math.floor((Date.now() - r.started) / 1000)) : 0, two = n => String(n).padStart(2, '0')
+  return t < 3600 ? `${Math.floor(t / 60)}:${two(t % 60)}` : `${Math.floor(t / 3600)}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`
+}
+// The clock runs without a new state of the player.
+setInterval(() => {
+  if (!snap?.record?.on || document.hidden) return
+  for (const e of document.querySelectorAll('[data-recording]')) e.textContent = recordTime(snap.record)
+}, 500)
+function recordGroup(s) {
+  const r = s.record
+  if (!r.enabled) return disabled('录音插件', 'lyrics.recorder')
+  const d = r.settings, set = key => [recordAct('set'), 'action.settings.' + key]
+  return group('录音', [
+    row('录音', button(r.on ? '停止录音' : '开始录音', recordAct('toggle'), { cls: r.on ? 'btn-accent' : '' }) + (r.on ? `<output data-recording data-raw>${recordTime(r)}</output>` : ''), r.on ? '正在录音' : r.error || '录下麦克风的人声、播放器的声音，或者两者都录。直播歌词和 K 歌里也有录音按钮'),
+    row('录什么', choose(d.what, RECORDS, ...set('what'))),
+    row('麦克风', `${r.on || r.testing ? micMeter : ''}<span data-mics data-raw>${choose(d.mic, micList(r), ...set('mic'))}</span>` + button(r.testing ? '停止' : '试音', recordAct('test', { on: !r.testing }), { off: r.on }), r.testing ? '对着麦克风说话，绿条会跟着动' : '录音、K 歌的音高和听歌识曲都用这一个'),
+    d.what !== 'voice' && !onPhone() && row('音乐来自', choose(d.source, RECORD_SOURCES, ...set('source')), '只有播放器时，其他程序的声音不会录进去。在浏览器网页里发声时要选电脑的全部声音'),
+    row('格式', choose(d.format, recordFormats(s), ...set('format')), 'FLAC、ALAC 和 WAV 是无损的，MP3 和 AAC 文件更小'),
+    row('保存位置', pathField(entry(d.folder, '默认位置', ...set('folder')), '选择录音的保存位置', '', r.folder) + (d.folder ? button('恢复默认', recordAct('set', { settings: { folder: '' } })) : '') + (onPhone() ? '' : button('打开', recordAct('reveal'))), r.folder),
+    d.what !== 'music' && row('人声音量', range(d.voice, 0, 300, '%', ...set('voice'))),
+    d.what !== 'voice' && row('音乐音量', range(d.music, 0, 300, '%', ...set('music'))),
+    !['music', 'voice'].includes(d.what) && row('人声提前', range(d.ahead, 0, 500, ' 毫秒', ...set('ahead')), '录出来人声比伴奏慢时调大，用蓝牙耳机时常常需要'),
+  ])
+}
 const singKeys = s => {
   const n = semitones(), turn = v => sound('pitch', { percent: Math.round(100 * 2 ** (v / 12)) })
   const tune = !s.sound.pitch.enabled ? '' : `<span class="sing-tune"><em>变调</em>${button('−', turn(n - 1), { off: n <= -12 })}<button class="btn" title="恢复原调" data-cmd="${html(JSON.stringify(sound('pitch', { percent: 100 })))}">${n > 0 ? '+' : ''}${n}</button>${button('+', turn(n + 1), { off: n >= 7 })}</span>`
-  const mic = `<button class="btn ${Voice.on() ? 'on' : ''}" title="把你唱的音高画在下方，不会录音" onclick="${Voice.on() ? 'Voice.stop();render()' : 'Voice.start().then(render)'}">麦克风音高</button>${Voice.on() ? '<button class="btn" title="选择麦克风" aria-label="选择麦克风" onclick="Voice.pick()">▾</button>' : ''}`
+  const mic = `<button class="btn ${Voice.on() ? 'on' : ''}" title="把你唱的音高画在下方，不会录音" onclick="${Voice.on() ? 'Voice.stop();render()' : 'Voice.start().then(render)'}">麦克风音高</button>${s.record.enabled && micHere() ? '' : Voice.on() ? `<button class="btn mic-pick" title="选择麦克风" aria-label="选择麦克风" onclick="Voice.pick()">${micMeter}<span>▾</span></button>` : ''}`
+  // One microphone for both, so its name is always there.
+  const which = !s.record.enabled || !micHere() ? '' : `<button class="btn mic-pick" title="麦克风：录音和音高都用这一个" onclick="micMenu()">${micMeter}<span data-raw>${html(micName(s.record))}</span> ▾</button>`
   const state = s.sing.busy ? '正在听音高…' : s.sing.error || (s.sing.heard ? '音高由程序听出，仅供参考' : s.sing.lines.length ? '歌曲缓冲完后显示音高' : '')
-  return `<div class="sing-keys">${tune}${mic}${s.playback.current_track ? '<button class="btn" onclick="findBacking()">找伴奏</button>' : ''}<small>${html(state)}</small></div>`
+  const tape = !s.record.enabled ? '' : `<button class="btn ${s.record.on ? 'on' : ''}" title="在运行播放器的设备上录音，保存位置在「设置」里" data-cmd="${html(JSON.stringify(recordAct('toggle')))}">${s.record.on ? `<span>停止</span> <span data-recording data-raw>${recordTime(s.record)}</span>` : '录音'}</button>${s.record.on ? '' : `<button class="btn" title="选择录什么" onclick="recordMenu()">${RECORDS.find(r => r[0] === s.record.settings.what)?.[1] || ''} ▾</button>`}`
+  return `<div class="sing-keys">${tune}${which}${mic}${tape}${s.playback.current_track ? '<button class="btn" onclick="findBacking()">找伴奏</button>' : ''}<small>${html(state)}</small></div>`
 }
-const fullLyrics = () => document.fullscreenElement ? document.exitFullscreen() : document.getElementById('stage').requestFullscreen()
+// The lyrics page on the whole screen. All of the page goes there, so that messages, the list and the
+// menus are seen as well, with a bar of its own for the player: the user may have taken parts out of the other.
+const full = { on: false, wide: false, moved: 0, left: 0, held: null, sought: 0, tap: 0 }
+const fullBar = () => document.getElementById('fullBar')
+const fullLyrics = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => toast('无法全屏'))
+document.addEventListener('fullscreenchange', () => {
+  const on = !!document.fullscreenElement && page === 'lyrics'
+  if (on === full.on || !snap) return
+  // A picture fills the screen at first, the lyrics can be put beside it.
+  if (on) { full.wide = film.wide; film.wide = true } else { film.wide = full.wide; full.left = performance.now() }
+  full.on = on
+  document.documentElement.classList.toggle('full', on)
+  clearInterval(full.timer)
+  if (on) { full.timer = setInterval(fullFrame, 200); fullWake() }
+  render()
+})
+function fullWake() { full.moved = performance.now(); if (full.on) document.documentElement.classList.remove('rest') }
+const fullEnd = () => snap.playback.duration_sec || (film.v && isFinite(film.v.duration) ? film.v.duration : 0)
+const fullSeek = ms => { ms = Math.round(Math.max(0, Math.min(ms, fullEnd() * 1000 || ms))); full.held = ms; full.sought = performance.now(); fullWake(); fullFrame(); sendCmd({ cmd: 'seek-ms', position_ms: ms }) }
+const fullStep = by => fullSeek((full.held ?? songTime()) + by)
+/** Follows the song, and leaves the picture alone after a while without the mouse. */
+function fullFrame() {
+  if (!full.on || !snap) return
+  const bar = fullBar(), seek = bar.querySelector('.full-seek'), end = fullEnd() * 1000, now = performance.now()
+  if (full.sought && now - full.sought > 900) { full.held = null; full.sought = 0 }
+  const at = Math.min(end || Infinity, Math.max(0, full.held ?? songTime()))
+  const time = ms => fmtSec(Math.floor(ms / 1000) || 0).replace('--:--', '00:00'), [from, to] = bar.querySelectorAll('.full-time span')
+  if (from.textContent !== time(at)) from.textContent = time(at)
+  const all = end ? time(end) : '--:--'
+  if (to.textContent !== all) to.textContent = all
+  seek.disabled = !end; seek.max = end || 1; seek.value = at
+  seek.style.setProperty('--at', (end ? at / end * 100 : 0) + '%'); seek.setAttribute('aria-valuetext', `${time(at)} / ${all}`)
+  const busy = full.held !== null || bar.matches(':hover, :has(:focus-visible)') || document.querySelector('dialog[open]') || queueBox.open || !snap.playback.playing
+  if (busy) full.moved = Math.max(full.moved, now - 1500)
+  document.documentElement.classList.toggle('rest', now - full.moved > 2800)
+}
+const speedItems = () => [...new Set([50, 75, 100, 110, 125, 150, 175, 200, snap.playback.speed_percent])].sort((a, b) => b - a).map(v => [(v / 100).toFixed(2) + 'x', () => setSpeedWebAware(v), v === snap.playback.speed_percent])
+const fullSpeeds = () => menu('播放速度', speedItems())
+const fullModes = () => menu('播放模式', snap.playback_modes.map((m, i) => [m, () => sendCmd({ cmd: 'set-playback-mode', index: i }), i === snap.playback.active_mode_idx]))
+function fullDraw() {
+  if (document.fullscreenElement && page !== 'lyrics') return void document.exitFullscreen().catch(() => {})
+  const bar = fullBar()
+  bar.hidden = !full.on
+  if (!full.on) return
+  const p = snap.playback, t = p.current_track, s = snap, off = p.muted || !p.volume
+  const key = (name, icon, act, cls = '') => `<button class="full-key ${cls}" title="${name}" aria-label="${name}" onclick="${act}">${icon}</button>`
+  const text = (name, title, act, cls = '') => `<button class="btn ${cls}" title="${title}" onclick="${act}">${name}</button>`
+  const jump = (n, d) => `<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/><text x="12" y="15.300" font-size="7.500" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">${n}</text></svg>`
+  const picture = filmOn(s), film2 = picture && !document.querySelector('.lyr.sing')
+  const keys = `<div class="full-song"><strong data-raw>${html(t ? t.title : 'LX Music')}</strong><small data-raw>${html(t?.artist || '')}</small></div>
+    <div class="full-play">${key('上一首', NOW_ICONS.prev, "sendCmd({cmd:'prev-track'})")}${key('后退 10 秒', jump(10, 'M8.500 3.200 5.500 5.700l3 2.500M5.800 5.700H12a7.600 7.600 0 1 1-7.600 7.600'), 'fullStep(-10000)')}${key(p.playing ? '暂停' : '播放', p.playing ? NOW_ICONS.pause : NOW_ICONS.play, 'togglePlayWebAware()', 'main')}${key('前进 10 秒', jump(10, 'M15.500 3.200l3 2.500-3 2.500M18.200 5.700H12a7.600 7.600 0 1 0 7.600 7.600'), 'fullStep(10000)')}${key('下一首', NOW_ICONS.next, "sendCmd({cmd:'next-track'})")}</div>
+    <div class="full-more">${text(html(s.playback_modes[p.active_mode_idx] || '播放模式'), '播放模式', 'fullModes()')}${text((p.speed_percent / 100).toFixed(2).replace(/0$/, '') + 'x', '播放速度', 'fullSpeeds()', p.speed_percent === 100 ? '' : 'on')}${film2 ? text('歌词', film.wide ? '显示歌词' : '放大画面', 'film.wide=!film.wide;render()', film.wide ? '' : 'on') : ''}
+      ${key(p.muted ? '取消静音' : '静音', line('<path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/>' + (off ? '<path d="M16 9.500l5 5M21 9.500l-5 5"/>' : '<path d="M15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11"/>')), "sendCmd({cmd:'set-muted',muted:!snap.playback.muted})")}<input type="range" class="full-volume" min="0" max="100" aria-label="音量" oninput="this.style.setProperty('--at',this.value+'%')" onchange="setVolWebAware(+this.value);this.blur()">
+      ${key('播放列表', ICONS.queue, 'showQueue(!queueBox.open)')}${key('退出全屏', line('<path d="M9.500 4.500v5h-5M14.500 4.500v5h5M9.500 19.500v-5h-5M14.500 19.500v-5h5"/>'), 'fullLyrics()')}</div>`
+  // The mouse leaves no button marked behind, or the bar would stay for it.
+  bar.onclick ||= e => { if (e.detail) document.activeElement?.closest('#fullBar button')?.blur() }
+  if (!bar.firstElementChild) bar.innerHTML = `<div class="full-time"><span>00:00</span><input type="range" class="full-seek" min="0" step="100" aria-label="播放进度" oninput="full.held=+this.value;full.sought=0;fullFrame()" onchange="fullSeek(+this.value);this.blur()"><span></span></div><div class="full-keys"></div>`
+  const box = bar.querySelector('.full-keys')
+  if (box.last !== keys) { box.last = keys; box.innerHTML = keys }
+  const volume = box.querySelector('.full-volume')
+  if (!volume.matches(':active')) { volume.value = p.muted ? 0 : p.volume; volume.style.setProperty('--at', volume.value + '%') }
+  fullFrame()
+}
+/** One click on the picture stops or goes on, two leave the full screen; in the page it changes its size. */
+function filmClick(e) {
+  if (!full.on) { film.wide = !film.wide; return render() }
+  if (full.woke) return void (full.woke = false)
+  clearTimeout(full.tap)
+  if (e.detail > 1) return fullLyrics()
+  full.tap = setTimeout(togglePlayWebAware, 240)
+}
+for (const kind of ['pointermove', 'pointerdown', 'wheel']) document.addEventListener(kind, e => {
+  if (!full.on) return
+  // A finger brings the bar first, only the next one does something.
+  if (kind === 'pointerdown') full.woke = e.pointerType === 'touch' && document.documentElement.classList.contains('rest')
+  fullWake()
+}, { capture: true, passive: true })
+// The keys a video has everywhere, unless the user gave them another meaning.
+document.addEventListener('keydown', e => {
+  if (!full.on || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') || e.target.closest?.('input:not([type=range]), textarea, select')) return
+  const p = snap.playback, louder = by => setVolWebAware(Math.max(0, Math.min(100, p.volume + by)))
+  const act = { ' ': () => e.target.closest?.('button') || togglePlayWebAware(), ArrowLeft: () => fullStep(-5000), ArrowRight: () => fullStep(5000), ArrowUp: () => louder(5), ArrowDown: () => louder(-5), f: fullLyrics, F: fullLyrics }[e.key]
+  if (!act || e.repeat && [' ', 'f', 'F'].includes(e.key)) return
+  if (e.key !== ' ' || !e.target.closest?.('button')) e.preventDefault()
+  fullWake(); act()
+})
 function findBacking() {
   const name = snap.playback.current_track.title.replace(/[（(【\[].*$/, '').trim() + ' 伴奏'
   document.getElementById('globalSearch').value = name
@@ -597,7 +846,7 @@ const keyTag = d => {
 const lcdMore = t => {
   if (!t) return ''
   const d = snap.song_key, now = d.segments[keyNow(d)], kept = isKept(snap.playback)
-  return (d.enabled ? `<button class="lcd-key ${now ? '' : 'none'}" title="歌曲调性" onclick="showKey()">${now ? html(now.name.slice(0, -3)) : d.busy ? '识别中' : '调性'}</button>` : '')
+  return (filmHas(snap) ? `<button class="lcd-key ${snap.video.on && page === 'lyrics' ? '' : 'none'}" title="看这首歌的视频，声音不会断" onclick="showFilm(!(snap.video.on&&page==='lyrics'))">视频</button>` : '') + (d.enabled ? `<button class="lcd-key ${now ? '' : 'none'}" title="歌曲调性" onclick="showKey()">${now ? html(now.name.slice(0, -3)) : d.busy ? '识别中' : '调性'}</button>` : '')
     + `<button class="icon-mini ${kept ? 'liked' : ''}" title="收藏到…" aria-label="收藏到…" aria-haspopup="menu" onclick="collect()"><svg width="17" height="17" viewBox="0 0 24 24" fill="${kept ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">${HEART}</svg></button>`
 }
 /** The settings of the key, below the button in the bar. On the page of the lyrics they have a place of their own. */
@@ -669,12 +918,14 @@ const keyPanel = (d, shut = button('完成', keyAct('close'))) => {
   return `<div class="talk find"><div class="find-top"><strong>歌曲调性</strong>${shut}</div>
     <div class="key-now"><b>${html(now ? now.name : d.busy ? '正在识别…' : d.error ? '没有结果' : '等待歌曲缓冲完')}</b><small>${html(about)}</small></div>
     <div class="key-mode" role="group" aria-label="歌曲调性">${[['整首统一', true], ['分段设置', false]].map(([n, on]) => `<button class="${on === d.whole ? 'on' : ''}" aria-pressed="${on === d.whole}" data-cmd="${html(JSON.stringify(keyAct('whole', { on })))}">${n}</button>`).join('')}</div>
+    ${d.own ? `<div class="key-mode" role="group" aria-label="使用哪一个">${[['我设置的', true], ['自动识别', false]].map(([n, own]) => `<button class="${own === !d.auto ? 'on' : ''}" aria-pressed="${own === !d.auto}" data-cmd="${html(JSON.stringify(keyAct('use', { own })))}">${n}</button>`).join('')}</div>` : ''}
+    <p class="key-hint">${!d.own ? '改过的调会记住，以后播放这首歌都用它' : d.auto ? '这首歌现在用自动识别的结果，你设置的调还留着' : '已记住，以后播放这首歌都用你设置的调'}</p>
     ${d.whole ? '<p class="key-hint">整首歌用同一个调，Auto-Tune 中途不会换调</p>' : ''}
     ${d.whole ? '' : `<div class="find-tabs">${d.segments.map((x, i) => pick(`${time(x.at_ms)}  ${x.name.slice(0, -3)}`, i === d.selected, 'select', { index: i })).join('')}${button('+ 从现在分段', keyAct('split'))}</div>`}
     ${d.segments.length > 1 ? `<div class="find-tabs">${button('删除这一段', keyAct('remove', { index: d.selected }))}${d.selected ? button('提前 1 秒', keyAct('move', { at_ms: Math.max(0, own.at_ms - 1000) })) + button('延后 1 秒', keyAct('move', { at_ms: own.at_ms + 1000 })) : ''}</div>` : ''}
     <div class="key-notes">${NOTE_NAMES.map((n, i) => pick(n, own?.note === i, 'note', { note: i, minor })).join('')}</div>
     <div class="key-notes two">${['大调', '小调'].map((n, i) => pick(n, own && minor === !!i, 'note', { note: own?.note ?? 0, minor: !!i })).join('')}</div>
-    <div class="find-tabs">${button('重新识别', keyAct('listen'))}${d.origin === 'user' ? button('恢复自动结果', keyAct('restore')) : ''}</div>
+    <div class="find-tabs">${button('重新识别', keyAct('listen'))}${d.own ? button('删除我设置的', keyAct('restore')) : ''}</div>
     <div class="find-top key-sync"><div><b>同步给 Auto-Tune</b><small>${!d.hand_over ? '播放时把调性告诉机架里的 Auto-Tune' : d.retune_to ? `修音速度 ${d.retune}（0 最硬）· MIDI 控制器 14 · ${html(d.retune_to)}` : '没有 MIDI 输出，修音速度要在 Auto-Tune 里调'}</small></div>${toggle(d.hand_over, keyAct('set'), 'action.hand_over')}</div>
     ${d.hand_over && d.retune_to ? range(d.retune, 0, 100, '', keyAct('set'), 'action.retune') : ''}</div>`
 }
@@ -757,7 +1008,7 @@ const askHot = () => { if (snap.plugins.some(p => p.enabled && p.manifest.id ===
 let moreAsked = 0
 document.addEventListener('scroll', e => {
   const v = snap?.search, box = e.target
-  if (page === 'search' && lastQuery && v?.more && !v.loading_more && !v.error && Date.now() - moreAsked > 800 && box.scrollHeight - box.scrollTop - box.clientHeight < 500) {
+  if (page === 'search' && lastQuery && v?.more && !(searchLists && v.order) && !v.loading_more && !v.error && Date.now() - moreAsked > 800 && box.scrollHeight - box.scrollTop - box.clientHeight < 500) {
     moreAsked = Date.now()
     sendCmd({ cmd: 'search', action: { op: 'more' } })
   }
@@ -894,7 +1145,7 @@ function songMenu(ids) {
     items.push(['搜索这首歌', () => triggerOnlineSearch(`${t.title} ${t.artist}`)], ['同歌手作品', () => related(t.id, true)], ['相似歌曲', () => related(t.id, false)], null, ['选择多首', () => pickSongs([t.id])])
   }
   if (pluginOn('library.dislike-list')) items.push(['不喜欢，以后跳过', one ? () => sendCmd({ cmd: 'toggle-dislike', track_id: t.id }) : many('dislike')])
-  menu(`${songs.length} 首歌曲`, items, one ? { head: { cover: t.cover, i: snap.tracks.indexOf(t), title: t.title, note: t.artist } } : {})
+  menu(`${songs.length} 首歌曲`, items, { kind: 'song', about: { tracks: ids }, ...(one ? { head: { cover: t.cover, i: snap.tracks.indexOf(t), title: t.title, note: t.artist } } : {}) })
 }
 const related = (id, artist) => sendCmd({ cmd: 'load-related', track_id: id, artist_only: artist }).then(r => r.ok && setPage('library'))
 const saveFile = query => { const a = document.createElement('a'); a.href = '/api/export-list?' + query; a.download = ''; a.click() }
@@ -953,7 +1204,7 @@ function listItems(l) {
   } else if (['history', 'queue'].includes(raw) && l.count) items.push([`清空${l.name}`, async () => { if (await sure(`清空「${l.name}」的 ${l.count} 首歌曲？`)) act('clear')() }])
   return items
 }
-const listMenu = id => { const l = snap.playlists.find(p => p.id === id); if (!l) return; const items = listItems(l); menu(l.name, items.some(Boolean) ? items : [['还没有歌曲']]) }
+const listMenu = id => { const l = snap.playlists.find(p => p.id === id); if (!l) return; const items = listItems(l); menu(l.name, items.some(Boolean) ? items : [['还没有歌曲']], { kind: 'list', about: { list: l.id } }) }
 function libraryMenu() {
   const items = [], l = snap.playlists.find(p => p.id === snap.active_playlist_id)
   if (snap.tracks.length) {
@@ -966,13 +1217,14 @@ function libraryMenu() {
   items.push(['导入歌单文件…', loadList])
   if (snap.playlists.some(p => p.platform)) items.push(['更新全部平台歌单', () => sendCmd(listsCmd('update'))])
   if (snap.playback.current_track) items.push(['与正在播放的相似', () => related(snap.playback.current_track.id, false)])
-  menu(snap.active_playlist_title || '歌单', items)
+  menu(snap.active_playlist_title || '歌单', items, { kind: 'list', about: { list: snap.active_playlist_id } })
 }
 const since = at => { const s = Date.now() / 1000 - at; return s < 120 ? '刚刚更新' : s < 3600 ? `${s / 60 | 0} 分钟前更新` : s < 86400 ? `${s / 3600 | 0} 小时前更新` : `${s / 86400 | 0} 天前更新` }
 const listNote = () => { const l = snap.playlists.find(p => p.id === snap.active_playlist_id); return [`${snap.tracks.length} 首`, ...(l?.platform ? [PLATFORM_NAMES[l.platform], l.updating ? '正在更新…' : l.updated ? since(l.updated) : ''] : [])].filter(Boolean).join(' · ') }
 
 const LEVELS = [['128k', '128K 标准'], ['320k', '320K 高品'], ['flac', 'FLAC 无损'], ['hires', 'Hi-Res 24bit'], ['atmos', '臻品音质'], ['atmos_plus', '臻品音质 2.0'], ['master', '臻品母带']]
 const transfer = (op, args = {}) => ({ cmd: 'download', action: { op, ...args } })
+const levelItems = () => LEVELS.map(([id, name]) => [name, () => sendCmd({ cmd: 'set-preferred-quality', quality: id }), id === (snap.playback.preferred_quality || '320k')])
 // A small list over the page: which quality, which format.
 function pick(title, items, then) {
   const box = document.createElement('dialog')
@@ -991,7 +1243,7 @@ const downloadTracks = ids => pick('下载音质', LEVELS, quality => sendCmd(tr
 const downloadTrack = id => pick(id ? '下载音质' : '下载全部歌曲', LEVELS, quality => sendCmd(transfer('add', { track_ids: id ? [id] : [], quality })))
 const convertTrack = id => pick('转换为', snap.transfers.formats.filter(f => f.usable).map(f => [f.id, f.name]), format => sendCmd(transfer('convert', { track_ids: [id], format })))
 let settingsTab = 'play', downloadTab = 'all'
-const seg = (items, now, name) => `<div class="seg">${items.map(([id, label]) => `<button class="${id === now ? 'on' : ''}" onclick="${name}='${id}';render()">${html(label)}</button>`).join('')}</div>`
+const seg = (items, now, name, label) => `<div class="seg" aria-label="${label}">${items.map(([id, label]) => `<button class="${id === now ? 'on' : ''}" onclick="${name}='${id}';render()">${html(label)}</button>`).join('')}</div>`
 
 const options = settings => ({ cmd: 'options', action: { op: 'set', settings: settings || {} } })
 const appearance = (op, args = {}) => ({ cmd: 'appearance', action: { op, ...args } })
@@ -1020,8 +1272,8 @@ function themeSettings(s) {
     color('主题色', 'accent', e.accent || th.accent, false),
     row('界面染色', range(e.tint ?? 0, 0, 100, '%', ...set('tint')), '背景带多少主题色'),
     color('背景颜色', 'bg_canvas', th.bg_canvas), color('侧栏颜色', 'bg_sidebar', th.bg_sidebar), color('文字颜色', 'text_primary', th.text_primary),
-    row('背景图片', pathField(entry('', '输入图片路径，回车使用', appearance('picture'), 'action.path'), '选择背景图片', 'picture') + (now.picture ? button('移除', appearance('picture', { path: '' })) : '')),
-    now.picture && row('图片遮盖', range(th.dim, 0, 100, '%', ...set('dim')), '越高文字越清楚'),
+    row('背景', pathField(entry('', '输入图片或视频的路径，回车使用', appearance('picture'), 'action.path'), '选择背景', 'picture') + (now.picture ? button('移除', appearance('picture', { path: '' })) : ''), '可以用图片、GIF 动图和视频。视频没有声音，看不见时自动暂停；关闭「动画」后停住不动'),
+    now.picture && row('背景遮盖', range(th.dim, 0, 100, '%', ...set('dim')), '越高文字越清楚'),
     row('删除这个主题', button('删除', appearance('remove', { id: now.id }), { ask: `删除「${now.name}」？文件会保留在插件目录的 .removed 文件夹。` })),
   ])
 }
@@ -1045,14 +1297,34 @@ function setStep(place, id) {
 /** Whether the computer that runs LX Music has the window and the tray. */
 const hasWindow = () => snap.system === 'windows'
 /** Lyrics above the desktop and the island: on Windows, and on a Mac when the app runs there and not only the server. */
-const hasOverlay = () => hasWindow() || snap.platform.startsWith('macOS App')
+const hasDesk = () => hasWindow() || snap.platform.startsWith('macOS App')
+/** The same, or an app on Android that draws them above the other apps. */
+const hasOverlay = () => hasDesk() || snap.platform.startsWith('Android App')
 /** This page is shown in the window of the app, or in a browser. Each offers the other one. */
 const inApp = navigator.userAgent.includes('LXMusicApp')
+/** The window of a Mac without a title bar: an empty place at the top of the page is what it is taken by. */
+const macWindow = inApp && window.webkit?.messageHandlers?.lxWindow
+if (macWindow) {
+  document.documentElement.classList.add('framed')
+  let from = null
+  addEventListener('mousedown', e => {
+    from = null
+    if (e.button || e.clientY > 56 || desk.on || document.fullscreenElement || !e.target.closest?.('.shell') || e.target.closest('input, select, textarea, dialog, [draggable=true], [contenteditable]')) return
+    // Pressed and pulled, a button takes the window along; only pressed, it does what it does.
+    if (e.target.closest('button, a, label, [onclick], [role]') || getComputedStyle(e.target).cursor === 'pointer') from = [e.clientX, e.clientY]
+    else { e.preventDefault(); macWindow.postMessage('take') }
+  })
+  addEventListener('mousemove', e => {
+    if (!from || !(e.buttons & 1)) return void (from = null)
+    if (Math.max(Math.abs(e.clientX - from[0]), Math.abs(e.clientY - from[1])) < 6) return
+    from = null; macWindow.postMessage('take')
+  })
+}
 let windowThere = false
 const switchIcon = d => `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`
 const showSwitch = () => {
   const at = document.getElementById('sideSwitch')
-  at.hidden = !inApp && !windowThere
+  at.hidden = onPhone() || !inApp && !windowThere
   at.innerHTML = `<span class="nav-left">${inApp ? switchIcon('<circle cx="12" cy="12" r="8.5"/><path d="M3.500 12h17M12 3.500c5 5 5 12 0 17M12 3.500c-5 5-5 12 0 17"/>') + '<span>打开网页</span>' : switchIcon('<rect x="3.500" y="5" width="17" height="14" rx="2.500"/><path d="M3.500 9.500h17"/>') + '<span>打开应用</span>'}</span>`
 }
 const switchSide = async () => {
@@ -1090,14 +1362,62 @@ const addNaming = word => {
   box.setRangeText(word, box.selectionStart, box.selectionEnd, 'end')
   box.dispatchEvent(new Event('input')); saveNaming()
 }
+// The fonts of the computer the player runs on and those that came as files, each shown in itself.
+let fontNames = null
+const allFonts = async () => { const all = await (await fetch('/api/fonts')).json(); fontNames = Object.fromEntries(all.map(f => [f.family, f.name])); return all }
+const fontName = family => {
+  if (family && !fontNames) { fontNames = {}; allFonts().then(() => render()) }
+  return snap.appearance.fonts.find(f => f.family === family)?.name || fontNames?.[family] || family || '跟随主题'
+}
+const fontButton = (now, lyric = false) => `<button class="btn font-now" title="选择字体" onclick="pickFont(${lyric})"><span ${now ? 'data-raw' : ''} style="font-family:${html(now ? JSON.stringify(now) + ',' : '')}var(--font)">${html(fontName(now))}</span></button>`
+async function sendFont(file, lyric) {
+  const have0 = snap.appearance.fonts.map(f => f.family)
+  toast('正在导入字体…')
+  const r = await (await fetch(`/api/upload-font?name=${encodeURIComponent(file.name)}&apply=${lyric ? 0 : 1}&have=${have()}`, { method: 'POST', body: file })).json()
+  if (r.snapshot) { ++revision; take(r.snapshot); applyTheme(); render() }
+  toast(r.ok ? r.message : r.error)
+  const fresh = r.ok && snap.appearance.fonts.find(f => !have0.includes(f.family))
+  if (lyric && fresh) lyricFont(fresh.family)
+}
+const lyricFont = font => sendCmd({ cmd: 'desktop-lyric', action: { op: 'set', settings: { font } } })
+async function pickFont(lyric) {
+  const now = lyric ? snap.desktop_lyric.font : snap.theme.font, use = family => lyric ? lyricFont(family) : sendCmd({ cmd: 'font', action: { op: 'use', family } })
+  const box = document.createElement('dialog')
+  box.className = 'pick fonts'
+  box.innerHTML = `<strong>${lyric ? '桌面歌词的字体' : '界面字体'}</strong><input class="p-input" type="search" placeholder="查找字体" aria-label="查找字体" autocomplete="off" spellcheck="false">
+    <div class="font-list" role="listbox"><p class="p-note">正在读取字体…</p></div><p class="p-note">系统字体要在显示界面的这台设备上也装有才看得到，导入的字体在哪里都能用</p>
+    <div class="pick-end"><button class="btn" data-file>导入字体文件…</button><span></span><button class="btn" data-end>完成</button></div>`
+  const list = box.querySelector('.font-list'), find = box.querySelector('input')
+  let all = [], chosen = now
+  const show = () => {
+    const words = find.value.trim().toLowerCase(), fits = f => !words || (f.name + ' ' + f.family).toLowerCase().includes(words)
+    const row = f => `<button role="option" aria-selected="${f.family === chosen}" class="${f.family === chosen ? 'on' : ''}" data-font="${html(f.family)}"><span ${f.family ? 'data-raw' : ''} style="font-family:${html(f.family ? JSON.stringify(f.family) + ',' : '')}var(--font)">${html(f.name)}</span>${f.family && f.chinese ? '<small style="font-family:' + html(JSON.stringify(f.family)) + '" data-raw>永和九年</small>' : ''}</button>`
+    const part = (title, fonts) => { const some = fonts.filter(fits); return some.length ? `<h4>${title}</h4>${some.map(row).join('')}` : '' }
+    list.innerHTML = (words ? '' : row({ family: '', name: '跟随主题' })) + part('导入的字体', all.filter(f => f.plugin)) + part('中文字体', all.filter(f => !f.plugin && f.chinese)) + part('西文和其他字体', all.filter(f => !f.plugin && !f.chinese)) || '<p class="p-note">没有找到这个字体</p>'
+  }
+  find.oninput = show
+  list.onclick = e => { const b = e.target.closest('[data-font]'); if (!b) return; chosen = b.dataset.font; list.querySelectorAll('[data-font]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b) }); use(chosen) }
+  box.querySelector('[data-end]').onclick = () => box.close()
+  box.querySelector('[data-file]').onclick = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.ttf,.otf,.ttc'; i.onchange = () => { if (i.files[0]) { box.close(); sendFont(i.files[0], lyric) } }; i.click() }
+  box.onclick = e => { if (e.target === box) box.close() }
+  box.onclose = () => box.remove()
+  document.body.append(box); box.showModal()
+  all = await allFonts(); show()
+  list.querySelector('.on')?.scrollIntoView({ block: 'center' })
+}
+const BACKDROPS = [['', '透明'], ['#00FF00', '绿幕'], ['#0000FF', '蓝幕'], ['#000000', '黑色']]
+function copyLive() {
+  const url = location.origin + '/live'
+  navigator.clipboard?.writeText(url).then(() => toast(`已复制「${url}」`), () => showText('OBS 浏览器源', url)) ?? showText('OBS 浏览器源', url)
+}
 const SETTINGS = {
   play(s) {
     const p = s.playback, scripts = s.sources.scripts, o = s.options, flag = optionFlag(s)
     const number = (key, items) => choose(o[key], items, options(), 'action.settings.' + key).replace('data-send', 'data-number data-send')
-    const engines = s.plugins.filter(x => x.manifest.group === 'audio-engine')
+    const engines = s.plugins.filter(x => x.manifest.group === 'audio-engine' && (!x.manifest.platforms?.length || x.manifest.platforms.includes(s.system)))
     return group('声音', [
       row('播放引擎', `<select class="tb-select" onchange="useEngine(this.value,this)">${engines.map(x => `<option value="${html(x.manifest.id)}" ${x.active ? 'selected' : ''}>${html(x.manifest.name)}</option>`).join('')}</select>`),
-      mpvRow(s.mpv),
+      !onPhone() && mpvRow(s.mpv),
       engines.find(x => x.active)?.manifest.id !== 'audio.web-stream' && row('输出设备', choose(p.active_device, (s.audio_devices.length ? s.audio_devices : ['默认输出设备']).map(d => [d, d]), { cmd: 'set-audio-device' }, 'device')),
       row('优先音质', choose(p.preferred_quality || '320k', LEVELS, { cmd: 'set-preferred-quality' }, 'quality'), '歌曲没有这个音质时，按下面「无法播放时」的顺序处理'),
       row('音源', choose(p.active_lx_source || 'auto', [['auto', `按顺序使用全部音源（${scripts.filter(x => x.enabled).length} 个）`], ...scripts.map(x => [x.id, `优先「${x.name}」`]), ['public', '只用公开的免费歌曲']], { cmd: 'set-active-lx-source' }, 'source_id')
@@ -1113,7 +1433,7 @@ const SETTINGS = {
       row('播放模式', choose(p.active_mode_idx, s.playback_modes.map((m, i) => [i, m]), { cmd: 'set-playback-mode' }, 'index').replace('data-send', 'data-number data-send')),
       row('播放速度', `<select class="tb-select" onchange="setSpeedWebAware(+this.value)">${[...new Set([50, 75, 100, 110, 125, 150, 175, 200, p.speed_percent])].sort((a, b) => a - b).map(v => `<option value="${v}" ${v === p.speed_percent ? 'selected' : ''}>${(v / 100).toFixed(2)}x</option>`).join('')}</select>`),
       row('启动后自动播放', toggle(p.startup_auto_play, { cmd: 'set-startup-auto-play' }, 'enabled')),
-      flag('记住播放进度', 'keep_position', '下次启动时从上次的位置继续'), flag('提前加载下一首', 'prepare_next', '切到下一首时不用等待'), snap.system !== 'linux' && flag('播放时阻止电脑睡眠', 'keep_awake', '屏幕仍然可以关闭'),
+      flag('记住播放进度', 'keep_position', '下次启动时从上次的位置继续'), flag('提前加载下一首', 'prepare_next', '切到下一首时不用等待'), !['linux', 'android', 'ios'].includes(s.system) && flag('播放时阻止电脑睡眠', 'keep_awake', '屏幕仍然可以关闭'),
       flag('输出设备断开时暂停', 'stop_on_unplug', '关闭时改用系统默认设备继续播放'), flag('定时停止前播完当前歌曲', 'finish_song', '时间到了也先把这首歌放完'),
       flag('手动选歌后重新随机', 'fresh_shuffle', '随机播放会放完整个歌单再重复，开启后每次选歌都重新开始'),
     ]) + group('无法播放时', [
@@ -1126,39 +1446,44 @@ const SETTINGS = {
       flag('显示歌曲的平台', 'show_platform', '在歌曲列表里标出来自哪个平台'), row('搜索记录', number('history', [[0, '不保存'], [12, '12 条'], [30, '30 条'], [50, '50 条']])), flag('显示热门搜索', 'hot_search'), flag('打开搜索页时定位到搜索框', 'focus_search'), flag('离开搜索页时清空搜索框', 'clear_search'),
       pluginOn('library.dislike-list') && row('不喜欢的歌曲', '<button class="btn" onclick="editDislikes()">编辑…</button>', s.disliked_count ? `${s.disliked_count} 条规则` : '没有规则'),
       row('新添加的歌曲', button('放在顶部', listsCmd('add-first', { on: true }), { cls: s.lists.add_first ? 'btn-accent' : '' }) + button('放在底部', listsCmd('add-first', { on: false }), { cls: s.lists.add_first ? '' : 'btn-accent' })),
-    ])
+    ]) + (hasDesk() ? '' : recordGroup(s))
   },
   look(s) {
     const flag = optionFlag(s)
     const spoken = s.plugins.filter(p => p.manifest.group === 'language')
-    return themeSettings(s) + group('布局', [row('调整布局', '<button class="btn" onclick="toggleArrange()">开始</button>', '拖动界面上的部件，松开就保存。可以存成多套预设')]) + group('文字', [row('界面语言', choose(spoken.find(p => p.active)?.manifest.id, spoken.map(p => [p.manifest.id, p.manifest.name]), { cmd: 'activate-plugin' }, 'plugin_id')), flag('动画', 'animations', '关闭后页面直接到位，也更省电')]) + group('歌词', [row('歌词页字号', range(s.options.lyric_size, 70, 200, '%', options(), 'action.settings.lyric_size')), row('显示方式', choose(s.options.lyric_view, VIEWS, options(), 'action.settings.lyric_view'), '滚动显示整首歌词，其余三种每次演一句'), flag('火花', 'lyric_sparks', '每个字唱出时向四周散开，滚动时不显示'), row('对齐', choose(s.options.lyric_align, [['left', '靠左'], ['center', '居中'], ['right', '靠右']], options(), 'action.settings.lyric_align')), flag('逐字点亮', 'lyric_words', '关闭后整行一起点亮'), flag('显示繁体字', 'traditional'), flag('罗马音放在译文上方', 'swap_lyrics'),
+    return themeSettings(s) + phoneSettings(s) + (onPhone() ? '' : group('布局', [row('调整布局', '<button class="btn" onclick="toggleArrange()">开始</button>', '拖动界面上的部件，松开就保存。可以存成多套预设')])) + group('文字', [row('字体', fontButton(s.theme.font), '可以选已安装的任意字体，也可以导入字体文件，导入的字体是插件'), row('界面语言', choose(spoken.find(p => p.active)?.manifest.id, spoken.map(p => [p.manifest.id, p.manifest.name]), { cmd: 'activate-plugin' }, 'plugin_id')), flag('动画', 'animations', '关闭后页面直接到位，也更省电')]) + group('歌词', [row('歌词页字号', range(s.options.lyric_size, 70, 200, '%', options(), 'action.settings.lyric_size')), row('显示方式', choose(s.options.lyric_view, VIEWS, options(), 'action.settings.lyric_view'), '滚动显示整首歌词，其余三种每次演一句'), flag('火花', 'lyric_sparks', '每个字唱出时向四周散开，滚动时不显示'), row('对齐', choose(s.options.lyric_align, [['left', '靠左'], ['center', '居中'], ['right', '靠右']], options(), 'action.settings.lyric_align')), flag('逐字点亮', 'lyric_words', '关闭后整行一起点亮'), row('歌词时间每次移动', `<button class="btn" onclick="menu('每次移动多少', lyricSteps(), { plain: true })">${secs(s.options.lyric_step)} 秒</button>`, '歌词页调整时间的按钮每按一次，歌词提前或延后多少'), flag('显示繁体字', 'traditional'), flag('罗马音放在译文上方', 'swap_lyrics'),
       row('频谱', toggle(pluginOn('lyrics.visualizer'), { cmd: 'toggle-plugin', plugin_id: 'lyrics.visualizer' }, 'on'), '在歌词页随音乐起伏')])
       + (!hasWindow() ? '' : group('Windows 窗口', [startIn(s), flag('启动时全屏显示歌词', 'start_full'), flag('关闭窗口时收到托盘', 'close_to_tray', '继续在后台播放，从托盘图标打开或退出'), row('托盘图标', choose(s.options.tray_icon, [['app', '软件图标'], ['origin', '原版绿色'], ['white', '白色'], ['black', '黑色'], ['auto', '跟随系统深浅']], options(), 'action.settings.tray_icon')), flag('在任务栏图标上显示进度', 'taskbar_progress'), flag('在系统媒体面板中显示', 'media_card')]))
-      + (s.system !== 'macos' ? '' : !hasOverlay() ? group('启动', [startIn(s)]) : group('Mac 应用', [startIn(s), flag('启动时全屏显示歌词', 'start_full', '用应用窗口启动时'),
+      + (s.system !== 'macos' ? '' : !hasDesk() ? group('启动', [startIn(s)]) : group('Mac 应用', [startIn(s), flag('启动时全屏显示歌词', 'start_full', '用应用窗口启动时'),
         flag('在菜单栏显示图标', 'menu_bar', '不用打开窗口就能切歌、开关歌词'), flag('在菜单栏显示歌词', 'menu_lyric', '正在唱的一句跟在图标右边'),
         flag('在控制中心显示', 'media_card', '键盘和耳机上的播放键也要靠它'), flag('在程序坞图标上显示进度', 'taskbar_progress')]))
       + group('预设', s.presets.map(x => row(x.name, (x.id === s.active_preset ? '<span class="p-note">使用中</span>' : '') + button(x.id === s.active_preset ? '恢复' : '应用', { cmd: 'apply-preset', preset_id: x.id }), x.description)))
       + group('插件', [row('插件中心', '<button class="btn" onclick="setPage(\'plugins\')">打开</button>', s.plugins_dir)])
   },
   desktop(s) {
+    if (!hasDesk()) return floatSettings(s)
     const id = 'lyrics.desktop-overlay', d = s.desktop_lyric, isle = pluginOn('lyrics.island')
     const island = group('歌词岛', [row('显示歌词岛', toggle(isle, { cmd: 'toggle-plugin', plugin_id: 'lyrics.island' }, 'on'), '屏幕顶部的黑色胶囊，鼠标停留时展开成迷你播放器'),
       isle && optionFlag(s)('保持展开', 'island_open'), isle && s.options.island_place && row('位置', button('放回屏幕顶部', options({ island_place: null })))])
     if (!pluginOn(id)) return island + disabled('桌面歌词插件', id)
     const act = (op, args = {}) => ({ cmd: 'desktop-lyric', action: { op, ...args } })
     const set = key => [act('set'), 'action.settings.' + key]
+    const back = d.backdrop.toUpperCase(), ready = BACKDROPS.some(b => b[0] === back)
     const flag = (name, key, note) => row(name, toggle(d[key], ...set(key)), note)
     const color = (name, key) => row(name, `<input type="color" value="${d[key] || s.theme.accent}" ${send(...set(key))}>` + (key === 'played' && d.played ? button('跟随主题', act('set', { settings: { played: '' } })) : ''))
     return `<p class="p-note">${hasWindow() ? '歌词窗口显示在运行 LX Music 的 Windows 电脑上。' : '歌词窗口显示在运行 LX Music 的 Mac 上。'}</p>` + island + group('桌面歌词', [
       row('显示桌面歌词', toggle(s.playback.desktop_lyrics_open, act('show'), 'action.on')),
-      row('显示方式', choose(d.mode, [['single', '单行'], ['double', '双行'], ['translation', '翻译'], ...VIEWS.slice(1)], ...set('mode'))),
+      row('显示方式', choose(d.mode, [['single', '单行'], ['double', '双行'], ['translation', '翻译'], ...VIEWS.slice(1), ['live', '直播']], ...set('mode')), d.mode === 'live' && '和歌词页的 K 歌一样：开唱前倒数，下方滚动显示每个字的时间和音高'),
       row('对齐', choose(d.align, [['left', '靠左'], ['center', d.mode === 'single' ? '居中' : '左右错开'], ['right', '靠右']], ...set('align'))),
       flag('竖排', 'vertical'), flag('逐字点亮', 'words', '关闭后整行一起点亮'),
     ]) + group('样式', [
-      row('字体', entry(d.font, '跟随主题', ...set('font'))),
+      row('字体', fontButton(d.font, true)),
       row('字号', range(d.size, 12, 96, '', ...set('size'))), row('行距', range(d.gap, 0, 80, '', ...set('gap'))), row('不透明度', range(d.opacity, 10, 100, '%', ...set('opacity'))),
       color('已唱颜色', 'played'), color('未唱颜色', 'color'), color('阴影颜色', 'shadow'),
-    ]) + group('窗口', [
+    ]) + group('直播', [
+      row('背景', choose(back, [...BACKDROPS, [ready ? '#202020' : back, '自定义']], ...set('backdrop')) + (ready ? '' : `<input type="color" value="${back}" ${send(...set('backdrop'))}>`), '录屏软件抠像时选一种纯色。显示方式选「直播」时，窗口可以被录屏软件找到'),
+      row('OBS 浏览器源', `<button class="btn" onclick="copyLive()">复制地址</button>`, '在 OBS 里添加「浏览器」来源并填入地址，背景透明，不用显示歌词窗口。字体、字号和颜色跟随上面的设置'),
+    ]) + recordGroup(s) + group('窗口', [
       flag('锁定歌词', 'locked', '鼠标穿透'), flag('总在其他窗口之上', 'on_top'), flag('自动刷新置顶', 'raise', '置顶后仍被某些程序遮挡时开启'), flag('不能拖出屏幕', 'inside'),
       flag('有程序全屏时隐藏', 'fullscreen_hide'), flag('暂停时变淡', 'pause_fade'), flag('锁定后鼠标移入时变淡', 'hover_fade'), hasWindow() && flag('在任务栏显示', 'taskbar', '录屏软件找不到歌词窗口时开启'),
       row('恢复默认', button('窗口位置', act('reset-window')) + button('全部设置', act('reset'), { ask: '恢复桌面歌词的全部默认设置？' })),
@@ -1192,19 +1517,19 @@ const SETTINGS = {
     }
     return '<p class="p-note">点按按键框，再按下新的按键。Delete 清除，Esc 取消。</p>' + group('开关', [
       row('窗口内快捷键', toggle(k.local_on, act('enable', { scope: 'local' }), 'action.on'), '网页中同样有效，浏览器保留的按键除外'),
-      hasOverlay() && row('全局快捷键', toggle(k.global_on, act('enable', { scope: 'global' }), 'action.on'), '在运行 LX Music 的电脑上，其他程序里也能使用'),
-      hasOverlay() && row('键盘上的播放键', toggle(k.media, act('media'), 'action.on'), !hasWindow() && !s.options.media_card && '要先在「外观」里打开「在控制中心显示」'),
+      hasDesk() && row('全局快捷键', toggle(k.global_on, act('enable', { scope: 'global' }), 'action.on'), '在运行 LX Music 的电脑上，其他程序里也能使用'),
+      hasDesk() && row('键盘上的播放键', toggle(k.media, act('media'), 'action.on'), !hasWindow() && !s.options.media_card && '要先在「外观」里打开「在控制中心显示」'),
     ]) + [...new Set(k.list.map(h => h.group))].map(name =>
-      `<div class="s-head key-head"><span>${html(name)}</span><small>窗口内</small>${hasOverlay() ? '<small>所有程序</small>' : ''}</div><div class="s-card">${k.list.filter(h => h.group === name).map(h => row(h.name, box(h, 'local', k.local_on) + (hasOverlay() ? box(h, 'global', k.global_on) : ''), h.taken ? '全局快捷键已被其他程序占用' : '')).join('')}</div>`).join('')
+      `<div class="s-head key-head"><span>${html(name)}</span><small>窗口内</small>${hasDesk() ? '<small>所有程序</small>' : ''}</div><div class="s-card">${k.list.filter(h => h.group === name).map(h => row(h.name, box(h, 'local', k.local_on) + (hasDesk() ? box(h, 'global', k.global_on) : ''), h.taken ? '全局快捷键已被其他程序占用' : '')).join('')}</div>`).join('')
       + group('修改', [row('恢复默认快捷键', button('恢复默认', act('reset'), { ask: '恢复全部默认快捷键？' }))])
   },
   link(s) {
     const mcp = location.origin + '/mcp', flag = optionFlag(s)
     return group('连接方式', [
-      inApp ? row('网页版', '<button class="btn" onclick="switchSide()">打开网页</button>', location.origin) : windowThere && row('应用窗口', '<button class="btn" onclick="switchSide()">打开应用</button>'),
-      row('MCP', button(s.mcp_enabled ? '停用' : '开启', { cmd: 'toggle-plugin', plugin_id: 'integration.mcp-server' }, { cls: s.mcp_enabled ? '' : 'btn-accent' }), '让 AI 助手搜歌、播放和修改设置'),
-      s.mcp_enabled && row('HTTP 端点', `<code>${html(mcp)}</code>`, '填进 AI 助手的 MCP 设置里'), s.mcp_enabled && row('Stdio 命令', '<code>lx-harness --mcp</code>'),
-      hasOverlay() && pluginOn('integration.links') && flag('打开 lxmusic:// 链接', 'links', '在运行 LX Music 的电脑上，点击网页里的链接时搜索、打开歌单或播放'),
+      onPhone() ? '' : inApp ? row('网页版', '<button class="btn" onclick="switchSide()">打开网页</button>', location.origin) : windowThere && row('应用窗口', '<button class="btn" onclick="switchSide()">打开应用</button>'),
+      !onPhone() && row('MCP', button(s.mcp_enabled ? '停用' : '开启', { cmd: 'toggle-plugin', plugin_id: 'integration.mcp-server' }, { cls: s.mcp_enabled ? '' : 'btn-accent' }), '让 AI 助手搜歌、播放和修改设置'),
+      !onPhone() && s.mcp_enabled && row('HTTP 端点', `<code>${html(mcp)}</code>`, '填进 AI 助手的 MCP 设置里'), !onPhone() && s.mcp_enabled && row('Stdio 命令', '<code>lx-harness --mcp</code>'),
+      hasDesk() && pluginOn('integration.links') && flag('打开 lxmusic:// 链接', 'links', '在运行 LX Music 的电脑上，点击网页里的链接时搜索、打开歌单或播放'),
       pluginOn('integration.links') && row('打开链接', '<input class="p-input" placeholder="lxmusic://…" onchange="openLink(this)">'),
     ]) + group('网络', [
       pluginOn('integration.open-api') && flag('开放 API 端口', 'api_on', s.open_api.error || s.open_api.addresses.join('　') || '供直播歌词等第三方程序读取播放状态和控制播放。开启后任何网页都能使用'),
@@ -1217,8 +1542,8 @@ const SETTINGS = {
     ]) + group('数据', [
       pluginOn('integration.webdav-sync') && row('导入备份', '<button class="btn" onclick="loadList()">选择文件…</button>', '歌单或设置，也可以是原版导出的文件'),
       pluginOn('integration.webdav-sync') && row('导出', '<button class="btn" onclick="saveAll()">歌单…</button><button class="btn" onclick="saveFile(\'what=settings&kind=json\')">设置</button>', '歌单可以存成 LXMC、JSON、文本或表格'),
-      pluginOn('library.legacy-lxdb-ro') && row('从原版 LX Music 导入', '<button class="btn" onclick="moveIn()">导入…</button>', s.original_dir || '没有在运行 LX Music 的电脑上找到，可以填写它的文件夹'),
-      row('导入本地音乐', `<span class="path-field">${entry('', '输入文件夹，回车导入', { cmd: 'import-local-paths' }, 'paths.0')}<button class="btn" onclick="addLocal()">选择…</button></span>`, '选择运行 LX Music 的电脑上的文件夹或歌曲'),
+      !onPhone() && pluginOn('library.legacy-lxdb-ro') && row('从原版 LX Music 导入', '<button class="btn" onclick="moveIn()">导入…</button>', s.original_dir || '没有在运行 LX Music 的电脑上找到，可以填写它的文件夹'),
+      row('导入本地音乐', `<span class="path-field">${entry('', '输入文件夹，回车导入', { cmd: 'import-local-paths' }, 'paths.0')}<button class="btn" onclick="addLocal()">选择…</button></span>`, '选择运行 LX Music 的设备上的文件夹或歌曲'),
       row('设备同步与备份', '<button class="btn" onclick="setPage(\'sync\')">打开</button>'),
     ]) + foliaSettings(s) + group('关于', [
       row(`LX Music 原生版 ${s.version}`, `<a class="btn" href="${SITE}" target="_blank" rel="noopener">项目主页</a><a class="btn" href="${SITE}/releases" target="_blank" rel="noopener">下载新版本</a><a class="btn" href="${SITE}/issues" target="_blank" rel="noopener">反馈问题</a>`, '预览版 · Apache License 2.0'),
@@ -1231,7 +1556,7 @@ const SITE = 'https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced'
 
 async function acrSettings() {
   const r = snap.recognition, kept = r.acr_secret_set
-  const v = await askAll('ACRCloud 设置', '在 acrcloud.com 创建 Audio & Video Recognition 项目后获得。Secret 加密保存在运行 LX Music 的电脑上。', [['启用 ACRCloud（可识别翻唱与现场版）', r.acr_enabled, 'switch'],
+  const v = await askAll('ACRCloud 设置', '在 acrcloud.com 创建 Audio & Video Recognition 项目后获得。Secret 加密保存在运行 LX Music 的设备上。', [['启用 ACRCloud（可识别翻唱与现场版）', r.acr_enabled, 'switch'],
     ['主机', r.acr_host, 'text', 'identify-….acrcloud.com'], ['Access Key', r.acr_key], [kept ? 'Access Secret（留空则保持不变）' : 'Access Secret', '', 'password']])
   if (!v) return
   if (v[0] && (!v[1] || !v[2] || !v[3] && !kept)) return toast('启用前请填写完整的主机、Access Key 和 Access Secret。')
@@ -1241,7 +1566,7 @@ async function acrSettings() {
 const atHome = () => ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
 const PAGES = {
   settings(s) {
-    return heading('设置', '') + `<div class="plaza-bar">${seg([['play', '播放'], ['look', '外观'], ...(hasOverlay() ? [['desktop', '桌面歌词']] : []), ['download', '下载'], ['keys', '快捷键'], ['link', '连接与备份']], settingsTab, 'settingsTab')}</div>` + SETTINGS[settingsTab](s)
+    return heading('设置', '') + `<div class="plaza-bar">${seg([['play', '播放'], ['look', '外观'], ...(hasOverlay() ? [['desktop', '桌面歌词']] : []), ['download', '下载'], ...(onPhone() ? [] : [['keys', '快捷键']]), ['link', '连接与备份']], settingsTab, 'settingsTab', '分类')}</div>` + SETTINGS[settingsTab](s)
   },
   downloads(s) {
     const on = id => s.plugins.find(x => x.manifest.id === id)?.enabled
@@ -1249,7 +1574,7 @@ const PAGES = {
     const fits = { all: () => true, busy: t => busy.includes(t.state), done: t => t.state === 'done', failed: t => t.state === 'failed' }
     const count = (name, n) => n ? `${name} ${n}` : name
     const bar = `<div class="plaza-bar">${seg([['all', '全部'], ['busy', '进行中'], ['done', '已完成'], ['failed', '出错']].map(([id, name]) => [id, count(name, s.downloads.filter(fits[id]).length)])
-      .concat([['convert', count('格式转换', turns.length)]]), downloadTab, 'downloadTab')}</div>`
+      .concat([['convert', count('格式转换', turns.length)]]), downloadTab, 'downloadTab', '状态')}</div>`
     const list = (rows, text) => rows.length ? `<div class="s-card">${rows.join('')}</div>` : `<p class="p-note">${text}</p>`
     const item = (title, note, percent, state, tools) => `<div class="p-row d-row"><div class="p-main"><strong>${html(title)}</strong><small>${html(note)}</small>
       ${percent < 100 && ['running', 'paused'].includes(state) ? `<div class="d-bar"><i style="width:${percent}%"></i></div>` : ''}</div>${tools}</div>`
@@ -1273,11 +1598,12 @@ const PAGES = {
     const v = s.search, q = lastQuery, songs = s.tracks.length, lists = s.search_songlists.length
     const count = searchLists ? lists : songs
     const note = !q ? '' : s.catalog_loading ? '正在搜索…' : count ? `${count}${v.more ? '+' : ''} ${searchLists ? '个歌单' : '首歌'}` : ''
+    const order = q && searchLists ? `<select class="tb-select" aria-label="排序" onchange="sendCmd({cmd:'search',action:{op:'order',order:this.value}})">${v.orders.map(o => `<option value="${o.id}" ${o.id === v.order ? 'selected' : ''}>${html(o.name)}</option>`).join('')}</select>` : ''
     const save = q && !searchLists && !s.catalog_loading && songs ? playAll() + button('存为歌单', { cmd: 'save-current-to-playlist' }) : ''
     const names = { wy: '网易云', tx: 'QQ', kg: '酷狗', kw: '酷我', mg: '咪咕', bili: 'B 站', qs: '汽水', git: '索引', all: '聚合' }
-    const head = heading(q ? `“${q}”` : '搜索', '', `<span class="p-note">${note}</span>${save}`) + `<div class="plaza-bar">
-      <div class="seg">${s.platforms.filter(p => p.enabled).map(p => `<button class="${searchSrc === p.id ? 'on' : ''}" onclick="selectSearchPlat('${p.id}')">${names[p.id] || html(p.label)}</button>`).join('')}</div>
-      <div class="seg"><button class="${searchLists ? '' : 'on'}" onclick="selectSearchType(false)">单曲</button><button class="${searchLists ? 'on' : ''}" onclick="selectSearchType(true)">歌单</button></div></div>`
+    const head = heading(q ? `“${q}”` : '搜索', '', `<span class="p-note">${note}</span>${order}${save}`) + `<div class="plaza-bar">
+      <div class="seg" aria-label="平台">${s.platforms.filter(p => p.enabled).map(p => `<button class="${searchSrc === p.id ? 'on' : ''}" onclick="selectSearchPlat('${p.id}')">${names[p.id] || html(p.label)}</button>`).join('')}</div>
+      <div class="seg" aria-label="类型"><button class="${searchLists ? '' : 'on'}" onclick="selectSearchType(false)">单曲</button><button class="${searchLists ? 'on' : ''}" onclick="selectSearchType(true)">歌单</button></div></div>`
     if (!q) {
       const history = s.search_history.length ? `<div class="sec-row"><div class="sec-h2">最近搜索</div><button class="link-btn" onclick="sendCmd({cmd:'clear-search-history'})">清空</button></div>
         <div class="plaza-tags" style="margin-bottom:26px">${s.search_history.map(w => `<button class="pill-btn" onclick="takeTip(this.textContent)">${html(w)}</button>`).join('')}</div>` : ''
@@ -1290,16 +1616,16 @@ const PAGES = {
       return head + history + hot
     }
     const more = { cmd: 'search', action: { op: 'more' } }
-    const end = count && (v.more || v.loading_more || v.error) ? `<div class="plaza-end">${v.loading_more ? '正在加载更多…' : button(v.error ? '加载失败，重试' : '加载更多', more)}</div>` : ''
+    const end = count && (v.more || v.loading_more || v.error) ? `<div class="plaza-end">${v.loading_more ? '正在加载更多…' : button(v.error ? '加载失败，重试' : searchLists && v.order ? '加载更多并重新排列' : '加载更多', more)}</div>` : ''
     if (!searchLists) return head + trackRowsHtml(s.tracks) + end
     if (!lists) return head + `<p class="p-note">${s.catalog_loading ? '正在搜索歌单…' : html(v.error || '没有找到相关歌单')}</p>`
-    return head + `<div class="p-tiles">${s.search_songlists.map((l, i) => tile(l.cover, i, l.name, [names[l.source], l.track_count ? l.track_count + ' 首' : '', l.author].filter(Boolean).join(' · '), { cmd: 'open-songlist', source: l.source, name: l.name, playlist_id: l.id })).join('')}</div>` + end
+    return head + `<div class="p-tiles">${s.search_songlists.map((l, i) => tile(l.cover, i, l.name, [names[l.source], v.order === 'plays' && l.play_count ? talkCount(l.play_count) + ' 次播放' : l.track_count ? l.track_count + ' 首' : '', l.author].filter(Boolean).join(' · '), { cmd: 'open-songlist', source: l.source, name: l.name, playlist_id: l.id }, 'library', listDay(l))).join('')}</div>` + end
   },
   songlist(s) {
     const v = s.plaza
-    const seg = (items, on, key) => `<div class="seg">${items.map(i => `<button class="${i.id === on ? 'on' : ''}" data-cmd="${html(JSON.stringify({ cmd: 'plaza', action: { op: 'open', [key]: i.id } }))}">${html(i.name)}</button>`).join('')}</div>`
+    const seg = (items, on, key) => `<div class="seg" aria-label="${key === 'source' ? '平台' : '分类'}">${items.map(i => `<button class="${i.id === on ? 'on' : ''}" data-cmd="${html(JSON.stringify({ cmd: 'plaza', action: { op: 'open', [key]: i.id } }))}">${html(i.name)}</button>`).join('')}</div>`
     const chip = t => `<button class="pill-btn ${t.id === v.tag.id ? 'on' : ''}" data-id="${html(t.id)}" onclick="pickCategory(this.dataset.id)">${html(t.name)}</button>`
-    const head = heading('歌单广场', '', `<input id="extPlInput" placeholder="粘贴歌单链接" style="padding:6px 10px;border-radius:8px;border:1px solid var(--hairline);background:var(--bg-surface);color:var(--text-primary);width:210px;font-size:12px"/><button class="btn btn-accent" onclick="sendCmd({cmd:'import-online-playlist',input:document.getElementById('extPlInput').value});setPage('library')">打开</button>`)
+    const head = heading('歌单广场', '', `<input id="extPlInput" placeholder="粘贴歌单链接" class="p-input" style="width:230px"/><button class="btn btn-accent" onclick="sendCmd({cmd:'import-online-playlist',input:document.getElementById('extPlInput').value});setPage('library')">打开</button>`)
     if (!v.sources.length) return head + disabled('音乐平台', 'source.netease-public')
     const bar = `<div class="plaza-bar">${seg(v.sources, v.source, 'source')}${v.sorts.length > 1 ? seg(v.sorts, v.sort, 'sort') : ''}<select class="tb-select" aria-label="排序" style="margin-left:auto" onchange="plazaCmd('open',{order:this.value})">${v.orders.map(o => `<option value="${o.id}" ${o.id === v.order ? 'selected' : ''}>${html(o.name)}</option>`).join('')}</select></div>`
     const toggle = `<button class="pill-btn ${plazaAll || v.tag.id ? 'on' : ''}" onclick="plazaAll=!plazaAll;render()">${html(plazaAll || !v.tag.name ? '全部分类' : v.tag.name)} ${plazaAll ? '▴' : '▾'}</button>`
@@ -1318,18 +1644,20 @@ const PAGES = {
     const i = cur ? Math.max(0, s.tracks.findIndex(t => t.id === cur.id)) : 0
     const art = playingArt(cur, i)
     const on = (label, state, cmd) => button(label, cmd, { cls: state ? 'on' : '' })
-    const move = (label, delta_ms, reset) => button(label, { cmd: 'adjust-lyric-offset', delta_ms, reset }, { cls: reset && p.lyric_offset_ms ? 'on' : '' })
+    const step = s.options.lyric_step, move = (label, delta_ms) => button(label, { cmd: 'adjust-lyric-offset', delta_ms }, { cls: `join ${delta_ms < 0 ? 'first' : 'last'}` })
     const talk = s.comments
     const lines = s.lyrics_lines.map(l => `<div class="lyr-line" data-cmd="${html(JSON.stringify({ cmd: 'seek-ms', position_ms: Math.max(0, l.time_ms - p.lyric_offset_ms) }))}">${lyricWords(l)}${
       (s.options.swap_lyrics ? ['roman', 'translation'] : ['translation', 'roman']).map(k => p['show_' + k] && l[k] ? `<small>${html(l[k])}</small>` : '').join('')}</div>`).join('')
     const find = s.lyric_finder
     const view = viewNow(), panel = talk.open || find.open || s.song_key.open, singing = view === 'sing' && !panel && s.sing.lines.length > 0
     const right = singing ? `<div class="lyr-play lyr-sing"><canvas></canvas>${singKeys(s)}</div>` : talk.open ? commentPanel(talk) : find.open ? finderPanel(find) : s.song_key.open ? keyPanel(s.song_key) : lines && !['scroll', 'sing'].includes(view) ? `<div class="lyr-play" style="--lyr:${s.options.lyric_size / 100}"><canvas></canvas><div></div></div>` : lines ? `<div class="lyr-lines ${s.options.lyric_align}" style="--lyr:${s.options.lyric_size / 100}">${lines}</div>` : `<div class="lyr-none">${cur ? '这首歌暂时没有歌词' : '播放歌曲后在这里显示歌词'}${cur && find.enabled ? `<br>${button('搜索歌词', finderAct('open'))} <button class="btn" onclick="finderFile()">导入歌词文件…</button>` : ''}</div>`
-    return `<div class="lyr ${phoneWords || panel ? 'words' : ''} ${singing ? 'sing' : ''}"><div class="lyr-bg" style="background:${html(art)}"></div>
-      <div class="lyr-top"><button class="btn" onclick="toggleLyricsStage()">收起</button><span></span>
-        ${talk.enabled ? on('评论', talk.open, { cmd: 'comments', action: { op: talk.open ? 'close' : 'open' } }) : ''}${s.video.available && s.video.ready ? on('视频', s.video.on, { cmd: 'video', action: { op: 'show', on: !s.video.on } }) : ''}${cur && find.enabled ? on('换歌词', find.open && !talk.open, finderAct(find.open ? 'close' : 'open')) : ''}${choose(view, views(), options(), 'action.settings.lyric_view')}${on('译文', p.show_translation, { cmd: 'toggle-lyric-translation' })}${on('罗马音', p.show_roman, { cmd: 'toggle-lyric-roman' })}
-        ${move('-0.5', -500, false)}${move(p.lyric_offset_ms ? `${p.lyric_offset_ms / 1000} 秒` : '时间', 0, true)}${move('+0.5', 500, false)}${document.fullscreenEnabled ? '<button class="btn" onclick="fullLyrics()">全屏</button>' : ''}</div>
-      <div class="lyr-body"><div class="lyr-song"><div class="lyr-art" style="background:${html(art)}" onclick="toggleLyricsStage()"></div>
+    const picture = filmOn(s) && !singing
+    return `<div class="lyr ${phoneWords || panel ? 'words' : ''} ${singing ? 'sing' : ''} ${picture ? film.wide && !panel ? 'film-on wide' : 'film-on' : ''}"><div class="lyr-bg" style="background:${html(art)}"></div>
+      <div class="lyr-top">${compact() ? `<button class="lyr-icon" aria-label="收起" onclick="toggleLyricsStage()">${line('<path d="m5.500 9 6.500 6.500L18.500 9"/>')}</button><span></span>${
+        talk.open ? button('完成', { cmd: 'comments', action: { op: 'close' } }) : ''}<button class="lyr-icon" aria-label="更多" onclick="playingMenu()">${line('<path d="M5 12h.01M12 12h.01M19 12h.01"/>')}</button>` : `<button class="btn" title="收起" aria-label="收起" onclick="toggleLyricsStage()" style="width:34px;padding:0;display:grid;place-items:center">${line('<path d="m5.500 9 6.500 6.500L18.500 9"/>')}</button><span></span>
+        ${talk.enabled ? on('评论', talk.open, { cmd: 'comments', action: { op: talk.open ? 'close' : 'open' } }) : ''}${picture && s.video.qualities.length > 1 ? `<button class="btn" title="画质" onclick="filmQuality()">${html(s.video.quality || '画质')}</button>` : ''}${s.video.enabled && s.video.available ? `<button class="btn ${picture ? 'on' : ''}" title="${picture ? '只听声音' : '看这首歌的视频，声音不会断'}" onclick="showFilm(${!picture})">视频</button>` : ''}${cur && find.enabled ? on('换歌词', find.open && !talk.open, finderAct(find.open ? 'close' : 'open')) : ''}${choose(view, views(), options(), 'action.settings.lyric_view').replace('<select', '<select aria-label="显示方式"')}${on('译文', p.show_translation, { cmd: 'toggle-lyric-translation' })}${on('罗马音', p.show_roman, { cmd: 'toggle-lyric-roman' })}
+        ${move('-' + secs(step), -step)}<button class="btn join ${p.lyric_offset_ms ? 'on' : ''}" title="歌词时间：填写秒数，或选择每次移动多少" onclick="lyricTimeMenu()">${p.lyric_offset_ms ? secs(p.lyric_offset_ms, true) + ' 秒' : '时间'}</button>${move('+' + secs(step), step)}${document.fullscreenEnabled ? '<button class="btn" onclick="fullLyrics()">' + (full.on ? '退出全屏' : '全屏') + '</button>' : ''}`}</div>
+      <div class="lyr-body"><div class="lyr-song">${picture ? `<div class="lyr-film" style="background:${html(art)};aspect-ratio:${film.ratio || 16 / 9}" title="${full.on ? '' : film.wide ? '显示歌词' : '放大画面'}" onclick="filmClick(event)"></div>` : `<div class="lyr-art" aria-label="封面" style="background:${html(art)}" onclick="toggleLyricsStage()"></div>`}
         <strong>${html(cur ? cur.title : 'LX Music')}</strong><small>${html(cur ? [cur.artist, cur.album].filter(Boolean).join(' — ') : '还没有播放歌曲')}</small>${keyTag(s.song_key)}${pluginOn('lyrics.visualizer') ? '<canvas class="lyr-bars"></canvas>' : ''}</div>${right}${nowKeys(p)}</div></div>`
   },
   sources(s) {
@@ -1353,6 +1681,7 @@ const PAGES = {
         ${button(x.alerts ? '不再提醒新版本' : '有新版本时提醒', act('alerts', { id: x.id, enabled: !x.alerts }))}
         <button class="btn" onclick="saveFile('what=source&id=${encodeURIComponent(x.id)}')">导出脚本…</button>
         ${x.url ? button('重新下载', { cmd: 'import-lx-source-online', url: x.url }) : ''}
+        ${onPhone() ? '' : button('打开所在位置', { cmd: 'reveal-plugin', plugin_id: x.id })}
         ${button('删除', { cmd: 'remove-user-plugin', plugin_id: x.id }, { ask: `删除音源「${x.name}」？脚本会移到插件目录的 .removed 文件夹。` })}</div></details></div>`
     const imports = '<button class="btn btn-accent" onclick="openOnlineModal()">从链接导入</button><button class="btn" onclick="triggerPickLxJs()">从文件导入</button>'
     const top = heading('音源', '从上往下依次询问，用第一个给出地址的', imports)
@@ -1378,8 +1707,8 @@ const PAGES = {
     const cloud = w.enabled ? `<div class="set-card"><div class="set-row"><strong>WebDAV 云端</strong>${w.url ? button(w.auto ? '关闭自动同步' : '开启自动同步', cloudAct('auto', { enabled: !w.auto })) : ''}</div>
       <span class="p-note">${html(!w.url ? '把歌单保存在自己的网盘或 NAS，不需要两台设备同时在线' : w.busy ? '正在同步…' : w.message || (w.last_sync ? `上次同步 ${ago(w.last_sync)}` : '尚未同步歌单'))}</span>
       ${w.url ? `<div class="p-actions">${button('立即同步', cloudAct('sync'), { cls: 'btn-accent', off: w.busy })}
-        ${button('覆盖云端', cloudAct('upload'), { off: w.busy, ask: '云端的全部歌单会换成这台电脑的歌单，确定吗？' })}
-        ${button('覆盖本机', cloudAct('download'), { off: w.busy, ask: '这台电脑的全部歌单会换成云端的歌单，当前歌单会先备份。确定吗？' })}
+        ${button('覆盖云端', cloudAct('upload'), { off: w.busy, ask: '云端的全部歌单会换成本机的歌单，确定吗？' })}
+        ${button('覆盖本机', cloudAct('download'), { off: w.busy, ask: '本机的全部歌单会换成云端的歌单，当前歌单会先备份。确定吗？' })}
         ${button('上传音源', cloudAct('upload-sources'), { off: w.busy, ask: '云端的自定义音源会换成已启用的音源，确定吗？' })}
         ${button('下载音源', cloudAct('download-sources'), { off: w.busy, ask: '安装云端保存的自定义音源？请只安装来源可信的脚本。' })}</div>` : ''}
       <details><summary class="p-note">${w.url ? html(w.url) : '设置'}</summary><div class="p-actions" style="margin-top:8px">
@@ -1395,14 +1724,14 @@ const PAGES = {
       <span class="p-note">合并会保留两边内容并去重，覆盖会替换其中一边。操作前自动备份。</span>
       <div class="p-actions">${SYNC_MODES.slice(0, c.kind === 'list' ? 6 : 4).map(([mode, label], i) => button(label, act('choose', { mode }), { cls: i ? '' : 'btn-accent' })).join('')}${button('取消同步', act('choose', { mode: 'cancel' }))}</div></div>` : ''
     const on = d.role === 'server'
-    const server = `<div class="set-card"><div class="set-row"><strong>让其他设备连接这台电脑</strong>${on ? button('关闭', act('serve', { enabled: false })) : ''}</div>
+    const server = `<div class="set-card"><div class="set-row"><strong>让其他设备连接本机</strong>${on ? button('关闭', act('serve', { enabled: false })) : ''}</div>
       ${on && d.running ? `<div class="p-code-text">${html(d.code)}</div><span class="p-note">连接码，每台设备只需输入一次。数据以明文传输，请只在可信的网络中开启。</span>
         ${d.addresses.map(ip => `<code>http://${html(ip)}:${d.port}</code>`).join('')}<div class="p-actions">${button('更换连接码', act('refresh-code'))}</div>`
       : on ? `<span class="p-note">${html(d.message || '正在启动…')}</span>` : ''}
       ${on && d.running ? '' : `<div class="p-actions"><input id="sync-port" class="p-input" type="number" min="1" max="65535" aria-label="端口" value="${d.port}"><button class="btn btn-accent" onclick="syncServe()">开启</button></div>`}
       ${on ? d.devices.map(x => `<div class="p-row"><div class="p-main"><strong>${html(x.name)}</strong><small>${x.mobile ? '手机' : '电脑'} · ${x.connected ? '已连接' : `上次连接 ${ago(x.last)}`}</small></div>
         ${button('移除', act('remove-device', { id: x.id }), { ask: `移除「${x.name}」？再次连接需要新的连接码。` })}</div>`).join('') : ''}</div>`
-    const client = `<div class="set-card"><strong>连接到另一台电脑</strong>${d.role === 'client' ? `<span class="p-note">${html(d.running && !d.message ? `已连接「${d.server}」` : d.message)}</span>` : ''}
+    const client = `<div class="set-card"><strong>连接到另一台设备</strong>${d.role === 'client' ? `<span class="p-note">${html(d.running && !d.message ? `已连接「${d.server}」` : d.message)}</span>` : ''}
       <div class="p-actions"><input id="sync-host" class="p-input" aria-label="地址" placeholder="http://192.168.1.10:23332" value="${html(d.host)}" style="flex:1">
       <input id="sync-code" class="p-input" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="连接码" placeholder="连接码">
       <button class="btn btn-accent" onclick="syncConnect()">连接</button>${d.role === 'client' ? button('断开', act('disconnect')) : ''}</div></div>`
@@ -1415,36 +1744,41 @@ const PAGES = {
     if (!data.enabled) return heading('平台音乐', '') + disabled('平台账号插件', 'integration.platform-accounts')
     const act = (op, args = {}) => ({ cmd: 'account', action: { op, ...args } })
     const login = data.login && data.login.stage !== 'done' ? data.login : null
-    const app = login?.wechat ? '微信' : login?.label
+    const app = login?.wechat ? '微信' : login?.source === 'qs' && login.scan ? '抖音或汽水音乐' : login?.label
     const state = login && {
       starting: '请稍候…', waiting: `打开手机上的${app}，扫描二维码`, scanned: '已扫码，请在手机上确认登录',
       expired: '二维码已失效，请重新获取', failed: login.message,
     }[login.stage]
+    // QQ Music takes a code of its own app or one of WeChat.
+    const ways = login?.scan && login.source === 'tx' ? `<div class="seg" aria-label="登录方式">${[['QQ 音乐', false], ['微信', true]].map(([name, wechat]) =>
+      `<button class="${wechat === !!login.wechat ? 'on' : ''}" aria-pressed="${wechat === !!login.wechat}" data-cmd="${html(JSON.stringify(act('scan', { source: 'tx', wechat })))}">${name}</button>`).join('')}</div>` : ''
     const card = login ? `<div class="set-card p-login">
-      <div class="p-code">${login.image && ['waiting', 'scanned'].includes(login.stage) ? `<img alt="登录二维码" src="${html(login.image)}">` : ''}</div>
-      <div><strong>${html(login.scan ? `用${app}扫码登录` : `登录${app}`)}</strong><p class="p-note">${html(state)}</p>
+      <div class="p-code">${login.image && ['waiting', 'scanned'].includes(login.stage) ? `<img alt="登录二维码" src="${html(login.image)}">` : `<span>${{ starting: login.scan ? '正在获取二维码' : '正在验证', expired: '二维码已失效' }[login.stage] || '登录未完成'}</span>`}</div>
+      <div><strong>${html(login.scan ? `用${app}扫码登录` : `登录${app}`)}</strong><p class="p-note">${html(state)}</p>${ways}
       <div class="p-actions">${login.scan ? button('换个二维码', act('scan', { source: login.source, wechat: login.wechat })) : ''}${button('取消', act('cancel'))}</div></div></div>` : ''
     const add = `<div class="set-card"><strong>${data.accounts.length ? '添加账号' : '登录你常用的音乐平台'}</strong>
-      <div class="p-actions">${ACCOUNT_PLATFORMS.map(([id, name]) => button(name, act('scan', { source: id }), { cls: 'btn-accent' })).join('')}${button('微信登录 QQ 音乐', act('scan', { source: 'tx', wechat: true }))}</div>
+      <div class="p-actions">${ACCOUNT_PLATFORMS.map(([id, name]) => button(name, act('scan', { source: id }))).join('')}</div>
       <details><summary class="p-note">粘贴 Cookie 登录</summary><div class="p-actions" style="margin-top:8px">
-        <select id="cookie-source" class="p-input">${ACCOUNT_PLATFORMS.map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select>
+        <select id="cookie-source" class="p-input" aria-label="平台">${ACCOUNT_PLATFORMS.map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select>
         <input id="cookie-text" class="p-input" type="password" autocomplete="off" placeholder="名称=值; 名称=值" style="flex:1">
         <button class="btn" onclick="pasteCookie()">登录</button></div></details></div>`
     const a = data.accounts.find(x => x.id === data.selected) || data.accounts[0]
-    if (!a) return heading('平台音乐', '自己的歌单和每日推荐') + card + add
+    // Signing in stays at the top, however many accounts and playlists follow.
+    const top = heading('平台音乐', '自己的歌单和每日推荐') + add + card
+    if (!a) return top
     const chips = data.accounts.map(x => button(`${x.nickname} · ${x.label}`, act('select', { id: x.id }), { cls: x.id === a.id ? 'btn-accent' : '' })).join('')
     const status = a.loading ? '正在读取歌单…' : a.error || `${a.playlists.length} 个歌单`
-    return heading('平台音乐', '自己的歌单和每日推荐') + card +
+    return top +
       `<div class="set-card"><div class="set-row"><div class="p-actions">${chips}</div><div class="p-actions">
         ${a.daily ? button('每日推荐', act('daily', { id: a.id }), { cls: 'btn-accent', page: 'library' }) : ''}
         ${button('刷新', act('refresh', { id: a.id }))}${button('退出登录', act('logout', { id: a.id }), { ask: `退出账号「${a.nickname}」？本机保存的登录状态会删除。` })}</div></div>
         <span class="p-note">${html(status)}</span></div>
-      <div class="p-tiles">${a.playlists.map((l, i) => tile(l.cover, i, l.name, `${l.count} 首`, act('open', { id: a.id, playlist: l.id }))).join('')}</div>` + add
+      <div class="p-tiles">${a.playlists.map((l, i) => tile(l.cover, i, l.name, `${l.count} 首`, act('open', { id: a.id, playlist: l.id }))).join('')}</div>`
   },
   effects(s) {
     const fx = s.effects
     const vst = (op, args = {}) => ({ cmd: 'vst3', action: { op, ...args } })
-    const tabs = `<div class="plaza-bar"><div class="seg"><button class="${effectsVst ? '' : 'on'}" onclick="effectsVst=false;render()">内置音效</button><button class="${effectsVst ? 'on' : ''}" onclick="effectsVst=true;render()">VST3 效果链</button></div></div>`
+    const tabs = `<div class="plaza-bar"><div class="seg" aria-label="分类"><button class="${effectsVst ? '' : 'on'}" onclick="effectsVst=false;render()">内置音效</button><button class="${effectsVst ? 'on' : ''}" onclick="effectsVst=true;render()">VST3 效果链</button></div></div>`
     if (!effectsVst) return heading('音效', '', button('恢复原声', { cmd: 'sound', action: { op: 'reset' } })) + tabs + soundCards(s.sound)
     if (!fx.enabled) return heading('音效', '') + tabs + disabled('VST3 效果器机架', 'dsp.vst3-bridge')
     const state = fx.error || (!fx.supported ? '当前引擎不经过效果链，请切换到 Rust 原生引擎'
@@ -1469,7 +1803,7 @@ const PAGES = {
     const act = (op, args = {}) => ({ cmd: 'recognize', action: { op, ...args } })
     const busy = r.stage === 'listening' || r.stage === 'identifying'
     const title = {
-      idle: '播放歌曲后开始', listening: `正在聆听… ${Math.round(r.progress * 12)} / 12 秒`, identifying: '正在比对曲库…', matched: '识别完成',
+      idle: '播放歌曲后开始', listening: `正在聆听… ${Math.round(r.progress * r.seconds)} / ${r.seconds} 秒`, identifying: '正在比对曲库…', matched: '识别完成',
       uncertain: '可能是这首歌，请核对候选', 'not-found': '没有找到匹配的歌曲', failed: r.message,
     }[r.stage]
     const row = (m, kind) => `<div class="p-row">
@@ -1479,9 +1813,9 @@ const PAGES = {
       ${kind === 'history' ? button('删除', act('forget', { id: m.id })) : ''}</div>`
     const section = (name, list, kind, right = '') => list.length
       ? `<div class="set-card"><div class="set-row"><strong>${name}</strong>${right}</div>${list.map(m => row(m, kind)).join('')}</div>` : ''
-    return heading('听歌识曲', '声音由运行本程序的电脑采集', `<button class="btn ${r.acr_enabled ? 'btn-accent' : ''}" onclick="acrSettings()">ACRCloud 设置</button>`) +
+    return heading('听歌识曲', '声音由运行本程序的设备采集', `<button class="btn ${r.acr_enabled ? 'btn-accent' : ''}" onclick="acrSettings()">ACRCloud 设置</button>`) +
       `<div class="set-card p-hero"><strong>${html(title)}</strong><div class="p-actions">${busy ? button('停止', act('stop'))
-        : button('识别电脑声音', act('start', { mic: false }), { cls: 'btn-accent' }) + button('使用麦克风', act('start', { mic: true }))}</div></div>` +
+        : (onPhone() ? '' : button('识别电脑声音', act('start', { mic: false }), { cls: 'btn-accent' })) + button('使用麦克风', act('start', { mic: true }), { cls: onPhone() ? 'btn-accent' : '' })}</div></div>` +
       section('识别结果', r.result ? [r.result] : [], 'result') + section('其他候选', r.alternatives, 'candidate') +
       section('识别历史', r.history, 'history', button('清空历史', act('clear-history')))
   },
@@ -1597,10 +1931,11 @@ function onLockScreen(p) {
 }
 /** Where the sound comes from. */
 const soundPlace = () => {
+  if (onPhone() && inApp && !snap.playback.browser) return ''
   const p = snap.playback, now = !p.browser ? 'host' : here.on ? 'here' : 'other'
   const items = [['here', here.blocked && now === 'here' ? '点一下开始出声' : '在这台设备出声'], ['other', '在其他打开的网页出声']]
   if (p.host_sound || now === 'host') items.unshift(['host', '在播放器所在电脑出声'])
-  return `<select class="tb-select" title="声音从哪里出来" onchange="placeSound(this.value)">${items.map(([id, name]) => `<option value="${id}" ${id === now ? 'selected' : ''}>${name}</option>`).join('')}</select>`
+  return iconSelect(line('<path d="M5 16.500H4A1.500 1.500 0 0 1 2.500 15V6A1.500 1.500 0 0 1 4 4.500h16A1.500 1.500 0 0 1 21.500 6v9a1.500 1.500 0 0 1-1.500 1.500h-1"/><path d="m12 14 5 6H7z"/>'), `<select class="tb-select" title="声音从哪里出来" onchange="placeSound(this.value)">${items.map(([id, name]) => `<option value="${id}" ${id === now ? 'selected' : ''}>${name}</option>`).join('')}</select>`, now === 'here')
 }
 async function placeSound(place) {
   document.activeElement?.blur()
@@ -1627,6 +1962,7 @@ const TAB_ICONS = {
 }
 /** Tabs, and whether the player fills the screen. */
 function phoneParts() {
+  restMotion(); fullDraw(); queueMicrotask(paintRanges)
   document.getElementById('shellRoot').classList.toggle('playing-page', page === 'lyrics')
   const tabs = document.getElementById('tabs')
   const now = { songlist: 'charts', shelf: 'library', lyrics: prevPage === 'shelf' ? 'library' : prevPage }[page] || page
@@ -1638,7 +1974,7 @@ function phoneParts() {
 /** The search box is part of the search page there. */
 function phoneSearch() {
   const box = document.querySelector('.search-wrap')
-  const place = narrow.matches && page === 'search' ? document.getElementById('phoneTop') : document.querySelector('.sidebar')
+  const place = compact() && page === 'search' ? document.getElementById('phoneTop') : document.querySelector('.sidebar')
   if (box.parentElement === place && place.firstElementChild === box) return
   const focused = document.activeElement === document.getElementById('globalSearch')
   place.prepend(box)
@@ -1655,19 +1991,28 @@ const NOW_ICONS = {
 }
 const nowKeys = p => {
   const t = p.current_track, id = t && html(JSON.stringify(t.id))
-  return `<div class="now"><input type="range" min="0" max="1000" value="0" aria-label="播放进度" onchange="sendCmd({cmd:'seek',position_sec:Math.round(this.value/1000*snap.playback.duration_sec)});this.blur()">
-    <div class="now-time"><span></span><span></span></div>
+  return `<div class="now"><input type="range" min="0" max="1000" value="0" aria-label="播放进度" onchange="nowSeek(this.value/1000*snap.playback.duration_sec*1000);this.blur()">
+    <div class="now-time"><span></span><em>${p.loading ? '正在加载…' : html(p.quality || '')}</em><span></span></div>
     <div class="now-keys"><button class="${phoneWords ? 'on' : 'dim'}" aria-label="歌词" onclick="phoneWords=!phoneWords;lyricShown=-1;render()">${NOW_ICONS.words}</button><button aria-label="上一首" onclick="sendCmd({cmd:'prev-track'})">${NOW_ICONS.prev}</button>
       <button aria-label="${p.playing ? '暂停' : '播放'}" onclick="togglePlayWebAware()">${p.playing ? NOW_ICONS.pause : NOW_ICONS.play}</button><button aria-label="下一首" onclick="sendCmd({cmd:'next-track'})">${NOW_ICONS.next}</button>
       <button class="${isKept(p) ? 'on' : 'dim'}" aria-label="收藏到…" ${t ? 'onclick="collect()"' : ''}>${isKept(p) ? NOW_ICONS.heart.replace('fill="none"', 'fill="currentColor"') : NOW_ICONS.heart}</button></div>
-    <div class="now-more"><select class="tb-select" aria-label="播放模式" onchange="sendCmd({cmd:'set-playback-mode',index:+this.value});this.blur()">${snap.playback_modes.map((m, i) => `<option value="${i}" ${i === p.active_mode_idx ? 'selected' : ''}>${m}</option>`).join('')}</select>${soundPlace()}<button class="now-list" aria-label="播放列表" onclick="showQueue(true)">${LIST_ICON.replace('width="16" height="16"', 'width="24" height="24"')}</button></div></div>`
+    <div class="now-more">${iconSelect((MODE_ICONS[p.active_mode_idx] || MODE_ICONS[1])(24), `<select class="tb-select" aria-label="播放模式" onchange="sendCmd({cmd:'set-playback-mode',index:+this.value});this.blur()">${snap.playback_modes.map((m, i) => `<option value="${i}" ${i === p.active_mode_idx ? 'selected' : ''}>${m}</option>`).join('')}</select>`, [2, 3].includes(p.active_mode_idx))}${choose(p.preferred_quality || '320k', LEVELS, { cmd: 'set-preferred-quality' }, 'quality').replace('<select', '<select aria-label="音质"')}${soundPlace()}<button class="now-list" aria-label="播放列表" onclick="showQueue(true)">${LIST_ICON.replace('width="16" height="16"', 'width="24" height="24"')}</button></div></div>`
+}
+// Where the bar was put, until the player tells that it is there.
+let nowHeld = null
+function nowSeek(ms) {
+  ms = Math.round(ms); nowHeld = { ms, till: performance.now() + 900 }
+  sendCmd({ cmd: 'seek-ms', position_ms: ms }); nowFrame()
 }
 /** Moves with the song without drawing the page again. */
 function nowFrame() {
   const bar = document.querySelector('.now input')
-  if (!bar || !narrow.matches) return
-  const p = snap.playback, end = p.duration_sec * 1000, at = Math.min(end || Infinity, Math.max(0, lyricTime() - (p.lyric_offset_ms || 0)))
-  if (document.activeElement !== bar) bar.value = end ? at / end * 1000 : 0
+  if (!bar || !compact()) return
+  const p = snap.playback, end = p.duration_sec * 1000, heard = Math.min(end || Infinity, Math.max(0, lyricTime() - (p.lyric_offset_ms || 0)))
+  if (nowHeld && performance.now() > nowHeld.till) nowHeld = null
+  const at = nowHeld?.ms ?? heard
+  if (document.activeElement !== bar && fingerOn !== bar) bar.value = end ? at / end * 1000 : 0
+  bar.style.setProperty('--at', bar.value / 10 + '%')
   const [left, right] = document.querySelectorAll('.now-time span'), clock = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
   const shown = end ? bar.value / 1000 * end : at
   left.textContent = clock(shown)

@@ -50,7 +50,7 @@ try {
   assert.ok(page.includes('平台音乐') && page.includes('coverStyle'))
   console.log('plugin switch, validation and page ok')
 
-  for (const [source, wechat] of [['wy', false], ['tx', false], ['tx', true], ['kg', false], ['bili', false]]) {
+  for (const [source, wechat] of [['wy', false], ['tx', false], ['tx', true], ['kg', false], ['bili', false], ['qs', false]]) {
     await act('scan', { source, wechat })
     snap = await until(s => s.accounts.login?.stage === 'waiting', `${source} code`, 15000)
     const { login } = snap.accounts
@@ -60,6 +60,10 @@ try {
     assert.equal((await state()).accounts.login, null)
   }
   console.log('login codes ok')
+
+  await act('cookie', { source: 'qs', cookie: 'sessionid=hidden-value-3' })
+  await until(s => s.accounts.login?.stage === 'failed' && /登录/.test(s.accounts.login.message), 'rejected Soda cookie', 15000)
+  await act('cancel')
 
   await act('cookie', { source: 'wy', cookie: 'MUSIC_U=hidden-value-1; __csrf=hidden-value-2' })
   snap = await until(s => s.accounts.login?.stage === 'failed', 'rejected cookie', 15000)

@@ -36,6 +36,9 @@ const drawings = {
   mac: svg(`<filter id="d" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="11" flood-opacity=".3"/></filter><g filter="url(#d)"><g transform="translate(100 100) scale(.8047)">${picture(round, true)}</g></g>`),
   // Phones cut their own shape.
   full: svg(picture(square, true)),
+  // Android moves this one about and shows the middle two thirds of it.
+  android: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-256 -256 1536 1536"><defs>${colour}</defs>${picture('<rect x="-256" y="-256" width="1536" height="1536"/>', true).replaceAll('url(#a)', 'url(#A)').replaceAll('url(#b)', 'url(#B)')}
+    <linearGradient id="A" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1024" y2="1024" href="#a"/><radialGradient id="B" gradientUnits="userSpaceOnUse" cx="287" cy="102" r="819" href="#b"/></svg>`,
   white: svg(glyph('#fff', 84, 1.42, -8)),
   black: svg(glyph('#1d1d1f', 84, 1.42, -8)),
 }
@@ -105,6 +108,8 @@ save('app.svg', drawings.app)
 save('app.ico', ico([...sizes('small', [16, 20, 24, 32, 40]), ...sizes('app', [48, 64, 128, 256])]))
 save('app.png', shot('app', 512))
 save('full.png', shot('full', 192))
+save('../../apps/lx-mobile/android/res/mipmap-xxxhdpi/icon_back.png', shot('android', 432))
+save('../../apps/lx-mobile/ios/LXMusic/Assets.xcassets/AppIcon.appiconset/icon.png', shot('full', 1024))
 save('tray-white.ico', ico(sizes('white', [16, 20, 24, 32, 48])))
 save('tray-black.ico', ico(sizes('black', [16, 20, 24, 32, 48])))
 const mac = Object.fromEntries(sizes('mac', [32, 64, 128, 256, 512, 1024]))

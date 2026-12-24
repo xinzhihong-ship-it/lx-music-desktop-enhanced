@@ -15,12 +15,12 @@ pub struct AccountPlaylistDto {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AccountDto {
     pub id: String,
-    /// wy, tx, kg or bili
+    /// wy, tx, kg, bili or qs
     pub source: String,
     pub label: String,
     pub nickname: String,
     pub avatar: String,
-    /// Bilibili has no daily recommendations.
+    /// Bilibili and Soda Music have no daily recommendations.
     pub daily: bool,
     pub loading: bool,
     pub error: String,

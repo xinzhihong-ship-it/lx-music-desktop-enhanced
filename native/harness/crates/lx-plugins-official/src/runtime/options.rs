@@ -80,9 +80,13 @@ fn tidy(all: &mut OptionsDto) {
     all.mpv_args = lx_runtime::mpv::check_args(&all.mpv_args).unwrap_or_default();
     all.mpv_rate = if all.mpv_rate == 0 { 0 } else { all.mpv_rate.clamp(8000, 768_000) };
     all.retries = all.retries.min(5);
+    all.lyric_step = all.lyric_step.clamp(10, 10_000);
     all.lyric_size = all.lyric_size.clamp(70, 200);
     if !["left", "center", "right"].contains(&all.lyric_align.as_str()) {
         all.lyric_align = "left".into();
+    }
+    if !["auto", "on", "off"].contains(&all.car.as_str()) {
+        all.car = "auto".into();
     }
     if !["scroll", "flow", "steps", "tilt", "sing"].contains(&all.lyric_view.as_str()) {
         all.lyric_view = "scroll".into();

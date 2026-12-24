@@ -15,6 +15,7 @@ pub(super) struct Downloads {
     /// What the engine was told last: whether each plugin is on.
     told: Option<(bool, bool)>,
     changed: bool,
+    mpv: bool,
     dav: Option<Arc<lx_runtime::dav::Access>>,
 }
 
@@ -33,6 +34,7 @@ impl Downloads {
             formats: Default::default(),
             told: None,
             changed: false,
+            mpv: false,
             dav: None,
         }
     }
@@ -57,11 +59,13 @@ impl Downloads {
     }
     pub fn poll(&mut self, gate: &dyn PluginGate) {
         let on = (gate.is_plugin_enabled(ID), gate.is_plugin_enabled(CONVERTER));
-        if self.told == Some(on) && !self.changed {
+        // It writes formats that the system does not.
+        let mpv = lx_runtime::mpv::installed();
+        if self.told == Some(on) && !self.changed && self.mpv == mpv {
             return;
         }
-        if self.formats.is_empty() {
-            // Looks for ffmpeg once.
+        if self.formats.is_empty() || self.mpv != mpv {
+            self.mpv = mpv;
             self.formats = convert::ALL.iter().map(|f| FormatDto { id: f.id().into(), name: f.label().into(), usable: f.usable() }).collect::<Vec<_>>().into();
         }
         {

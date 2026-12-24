@@ -50,6 +50,14 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
         p.button(r, "存为歌单", Tone::Soft, Some(HitAction::Run(KernelCommand::SaveCurrentToPlaylist { name: None })));
         right = p.play_all(r.left - p.px(8), row.top + p.px(3)) - p.px(4);
     }
+    if lists && !query.is_empty() {
+        let v = &snap.search;
+        let name = v.orders.iter().find(|o| o.id == v.order).map_or("", |o| o.name.as_str());
+        let name = format!("{}  ▾", language::say(name));
+        let wide = p.chip_width(&name);
+        p.chip(right - wide, row.top + p.px(4), &name, !v.order.is_empty(), HitAction::Later(PostAction::SearchMenu));
+        right -= wide + p.px(10);
+    }
     p.text(CAPTION, rc(right - p.px(120), row.top, p.px(120), p.px(34)), &note, &th.text_muted, RIGHT);
 
     let (left, y) = (p.area.left, p.area.top);
@@ -69,6 +77,17 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     }
 }
 
+/// The orders of the playlists that were found.
+pub(super) unsafe fn menu(h: HWND) {
+    let Some(snap) = picked::state() else { return };
+    let v = &snap.search;
+    let item = |o: &lx_contract::PlazaTagDto| {
+        let action = SearchAction::Order { order: o.id.clone() };
+        tray::Item::Mark(o.name.clone(), o.id == v.order, HitAction::Run(KernelCommand::Search { action }))
+    };
+    tray::choose(h, v.orders.iter().map(item).collect());
+}
+
 unsafe fn playlists(mut p: Pane, snap: &KernelSnapshot) {
     let th = p.th;
     if snap.search_songlists.is_empty() {
@@ -76,16 +95,24 @@ unsafe fn playlists(mut p: Pane, snap: &KernelSnapshot) {
         let text = if snap.catalog_loading { "正在搜索歌单…" } else if snap.search.error.is_empty() { "没有找到相关歌单" } else { &snap.search.error };
         return p.text(SMALL, r, text, &th.text_secondary, LEFT);
     }
-    let grid = kit::Grid::new(&p, snap.search_songlists.len());
+    let grid = kit::Grid::new(&p, snap.search_songlists.len()).lines(3);
     let tail = snap.search.more || snap.search.loading_more || !snap.search.error.is_empty();
     let y = p.scroll(grid.height + p.px(if tail { 48 } else { 12 })) + p.px(6);
     for (i, list) in snap.search_songlists.iter().enumerate() {
         let mut note = vec![short(&list.source).to_string()];
-        note.extend((list.track_count > 0).then(|| format!("{} 首", list.track_count)));
+        if snap.search.order == "plays" && list.play_count > 0 {
+            note.push(format!("{} 次播放", plaza::count(list.play_count)));
+        } else if list.track_count > 0 {
+            note.push(format!("{} 首", list.track_count));
+        }
         note.extend(Some(list.author.clone()).filter(|a| !a.is_empty()));
         let r = grid.cell(&p, y, i);
         let open = |play| KernelCommand::OpenSonglist { source: list.source.clone(), name: list.name.clone(), playlist_id: list.id, play };
         p.tile(r, &list.cover, i, &list.name, &note.join(" · "), HitAction::RunOn(open(false), "library"));
+        if p.visible(&r) {
+            let top = r.top + r.right - r.left + p.px(45);
+            p.text(CAPTION, rc(r.left, top, r.right - r.left, p.px(18)), &plaza::day(list), &p.th.text_muted, LEFT);
+        }
         p.play_over(r, (r.right, r.top + r.right - r.left), open(true));
     }
     if tail {
@@ -162,7 +189,8 @@ unsafe fn words(p: &mut Pane, snap: &KernelSnapshot) {
                 continue;
             }
             if p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
-                p.fill(r, 8, Some(argb(&th.bg_surface_hover, 150)), None);
+                let fill = p.tint(false);
+                p.fill(r, 10, Some(fill), None);
             }
             let rank = from + k + 1;
             p.text(BOLD, rc(x, r.top, p.px(24), line), &rank.to_string(), if rank <= 3 { &th.accent } else { &th.text_muted }, LEFT);
@@ -247,16 +275,18 @@ pub(super) unsafe fn tips(mut p: Pane, snap: &KernelSnapshot, below: RECT) {
     let r = rc(left, r.top, r.right - r.left, r.bottom - r.top);
     p.st.screen.holes.push(r);
     if !p.g.is_null() {
-        gp_soft_shadow(p.g, r, p.px(12) as f32, th.dark);
+        gp_soft_shadow(p.g, r, p.px(16) as f32, th.dark);
     }
-    p.card(r);
+    let line = p.hairline();
+    p.fill(r, 16, Some(argb(&th.bg_surface, 255)), Some(line));
     // Between the rows a click must not reach the page below.
     p.hit(r, HitAction::Nothing);
     for (i, word) in tips.iter().enumerate() {
         let line = rc(r.left + p.px(6), r.top + p.px(6) + i as i32 * row, r.right - r.left - p.px(12), row);
         let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&line, x, y));
         if p.st.search_box.pick == Some(i) || hover {
-            p.fill(line, 8, Some(argb(&th.bg_surface_hover, 255)), None);
+            let fill = p.tint(false);
+            p.fill(line, 10, Some(fill), None);
         }
         if !p.g.is_null() {
             draw_apple_icon(p.g, (line.left + p.px(14)) as f32, (line.top + row / 2) as f32, p.px(10) as f32, AppleIcon::Search, argb(&th.text_muted, 230));

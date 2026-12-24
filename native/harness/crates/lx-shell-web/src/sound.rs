@@ -19,6 +19,14 @@ fn part(range: &str, length: u64) -> std::result::Result<Option<(u64, u64)>, ()>
     if first < length { Ok(Some((first, last - first + 1))) } else { Err(()) }
 }
 
+/// A file of this computer.
+pub(crate) fn file(path: std::path::PathBuf, mime: &'static str) -> OpenSound {
+    Box::new(move || {
+        let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+        let length = file.metadata().map_err(|e| e.to_string())?.len();
+        Ok(SoundFile { bytes: Box::new(file), length, mime })
+    })
+}
 pub(crate) fn send(stream: &mut TcpStream, open: Option<OpenSound>, range: &str, only_head: bool) -> Result<()> {
     let Some(open) = open else {
         return super::write_response(stream, "404 Not Found", "text/plain; charset=utf-8", "这首歌已经不在播放".as_bytes());

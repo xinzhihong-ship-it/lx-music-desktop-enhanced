@@ -49,7 +49,7 @@ impl<'a> About<'a> {
                 "mg" => "咪咕音乐",
                 "bili" => "哔哩哔哩",
                 "qs" => "汽水音乐",
-                _ => "",
+                other => crate::bus::platform(other).map_or("", |p| p.name),
             },
             _ => "",
         };

@@ -55,7 +55,7 @@ pub fn pitch(x: &[f32], rate: f32) -> Option<f32> {
 }
 
 impl Voice {
-    /// Opens the default microphone. Whether that worked is said by `error` a moment later.
+    /// Opens the microphone the user chose. Whether that worked is said by `error` a moment later.
     pub fn start() -> Self {
         let voice = Self { stop: Default::default(), heard: Default::default() };
         let (stop, heard) = (voice.stop.clone(), voice.heard.clone());
@@ -87,6 +87,7 @@ fn listen(stop: &AtomicBool, heard: &Mutex<Heard>) -> crate::Result<()> {
     if std::env::var_os("LX_NULL_AUDIO").is_some() {
         while !stop.load(Ordering::Relaxed) {
             std::thread::sleep(PACE);
+            capture::heard(&[0.3]);
             if let Ok(mut h) = heard.lock() {
                 h.notes.push((Instant::now(), 60.));
             }
@@ -100,7 +101,9 @@ fn listen(stop: &AtomicBool, heard: &Mutex<Heard>) -> crate::Result<()> {
     let (tx, failed) = mpsc::channel();
     let take = move |samples: &mut dyn Iterator<Item = f64>| {
         if let Ok(mut s) = sink.lock() {
+            let before = s.len();
             s.extend(samples.map(|v| v as f32));
+            capture::heard(&s.make_contiguous()[before..]);
             let old = s.len().saturating_sub(LOOK);
             s.drain(..old);
         }

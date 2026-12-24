@@ -137,6 +137,22 @@ impl Sound {
         serde_json::to_string(&self.settings).ok()
     }
 
+    /// A setting under the name it has in the file of its plugin.
+    pub fn value(&self, plugin: &str, key: &str) -> Option<serde_json::Value> {
+        let s = &self.settings;
+        Some(match (plugin, key) {
+            (EQ, _) => s.bands.to_vec().into(),
+            (ROOM, "room") => s.room.clone().into(),
+            (ROOM, "dry") => s.dry.into(),
+            (ROOM, _) => s.wet.into(),
+            (SURROUND, "on") => s.surround.into(),
+            (SURROUND, "distance") => s.distance.into(),
+            (SURROUND, _) => s.turn.into(),
+            (PITCH, "percent") => s.pitch.into(),
+            (PITCH, _) => s.keep.into(),
+            _ => return None,
+        })
+    }
     /// Position of the curve in use, or one past the last.
     pub fn curve(&self) -> usize {
         self.curves.iter().position(|c| c.bands == self.settings.bands).unwrap_or(self.curves.len())

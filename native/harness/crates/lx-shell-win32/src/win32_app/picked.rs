@@ -95,8 +95,8 @@ pub(super) unsafe fn bar(p: &mut Pane, snap: &KernelSnapshot) {
     let w = all.min(p.width());
     let r = rc(p.area.left + (p.width() - w) / 2, p.area.bottom - p.px(56), w, p.px(46));
     let line = p.hairline();
-    p.fill(RECT { top: r.top + p.px(2), bottom: r.bottom + p.px(3), ..r }, 14, Some(argb_rgb(0, 0, 0, if th.dark { 90 } else { 28 })), None);
-    p.fill(r, 14, Some(argb(if th.dark { &th.bg_surface_hover } else { &th.bg_surface }, 255)), Some(line));
+    p.fill(RECT { top: r.top + p.px(2), bottom: r.bottom + p.px(3), ..r }, 23, Some(argb_rgb(0, 0, 0, if th.dark { 90 } else { 28 })), None);
+    p.fill(r, 23, Some(argb(if th.dark { &th.bg_surface_hover } else { &th.bg_surface }, 255)), Some(line));
     p.hit(r, HitAction::Nothing);
     p.text(SMALL, rc(r.left + p.px(18), r.top, text, p.px(46)), &label, &th.text_primary, kit::LEFT);
     let mut x = r.left + p.px(18) + text + p.px(12);
@@ -150,7 +150,8 @@ pub(super) unsafe fn act(h: HWND, op: &str) {
             }
         }
         "more" => {
-            if !tray::choose(h, menu(&snap, ids)) {
+            let about = own::About { tracks: ids.clone(), ..Default::default() };
+            if !tray::choose_about(h, menu(&snap, ids), "song", about) {
                 return;
             }
         }

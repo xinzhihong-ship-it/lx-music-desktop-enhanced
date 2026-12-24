@@ -80,7 +80,7 @@ fn free_name(db: &Store, from: &Path, folder: &Path, format: Format) -> Result<P
 /// Into `folder`, or beside each source.
 pub fn add(files: &[PathBuf], folder: Option<&Path>, format: Format, delete_source: bool) -> Result<usize> {
     if !format.usable() {
-        return Err(format!("转换为 {} 需要 ffmpeg，请把 ffmpeg 放到程序目录或加入 PATH", format.label()).into());
+        return Err(format!("转换为 {} 需要 MPV 或 ffmpeg，可以在设置的「播放」里安装 MPV", format.label()).into());
     }
     if files.is_empty() || files.len() > 1000 {
         return Err("一次可以转换 1 到 1000 个文件".into());

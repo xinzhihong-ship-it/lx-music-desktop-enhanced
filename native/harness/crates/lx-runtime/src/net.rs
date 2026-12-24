@@ -286,7 +286,7 @@ pub(crate) fn get_media(url: &str, resume: Option<(u64, &str)>, allow_http: bool
 pub(crate) fn get_part(url: &str, from: u64, count: u64) -> Result<Response> {
     follow(url, &format!("Accept: */*\r\nRange: bytes={from}-{}\r\n", from + count - 1), true)
 }
-fn follow(url: &str, headers: &str, allow_http: bool) -> Result<Response> {
+pub(crate) fn follow(url: &str, headers: &str, allow_http: bool) -> Result<Response> {
     let mut next = url.to_owned();
     for _ in 0..6 {
         let response = request_ex(&next, "GET", headers, &[], allow_http)?;

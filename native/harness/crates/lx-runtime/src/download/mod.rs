@@ -198,6 +198,10 @@ fn music_folder() -> Option<PathBuf> {
 /// The folder the desktop names, which may be translated, else `~/Music`.
 #[cfg(not(windows))]
 fn music_folder() -> Option<PathBuf> {
+    // Phones let a program write only into some of their folders.
+    if let Some(told) = std::env::var_os("LX_MUSIC_DIR").map(PathBuf::from).filter(|p| p.is_absolute()) {
+        return Some(told);
+    }
     let home = PathBuf::from(std::env::var_os("HOME")?);
     let named = || {
         let text = std::fs::read_to_string(store::system_data()?.join("user-dirs.dirs")).ok()?;

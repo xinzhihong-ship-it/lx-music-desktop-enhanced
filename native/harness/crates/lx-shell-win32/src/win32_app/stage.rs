@@ -1,8 +1,9 @@
 //! The lyrics page: a large cover beside large lines on a background in the colours of the cover.
 use super::*;
 use kit::{Pane, CENTER, LEFT};
-use lx_contract::{memo::Shared, Artwork, CommentAction, LyricLineDto, VideoAction};
+use lx_contract::{memo::Shared, seconds, Artwork, CommentAction, LyricLineDto, VideoAction};
 use std::time::{Duration, Instant};
+use tray::Item;
 
 type Rgb = [f32; 3];
 const WHITE: Rgb = [255.; 3];
@@ -262,7 +263,9 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
 }
 
 unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
-    let a = p.area;
+    // The colours reach up to the edge of the window, the rest stays below its buttons.
+    let whole = p.area;
+    let a = RECT { top: whole.top + frame::lead(), ..whole };
     let play = &snap.playback;
     let base = match &snap.artwork {
         Some(art) => {
@@ -278,14 +281,17 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
         }
     };
     let (upper, lower) = ground(base);
-    let height = (a.bottom - a.top).max(1) as f32;
-    let back = |y: i32| mix(upper, lower, ((y - a.top) as f32 / height).clamp(0., 1.));
+    let height = (whole.bottom - whole.top).max(1) as f32;
+    let back = |y: i32| mix(upper, lower, ((y - whole.top) as f32 / height).clamp(0., 1.));
     // The sections do not overlap, so that a partial picture costs little.
-    gradient(p.g, a, solid(upper, 255), solid(lower, 255));
+    gradient(p.g, whole, solid(upper, 255), solid(lower, 255));
 
     let pad = p.px(28);
     let bar = a.top + p.px(16);
     let pill = |p: &mut Pane, r: RECT, label: &str, on: bool, action: HitAction| {
+        if own::hidden(label) {
+            return;
+        }
         let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
         p.fill(r, 13, Some(argb_rgb(255, 255, 255, if on { 230 } else if hover { 56 } else { 30 })), None);
         let color = if on { hex(dark(base, 60.)) } else { "#FFFFFF".into() };
@@ -297,7 +303,7 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
     let mut right = a.right - pad;
     let offset = match play.lyric_offset_ms {
         0 => "调整".to_string(),
-        ms => format!("{:+.1} 秒", ms as f32 / 1000.),
+        ms => format!("{} 秒", lx_contract::seconds(ms, true)),
     };
     let talk = &snap.comments;
     let finding = snap.lyric_finder.open && !talk.open && !snap.video.showing;
@@ -335,6 +341,11 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
     if film.available && film.ready {
         buttons.push(("视频".into(), 54, film.on, HitAction::Run(video::command(VideoAction::Show { on: !film.on }))));
     }
+    own::arrange(&mut buttons, |b| b.0.clone());
+    for (label, action) in own::buttons("lyrics") {
+        let w = (language::width(p.dc, p.st.fonts[kit::CAPTION], &label) * 96 / p.st.dpi + 24).min(160);
+        buttons.push((label, w, false, action));
+    }
     for (label, w, on, action) in buttons {
         if right - p.px(w) < a.left + pad + p.px(72) {
             break;
@@ -353,7 +364,7 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
         let view = RECT { left: foot.left, top, right: foot.right, bottom: foot.top - p.px(12) };
         let from = p.st.hits.len();
         lines(p, snap, stage, view, base);
-        stage.quick = Some(Quick { area: a, view, base, hits: (from, p.st.hits.len()) });
+        stage.quick = Some(Quick { area: whole, view, base, hits: (from, p.st.hits.len()) });
         return;
     }
 
@@ -459,7 +470,7 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
     }
     let from = p.st.hits.len();
     lines(p, snap, stage, view, base);
-    stage.quick = Some(Quick { area: a, view, base, hits: (from, p.st.hits.len()) });
+    stage.quick = Some(Quick { area: whole, view, base, hits: (from, p.st.hits.len()) });
 }
 
 /// The words of the song in `view`, on what is already drawn.
@@ -683,31 +694,69 @@ pub(super) unsafe fn styles(h: HWND) {
 pub(super) unsafe fn menu(h: HWND) {
     let Some(k) = tray::kernel() else { return };
     let snap = k.lock().unwrap().snapshot("Windows");
-    let ms = snap.playback.lyric_offset_ms;
-    let now = format!("恢复原始时间（现在 {:+.1} 秒）", ms as f32 / 1000.);
-    let labels = ["歌词提前 0.5 秒", "歌词延后 0.5 秒", "歌词提前 0.1 秒", "歌词延后 0.1 秒", &now, "", "搜索其他歌词…", "导入本地歌词…", "恢复自动歌词", "", "复制歌词", "导出歌词文件…"].map(String::from);
-    let (delta_ms, reset) = match tray::menu(h, &labels) {
-        1 => (500, false),
-        2 => (-500, false),
-        3 => (100, false),
-        4 => (-100, false),
-        5 => (0, true),
-        7 => return tray::run(h, finder::command(lx_contract::LyricFinderAction::Open)),
-        8 => return finder::import(h),
-        9 => return tray::run(h, finder::command(lx_contract::LyricFinderAction::Restore)),
-        11 => {
-            let (roman, translation) = (snap.playback.show_roman, snap.playback.show_translation);
-            let kinds = |l: &LyricLineDto| [Some(l.text.clone()), l.translation.clone().filter(|_| translation), l.roman.clone().filter(|_| roman)];
-            let text = snap.lyrics_lines.iter().flat_map(kinds).flatten().collect::<Vec<_>>().join("\r\n");
-            if !text.is_empty() {
-                tray::copy(h, &text);
-            }
-            return;
-        }
-        12 => return run_post_action(h, PostAction::ExportLrc),
-        _ => return,
-    };
-    tray::run(h, KernelCommand::AdjustLyricOffset { delta_ms, reset });
+    let (ms, step) = (snap.playback.lyric_offset_ms, snap.options.lyric_step as i32);
+    let shift = |delta_ms, reset| HitAction::Run(KernelCommand::AdjustLyricOffset { delta_ms, reset, to_ms: None });
+    let by = seconds(step, false);
+    let mut items = vec![
+        Item::Do(format!("歌词提前 {by} 秒"), shift(step, false)),
+        Item::Do(format!("歌词延后 {by} 秒"), shift(-step, false)),
+        Item::Do("填写秒数…".into(), HitAction::Later(PostAction::LyricTime)),
+    ];
+    if ms != 0 {
+        items.push(Item::Do(format!("恢复原来的时间（现在 {} 秒）", seconds(ms, true)), shift(0, true)));
+    }
+    let find = |action| HitAction::Run(finder::command(action));
+    items.extend([
+        Item::Sub("每次移动多少".into(), steps(&snap)),
+        Item::Line,
+        Item::Do("搜索其他歌词…".into(), find(lx_contract::LyricFinderAction::Open)),
+        Item::Do("导入本地歌词…".into(), HitAction::Later(PostAction::LyricImport)),
+        Item::Do("恢复自动歌词".into(), find(lx_contract::LyricFinderAction::Restore)),
+        Item::Line,
+        Item::Do("复制歌词".into(), HitAction::Later(PostAction::LyricCopy)),
+        Item::Do("导出歌词文件…".into(), HitAction::Later(PostAction::ExportLrc)),
+    ]);
+    tray::choose(h, items);
+}
+/// By how much one press moves the lyrics.
+fn steps(snap: &KernelSnapshot) -> Vec<Item> {
+    let now = snap.options.lyric_step;
+    let mut all = lx_contract::LYRIC_STEPS.to_vec();
+    if !all.contains(&now) {
+        all.push(now);
+        all.sort_unstable();
+    }
+    let mut items: Vec<Item> = all.into_iter().map(|ms| Item::Mark(format!("{} 秒", seconds(ms.into(), false)), ms == now, HitAction::Run(tray::options(serde_json::json!({ "lyric_step": ms }))))).collect();
+    items.extend([Item::Line, Item::Do("自定义…".into(), HitAction::Later(PostAction::LyricStep))]);
+    items
+}
+pub(super) unsafe fn step_menu(h: HWND) {
+    if let Some(snap) = transfers::snapshot() {
+        tray::choose(h, steps(&snap));
+    }
+}
+pub(super) unsafe fn type_step(h: HWND) {
+    let Some(snap) = transfers::snapshot() else { return };
+    let typed = form::ask(h, "每按一次移动多少秒", &seconds(snap.options.lyric_step.into(), false));
+    if let Some(ms) = typed.and_then(|t| lx_contract::typed_seconds(&t)).filter(|ms| *ms > 0) {
+        tray::run(h, tray::options(serde_json::json!({ "lyric_step": ms.min(10_000) })));
+    }
+}
+pub(super) unsafe fn type_time(h: HWND) {
+    let Some(snap) = transfers::snapshot() else { return };
+    let typed = form::ask(h, "歌词提前多少秒，延后填负数", &seconds(snap.playback.lyric_offset_ms, false));
+    if let Some(to) = typed.and_then(|t| lx_contract::typed_seconds(&t)) {
+        tray::run(h, KernelCommand::AdjustLyricOffset { delta_ms: 0, reset: false, to_ms: Some(to) });
+    }
+}
+pub(super) unsafe fn copy(h: HWND) {
+    let Some(snap) = transfers::snapshot() else { return };
+    let (roman, translation) = (snap.playback.show_roman, snap.playback.show_translation);
+    let kinds = |l: &LyricLineDto| [Some(l.text.clone()), l.translation.clone().filter(|_| translation), l.roman.clone().filter(|_| roman)];
+    let text = snap.lyrics_lines.iter().flat_map(kinds).flatten().collect::<Vec<_>>().join("\r\n");
+    if !text.is_empty() {
+        tray::copy(h, &text);
+    }
 }
 
 #[cfg(test)]

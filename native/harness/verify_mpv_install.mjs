@@ -133,9 +133,8 @@ try {
     assert.match(asked[1], /bytes=\d{6,}-/)
     const r = await command('mpv', { action: { op: 'stop' } })
     assert.equal(r.ok, true)
-    let s = await until('stopped', s => !s.mpv.installing)
+    let s = await until('stopped', s => !s.mpv.installing && !s.jobs.length)
     assert.equal(s.mpv.failed, false)
-    assert.deepEqual(s.jobs, [])
     assert.deepEqual(files(), [])
     console.log('stops, and goes on where it was')
 

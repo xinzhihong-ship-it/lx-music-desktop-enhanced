@@ -33,6 +33,8 @@ pub struct AppearanceDto {
     pub light_theme: ThemeTokens,
     pub dark_theme: ThemeTokens,
     pub themes: Arc<Vec<ThemeCardDto>>,
+    /// Fonts that came as plugins. A page loads them from `/api/font?id=`.
+    pub fonts: Vec<crate::FontDto>,
     /// The settings of the theme in use, for the editor. Empty when it is not the user's own.
     pub edited: Value,
 }
@@ -58,6 +60,14 @@ pub enum AppearanceAction {
     /// What the system uses at the moment. Sent by the window.
     #[serde(skip)]
     System { dark: bool },
+}
+
+/// Kinds of files that can move behind the window. The first two are pictures with several frames.
+pub const MOVING: [(&str, &str); 6] = [("gif", "image/gif"), ("webp", "image/webp"), ("mp4", "video/mp4"), ("m4v", "video/mp4"), ("mov", "video/quicktime"), ("webm", "video/webm")];
+/// The ending and the type of a background that may move.
+pub fn moving(picture: &str) -> Option<(&'static str, &'static str)> {
+    let ending = picture.rsplit_once('.')?.1.to_ascii_lowercase();
+    MOVING.into_iter().find(|m| m.0 == ending)
 }
 
 type Rgb = (u8, u8, u8);

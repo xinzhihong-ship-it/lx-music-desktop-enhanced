@@ -5,6 +5,7 @@ mod bili;
 mod crypto;
 mod kg;
 mod mqtt;
+mod qs;
 mod similar;
 mod tx;
 mod wy;
@@ -35,7 +36,7 @@ pub(crate) fn netease_web(path: &str, value: &Value, trouble: &str) -> Result<Va
 const LIMIT: usize = 16 * 1024 * 1024;
 const WEB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 /// Same order as the original account list.
-pub const PLATFORMS: [(&str, &str); 4] = [("tx", "QQ音乐"), ("wy", "网易云"), ("kg", "酷狗"), ("bili", "哔哩哔哩")];
+pub const PLATFORMS: [(&str, &str); 5] = [("tx", "QQ音乐"), ("wy", "网易云"), ("kg", "酷狗"), ("bili", "哔哩哔哩"), ("qs", "汽水音乐")];
 
 type Cookies = BTreeMap<String, String>;
 
@@ -183,6 +184,7 @@ fn begin(source: &str, wechat: bool) -> Result<Box<dyn Scan>> {
         "tx" => tx::scan_qq(),
         "kg" => kg::scan(),
         "bili" => bili::scan(),
+        "qs" => qs::scan(),
         _ => Err("该平台不支持账号登录".into()),
     }
 }
@@ -196,6 +198,7 @@ fn by_cookie(source: &str, raw: &str) -> Result<Login> {
         "tx" => tx::login(jar),
         "kg" => kg::login(jar),
         "bili" => bili::login(jar),
+        "qs" => qs::login(jar),
         _ => Err("该平台不支持账号登录".into()),
     }
 }
@@ -204,6 +207,7 @@ fn playlists(source: &str, s: &Session) -> Result<Vec<Playlist>> {
         "wy" => wy::playlists(s),
         "tx" => tx::playlists(s),
         "kg" => kg::playlists(s),
+        "qs" => qs::playlists(s),
         _ => bili::playlists(s),
     }
 }
@@ -564,6 +568,7 @@ impl Accounts {
             "wy" => wy::tracks(&s, playlist),
             "tx" => tx::tracks(&s, playlist, dir),
             "kg" => kg::tracks(&s, playlist, dir),
+            "qs" => qs::tracks(&s, playlist),
             _ => bili::tracks(&s, playlist),
         }
     }
@@ -574,6 +579,7 @@ impl Accounts {
             "wy" => wy::daily(&s),
             "tx" => tx::daily(&s),
             "kg" => kg::daily(&s),
+            "qs" => Err("汽水音乐暂不支持每日推荐".into()),
             _ => Err("哔哩哔哩暂不支持每日推荐".into()),
         }
     }
@@ -587,6 +593,7 @@ impl Accounts {
             "wy" => wy::change(&s, playlist, songs, add),
             "tx" => tx::change(&s, playlist, dir, songs, add),
             "kg" => kg::change(&s, playlist, dir, songs, add),
+            "qs" => Err("汽水音乐的歌单只能读取，不能修改".into()),
             _ => bili::change(&s, playlist, songs, add),
         }?;
         self.refresh(id);
@@ -634,7 +641,7 @@ mod tests {
     #[ignore = "contacts the login servers"]
     fn login_codes_wait_for_a_scan() {
         let mut failed = Vec::new();
-        for (source, wechat) in [("wy", false), ("kg", false), ("bili", false), ("tx", false), ("tx", true)] {
+        for (source, wechat) in [("wy", false), ("kg", false), ("bili", false), ("qs", false), ("tx", false), ("tx", true)] {
             let result = begin(source, wechat).and_then(|mut scan| {
                 let image = picture(scan.code())?;
                 std::thread::sleep(Duration::from_secs(2));

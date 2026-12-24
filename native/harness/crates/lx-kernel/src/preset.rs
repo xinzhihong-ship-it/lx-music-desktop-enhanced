@@ -62,12 +62,14 @@ pub fn default_presets() -> Vec<PresetConfig> {
         "integration.song-comments".into(),
         "lyrics.finder".into(),
         "lyrics.sing".into(),
+        "lyrics.recorder".into(),
         "audio.song-key".into(),
         "integration.video-stage".into(),
         "integration.platform-accounts".into(),
         "integration.device-sync".into(),
         "integration.tray-hotkeys".into(),
         "integration.links".into(),
+        "integration.car".into(),
     ];
 
     vec![

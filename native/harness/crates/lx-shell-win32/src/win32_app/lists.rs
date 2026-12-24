@@ -136,7 +136,7 @@ pub(super) unsafe fn menu(h: HWND, id: &str) {
         if items.iter().all(|i| matches!(i, Item::Line)) {
             items = vec![Item::Note("还没有歌曲".into())];
         }
-        tray::choose(h, items);
+        tray::choose_about(h, items, "list", own::About { list: id.into(), ..Default::default() });
     }
 }
 pub(super) unsafe fn rename(h: HWND, playlist_id: String, old: &str) {
@@ -206,8 +206,8 @@ pub(super) unsafe fn shelf(mut p: kit::Pane, snap: &KernelSnapshot) {
         }
         p.card(r);
         if p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
-            let line = p.hairline();
-            p.fill(r, 12, Some(line), None);
+            let fill = p.tint(false);
+            p.fill(r, 16, Some(fill), None);
         }
         let (icon, color) = match l.id.as_str() {
             "native:favorites" => (AppleIcon::HeartFull, 0xfff8426a),
@@ -216,7 +216,7 @@ pub(super) unsafe fn shelf(mut p: kit::Pane, snap: &KernelSnapshot) {
             _ => (AppleIcon::Phones, 0xff8255f0),
         };
         let face = rc(r.left + p.px(10), r.top + p.px(10), p.px(50), p.px(50));
-        p.fill(face, 9, Some(color), None);
+        p.fill(face, 12, Some(color), None);
         if !p.g.is_null() {
             draw_apple_icon(p.g, (face.left + face.right) as f32 / 2., (face.top + face.bottom) as f32 / 2., p.px(21) as f32, icon, 0xffffffff);
         }

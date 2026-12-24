@@ -1,0 +1,133 @@
+// The page inside the app of a phone, a tablet or a car, and the view for driving.
+// The app answers with `phoneSays`, `phoneEdges` and `phoneBack`, see apps/lx-mobile.
+const onPhone = () => ['android', 'ios'].includes(snap?.system)
+const html0 = document.documentElement
+
+// Held sideways a phone has no room above and below the list, and in a car everything has to be big.
+const flat = matchMedia('(orientation: landscape) and (min-width: 560px)'), low = matchMedia('(max-height: 500px) and (hover: none)')
+// A browser in a car can be told with ?car, which the page keeps for as long as it is open.
+if (new URLSearchParams(location.search).has('car')) sessionStorage.setItem('car', '1')
+const inCar = /LXMusicCar|Tesla|QtCarBrowser/.test(navigator.userAgent) || sessionStorage.getItem('car') === '1'
+const carWanted = () => pluginOn('integration.car') && (snap.options.car === 'on' || snap.options.car === 'auto' && inCar)
+const carView = () => html0.classList.contains('car')
+/** Little room: the sidebar comes in from the side, and the bar has the song and its buttons only. */
+const compact = () => narrow.matches || carView()
+function phoneLook() {
+  const drive = carWanted(), side = flat.matches && (drive || low.matches)
+  html0.classList.toggle('on-phone', onPhone())
+  html0.classList.toggle('android', snap?.system === 'android')
+  html0.classList.toggle('drive', drive)
+  // The app is the only way in.
+  if (onPhone()) document.getElementById('sideSwitch').hidden = true
+  if (side === carView()) return
+  html0.classList.toggle('car', side)
+  openNav(false)
+}
+for (const m of [flat, low]) m.addEventListener('change', () => { if (snap) render() })
+/** Bars and holes of the screen, as the app measured them. */
+function phoneEdges(...edges) {
+  ['top', 'right', 'bottom', 'left'].forEach((side, i) => html0.style.setProperty('--safe-' + side, edges[i] + 'px'))
+}
+
+// What the system lets an app do only after the user agreed.
+const asks = {}
+const phoneNeeds = what => !onPhone() || !inApp ? Promise.resolve(true) : new Promise(done => {
+  (asks[what] ??= []).push(done)
+  if (asks[what].length === 1) fetch('/api/window?do=need-' + what, { method: 'POST' }).catch(() => phoneSays(what, false))
+})
+function phoneSays(what, ok) {
+  // An older system knows one question for all files.
+  for (const name of what === 'files' ? ['files', 'all-files'] : [what]) for (const done of asks[name]?.splice(0) || []) done(ok)
+}
+const REFUSED = { microphone: '没有麦克风权限，请在系统设置里允许', overlay: '没有悬浮窗权限，请在系统设置里允许', files: '没有读取音乐的权限，请在系统设置里允许', 'all-files': '没有读取文件的权限，请在系统设置里允许' }
+/** The permission that a command has no use without. */
+function needOf({ cmd, action: a }) {
+  if (cmd === 'recognize' && a.op === 'start' || cmd === 'record' && (a.op === 'test' && a.on || ['start', 'toggle'].includes(a.op) && !snap.record.on && snap.record.settings.what !== 'music')) return 'microphone'
+  if (snap.system === 'android' && (cmd === 'toggle-desktop-lyrics' && !snap.playback.desktop_lyrics_open || cmd === 'desktop-lyric' && a.op === 'show' && a.on)) return 'overlay'
+}
+async function phoneMay(what) {
+  if (!what || await phoneNeeds(what)) return true
+  toast(say(REFUSED[what]))
+  return false
+}
+
+// A finger on a slider. Until it lets go nothing may draw the page again or move the slider, or the browser
+// thinks that nothing was changed and forgets the touch.
+let fingerOn = null
+document.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' && e.target.matches?.('input[type=range]')) fingerOn = e.target }, true)
+for (const kind of ['pointerup', 'pointercancel']) document.addEventListener(kind, () => {
+  const bar = fingerOn
+  // The new value is told after this.
+  if (bar) setTimeout(() => { if (fingerOn === bar) { fingerOn = null; render() } }, 60)
+}, true)
+
+/** What the playing page has no room for on a phone and in a car. */
+function playingMenu() {
+  const p = snap.playback, t = p.current_track, talk = snap.comments, find = snap.lyric_finder, step = snap.options.lyric_step, at = p.lyric_offset_ms || 0
+  const picture = filmOn(snap)
+  menu('', [
+    ['音质', levelItems()], ['播放速度', speedItems()], null,
+    ['显示方式', views().map(([id, name]) => [name, () => sendCmd(options({ lyric_view: id })), id === viewNow()])],
+    ['译文', () => sendCmd({ cmd: 'toggle-lyric-translation' }), p.show_translation], ['罗马音', () => sendCmd({ cmd: 'toggle-lyric-roman' }), p.show_roman],
+    ['歌词时间', lyricTimes()],
+    t && find.enabled && ['换歌词', () => { phoneWords = true; sendCmd(finderAct('open')) }], null,
+    t && talk.enabled && ['评论', () => sendCmd({ cmd: 'comments', action: { op: 'open' } })],
+    snap.video.enabled && snap.video.available && ['视频', () => showFilm(!picture), picture],
+    picture && snap.video.qualities.length > 1 && ['画质', () => filmQuality()],
+    ['音效', () => { toggleLyricsStage(); setPage('effects') }],
+    document.fullscreenEnabled && [full.on ? '退出全屏' : '全屏', () => fullLyrics()],
+  ].filter(x => x !== false && x !== undefined), { plain: true, ...(t ? { head: { art: playingArt(t, 0), title: t.title, note: t.artist } } : {}) })
+}
+
+// The key or gesture that goes back closes what is open, then goes through the pages. `false` at the beginning.
+const visited = []
+function phoneVisit() {
+  if (page !== 'lyrics' && visited.at(-1) !== page) { visited.push(page); if (visited.length > 40) visited.shift() }
+}
+function phoneBack() {
+  const box = [...document.querySelectorAll('dialog[open]')].at(-1), click = el => el && (el.click(), true)
+  if (box) { if (box.dispatchEvent(new Event('cancel', { cancelable: true }))) box.close(); return true }
+  if (document.fullscreenElement) { fullLyrics(); return true }
+  if (document.getElementById('onlineSourceModal')?.classList.contains('open')) return click(document.querySelector('#onlineSourceModal')), document.getElementById('onlineSourceModal').classList.remove('open'), true
+  if (queueBox.open) { showQueue(false); return true }
+  if (document.getElementById('shellRoot').classList.contains('nav-open')) { openNav(false); return true }
+  if (keyPop.on) { showKey(false); return true }
+  if (page === 'lyrics') { toggleLyricsStage(); return true }
+  if (click(document.querySelector('#stage [data-own-back], #stage [data-back]'))) return true
+  visited.pop()
+  const to = visited.pop() || (page === 'home' ? null : 'home')
+  if (!to) return false
+  setPage(to)
+  return true
+}
+
+/** Lyrics above other apps. What only a computer has is left out. */
+function floatSettings(s) {
+  const id = 'lyrics.desktop-overlay', d = s.desktop_lyric
+  if (!pluginOn(id)) return disabled('桌面歌词插件', id)
+  const act = (op, args = {}) => ({ cmd: 'desktop-lyric', action: { op, ...args } }), set = key => [act('set'), 'action.settings.' + key]
+  const flag = (name, key, note) => row(name, toggle(d[key], ...set(key)), note)
+  const color = (name, key) => row(name, `<input type="color" value="${d[key] || s.theme.accent}" ${send(...set(key))}>` + (key === 'played' && d.played ? button('跟随主题', act('set', { settings: { played: '' } })) : ''))
+  return group('桌面歌词', [
+    row('显示桌面歌词', toggle(s.playback.desktop_lyrics_open, act('show'), 'action.on'), '显示在其他应用上方，可以拖动。第一次打开时系统会询问悬浮窗权限'),
+    row('显示方式', choose(d.mode === 'single' ? 'single' : 'double', [['single', '单行'], ['double', '双行']], ...set('mode'))),
+    row('对齐', choose(d.align, [['left', '靠左'], ['center', '居中'], ['right', '靠右']], ...set('align'))),
+    flag('逐字点亮', 'words', '关闭后整行一起点亮'), flag('锁定歌词', 'locked', '锁定后点按会穿过歌词，在通知栏或这里解锁'), flag('暂停时变淡', 'pause_fade'),
+  ]) + group('样式', [
+    row('字号', range(d.size, 12, 96, '', ...set('size'))), row('不透明度', range(d.opacity, 10, 100, '%', ...set('opacity'))),
+    color('已唱颜色', 'played'), color('未唱颜色', 'color'), color('阴影颜色', 'shadow'),
+    row('恢复默认', button('窗口位置', act('reset-window')) + button('全部设置', act('reset'), { ask: '恢复桌面歌词的全部默认设置？' })),
+  ])
+}
+/** Shown on a phone, and wherever the view for driving is in use, or nobody could leave it. */
+function phoneSettings(s) {
+  if (!onPhone() && !carWanted() && !inCar) return ''
+  const flag = optionFlag(s), android = s.system === 'android', app = onPhone() && inApp
+  return group(onPhone() ? '手机与车机' : '车机', [
+    pluginOn('integration.car') && row('车机模式', choose(s.options.car, [['auto', '自动'], ['on', '总是'], ['off', '关闭']], options(), 'action.settings.car'), '横屏时用大字和大按钮，适合开车。自动时由系统判断是不是车机'),
+    app && flag('在车载屏幕上显示歌词', 'title_lyric', '把正在唱的一句放在系统显示歌名的地方，用蓝牙连接的汽车和手表也能看到'),
+    app && android && flag('开机后自动启动', 'boot', '适合车机。有的系统还要在它自己的设置里允许自启动'),
+    app && android && row('读取全部文件', '<button class="btn" onclick="phoneMay(\'all-files\').then(ok=>ok&&toast(\'已允许\'))">允许…</button>', '用来播放 U 盘里的歌曲、把歌曲下载到任意文件夹。只听手机里的歌曲时不用打开'),
+    app && android && row('退出', '<button class="btn" onclick="fetch(\'/api/window?do=quit\',{method:\'POST\'})">退出 LX Music</button>', '停止播放并关闭后台服务'),
+  ])
+}

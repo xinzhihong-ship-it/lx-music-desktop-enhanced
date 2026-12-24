@@ -18,7 +18,7 @@ function placeParts() {
   if (desk.drag) return
   const l = snap.layout, store = document.getElementById('parts'), free = document.getElementById('freeParts')
   // A phone has room for the song and its buttons only.
-  const slots = narrow.matches ? { left: ['controls'], center: ['now'] } : l.slots, loose = narrow.matches ? {} : l.free
+  const slots = compact() ? { left: ['controls'], center: ['now'], right: carView() ? ['queue'] : [] } : l.slots, loose = compact() ? {} : l.free
   for (const name of ['left', 'center', 'right', 'quick-left', 'quick-right', 'side']) {
     const zone = zoneOf(name), want = (slots[name] || []).filter(partFits).map(partOf)
     if (want.length !== zone.children.length || want.some((p, i) => zone.children[i] !== p)) {
@@ -53,7 +53,7 @@ function arrange(on) {
   if (!on && desk.from !== 'home' && page === 'home') setPage(desk.from)
   else render()
 }
-const toggleArrange = () => narrow.matches ? toast('请在电脑或平板的大屏幕上调整布局') : arrange(!desk.on)
+const toggleArrange = () => compact() ? toast('请在电脑或平板的大屏幕上调整布局') : arrange(!desk.on)
 function deskBar() {
   const bar = document.getElementById('deskBar')
   bar.hidden = !desk.on
@@ -237,13 +237,14 @@ const partHtml = (id, body) => { const p = partOf(id); if (p.shown !== body) { p
 function drawParts() {
   const s = snap, pb = s.playback, left = pb.sleep_timer_rem_sec ? Math.max(1, Math.ceil(pb.sleep_timer_rem_sec / 60)) : 0
   partHtml('sound', soundBar(s.sound) || '<span class="p-note">音效已停用</span>')
-  partHtml('sleep', `<select class="tb-select" title="定时停止播放" onchange="setSleep(+this.value)"><option value="0" ${!left ? 'selected' : ''}>${left ? `剩余 ${left} 分，选此关闭` : '定时停止'}</option>
-    ${[15, 30, 60, 90].map(n => `<option value="${n}">${n} 分钟后暂停</option>`).join('')}<option value="-1">其他时间…</option></select>`)
+  partHtml('sleep', iconSelect(line('<circle cx="12" cy="13" r="7.500"/><path d="M12 9v4l2.500 2M9.500 2.500h5"/>'), `<select class="tb-select" title="定时停止播放" onchange="setSleep(+this.value)"><option value="0" ${!left ? 'selected' : ''}>${left ? `剩余 ${left} 分，选此关闭` : '定时停止'}</option>
+    ${[15, 30, 60, 90].map(n => `<option value="${n}">${n} 分钟后暂停</option>`).join('')}<option value="-1">其他时间…</option></select>`, !!left, left ? `${left} 分` : ''))
   partHtml('output', soundPlace())
   partHtml('mcp', `<button class="pill-btn ${s.mcp_enabled ? 'pill-mcp' : ''}" onclick="settingsTab='link';setPage('settings')">${s.mcp_enabled ? '● MCP 就绪' : 'MCP 停用'}</button>`)
-  partHtml('lyrics', `<button class="btn ${pb.desktop_lyrics_open ? 'btn-accent' : ''}" title="在电脑桌面上显示歌词" onclick="sendCmd({cmd:'toggle-desktop-lyrics'})">桌面词</button>`)
+  partHtml('lyrics', `<button class="btn ${pb.desktop_lyrics_open ? 'on' : ''}" title="在电脑桌面上显示歌词" onclick="sendCmd({cmd:'toggle-desktop-lyrics'})">${LYRICS_ICON}<span>桌面词</span></button>`)
   partHtml('queue', `<button class="btn list-btn ${queueBox.open ? 'on' : ''}" title="正在播放的列表" aria-expanded="${queueBox.open}" onclick="showQueue(!queueBox.open)">${LIST_ICON}<span>播放列表</span>${pb.queue_count ? `<b>${pb.queue_count}</b>` : ''}</button>`)
 }
+const LYRICS_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.500" y="5" width="17" height="12" rx="3"/><path d="M7 9.500h6M7 13h10M9 20.500h6"/></svg>'
 const LIST_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h11M4 12h7M4 18h7M18.500 17.500V7l3 1.500"/><circle cx="16.500" cy="17.500" r="2"/></svg>'
 
 // What plays and what follows, in a panel beside the page.
@@ -362,8 +363,24 @@ function moreQueue(by) {
   drawQueue()
 }
 
+// How the list goes on, in the order of the player.
+const modeIcon = body => (size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`
+const LOOP = '<path d="M4.500 11V9.500A3.500 3.500 0 0 1 8 6h11M16.500 3 19.500 6l-3 3M19.500 13v1.500A3.500 3.500 0 0 1 16 18H5M7.500 21l-3-3 3-3"/>'
+const MODE_ICONS = [modeIcon('<path d="M4 7h16M4 12h16M4 17h10M17 14.500l3 2.500-3 2.500"/>'), modeIcon(LOOP), modeIcon('<path d="M3.500 7H6c5.500 0 6.500 10 12 10h2M3.500 17H6c1.900 0 3.200-1.200 4.200-2.700M13.800 9.700C14.800 8.200 16.100 7 18 7h2M17.500 4 20.500 7l-3 3M17.500 14l3 3-3 3"/>'),
+  modeIcon(LOOP + '<path d="M11 10.500l1.500-1v5"/>'), modeIcon('<path d="M4 7h16M4 12h9M4 17h9"/><rect x="16" y="13" width="5" height="5" rx="1.200"/>')]
+/** A list to choose from that shows as one picture. */
+const iconSelect = (icon, select, on = false, words = '') => `<span class="tb-icon ${on ? 'on' : ''}">${icon}${words ? `<b>${html(words)}</b>` : ''}${select}</span>`
+const drawMode = i => {
+  const at = document.getElementById('modeIcon'), icon = (MODE_ICONS[i] || MODE_ICONS[1])()
+  if (at.shown === icon) return
+  at.shown = icon; at.innerHTML = icon; at.parentElement.classList.toggle('on', i === 2 || i === 3)
+}
+/** Sliders show how far they are. */
+const paintRange = r => { r.classList.add('drawn'); r.style.setProperty('--at', (r.value - r.min) / ((r.max || 100) - r.min || 1) * 100 + '%') }
+const paintRanges = () => document.querySelectorAll('.vol-range, .s-row input[type=range], .fx-row input[type=range], .key-pop input[type=range]').forEach(paintRange)
+document.addEventListener('input', e => { if (e.target.classList?.contains('drawn')) paintRange(e.target) })
 // The whole list at once.
-const playAll = (n = 1) => n ? `<button class="btn btn-accent play-all" data-cmd="${html(JSON.stringify({ cmd: 'play-all', shuffle: false }))}">${PLAY_ICON}播放全部</button><button class="btn" data-cmd="${html(JSON.stringify({ cmd: 'play-all', shuffle: true }))}">随机播放</button>` : ''
+const playAll = (n = 1) => n ? `<button class="btn btn-accent play-all" data-cmd="${html(JSON.stringify({ cmd: 'play-all', shuffle: false }))}">${PLAY_ICON}播放全部</button><button class="btn play-all shuffle-all" data-cmd="${html(JSON.stringify({ cmd: 'play-all', shuffle: true }))}">${MODE_ICONS[2]('15')}随机播放</button>` : ''
 const PLAY_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.500v15L20 12z"/></svg>'
 const playOver = cmd => `<button class="play-over" title="播放全部" aria-label="播放全部" data-cmd="${html(JSON.stringify({ ...cmd, play: true }))}">${PLAY_ICON.replace('width="12" height="12"', 'width="18" height="18"')}</button>`
 

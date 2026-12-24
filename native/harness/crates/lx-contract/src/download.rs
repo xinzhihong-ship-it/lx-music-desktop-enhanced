@@ -79,7 +79,7 @@ impl Default for DownloadSettingsDto {
 pub struct FormatDto {
     pub id: String,
     pub name: String,
-    /// False when this computer needs `ffmpeg` for it.
+    /// False when this computer needs MPV or `ffmpeg` for it.
     pub usable: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]

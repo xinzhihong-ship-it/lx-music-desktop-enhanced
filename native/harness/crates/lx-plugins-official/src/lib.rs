@@ -38,11 +38,31 @@ fn languages(platforms: &[String]) -> impl Iterator<Item = PluginManifest> + '_ 
     })
 }
 
+/// The font of the player. More come from files.
+fn fonts(platforms: &[String]) -> impl Iterator<Item = PluginManifest> + '_ {
+    [("follow-theme", "跟随主题", "使用主题自己的字体。"), ("system", "系统字体", "使用电脑上安装的任意一款字体，缺少的字由主题的字体补上。")].into_iter().map(|(id, name, description)| PluginManifest {
+        id: format!("font.{id}"),
+        name: name.into(),
+        version: "1.0.0".into(),
+        group: PluginGroup::Font,
+        runtime: PluginRuntime::NativeBuiltin,
+        author: "LX Official".into(),
+        description: description.into(),
+        provides: vec!["ui.font".into()],
+        requires: vec![],
+        permissions: vec![Permission::Pure],
+        platforms: platforms.to_vec(),
+        editable: false,
+        source_path: None,
+        config: json!({}),
+    })
+}
+
 pub struct OfficialPresetBundle;
 
 impl PluginBundle for OfficialPresetBundle {
     fn manifests(&self) -> Vec<PluginManifest> {
-        let all_platforms: Vec<String> = ["windows", "macos", "linux", "web", "docker"]
+        let all_platforms: Vec<String> = ["windows", "macos", "linux", "web", "docker", "android", "ios"]
             .into_iter()
             .map(String::from)
             .collect();
@@ -218,7 +238,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
-                config: json!({ "page_size": 100, "wal_mode": true }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "library.legacy-lxdb-ro".into(),
@@ -234,7 +254,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: vec!["windows".into(), "macos".into(), "linux".into()],
                 editable: false,
                 source_path: None,
-                config: json!({ "read_only": true }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "library.local-folder".into(),
@@ -346,7 +366,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
-                config: json!({ "depth": 1 }),
+                config: json!({}),
             },
 
             // === 4. 播放引擎 (Audio Engine — Real Rodio/Symphonia!) ===
@@ -361,10 +381,10 @@ impl PluginBundle for OfficialPresetBundle {
                 provides: vec!["audio.engine".into()],
                 requires: vec![],
                 permissions: vec![Permission::AudioOutput],
-                platforms: vec!["windows".into(), "macos".into(), "linux".into()],
+                platforms: vec!["windows".into(), "macos".into(), "linux".into(), "android".into(), "ios".into()],
                 editable: false,
                 source_path: None,
-                config: json!({ "backend": "native-symphonia" }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "audio.mpv-adapter".into(),
@@ -380,7 +400,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: vec!["windows".into(), "macos".into(), "linux".into()],
                 editable: false,
                 source_path: None,
-                config: json!({ "protocol": "ipc-json" }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "audio.web-stream".into(),
@@ -414,7 +434,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
-                config: json!({ "bands": 10 }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "dsp.rooms".into(),
@@ -430,7 +450,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
-                config: json!({ "rooms": 13 }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "dsp.surround".into(),
@@ -462,7 +482,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
-                config: json!({ "range": [50, 150] }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "dsp.wav-converter".into(),
@@ -471,14 +491,14 @@ impl PluginBundle for OfficialPresetBundle {
                 group: PluginGroup::AudioDsp,
                 runtime: PluginRuntime::NativeBuiltin,
                 author: "LX Official".into(),
-                description: "把本地或已下载的歌曲转换为 FLAC、ALAC、WAV、MP3（320 kbps）或 AAC，保留标签与封面；使用系统自带的编码器，找到 ffmpeg 时还支持 WavPack。".into(),
+                description: "把本地或已下载的歌曲转换为 FLAC、ALAC、WAV、MP3（320 kbps）或 AAC，保留标签与封面；使用系统自带的编码器，找到 MPV 或 ffmpeg 时还支持 WavPack，在 macOS 上还支持 MP3。".into(),
                 provides: vec!["audio.converter".into()],
                 requires: vec![],
                 permissions: vec![Permission::FsWriteOwnData],
                 platforms: all_platforms.clone(),
                 editable: true,
                 source_path: None,
-                config: json!({ "bit_depth": 16 }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "dsp.vst3-bridge".into(),
@@ -494,7 +514,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: vec!["windows".into(), "macos".into(), "linux".into()],
                 editable: false,
                 source_path: None,
-                config: json!({ "crash_isolation": true }),
+                config: json!({}),
             },
 
             // === 6. 落雪源与五大音乐平台 (Netease / QQ / Kugou / Kuwo / Migu + LX Sandbox!) ===
@@ -512,7 +532,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: true,
                 source_path: None,
-                config: json!({ "platform": "wy", "charts": 42 }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "source.qq-public".into(),
@@ -528,7 +548,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: true,
                 source_path: None,
-                config: json!({ "platform": "tx", "charts": 25 }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "source.kugou-public".into(),
@@ -544,7 +564,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: true,
                 source_path: None,
-                config: json!({ "platform": "kg", "charts": 51 }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "source.kuwo-public".into(),
@@ -560,7 +580,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: true,
                 source_path: None,
-                config: json!({ "platform": "kw", "charts": 43 }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "source.migu-public".into(),
@@ -576,7 +596,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: true,
                 source_path: None,
-                config: json!({ "platform": "mg" }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "source.soda-public".into(),
@@ -592,7 +612,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: true,
                 source_path: None,
-                config: json!({ "platform": "qs" }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "source.bilibili-public".into(),
@@ -608,7 +628,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: true,
                 source_path: None,
-                config: json!({ "platform": "bili" }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "source.song-index".into(),
@@ -624,7 +644,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: true,
                 source_path: None,
-                config: json!({ "platform": "git" }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "source.lx-sandbox".into(),
@@ -640,7 +660,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: true,
                 source_path: None,
-                config: json!({ "memory_cap_mb": 192, "timeout_ms": 20000, "idle_seconds": 120, "platforms": ["wy", "tx", "kg", "kw", "mg"] }),
+                config: json!({}),
             },
 
             // === 7. 歌词引擎 (Real Karaoke/LRC Parser!) ===
@@ -658,7 +678,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
-                config: json!({ "word_by_word": true, "translation": true }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "lyrics.desktop-overlay".into(),
@@ -671,10 +691,10 @@ impl PluginBundle for OfficialPresetBundle {
                 provides: vec!["ui.lyrics-overlay".into()],
                 requires: vec!["media.lyrics".into()],
                 permissions: vec![Permission::UiSurface],
-                platforms: vec!["windows".into(), "macos".into()],
+                platforms: vec!["windows".into(), "macos".into(), "android".into()],
                 editable: false,
                 source_path: None,
-                config: json!({ "click_through": true }),
+                config: json!({}),
             },
 
             // === 8. 下载、MCP与接入同步 (Real Downloader + MCP + Backup + Folia!) ===
@@ -692,7 +712,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms:all_platforms.clone(),
                 editable:false,
                 source_path:None,
-                config:json!({}),
+                config: json!({}),
             },
             PluginManifest {
                 id: "integration.mcp-server".into(),
@@ -708,12 +728,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: true,
                 source_path: None,
-                config: json!({
-                    "http_endpoint": "http://127.0.0.1:19520/mcp",
-                    "stdio_command": "lx-harness --mcp",
-                    "allow_plugin_editing": true,
-                    "allow_layout_editing": true
-                }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "integration.downloader".into(),
@@ -729,7 +744,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
-                config: json!({ "max_file_mb": 512 }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "integration.recognizer".into(),
@@ -749,7 +764,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
-                config: json!({ "seconds": 12 }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "lyrics.finder".into(),
@@ -778,6 +793,22 @@ impl PluginBundle for OfficialPresetBundle {
                 provides: vec!["lyrics.sing".into()],
                 requires: vec![],
                 permissions: vec![],
+                platforms: all_platforms.clone(),
+                editable: false,
+                source_path: None,
+                config: json!({}),
+            },
+            PluginManifest {
+                id: "lyrics.recorder".into(),
+                name: "录音".into(),
+                version: "1.0.0".into(),
+                group: PluginGroup::Lyrics,
+                runtime: PluginRuntime::NativeBuiltin,
+                author: "LX Official".into(),
+                description: "直播歌词和 K 歌里的录音按钮：录下麦克风的人声和电脑播放的音乐，可以存成无损的 FLAC、WAV 或 MP3 等格式，也可以分成两个文件。".into(),
+                provides: vec!["lyrics.recorder".into()],
+                requires: vec![],
+                permissions: vec![Permission::AudioCapture],
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
@@ -854,11 +885,11 @@ impl PluginBundle for OfficialPresetBundle {
                 group: PluginGroup::Integration,
                 runtime: PluginRuntime::ExternalProcess,
                 author: "LX Official".into(),
-                description: "在歌词页播放歌曲的视频，画面由 MPV 解码。支持哔哩哔哩歌曲（360p 到 8K）、本地视频文件和视频直链，可全屏。".into(),
+                description: "在歌词页播放歌曲的视频，可以随时在画面和只听声音之间切换。支持哔哩哔哩歌曲（360p 到 8K）、本地视频文件和视频直链，可全屏。".into(),
                 provides: vec!["media.video".into()],
                 requires: vec![],
                 permissions: vec![Permission::AudioOutput, Permission::NetDomains(vec!["bilibili.com".into(), "bilivideo.com".into()])],
-                platforms: vec!["windows".into()],
+                platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
                 config: json!({}),
@@ -870,17 +901,17 @@ impl PluginBundle for OfficialPresetBundle {
                 group: PluginGroup::Integration,
                 runtime: PluginRuntime::NativeBuiltin,
                 author: "LX Official".into(),
-                description: "扫码或 Cookie 登录 QQ 音乐、网易云、酷狗和哔哩哔哩，读取自己的歌单与每日推荐，增删平台歌单里的歌。登录状态加密保存在本机。".into(),
+                description: "扫码或 Cookie 登录 QQ 音乐、网易云、酷狗、哔哩哔哩和汽水音乐，读取自己的歌单与每日推荐，增删平台歌单里的歌（汽水音乐只能读取）。登录状态加密保存在本机。".into(),
                 provides: vec!["account.platform".into()],
                 requires: vec![],
                 permissions: vec![
                     Permission::FsWriteOwnData,
-                    Permission::NetDomains(vec!["music.163.com".into(), "y.qq.com".into(), "open.weixin.qq.com".into(), "kugou.com".into(), "bilibili.com".into()]),
+                    Permission::NetDomains(vec!["music.163.com".into(), "y.qq.com".into(), "open.weixin.qq.com".into(), "kugou.com".into(), "bilibili.com".into(), "qishui.com".into()]),
                 ],
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
-                config: json!({ "platforms": ["tx", "wy", "kg", "bili"] }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "integration.device-sync".into(),
@@ -899,7 +930,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
-                config: json!({ "port": 23332, "protocol": 4 }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "integration.webdav-sync".into(),
@@ -915,7 +946,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
-                config: json!({ "lxmc": true, "json": true }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "integration.folia-link".into(),
@@ -931,7 +962,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
-                config: json!({ "loopback_only": true }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "integration.folia-stage".into(),
@@ -947,7 +978,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
-                config: json!({ "loopback_only": true }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "integration.lx-relay".into(),
@@ -963,7 +994,7 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: all_platforms.clone(),
                 editable: false,
                 source_path: None,
-                config: json!({ "loopback_only": true }),
+                config: json!({}),
             },
             PluginManifest {
                 id: "integration.links".into(),
@@ -976,10 +1007,26 @@ impl PluginBundle for OfficialPresetBundle {
                 provides: vec!["control.links".into()],
                 requires: vec![],
                 permissions: vec![Permission::DesktopShell],
-                platforms: vec!["windows".into(), "macos".into(), "linux".into(), "docker".into()],
+                platforms: vec!["windows".into(), "macos".into(), "linux".into(), "docker".into(), "android".into(), "ios".into()],
                 editable: false,
                 source_path: None,
-                config: json!({ "scheme": "lxmusic" }),
+                config: json!({}),
+            },
+            PluginManifest {
+                id: "integration.car".into(),
+                name: "车机".into(),
+                version: "1.0.0".into(),
+                group: PluginGroup::Integration,
+                runtime: PluginRuntime::NativeBuiltin,
+                author: "LX Official".into(),
+                description: "开车时用的大字界面，和车载屏幕上的歌单、歌名、歌词。安卓车机上自动打开。".into(),
+                provides: vec!["integration.car".into()],
+                requires: vec![],
+                permissions: vec![Permission::UiSurface],
+                platforms: all_platforms.clone(),
+                editable: true,
+                source_path: None,
+                config: json!({}),
             },
             PluginManifest {
                 id: "integration.tray-hotkeys".into(),
@@ -995,11 +1042,12 @@ impl PluginBundle for OfficialPresetBundle {
                 platforms: vec!["windows".into(), "macos".into(), "linux".into()],
                 editable: false,
                 source_path: None,
-                config: json!({ "minimize_to_tray": true }),
+                config: json!({}),
             },
         ];
         all.splice(2..2, themes::manifests(&all_platforms));
         all.extend(languages(&all_platforms));
+        all.extend(fonts(&all_platforms));
         all
     }
 }

@@ -194,7 +194,8 @@ pub fn sort(found: &mut [Found]) {
 /// The platforms whose plugins are on.
 pub fn platforms() -> Vec<&'static str> {
     let on = crate::transfer::platforms();
-    PLATFORMS.into_iter().filter(|p| on.iter().any(|o| o == p)).collect()
+    let added = crate::bus::platforms().into_iter().map(|p| p.id).filter(|p| crate::bus::does("search", p) && crate::bus::does("lyrics", p));
+    PLATFORMS.into_iter().chain(added).filter(|p| on.iter().any(|o| o == p)).collect()
 }
 /// Lyrics from another platform that surely belong to the song. Blocks.
 pub(crate) fn matched(song: &Song) -> Option<Tracks> {

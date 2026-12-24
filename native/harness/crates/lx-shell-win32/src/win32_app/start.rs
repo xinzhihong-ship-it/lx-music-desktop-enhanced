@@ -14,10 +14,10 @@ struct Ask {
 }
 thread_local! {static ASK: std::cell::RefCell<Option<Ask>> = const { std::cell::RefCell::new(None) };}
 
-/// Two cards, and the line below them.
-fn places(dpi: i32) -> [RECT; 3] {
+/// Two cards, the line below them, and what closes the window.
+fn places(dpi: i32) -> [RECT; 4] {
     let px = |v| s(v, dpi);
-    [rc(px(24), px(132), px(210), px(132)), rc(px(246), px(132), px(210), px(132)), rc(px(24), px(284), px(300), px(30))]
+    [rc(px(24), px(132), px(210), px(132)), rc(px(246), px(132), px(210), px(132)), rc(px(24), px(284), px(300), px(30)), rc(px(SIZE.0 - 46), px(10), px(36), px(30))]
 }
 /// Whether the page in the browser was chosen, and whether to keep the choice. `None` when the window was closed.
 pub fn ask(theme: lx_contract::ThemeTokens, language: &Arc<lx_contract::LanguageDto>) -> Option<(bool, bool)> {
@@ -34,13 +34,14 @@ pub fn ask(theme: lx_contract::ThemeTokens, language: &Arc<lx_contract::Language
         let style = WS_CAPTION | WS_SYSMENU;
         let mut r = rc(0, 0, s(SIZE.0, dpi), s(SIZE.1, dpi));
         windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi as u32);
-        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let (w, h) = (r.right - r.left, r.bottom);
         let dark = i32::from(theme.dark);
         ASK.set(Some(Ask { theme, at: 0, hover: None, remember: false, answer: None }));
         let hwnd = CreateWindowExW(0, class.as_ptr(), wide("LX Music").as_ptr(), style, (GetSystemMetrics(SM_CXSCREEN) - w) / 2, (GetSystemMetrics(SM_CYSCREEN) - h) * 2 / 5, w, h, null_mut(), null_mut(), module, null());
         if !hwnd.is_null() {
             DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&dark as *const i32).cast(), 4);
             instance::mark(hwnd);
+            frame::begin(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
             let mut msg: MSG = std::mem::zeroed();
@@ -71,6 +72,13 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         DestroyWindow(h);
     };
     match msg {
+        WM_NCCALCSIZE => frame::size(h, w, l),
+        WM_NCHITTEST => {
+            let usual = DefWindowProcW(h, msg, w, l);
+            let mut at = POINT { x: l as i16 as i32, y: (l >> 16) as i16 as i32 };
+            ScreenToClient(h, &mut at);
+            if usual == HTCLIENT as isize && at.y < s(96, dpi) && hit((at.x, at.y)).is_none() { HTCAPTION as isize } else { usual }
+        }
         WM_PAINT => {
             let mut ps = std::mem::zeroed();
             let screen = BeginPaint(h, &mut ps);
@@ -110,6 +118,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     with(|a| a.remember = !a.remember);
                     InvalidateRect(h, null(), 0);
                 }
+                Some(3) => _ = DestroyWindow(h),
                 Some(card) => choose(card),
                 None => {}
             }
@@ -160,10 +169,10 @@ unsafe fn paint(dc: HDC, r: RECT, dpi: i32, a: &Ask) {
     let mut g: *mut GpGraphics = null_mut();
     GdipCreateFromHDC(dc, &mut g);
     GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
-    let [left, right, check] = places(dpi);
+    let [left, right, check, close] = places(dpi);
     for (i, (card, title, note)) in [(left, "应用窗口", "独立的窗口，可收到托盘"), (right, "网页", "在浏览器里打开，可留在后台播放")].into_iter().enumerate() {
         let chosen = a.hover.filter(|v| *v < 2).unwrap_or(a.at) == i;
-        gp_round_rect(g, card, px(12) as f32, Some(argb(if chosen { &th.accent_soft } else { &th.bg_surface }, 255)), Some(argb(if chosen { &th.accent } else { &th.border }, if chosen { 255 } else { 150 })));
+        gp_round_rect(g, card, px(16) as f32, Some(if chosen { argb(&th.accent_soft, 255) } else { argb(&th.text_primary, 16) }), chosen.then(|| argb(&th.accent, 255)));
         let mut pen: *mut GpPen = null_mut();
         GdipCreatePen1(argb(&th.accent, 255), px(2) as f32, UnitPixel, &mut pen);
         let (x, y, u) = ((card.left + px(18)) as f32, (card.top + px(18)) as f32, px(32) as f32);
@@ -184,6 +193,12 @@ unsafe fn paint(dc: HDC, r: RECT, dpi: i32, a: &Ask) {
         draw_text(dc, strong, rc(card.left + px(18), card.top + px(60), width, px(26)), title, dark, line);
         draw_text(dc, small, RECT { left: card.left + px(18), top: card.top + px(87), right: card.right - px(12), bottom: card.bottom - px(4) }, note, soft, DT_WORDBREAK);
     }
+    let over = a.hover == Some(3);
+    if over {
+        gp_round_rect(g, close, px(10) as f32, Some(argb_rgb(232, 48, 58, 255)), None);
+    }
+    let ink = if over { argb_rgb(255, 255, 255, 255) } else { argb(&th.text_primary, 190) };
+    frame::cross(g, HTCLOSE, (close.left + close.right) as f32 / 2., (close.top + close.bottom) as f32 / 2., dpi, ink, false);
     let square = rc(check.left, check.top + px(6), px(18), px(18));
     let edge = if a.hover == Some(2) { &th.accent } else { &th.text_muted };
     gp_round_rect(g, square, px(5) as f32, Some(argb(if a.remember { &th.accent } else { &th.bg_surface }, 255)), Some(argb(if a.remember { &th.accent } else { edge }, 255)));

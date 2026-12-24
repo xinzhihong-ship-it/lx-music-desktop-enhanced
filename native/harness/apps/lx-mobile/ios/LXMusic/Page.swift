@@ -1,0 +1,159 @@
+import UIKit
+import WebKit
+
+/// The page of the player, and what a page cannot do by itself.
+final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    private var web: WKWebView!
+    private let wheel = UIActivityIndicatorView(style: .medium)
+    private var ready = false, waiting: [String] = []
+    private var saved: [ObjectIdentifier: URL] = [:]
+    private var light = false, hideBar = false
+
+    static func quote(_ text: String) -> String {
+        String(decoding: (try? JSONSerialization.data(withJSONObject: text, options: .fragmentsAllowed)) ?? Data("\"\"".utf8), as: UTF8.self)
+    }
+    override var preferredStatusBarStyle: UIStatusBarStyle { light ? .darkContent : .lightContent }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(red: 0.11, green: 0.11, blue: 0.118, alpha: 1)
+        let how = WKWebViewConfiguration(), version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        how.applicationNameForUserAgent = "LXMusicApp/\(version)"
+        how.allowsInlineMediaPlayback = true
+        how.mediaTypesRequiringUserActionForPlayback = []
+        web = WKWebView(frame: view.bounds, configuration: how)
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.isOpaque = false
+        web.backgroundColor = .clear
+        // The page leaves room for the bars itself.
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.scrollView.bounces = false
+        web.allowsLinkPreview = false
+        if #available(iOS 16.4, *) { web.isInspectable = false }
+        // The first start after an update can take seconds.
+        wheel.color = .lightGray
+        wheel.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        wheel.autoresizingMask = [.flexibleTopMargin, .flexibleBottomMargin, .flexibleLeftMargin, .flexibleRightMargin]
+        wheel.startAnimating()
+        view.addSubview(wheel)
+        view.addSubview(web)
+        let back = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(goBack))
+        back.edges = .left
+        view.addGestureRecognizer(back)
+
+        Core.shared.changed.append { [weak self] in self?.take($0) }
+        Core.shared.asked = { [weak self] in self?.wish($0) }
+        Core.shared.start {}
+        load()
+    }
+    /// The player may still be starting.
+    private func load() {
+        if let url = Core.shared.url {
+            web.load(URLRequest(url: url))
+        } else if !Core.shared.trouble.isEmpty {
+            web.loadHTMLString("<meta name=viewport content='width=device-width'><body style='background:#1c1c1e;color:#ddd;font:16px -apple-system;padding:80px 24px'>LX Music 无法启动<br><br><span id=e></span></body>", baseURL: nil)
+            run("document.getElementById('e').textContent=\(Self.quote(Core.shared.trouble))")
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.load() }
+        }
+    }
+    func run(_ script: String) {
+        if ready { web.evaluateJavaScript(script) } else { waiting.append(script) }
+    }
+    func wake() {
+        // The connections of the page did not outlive a long sleep.
+        if ready { run("typeof load==='function'&&load()") }
+    }
+    @objc private func goBack(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        if gesture.state == .ended, gesture.translation(in: view).x > 50 { run("typeof phoneBack==='function'&&phoneBack()") }
+    }
+    private func take(_ told: Told) {
+        if light == told.dark {
+            light = !told.dark
+            setNeedsStatusBarAppearanceUpdate()
+        }
+        if let color = UInt32(told.color.dropFirst().prefix(6), radix: 16), told.color.count == 7 {
+            view.backgroundColor = UIColor(red: CGFloat(color >> 16) / 255, green: CGFloat(color >> 8 & 255) / 255, blue: CGFloat(color & 255) / 255, alpha: 1)
+        }
+        // While driving nobody touches the screen to keep it on.
+        UIApplication.shared.isIdleTimerDisabled = told.car == "on"
+    }
+    /// What the page asks for, see `phoneNeeds` in phone.js.
+    private func wish(_ what: String) {
+        guard what.hasPrefix("need-") else { return }
+        let what = String(what.dropFirst(5)), answer = { (ok: Bool) in self.run("phoneSays(\(Self.quote(what)),\(ok))") }
+        if what == "microphone" { Core.shared.microphone(answer) } else { answer(what.contains("files")) }
+    }
+
+    // ---- The page.
+
+    private func own(_ url: URL?) -> Bool {
+        guard let url, let home = Core.shared.url else { return false }
+        return url.scheme == "http" && url.host == home.host && url.port == home.port
+    }
+    func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
+        ready = true
+        wheel.stopAnimating()
+        waiting.forEach { web.evaluateJavaScript($0) }
+        waiting = []
+    }
+    func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler decide: @escaping (WKNavigationActionPolicy) -> Void) {
+        let url = action.request.url
+        if action.shouldPerformDownload { return decide(own(url) ? .download : .cancel) }
+        if own(url) || url?.scheme == "about" || action.targetFrame?.isMainFrame == false { return decide(.allow) }
+        decide(.cancel)
+        outside(url)
+    }
+    private func outside(_ url: URL?) {
+        if let url, ["http", "https", "mailto"].contains(url.scheme) { UIApplication.shared.open(url) }
+    }
+    func webView(_ web: WKWebView, createWebViewWith how: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        outside(action.request.url)
+        return nil
+    }
+    func webView(_ web: WKWebView, decidePolicyFor answer: WKNavigationResponse, decisionHandler decide: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let named = (answer.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        decide(named.hasPrefix("attachment") || !answer.canShowMIMEType ? .download : .allow)
+    }
+    func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
+        // The system took its memory back. The music went on, the page begins again.
+        ready = false
+        wheel.startAnimating()
+        load()
+    }
+    func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        // A download ends the navigation too.
+        guard (error as NSError).domain == NSURLErrorDomain else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.load() }
+    }
+    func webView(_ web: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler decide: @escaping (WKPermissionDecision) -> Void) {
+        decide(origin.host == Core.shared.url?.host && type == .microphone ? .grant : .deny)
+    }
+
+    // ---- Files that the page gives out, such as a list or the settings.
+
+    func webView(_ web: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ web: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename name: String, completionHandler done: @escaping (URL?) -> Void) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(name)
+        saved[ObjectIdentifier(download)] = file
+        done(file)
+    }
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let file = saved.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        share.popoverPresentationController?.sourceView = view
+        share.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        present(share, animated: true)
+    }
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        saved[ObjectIdentifier(download)] = nil
+        let text = Core.shared.say("没有保存成功：{}")[0].replacingOccurrences(of: "{}", with: error.localizedDescription)
+        run("toast(\(Self.quote(text)))")
+    }
+}

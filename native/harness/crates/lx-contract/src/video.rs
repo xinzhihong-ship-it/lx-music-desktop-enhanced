@@ -5,13 +5,13 @@ use serde::{Deserialize, Serialize};
 pub struct VideoDto {
     /// The plugin is on.
     pub enabled: bool,
-    /// This process has a window for pictures.
+    /// This process has a window for pictures. Pages show them without one.
     pub ready: bool,
     /// The playing song has a video.
     pub available: bool,
     /// Songs with a video play with their picture.
     pub on: bool,
-    /// A picture plays now.
+    /// A picture plays in the window now.
     pub showing: bool,
     /// The best quality to use, "auto" for the usual one.
     pub wanted: String,

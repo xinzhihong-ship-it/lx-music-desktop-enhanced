@@ -1,17 +1,16 @@
 //! Popular words, suggestions while typing, and results page after page.
-use super::{platform_plugin, songlist_cards, BgResult, CatalogRequest};
+use super::{platform_plugin, shelf::{self, Shelf}, songlist_cards, BgResult, CatalogRequest};
 use lx_contract::{memo::Shared, platform_name, HotWordsDto, PluginGate, SearchAction, SearchDto, SonglistCardDto};
 use lx_runtime::{
     catalog::{self, words},
     library::Song,
 };
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const HOT: &str = "library.hot-search";
 const TIPS: &str = "library.search-tips";
 /// Popular words change during the day.
-const FRESH: Duration = Duration::from_secs(30 * 60);
 
 /// A search and the page it has come to.
 #[derive(Clone, Default)]
@@ -29,7 +28,13 @@ impl Quest {
     }
     fn ask(self) -> BgResult {
         let answer = if self.lists {
-            catalog::find_lists(&self.sources, &self.text, self.page).map(|(cards, more)| (Vec::new(), songlist_cards(cards), more, ""))
+            let ask = || catalog::find_lists(&self.sources, &self.text, self.page);
+            // The servers refuse now and then, more so when page follows page.
+            let again = |_| {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                ask()
+            };
+            ask().or_else(again).or_else(again).map(|(cards, more)| (Vec::new(), songlist_cards(cards), more, ""))
         } else {
             catalog::find_songs(&self.sources, &self.text, self.page).map(|(songs, more, note)| (songs, Vec::new(), more, note))
         };
@@ -78,19 +83,33 @@ pub(super) struct Search {
     pub quest: Quest,
     pub more: bool,
     pub error: String,
+    /// The playlists that were found.
+    pub shelf: Shelf,
+    /// Pages and playlists that are fetched one after another, to be put in order together.
+    goal: (u64, usize),
 }
+pub(super) const ORDER: &str = "search_order";
 
 fn lock(state: &Mutex<Words>) -> MutexGuard<'_, Words> {
     state.lock().unwrap_or_else(|e| e.into_inner())
 }
 /// Platforms without words of their own borrow those of Kuwo, like the original.
 fn lender(source: &str) -> &str {
+    if lx_runtime::bus::platform(source).is_some() && lx_runtime::bus::does("hot", source) {
+        return source;
+    }
     if words::SOURCES.contains(&source) { source } else { "kw" }
+}
+
+/// Those of the player, and the platforms of plugins that have it.
+fn everyone(part: &str) -> Vec<&'static str> {
+    words::SOURCES.into_iter().chain(lx_runtime::bus::platforms().into_iter().map(|p| p.id).filter(|id| lx_runtime::bus::does(part, id))).collect()
 }
 
 impl Words {
     fn show(&mut self) {
-        let wanted = words::SOURCES.iter().filter(|s| self.wanted == "all" || **s == lender(&self.wanted));
+        let all = everyone("hot");
+        let wanted = all.iter().filter(|s| self.wanted == "all" || **s == lender(&self.wanted));
         let list = wanted.filter_map(|s| self.hot.iter().find(|h| h.1.source == *s));
         self.shown = list.map(|h| h.1.clone()).collect::<Vec<_>>().into();
     }
@@ -102,6 +121,27 @@ impl Search {
         self.quest = quest;
         self.more = false;
         self.error.clear();
+        self.shelf.clear();
+        self.aim();
+    }
+    pub fn restore(order: Option<&str>) -> Self {
+        let search = Self::default();
+        let _ = search.shelf.set_order(order.unwrap_or(""));
+        search
+    }
+    /// One page is too little to compare.
+    fn aim(&mut self) {
+        let ordered = self.quest.lists && !self.shelf.order().is_empty();
+        self.goal = if ordered { ((self.quest.page / shelf::PAGES + 1) * shelf::PAGES, self.shelf.len() + shelf::MANY) } else { (0, 0) };
+    }
+    /// Playlists of a page have come, or did not come. Asks for the next one while there are too few to compare.
+    pub fn go_on(&mut self) {
+        let few = self.quest.page < self.goal.0 && self.shelf.len() < self.goal.1;
+        if self.more && self.error.is_empty() && few && self.request.0.is_none() {
+            let quest = Quest { page: self.quest.page + 1, ..self.quest.clone() };
+            quest.start(self.request.begin());
+        }
+        self.shelf.look_up();
     }
     /// `open` is the list on screen: more songs only follow the songs they belong to.
     pub fn apply(&mut self, action: &SearchAction, open: &str, gate: &dyn PluginGate) -> Result<(), String> {
@@ -111,7 +151,7 @@ impl Search {
                     return Err("热门搜索插件已停用".into());
                 }
                 let mut state = lock(&self.words);
-                state.hot.retain(|h| h.0.elapsed() < FRESH);
+                state.hot.retain(|h| h.0.elapsed().as_secs() < 60 * lx_runtime::limits::HOT_MINUTES.get());
                 if state.wanted != *source {
                     state.wanted = source.clone();
                     state.show();
@@ -119,7 +159,7 @@ impl Search {
                 if state.asking > 0 {
                     return Ok(());
                 }
-                for source in words::SOURCES {
+                for source in everyone("hot") {
                     let on = platform_plugin(source).is_ok_and(|id| gate.is_plugin_enabled(id));
                     let wanted = if state.wanted == "all" { on } else { source == lender(&state.wanted) };
                     if !wanted || state.hot.iter().any(|h| h.1.source == source) {
@@ -181,7 +221,15 @@ impl Search {
                     return Err("该平台插件已停用，请在插件中心启用".into());
                 }
                 self.error.clear();
+                self.aim();
                 quest.start(self.request.begin());
+            }
+            SearchAction::Order { order } => {
+                self.shelf.set_order(order)?;
+                if self.quest.lists && self.quest.page > 0 && self.shelf.len() < shelf::MANY && self.quest.page < shelf::PAGES {
+                    self.aim();
+                    self.go_on();
+                }
             }
         }
         Ok(())
@@ -197,6 +245,8 @@ impl Search {
             more: self.more && (self.quest.lists || open == self.quest.list_id()),
             loading_more: self.request.0.is_some(),
             error: self.error.clone(),
+            orders: shelf::orders(),
+            order: self.shelf.order().into(),
         }
     }
 }

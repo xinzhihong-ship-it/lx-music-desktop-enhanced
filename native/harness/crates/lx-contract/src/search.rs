@@ -1,5 +1,5 @@
 //! Around the search box: popular words, suggestions while typing, and the next page of the results.
-use crate::memo::Shared;
+use crate::{memo::Shared, PlazaTagDto};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -21,6 +21,11 @@ pub struct SearchDto {
     pub loading_more: bool,
     /// Why the last search or the last page came to nothing.
     pub error: String,
+    /// Ways to put the playlists that were found in order. The first one keeps the order of the platform.
+    #[serde(default)]
+    pub orders: Vec<PlazaTagDto>,
+    #[serde(default)]
+    pub order: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,4 +37,6 @@ pub enum SearchAction {
     Tips { source: String, text: String },
     /// The next page of what was searched last.
     More,
+    /// How the playlists that were found are put in order: `new`, `old`, `plays`, `songs`, or empty for the order of the platform.
+    Order { order: String },
 }

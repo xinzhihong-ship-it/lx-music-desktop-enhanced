@@ -2,6 +2,7 @@
 //! Responses are normalized to the exact `musicInfo` shape expected by LX Music & custom `.js` sources.
 
 use crate::{
+    bus,
     library::Song,
     net,
     online::{Query, Response},
@@ -22,6 +23,7 @@ pub use same::{same_songs, surely_same};
 pub(crate) use share::after;
 pub use share::{address as share_address, open as open_shared, platform as share_platform, Shared};
 pub use songlists::{find as find_songlists, find_everywhere as find_lists, open_songlist};
+pub(crate) use songlists::read as read_songlist;
 
 const LIMIT: u64 = 30;
 const WY: &str = "https://music.163.com/api";
@@ -56,7 +58,7 @@ pub fn platform_label(source: &str) -> &'static str {
         "git" => "歌曲索引",
         "qs" => "汽水音乐",
         "all" => "全网聚合",
-        _ => "在线",
+        _ => bus::platform(source).map_or("在线", |p| p.short),
     }
 }
 
@@ -97,7 +99,11 @@ pub const PAGE_SIZE: u64 = LIMIT;
 
 /// Songs on one platform. No match is an empty page.
 pub fn find(source: &str, text: &str, page: u64) -> Result<Page<Song>> {
-    let (page, query) = (page.clamp(1, 1000), net::encode(text));
+    let page = page.clamp(1, 1000);
+    bus::or("search", || json!({ "source": source, "text": text, "page": page }), |v| bus::page_in(&v, source, page), || find_here(source, text, page))
+}
+fn find_here(source: &str, text: &str, page: u64) -> Result<Page<Song>> {
+    let query = net::encode(text);
     let songs = |rows: &Value, parse: fn(&Value) -> Option<Song>, total: &Value| Page {
         items: rows.as_array().into_iter().flatten().filter_map(parse).collect(),
         total: number(total).unwrap_or_default(),

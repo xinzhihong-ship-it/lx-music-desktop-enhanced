@@ -16,7 +16,7 @@ mod macos;
 #[cfg(target_os = "ios")]
 pub use self::ios::{
     enumerate::{Devices, SupportedInputConfigs, SupportedOutputConfigs},
-    Device, Host, Stream,
+    rest_outputs, Device, Host, Stream,
 };
 
 #[cfg(target_os = "macos")]

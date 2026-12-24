@@ -28,9 +28,6 @@ impl Video {
         }
         match action {
             VideoAction::Show { on } => {
-                if *on && !video::ready() {
-                    return Err("只有桌面客户端能显示视频".into());
-                }
                 self.on = *on;
                 Ok(None)
             }
@@ -61,13 +58,23 @@ impl Video {
         self.playing = playing;
         self.note = note.or(self.note.take());
     }
+    /// Pages may have the picture.
+    pub fn shows(&self) -> bool {
+        self.on && self.asked.1
+    }
+    pub fn wanted(&self) -> &str {
+        &self.wanted
+    }
     /// Why the song plays without its picture. Told once.
     pub fn trouble(&mut self) -> Option<String> {
         self.note.take()
     }
     pub fn dto(&self, gate: &dyn PluginGate) -> VideoDto {
         let enabled = gate.is_plugin_enabled(ID);
-        let now = self.playing.clone().unwrap_or_default();
+        let mut now = self.playing.clone().unwrap_or_default();
+        if let Some((quality, qualities)) = self.playing.is_none().then(|| video::on_page(&self.asked.0)).flatten().filter(|_| self.on) {
+            (now.quality, now.qualities) = (quality, qualities);
+        }
         VideoDto {
             enabled,
             ready: video::ready(),

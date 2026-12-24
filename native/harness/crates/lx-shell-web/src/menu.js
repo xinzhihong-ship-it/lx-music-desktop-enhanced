@@ -23,8 +23,9 @@ let menuOpen = null
  * A menu where the mouse is. Entries are [name, action or entries below it, checked, own icon]; null
  * draws a rule. `head`: { cover, i, title, note } of the song or list it is about.
  */
-function menu(title, items, { head, at = pressed, wide = 0, plain = false } = {}) {
+function menu(title, items, { head, at = pressed, wide = 0, plain = false, kind = '', about } = {}) {
   menuOpen?.close()
+  items = Own.menuItems(items, title, kind, about)
   const box = document.createElement('dialog'), panes = []
   let timer = 0
   box.className = 'menu' + (small() ? ' sheet' : '')
@@ -128,7 +129,8 @@ function menu(title, items, { head, at = pressed, wide = 0, plain = false } = {}
 // Dropdowns open the same menu. A finger gets the wheel of the phone, which is made for it.
 const dropdown = box => {
   const items = [...box.options].map(o => [o.textContent, o.disabled ? null : () => {
-    if (o.selected) return
+    // The same quality once more asks again for a song that was not to be had like that.
+    if (o.selected && box.dataset.path !== 'quality' && box.id !== 'qualSelect') return
     box.value = o.value
     box.dispatchEvent(new Event('input', { bubbles: true })); box.dispatchEvent(new Event('change', { bubbles: true }))
   }, o.selected])
@@ -141,6 +143,20 @@ document.addEventListener('mousedown', e => {
   e.preventDefault()
   if (!desk.on) dropdown(box)
 }, true)
+// The same for a finger, instead of the list of the system. One that moves is scrolling.
+let tapped = null
+document.addEventListener('touchstart', e => {
+  const box = e.touches.length === 1 && e.target.closest?.('select'), t = e.touches[0]
+  tapped = box && !box.disabled ? { box, x: t.clientX, y: t.clientY } : null
+}, { capture: true, passive: true })
+document.addEventListener('touchmove', e => { const t = e.touches[0]; if (tapped && Math.hypot(t.clientX - tapped.x, t.clientY - tapped.y) > 10) tapped = null }, { capture: true, passive: true })
+document.addEventListener('touchcancel', () => { tapped = null }, true)
+document.addEventListener('touchend', e => {
+  const box = tapped?.box; tapped = null
+  if (!box?.isConnected || !e.cancelable) return
+  e.preventDefault()
+  if (!desk.on) dropdown(box)
+}, { capture: true, passive: false })
 document.addEventListener('keydown', e => {
   if (e.target.matches?.('select') && [' ', 'Enter', 'ArrowDown', 'ArrowUp'].includes(e.key) && !small()) { e.preventDefault(); e.stopPropagation(); dropdown(e.target) }
 }, true)
@@ -240,12 +256,14 @@ function choosePath(title, start = '', want = '', yes = '选择此文件夹') {
 /** A field for a path with a button that opens the folders. The field takes what is typed as before. */
 const pathField = (input, title, want = '', start = '') => `<span class="path-field">${input}<button class="btn" type="button" onclick="pathInto(this,'${title}','${want}',${html(JSON.stringify(start))})">选择…</button></span>`
 async function pathInto(button, title, want, start) {
+  if (!await phoneMay('all-files')) return
   const input = button.parentElement.querySelector('input'), paths = await choosePath(title, input.value || start, want, want === 'picture' ? '使用这张图片' : want === 'mpv' ? '使用这个程序' : undefined)
   if (!paths) return
   input.value = paths[0]
   input.dispatchEvent(new Event('change', { bubbles: true }))
 }
 async function addLocal(list) {
+  if (!await phoneMay('files')) return
   const paths = await choosePath(list ? '添加本地歌曲' : '导入本地音乐', '', 'music', list ? '添加此文件夹' : '导入此文件夹')
   if (paths) sendCmd(list ? listsCmd('add-files', { list_id: list, paths }) : { cmd: 'import-local-paths', paths }).then(r => r?.ok && r.message && toast(r.message))
 }

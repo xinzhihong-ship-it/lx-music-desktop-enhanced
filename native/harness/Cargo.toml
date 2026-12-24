@@ -10,6 +10,7 @@ members = [
     "crates/lx-shell-web",
     "crates/lx-shell-win32",
     "apps/lx-harness",
+    "apps/lx-mobile",
 ]
 
 [workspace.package]

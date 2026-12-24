@@ -8,6 +8,8 @@ pub(super) struct Caller {
     cross_site: bool,
     bearer: Option<String>,
     cookie: Option<String>,
+    /// Another server passed it on.
+    forwarded: bool,
     /// The window of the app on a Mac, which shows this page.
     pub in_app: bool,
 }
@@ -41,6 +43,7 @@ impl Caller {
     pub fn header(&mut self, key: &str, value: &str) {
         match key.to_ascii_lowercase().as_str() {
             "user-agent" => self.in_app = value.contains("LXMusicApp"),
+            "x-forwarded-for" | "x-forwarded-host" | "x-real-ip" | "forwarded" | "via" => self.forwarded = true,
             "host" => self.host = value.to_ascii_lowercase(),
             "origin" => self.origin = Some(value.to_ascii_lowercase()),
             "sec-fetch-site" => self.cross_site = value == "cross-site",
@@ -55,6 +58,12 @@ impl Caller {
         }
     }
 
+    /// Whether whoever asks sits at this computer. A proxy on it speaks for people elsewhere.
+    pub fn at_home(&self, peer: Option<std::net::IpAddr>) -> bool {
+        let name = self.host.strip_prefix('[').map_or_else(|| self.host.split(':').next(), |v6| v6.split(']').next()).unwrap_or_default();
+        let near = name == "localhost" || name.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_loopback());
+        near && !self.forwarded && peer.is_some_and(|a| a.to_canonical().is_loopback())
+    }
     pub fn check(&self, method: &str, path: &str, query: &str) -> Verdict {
         let env = |key| std::env::var(key).unwrap_or_default();
         self.check_with(method, path, query, &env("LX_WEB_HOSTS"), &env("LX_WEB_TOKEN"))
@@ -97,6 +106,17 @@ impl Caller {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_people_here_are_at_home() {
+        let home = |headers: &[(&str, &str)], peer: &str| {
+            let mut caller = Caller::default();
+            headers.iter().for_each(|(k, v)| caller.header(k, v));
+            caller.at_home(peer.parse().ok())
+        };
+        assert!(home(&[("Host", "127.0.0.1:19520")], "127.0.0.1") && home(&[("Host", "[::1]:19520")], "::1") && home(&[("host", "localhost")], "::ffff:127.0.0.1"));
+        assert!(!home(&[("Host", "127.0.0.1:19520")], "192.168.1.5") && !home(&[("Host", "music.example.com")], "127.0.0.1"));
+        assert!(!home(&[("Host", "127.0.0.1"), ("X-Forwarded-For", "1.2.3.4")], "127.0.0.1") && !home(&[], "127.0.0.1"));
+    }
     fn allowed(headers: &[(&str, &str)], method: &str, path: &str, token: &str) -> bool {
         let mut caller = Caller::default();
         for (k, v) in headers {

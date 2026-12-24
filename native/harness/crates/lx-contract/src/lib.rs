@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 mod accounts;
 mod appearance;
+mod fonts;
 mod effects;
 mod fuzzy;
 mod layout;
@@ -17,6 +18,7 @@ mod wide;
 mod desktop;
 pub mod overlay;
 pub mod scene;
+pub mod karaoke;
 mod options;
 mod moving;
 mod hotkeys;
@@ -26,6 +28,7 @@ mod sing;
 pub mod jobs;
 mod mpv;
 mod song_key;
+mod record;
 mod search;
 mod sound;
 mod video;
@@ -42,7 +45,14 @@ pub fn platform_name(source: &str) -> &'static str {
         "bili" => "哔哩哔哩",
         "git" => "歌曲索引",
         "qs" => "汽水音乐",
-        _ => "在线",
+        _ => ADDED.read().ok().and_then(|all| all.iter().find(|p| p.0 == source).map(|p| p.1)).unwrap_or("在线"),
+    }
+}
+static ADDED: std::sync::RwLock<Vec<(&'static str, &'static str)>> = std::sync::RwLock::new(Vec::new());
+/// The platforms of plugins, with their names.
+pub fn name_platforms(all: Vec<(&'static str, &'static str)>) {
+    if let Ok(mut added) = ADDED.write() {
+        *added = all;
     }
 }
 mod recognize;
@@ -61,6 +71,7 @@ pub use comments::*;
 pub use plaza::*;
 pub use desktop::*;
 pub use appearance::*;
+pub use fonts::*;
 pub use options::*;
 pub use moving::*;
 pub use hotkeys::*;
@@ -69,7 +80,10 @@ pub use sing::*;
 pub use jobs::JobDto;
 pub use mpv::*;
 pub use song_key::*;
+pub use record::*;
 mod scripts;
+pub mod ui;
+pub use ui::*;
 pub use scripts::*;
 pub use download::*;
 pub use search::*;
@@ -97,6 +111,7 @@ pub enum PluginGroup {
     Lyrics,
     Integration,
     Language,
+    Font,
     Custom(String),
 }
 
@@ -112,6 +127,7 @@ impl PluginGroup {
             PluginGroup::Lyrics,
             PluginGroup::Integration,
             PluginGroup::Language,
+            PluginGroup::Font,
         ]
     }
 
@@ -126,6 +142,7 @@ impl PluginGroup {
             PluginGroup::Lyrics => "lyrics".into(),
             PluginGroup::Integration => "integration".into(),
             PluginGroup::Language => "language".into(),
+            PluginGroup::Font => "font".into(),
             PluginGroup::Custom(name) => format!("custom:{}", name),
         }
     }
@@ -141,6 +158,7 @@ impl PluginGroup {
             "lyrics" => PluginGroup::Lyrics,
             "integration" => PluginGroup::Integration,
             "language" => PluginGroup::Language,
+            "font" => PluginGroup::Font,
             other => {
                 PluginGroup::Custom(other.strip_prefix("custom:").unwrap_or(other).to_string())
             }
@@ -158,6 +176,7 @@ impl PluginGroup {
             PluginGroup::Lyrics => "歌词引擎".into(),
             PluginGroup::Integration => "系统集成".into(),
             PluginGroup::Language => "界面语言".into(),
+            PluginGroup::Font => "字体".into(),
             PluginGroup::Custom(s) => s.clone(),
         }
     }
@@ -173,6 +192,7 @@ impl PluginGroup {
             PluginGroup::Lyrics => "歌词".into(),
             PluginGroup::Integration => "MCP与同步".into(),
             PluginGroup::Language => "语言".into(),
+            PluginGroup::Font => "字体".into(),
             PluginGroup::Custom(s) => s.clone(),
         }
     }
@@ -180,7 +200,7 @@ impl PluginGroup {
     pub fn is_exclusive(&self) -> bool {
         matches!(
             self,
-            PluginGroup::Theme | PluginGroup::Layout | PluginGroup::AudioEngine | PluginGroup::Language
+            PluginGroup::Theme | PluginGroup::Layout | PluginGroup::AudioEngine | PluginGroup::Language | PluginGroup::Font
         )
     }
 }
@@ -207,6 +227,10 @@ pub enum Permission {
     LocalLoopback,
     UiSurface,
     DesktopShell,
+    /// Player commands a script may give besides the usual ones.
+    Commands(Vec<String>),
+    /// Programs of this computer a script works with, after the user allowed it.
+    Programs(Vec<String>),
 }
 
 impl Permission {
@@ -227,6 +251,8 @@ impl Permission {
             Permission::LocalLoopback => "仅本机回环".into(),
             Permission::UiSurface => "界面渲染".into(),
             Permission::DesktopShell => "系统托盘/热键".into(),
+            Permission::Commands(names) => format!("可以执行命令: {}", names.join(", ")),
+            Permission::Programs(names) => format!("要运行程序: {}", names.join(", ")),
         }
     }
 }
@@ -277,9 +303,15 @@ pub struct PluginRecord {
     pub load_ms: u32,
     #[serde(default)]
     pub is_overridden: bool,
+    /// What is wrong with its file, which does not count until it is right.
+    #[serde(default)]
+    pub problem: String,
     /// Comes with the player: it can be switched off but not removed.
     #[serde(default)]
     pub built_in: bool,
+    /// Programs it wants to run and the user has not allowed yet.
+    #[serde(default)]
+    pub asks: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -299,6 +331,9 @@ pub struct ThemeTokens {
     pub accent_text: String,
     pub radius_px: u32,
     pub font_family: String,
+    /// The font the user chose for all themes. It also stands at the head of `font_family`.
+    #[serde(default)]
+    pub font: String,
     /// A picture behind the window: `builtin:name`, or a file below the plugin folder.
     #[serde(default)]
     pub picture: String,
@@ -327,6 +362,7 @@ impl Default for ThemeTokens {
             font_family:
                 "SF Pro Display, Segoe UI Variable, Microsoft YaHei UI, system-ui, sans-serif"
                     .into(),
+            font: String::new(),
             picture: String::new(),
             dim: 0,
         }
@@ -535,7 +571,7 @@ pub struct ChartItem {
     pub provider_plugin: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SonglistCardDto {
     #[serde(with = "wide")]
     pub id: u64,
@@ -684,6 +720,34 @@ pub struct SidebarGroupSummary {
     pub total_count: usize,
     pub enabled_count: usize,
     pub active_names: Vec<String>,
+    /// Made by the user, who chose what is in it.
+    #[serde(default)]
+    pub own: bool,
+    /// The plugins of a group of the user.
+    #[serde(default)]
+    pub plugins: Vec<String>,
+}
+
+/// A group of plugins the user made.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PluginCategory {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub plugins: Vec<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case")]
+pub enum CategoryAction {
+    New {
+        name: String,
+        #[serde(default)]
+        plugins: Vec<String>,
+    },
+    Rename { id: String, name: String },
+    /// The plugins in it stay as they are.
+    Remove { id: String },
+    Put { id: String, plugin_id: String, on: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -769,9 +833,14 @@ pub struct KernelSnapshot {
     pub jobs: Vec<JobDto>,
     #[serde(default)]
     pub sing: SingDto,
+    #[serde(default)]
+    pub record: RecordDto,
     /// Scripts of the user that run.
     #[serde(default)]
     pub scripts: Shared<ScriptDto>,
+    /// What plugins add to the interface and change in it.
+    #[serde(default)]
+    pub ui: UiDto,
     #[serde(default)]
     pub video: VideoDto,
     pub sources: SourcesDto,
@@ -794,9 +863,12 @@ pub enum KernelCommand {
     Comments { action: CommentAction },
     LyricFinder { action: LyricFinderAction },
     SongKey { action: SongKeyAction },
+    Record { action: RecordAction },
     Mpv { action: MpvAction },
     Script { action: ScriptAction },
+    Ui { action: UiAction },
     Video { action: VideoAction },
+    Font { action: FontAction },
     Plaza { action: PlazaAction },
     Account { action: AccountAction },
     Sync { action: SyncAction },
@@ -805,6 +877,11 @@ pub enum KernelCommand {
     Sources { action: SourceAction },
     /// Delete a plugin of the user. Its files move to `plugins/.removed`.
     RemoveUserPlugin { plugin_id: String },
+    Category { action: CategoryAction },
+    /// Opens the folder a plugin lies in, on the computer the player runs on.
+    /// Lets a plugin run the programs it names, as long as its script stays as it is.
+    AllowProgram { plugin_id: String, allow: bool },
+    RevealPlugin { plugin_id: String },
     /// Copy the script of a custom source to a file.
     ExportSource { plugin_id: String, target_path: String },
     ActivatePlugin { plugin_id: String },
@@ -902,10 +979,14 @@ pub enum KernelCommand {
     SetStartupAutoPlay { enabled: bool },
     SetSleepTimer { minutes: u32 },
     SetAudioDevice { device: String },
+    /// Moves the lyrics of this song by `delta_ms`, or puts them at `to_ms`. Positive is earlier.
     AdjustLyricOffset {
+        #[serde(default)]
         delta_ms: i32,
         #[serde(default)]
         reset: bool,
+        #[serde(default)]
+        to_ms: Option<i32>,
     },
     ToggleLyricTranslation,
     ToggleLyricRoman,
@@ -954,11 +1035,16 @@ pub enum KernelCommand {
         group_id: String,
         slug: String,
         name: String,
+        /// Which of `STARTERS` a script begins with, empty for the first.
+        #[serde(default)]
+        starter: String,
     },
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeProjection {
+    /// The platforms of plugins.
+    pub platforms: Vec<SourcePlatformDto>,
     pub playlists: Shared<PlaylistSummary>,
     pub active_playlist_id: String,
     pub active_playlist_title: String,
@@ -996,7 +1082,9 @@ pub struct RuntimeProjection {
     pub mpv: MpvDto,
     pub jobs: Vec<JobDto>,
     pub sing: SingDto,
+    pub record: RecordDto,
     pub scripts: Shared<ScriptDto>,
+    pub ui: UiDto,
     pub lyric_finder: LyricFinderDto,
     pub video: VideoDto,
     pub recognition: RecognitionDto,
@@ -1054,7 +1142,17 @@ pub trait PluginGate {
     }
 }
 
+/// Asks a function by its name: one of a plugin, or the usual one. May take a while, so nothing is held meanwhile.
+pub type Caller = std::sync::Arc<dyn Fn(&str, serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync>;
+
 pub trait CapabilityRuntime: Send {
+    fn caller(&self) -> Option<Caller> {
+        None
+    }
+    /// The functions that can be asked.
+    fn interfaces(&self) -> Vec<InterfaceDto> {
+        Vec::new()
+    }
     fn poll(&mut self, gate: &dyn PluginGate);
     fn projection(&self, gate: &dyn PluginGate) -> RuntimeProjection;
     fn handle(
@@ -1062,6 +1160,30 @@ pub trait CapabilityRuntime: Send {
         cmd: &KernelCommand,
         gate: &dyn PluginGate,
     ) -> Result<Option<String>, String>;
+    /// The settings of a built-in plugin as they are now, and what it comes with. What cannot be known now is left out.
+    fn config(&self, _plugin: &str) -> serde_json::Value {
+        serde_json::json!({})
+    }
+    fn usual_config(&self, _plugin: &str) -> serde_json::Value {
+        serde_json::json!({})
+    }
+    /// What each of them does.
+    fn config_help(&self, _plugin: &str) -> serde_json::Value {
+        serde_json::json!({})
+    }
+    /// Changes some of them, or none if one is wrong.
+    fn configure(&mut self, _plugin: &str, _changes: &serde_json::Map<String, serde_json::Value>, _gate: &dyn PluginGate) -> Result<(), String> {
+        Ok(())
+    }
+    /// Whether a plugin takes this command. `turn` is 0 for the user, or that of an order.
+    fn take_over(&mut self, _cmd: &KernelCommand, _turn: u64) -> bool {
+        false
+    }
+    /// Commands of plugins that wait, each with its turn.
+    fn take_orders(&mut self) -> Vec<(u64, KernelCommand)> {
+        Vec::new()
+    }
+    fn finish_order(&mut self, _turn: u64, _result: Result<Option<String>, String>) {}
     /// Save state and stop helper processes before the application exits.
     fn shutdown(&mut self) {}
     /// Downloaded custom sources that the plugin host should install, once.
@@ -1084,8 +1206,22 @@ pub trait CapabilityRuntime: Send {
     fn picture(&self, _raw: &[u8]) -> Option<Vec<u8>> {
         None
     }
+    /// The ending of the file for a picture with several frames.
+    fn frames(&self, _raw: &[u8]) -> Option<&'static str> {
+        None
+    }
     /// The song with this number, for a browser.
     fn sound(&self, _sound: u64) -> Option<OpenSound> {
+        None
+    }
+    /// Lists the fonts of this computer.
+    fn fonts(&self) -> Option<fn() -> Vec<FontDto>> {
+        None
+    }
+    /// A font file the windows of this program may use, or let go.
+    fn font_file(&self, _path: &std::path::Path, _on: bool) {}
+    /// The picture of the song that plays, for a browser.
+    fn film(&self, _song: &str) -> Option<OpenSound> {
         None
     }
     /// Does its part of moving in and says what the plugin host has to do.
@@ -1097,6 +1233,10 @@ pub trait CapabilityRuntime: Send {
     }
     /// Port of the open interface and whether the network may use it. Nothing while it is off.
     fn open_api(&self) -> Option<(u16, bool)> {
+        None
+    }
+    /// How loud the microphone is, 0 to 100, while it is open.
+    fn microphone(&self) -> Option<u8> {
         None
     }
     /// What is heard right now, bars from low to high of 0 to 100. Nothing if another program plays.

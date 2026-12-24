@@ -59,7 +59,6 @@ unsafe fn script(p: &mut Pane, r: RECT, i: usize, count: usize, s: &SourceScript
         p.text(CAPTION, rc(x, y, r.right - x - p.px(16), p.px(22)), &s.description, &th.text_muted, LEFT);
     }
     let mut cx = x;
-    let line = p.hairline();
     let mut chips = s.platforms.iter().map(|a| (a.label.clone(), a.qualities.first().cloned().unwrap_or_default())).collect::<Vec<_>>();
     if s.local {
         chips.push(("本地歌曲".into(), "歌词封面".into()));
@@ -70,7 +69,8 @@ unsafe fn script(p: &mut Pane, r: RECT, i: usize, count: usize, s: &SourceScript
         if chip.right > r.right - p.px(16) {
             break;
         }
-        p.fill(chip, 11, Some(argb(&th.bg_canvas, 255)), Some(line));
+        let fill = p.tint(false);
+        p.fill(chip, 11, Some(fill), None);
         p.text(CAPTION, rc(chip.left + p.px(10), y, a, p.px(22)), &label, &th.text_secondary, LEFT);
         p.text(CAPTION, rc(chip.left + p.px(6) + a, y, b, p.px(22)), &best, if s.enabled { &th.accent } else { &th.text_muted }, LEFT);
         cx = chip.right + p.px(6);
@@ -155,6 +155,9 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     }
 
     if data.scripts.is_empty() {
+        if own::hidden("还没有自定义音源") {
+            return;
+        }
         let r = rc(left, p.area.top, w, p.px(168));
         p.card(r);
         p.text(HEADING, rc(left, r.top + p.px(36), w, p.px(26)), "还没有自定义音源", &th.text_primary, CENTER);
@@ -261,6 +264,7 @@ pub(super) unsafe fn menu(h: HWND, id: &str) {
         add("重新下载", HitAction::Run(KernelCommand::ImportLxSourceOnline { url: s.url.clone() }));
         add("复制链接", HitAction::Later(PostAction::CopyText(s.url.clone())));
     }
+    add("打开所在位置", HitAction::Run(KernelCommand::RevealPlugin { plugin_id: id.into() }));
     add("导出脚本…", HitAction::Later(PostAction::SourceExport(s.id.clone())));
     let question = Confirm {
         title: "删除音源",

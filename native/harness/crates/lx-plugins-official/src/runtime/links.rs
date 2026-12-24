@@ -107,7 +107,7 @@ fn search(words: &str, source: &str) -> Result<Wish, String> {
     if text.is_empty() {
         return Err("链接里没有要搜索的内容".into());
     }
-    let source = if ["wy", "tx", "kg", "kw", "mg", "qs", "bili", "git"].contains(&source) { source } else { "all" };
+    let source = if lx_runtime::bus::BUILT_IN.contains(&source) || lx_runtime::bus::platform(source).is_some() { source } else { "all" };
     Ok(Wish::Search { text, source: source.into() })
 }
 /// `type=songList&source=kw&link=1&index=2` or `type=songList&source=myList&name=x`. Places begin with 1.

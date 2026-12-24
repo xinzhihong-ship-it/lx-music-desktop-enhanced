@@ -27,6 +27,8 @@ pub struct Settings {
     pub speed: u16,
     pub mode: usize,
     pub mpv: bool,
+    /// The plugin that plays instead.
+    pub own: Option<String>,
     pub folia: bool,
     /// Browsers play instead of this computer.
     pub web: bool,
@@ -53,6 +55,7 @@ impl Default for Settings {
             speed: 100,
             mode: 0,
             mpv: false,
+            own: None,
             folia: false,
             web: false,
             dav:None,
@@ -67,8 +70,12 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// Other programs read files, which have to be complete.
+    fn whole(&self) -> bool {
+        self.mpv || self.own.is_some()
+    }
     /// Sound effects, then the VST3 rack when it has enabled effects.
-    fn feed(&self, sink: &Sink, input: Decoder<std::io::BufReader<Track>>) {
+    fn feed(&self, sink: &Sink, input: Decoder<std::io::BufReader<crate::video::SoundOnly<Track>>>) {
         let input = self.sound.apply(input);
         match &self.effects {
             Some(rack) => match crate::vst3::Chain::new(input, rack.processor()) {
@@ -101,7 +108,7 @@ pub enum Command {
     Dav(Option<std::sync::Arc<crate::dav::Access>>),
     /// Route playback through the rack, or `None` for the direct path.
     Effects(Option<crate::vst3::Rack>),
-    Engine { mpv: bool, folia: bool, web: bool },
+    Engine { mpv: bool, own: Option<String>, folia: bool, web: bool },
     /// A page tells about the song it plays.
     Heard(crate::browser::Report),
     /// Start MPV again where it is, with other arguments.
@@ -226,11 +233,16 @@ trait Output: Sized {
     fn left(&self) -> Option<bool> {
         None
     }
+    /// Nothing is to be heard for a while.
+    fn rest(&self, _: bool) {}
 }
 
 /// A device that plays, and whether it still is the one to use.
 struct Speaker {
     stream: OutputStream,
+    /// Between the songs and the device, where the system does not let a program record itself.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    mixer: rodio::mixer::Mixer,
     /// Name of the usual device when it was opened, `None` for a chosen one.
     usual: Option<String>,
     lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -279,10 +291,28 @@ impl Output for Speaker {
         })?;
         stream.log_on_drop(false);
         let usual = name.is_empty().then(usual_device).flatten();
-        Ok(Self { stream, usual, lost, looked: std::time::Instant::now().into() })
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let mixer = {
+            let (mixer, source) = rodio::mixer::mixer(stream.config().channel_count(), stream.config().sample_rate());
+            stream.mixer().add(crate::tee::Tee::new(source));
+            mixer
+        };
+        Ok(Self {
+            #[cfg(not(any(windows, target_os = "macos")))]
+            mixer,
+            stream, usual, lost, looked: std::time::Instant::now().into() })
     }
     fn mixer(&self) -> &rodio::mixer::Mixer {
-        self.stream.mixer()
+        #[cfg(any(windows, target_os = "macos"))]
+        return self.stream.mixer();
+        #[cfg(not(any(windows, target_os = "macos")))]
+        &self.mixer
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    fn rest(&self, on: bool) {
+        if !rodio::cpal::rest_outputs(on) {
+            self.lost.store(true, std::sync::atomic::Ordering::Release);
+        }
     }
     fn left(&self) -> Option<bool> {
         if self.looked.get().elapsed() < Duration::from_secs(1) {
@@ -351,13 +381,13 @@ impl AudioFile {
         }
         Some(self.path.clone())
     }
-    fn decoder(&self) -> Result<Decoder<std::io::BufReader<Track>>> {
+    fn decoder(&self) -> Result<Decoder<std::io::BufReader<crate::video::SoundOnly<Track>>>> {
         if let Some((track, size)) = self._buffer.as_ref().map(|b| b.growing()).transpose()?.flatten() {
-            return Ok(Decoder::builder().with_data(std::io::BufReader::new(Track::Growing(track))).with_byte_len(size).with_seekable(true).build()?);
+            return Ok(Decoder::builder().with_data(std::io::BufReader::new(crate::video::SoundOnly::new(Track::Growing(track))?)).with_byte_len(size).with_seekable(true).build()?);
         }
         let file = File::open(&self.path)?;
         let size = file.metadata()?.len();
-        Ok(Decoder::builder().with_data(std::io::BufReader::new(Track::File(file))).with_byte_len(size).with_seekable(true).build()?)
+        Ok(Decoder::builder().with_data(std::io::BufReader::new(crate::video::SoundOnly::new(Track::File(file))?)).with_byte_len(size).with_seekable(true).build()?)
     }
 }
 struct Local<O> {
@@ -390,6 +420,7 @@ impl<O: Output> Local<O> {
         } else {
             self.sink.play()
         }
+        self.stream.rest(self.paused || self.held);
     }
     fn seek(&mut self, to: f64) -> Result<()> {
         self.want = Some(to);
@@ -534,6 +565,80 @@ impl Drop for Web {
         crate::browser::withdraw(self.task.sound);
     }
 }
+/// A song that an engine of a plugin plays.
+struct Own {
+    plugin: String,
+    turn: u64,
+    file: AudioFile,
+    spec: Option<crate::quality::Spec>,
+    view: View,
+    index: usize,
+    song: std::sync::Arc<Song>,
+    duration: f64,
+    speed: f64,
+    paused: bool,
+    /// Where it was when the plugin spoke last.
+    position: f64,
+    heard: std::time::Instant,
+    /// It said something about this song.
+    begun: bool,
+    ended: bool,
+}
+impl Own {
+    /// How long a plugin may take to begin.
+    const PATIENCE: Duration = Duration::from_secs(20);
+    fn tell(&self, op: &str, value: serde_json::Value) {
+        crate::foreign::tell(&self.plugin, json!({ "op": op, "turn": self.turn, "value": value }));
+    }
+    fn position(&self) -> f64 {
+        let since = if self.begun && !self.paused { self.heard.elapsed().as_secs_f64() * self.speed } else { 0. };
+        let at = self.position + since;
+        if self.duration > 0. { at.min(self.duration) } else { at }
+    }
+    fn at(&mut self, position: f64) {
+        self.position = position;
+        self.heard = std::time::Instant::now();
+    }
+    fn pause(&mut self, on: bool) {
+        self.at(self.position());
+        self.paused = on;
+        self.tell("pause", json!(on));
+    }
+    fn hear(&mut self) -> Result<()> {
+        if !crate::foreign::is_there(&self.plugin) {
+            return Err("播放引擎插件已停止".into());
+        }
+        for report in crate::foreign::news(&self.plugin) {
+            // Said about the song before.
+            if report["turn"] != self.turn {
+                continue;
+            }
+            if let Some(why) = report["error"].as_str() {
+                return Err(why.chars().take(200).collect::<String>().into());
+            }
+            let number = |name: &str| report[name].as_f64().filter(|n| n.is_finite() && *n >= 0.);
+            if let Some(length) = number("duration") {
+                self.duration = length;
+            }
+            let position = number("position").unwrap_or_else(|| self.position());
+            self.at(position);
+            if let Some(on) = report["paused"].as_bool() {
+                self.paused = on;
+            }
+            self.begun = true;
+            self.ended |= report["ended"] == true;
+        }
+        if !self.begun && self.heard.elapsed() > Self::PATIENCE {
+            return Err("播放引擎插件没有回应".into());
+        }
+        Ok(())
+    }
+}
+impl Drop for Own {
+    fn drop(&mut self) {
+        self.tell("stop", json!(null));
+    }
+}
 enum Request {
     Sound(crate::transfer::Pending),
     Picture(Receiver<std::result::Result<crate::video::Stream, String>>),
@@ -541,6 +646,7 @@ enum Request {
 enum Player<O> {
     Mpv(Box<External>),
     Web(Box<Web>),
+    Own(Box<Own>),
     Idle,
     Local(Box<Local<O>>),
     Remote(Bridge),
@@ -578,7 +684,7 @@ impl<O: Output> Player<O> {
             }
         }
         let direct = matches!(&song.source,Origin::Online(v) if v["source"]=="https");
-        if !direct && (full || (settings.folia && !settings.mpv && !settings.web && !crate::lx_source::has_active_scripts())) {
+        if !direct && (full || (settings.folia && !settings.whole() && !settings.web && !crate::lx_source::has_active_scripts())) {
             match Self::relay(&view, &song) {
                 Ok(bridge) => {
                     *self = Self::Remote(bridge);
@@ -596,7 +702,7 @@ impl<O: Output> Player<O> {
             let request = match ready {
                 Some((_, Ready::Here(file))) => return self.play_file(view, index, song, file, settings),
                 Some((_, Ready::Coming(request))) => request,
-                None => crate::transfer::buffer(&song, settings.dav.clone(), !settings.mpv)?,
+                None => crate::transfer::buffer(&song, settings.dav.clone(), !settings.whole())?,
             };
             *self = Self::Loading {
                 request: Request::Sound(request),
@@ -675,8 +781,26 @@ impl<O: Output> Player<O> {
             *self = Self::Web(Box::new(web));
             return Ok(());
         }
+        if let Some(plugin) = settings.own.clone() {
+            if !crate::foreign::wait(&plugin) {
+                return Err("这个播放引擎插件没有运行，请在插件中心查看原因".into());
+            }
+            // Not over the network, and in a form other programs understand.
+            let path = file.path.canonicalize()?.to_string_lossy().trim_start_matches(r"\\?\").to_owned();
+            let duration = file.decoder().ok().and_then(|d| d.total_duration()).map(|d| d.as_secs_f64()).unwrap_or_default();
+            if let Self::Remote(bridge) = self {
+                bridge.control("pause", None)?
+            }
+            let turn = Web::number();
+            let own = Own { plugin, turn, file, spec, view, index, song: std::sync::Arc::new(song), duration, speed: settings.speed as f64 / 100., paused: false, position: settings.from, heard: std::time::Instant::now(), begun: false, ended: false };
+            let song = json!({ "name": own.song.name, "singer": own.song.artist, "album": own.song.album });
+            crate::foreign::tell(&own.plugin, json!({ "op": "load", "turn": turn, "path": path, "position": settings.from, "volume": settings.volume, "speed": own.speed, "device": settings.device, "paused": false, "duration": duration, "song": song }));
+            *self = Self::Own(Box::new(own));
+            return Ok(());
+        }
         // Few of the containers of videos are known to the native decoder.
-        if settings.mpv || crate::video::is_video(&file.path) {
+        let film = crate::video::is_video(&file.path);
+        if settings.mpv || film && crate::mpv::installed() {
             self.release();
             let mut session = crate::mpv::Session::open(crate::mpv::Input::Sound(&file.path), settings.from, settings.volume, settings.speed, &settings.device)?;
             session.sound(&settings.sound.config())?;
@@ -685,7 +809,7 @@ impl<O: Output> Player<O> {
         }
         let volume = settings.volume;
         let speed = settings.speed as f32 / 100.;
-        let decoder = file.decoder()?;
+        let decoder = file.decoder().map_err(|e| if film { crate::mpv::missing().into() } else { e })?;
         let duration = decoder
             .total_duration()
             .map(|t| t.as_secs_f64())
@@ -759,6 +883,7 @@ impl<O: Output> Player<O> {
                 }
                 Self::Mpv(p) if all || p.video.is_some() || p._file.as_ref().is_some_and(|f| f._buffer.is_some()) => (p.view.clone(), p.index, p.session.position, p.session.paused),
                 Self::Web(p) if all || p.file._buffer.is_some() => (p.view.clone(), p.index, p.position(), p.paused),
+                Self::Own(p) if all || p.file._buffer.is_some() => (p.view.clone(), p.index, p.position(), p.paused),
                 Self::Loading { view, index, seek, paused, .. } => (view.clone(), *index, *seek, *paused),
                 _ => return Ok(()),
             };
@@ -776,12 +901,13 @@ impl<O: Output> Player<O> {
         }
         match cmd {
             Dav(access)=>{cfg.dav=access;return Ok(());}
-            Engine {mpv,folia,web} => {
-                if mpv != cfg.mpv || web != cfg.web || (!folia && matches!(self,Self::Remote(_))) {
+            Engine {mpv,own,folia,web} => {
+                if mpv != cfg.mpv || own != cfg.own || web != cfg.web || (!folia && matches!(self,Self::Remote(_))) {
                     if let Self::Remote(bridge)=self {let _=bridge.control("pause",None);}
                     *self=Self::Idle;
                 }
                 cfg.mpv=mpv;
+                cfg.own=own;
                 cfg.folia=folia;
                 cfg.web=web;
                 return Ok(());
@@ -803,6 +929,9 @@ impl<O: Output> Player<O> {
             }
             Device(name) => {
                 if let Self::Mpv(p)=self {p.session.device(&name)?;}
+                if let Self::Own(p) = self {
+                    p.tell("device", json!(name));
+                }
                 if let Self::Local(p) = self {
                     p.rebuild(Some(O::open(&name)?), cfg)?;
                 }
@@ -823,6 +952,11 @@ impl<O: Output> Player<O> {
                     Self::Web(p) => {
                         p.pause(p.paused);
                         p.speed = speed;
+                    }
+                    Self::Own(p) => {
+                        p.at(p.position());
+                        p.speed = speed;
+                        p.tell("speed", json!(speed));
                     }
                     Self::Remote(b) => b.control("rate", Some(speed))?,
                     Self::Local(p) => {
@@ -849,7 +983,7 @@ impl<O: Output> Player<O> {
                     return Ok(());
                 }
                 // One that cannot be had now is asked for again when its turn comes.
-                *cfg.ready() = crate::transfer::buffer(&song, cfg.dav.clone(), !cfg.mpv).ok().map(|p| (key, Ready::Coming(p)));
+                *cfg.ready() = crate::transfer::buffer(&song, cfg.dav.clone(), !cfg.whole()).ok().map(|p| (key, Ready::Coming(p)));
                 return Ok(());
             }
             Video(wanted) => {
@@ -888,6 +1022,21 @@ impl<O: Output> Player<O> {
                         return Err(e);
                     }
                 }
+                Next | Previous => {
+                    let i = if matches!(cmd, Next) { cfg.next(p.index, p.view.len(), false).unwrap_or(0) } else { p.index.checked_sub(1).unwrap_or(p.view.len() - 1) };
+                    let view = p.view.clone();
+                    self.start(view, i, false, cfg)?;
+                }
+                _ => {}
+            },
+            Self::Own(p) => match cmd {
+                Toggle => p.pause(!p.paused),
+                Pause(on) => p.pause(on),
+                Seek(t) if t.is_finite() => {
+                    p.at(t.max(0.));
+                    p.tell("seek", json!(t.max(0.)));
+                }
+                Volume(_) => p.tell("volume", json!(cfg.volume)),
                 Next | Previous => {
                     let i = if matches!(cmd, Next) { cfg.next(p.index, p.view.len(), false).unwrap_or(0) } else { p.index.checked_sub(1).unwrap_or(p.view.len() - 1) };
                     let view = p.view.clone();
@@ -991,6 +1140,20 @@ impl<O: Output> Player<O> {
                 buffering:!p.session.loaded,position:p.session.position,duration:p.session.duration,
                 volume,
                 place: p._file.as_ref().and_then(|f| f._buffer.as_ref()).map(|b| b.place.clone()).filter(|p| p.other.is_some() || !p.quality.is_empty()),
+                ..Status::default()
+            },
+            Self::Own(p) => Status {
+                name: p.song.name.clone(),
+                song: Some(p.song.clone()),
+                index: Some(p.index),
+                playing: p.begun && !p.paused && !p.ended,
+                buffering: !p.begun,
+                spec: p.spec,
+                file: p.file.whole(),
+                position: p.position(),
+                duration: p.duration,
+                volume,
+                place: p.file._buffer.as_ref().map(|b| b.place.clone()).filter(|p| p.other.is_some() || !p.quality.is_empty()),
                 ..Status::default()
             },
             Self::Web(p) => Status {
@@ -1137,6 +1300,20 @@ impl<O: Output> Player<O> {
                 }
             }
         }
+        if let Self::Own(p) = self {
+            if let Err(e) = p.hear() {
+                *self = Self::Idle;
+                return Err(e);
+            }
+            if p.ended {
+                let next = cfg.next(p.index, p.view.len(), true);
+                let view = p.view.clone();
+                *self = Self::Idle;
+                if let Some(i) = next {
+                    return self.start(view, i, false, cfg);
+                }
+            }
+        }
         if let Self::Mpv(p) = self {
             if let Err(err) = p.session.poll() {
                 if p.video.is_some() {
@@ -1194,7 +1371,7 @@ pub fn spawn(
                 Player::Idle => Duration::from_secs(3600),
                 Player::Loading { .. } => Duration::from_millis(80),
                 Player::Web(ref p) => if p.ended { Duration::ZERO } else { Duration::from_millis(1000) },
-                Player::Local(_) | Player::Mpv(_) => Duration::from_millis(200),
+                Player::Local(_) | Player::Mpv(_) | Player::Own(_) => Duration::from_millis(200),
                 Player::Remote(_) => Duration::from_millis(900),
             };
             let mut starting = false;
@@ -1208,7 +1385,7 @@ pub fn spawn(
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {
                     // Report a natural end to the plugin runtime. It owns the queue and skip rules.
-                    let was_active=matches!(player,Player::Local(_)|Player::Mpv(_)|Player::Web(_));
+                    let was_active=matches!(player,Player::Local(_)|Player::Mpv(_)|Player::Web(_)|Player::Own(_));
                     let mut single = cfg.clone();
                     single.mode=4;
                     let result=player.advance(&single);

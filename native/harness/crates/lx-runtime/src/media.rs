@@ -205,6 +205,9 @@ pub(crate) fn tracks_of(song: &Song, other: bool) -> [String; 4] {
         }
         return tracks;
     }
+    if let Some(Ok(tracks)) = crate::bus::lyrics(song) {
+        return tracks;
+    }
     let known = song.lyric_tracks().map(|v| v.and_then(|raw| decode(&raw)).unwrap_or_default());
     let empty = |t: &[String; 4]| t[0].trim().is_empty() && t[3].trim().is_empty();
     if !empty(&known) {
@@ -295,6 +298,27 @@ pub fn window_picture(raw: &[u8]) -> Option<image::RgbaImage> {
     let large = image.width() > 1920 || image.height() > 1200;
     Some(if large { image.resize(1920, 1200, image::imageops::FilterType::Triangle) } else { image }.into_rgba8())
 }
+/// The ending for a GIF or WebP with several frames.
+pub fn frames(raw: &[u8]) -> Option<&'static str> {
+    use image::{codecs::{gif::GifDecoder, webp::WebPDecoder}, AnimationDecoder};
+    let raw = std::io::Cursor::new(raw);
+    match image::guess_format(raw.get_ref()).ok()? {
+        image::ImageFormat::Gif => (GifDecoder::new(raw).ok()?.into_frames().take(2).filter(|f| f.is_ok()).count() > 1).then_some("gif"),
+        image::ImageFormat::WebP => WebPDecoder::new(raw).ok()?.has_animation().then_some("webp"),
+        _ => None,
+    }
+}
+/// The frames of such a file, one after the other, with how long each stays.
+pub fn play_frames(path: &Path) -> Option<impl Iterator<Item = (std::time::Duration, image::RgbaImage)>> {
+    use image::{codecs::{gif::GifDecoder, webp::WebPDecoder}, AnimationDecoder};
+    let file = std::io::BufReader::new(File::open(path).ok()?);
+    let all = if path.extension()?.eq_ignore_ascii_case("gif") { GifDecoder::new(file).ok()?.into_frames() } else { WebPDecoder::new(file).ok()?.into_frames() };
+    Some(all.map_while(|f| f.ok()).map(|f| {
+        // Browsers do not believe in very short ones either.
+        let stays = std::time::Duration::from(f.delay());
+        (if stays.as_millis() <= 10 { std::time::Duration::from_millis(100) } else { stays }, f.into_buffer())
+    }))
+}
 /// The same as a small file. What is transparent becomes white.
 pub fn picture_file(raw: &[u8]) -> Option<Vec<u8>> {
     let mut image = window_picture(raw)?;
@@ -318,6 +342,9 @@ pub(crate) fn smaller_picture(raw: &[u8]) -> Option<Vec<u8>> {
 }
 /// Address of the cover of an online song. Some platforms leave it out of their lists. Blocks.
 pub(crate) fn cover_address(v: &serde_json::Value) -> Option<String> {
+    if let Some(url) = crate::bus::cover(v) {
+        return Some(url);
+    }
     let m = &v["meta"];
     if let Some(known) = m["picUrl"].as_str().filter(|s| s.starts_with("http")) {
         return Some(if crate::song_index::owns(known) { known.into() } else { net::secure(&known.replace("{size}", "480")) });
@@ -490,6 +517,7 @@ pub fn load_in_steps(song:&Song,lyrics:bool,artwork:bool,folia:bool,early:&mut d
     }
     let mut info = Media::default();
     let mut tracks = crate::lyrics::find::chosen(song)
+        .or_else(|| crate::bus::lyrics(song)?.ok())
         .unwrap_or_else(|| song.lyric_tracks().map(|v| v.and_then(|raw| decode(&raw)).unwrap_or_default()));
     let own = tracks[0].is_empty() && tracks[3].is_empty();
     if song.is_local() {
@@ -559,7 +587,8 @@ pub fn load_in_steps(song:&Song,lyrics:bool,artwork:bool,folia:bool,early:&mut d
         }
         if artwork {
             ready(&tracks);
-            info.cover = remote_cover(&art, false).or_else(|| remote_cover(&cover_address(&v)?, false));
+            let own = crate::bus::cover(&v).and_then(|url| remote_cover(&url, false));
+            info.cover = own.or_else(|| remote_cover(&art, false)).or_else(|| remote_cover(&cover_address(&v)?, false));
         }
     }
     if tracks[0].contains("[awlrc:") {

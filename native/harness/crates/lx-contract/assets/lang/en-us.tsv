@@ -1,6 +1,8 @@
+ 毫秒	 ms
 + 从 {} 分段	+ New part at {}
 + 从现在分段	+ New part here
 + 新建	+ New
++ 新建分类	+ New group
 +新建	+ New
 -play 只支持 type=songList	-play only supports type=songList
 -play 缺少歌单名称	-play needs the name of a playlist
@@ -30,6 +32,7 @@
 30 分钟后暂停	Pause in 30 minutes
 30 条	30
 31 Hz 到 16 kHz 十个频段，每段 ±15 dB，内置原版 9 套曲线，可另存自己的预设。也作用于 MPV 引擎。	Ten bands from 31 Hz to 16 kHz, ±15 dB each, with the nine curves of the original and your own presets. Also works with MPV.
+31、62、125、250、500 Hz 和 1、2、4、8、16 kHz 十个频段的增益	Gain of the ten bands 31, 62, 125, 250, 500 Hz and 1, 2, 4, 8, 16 kHz
 320K · 高品音质	320K · High
 320K 高品	320K High
 320K 高品音质	320K High
@@ -52,6 +55,7 @@ B站	Bilibili
 Cookie 中缺少 MUSIC_U 或 MUSIC_A	The cookie has no MUSIC_U or MUSIC_A
 Cookie 中缺少 QQ 账号或音乐凭证	The cookie has no QQ number or music key
 Cookie 中缺少 SESSDATA	The cookie has no SESSDATA
+Cookie 中缺少 sessionid	The cookie has no sessionid
 Cookie 中缺少 userid 或 token	The cookie has no userid or token
 Cookie 格式无效，应类似 名称=值; 名称=值	Invalid cookie. It looks like name=value; name=value
 Cookie 过长	The cookie is too long
@@ -62,6 +66,7 @@ English	English
 FLAC · 无损音质	FLAC · Lossless
 FLAC 无损	FLAC
 FLAC 无损音质	FLAC Lossless
+FLAC、ALAC 和 WAV 是无损的，MP3 和 AAC 文件更小	FLAC, ALAC and WAV are lossless, MP3 and AAC files are smaller
 Folia 对接	Folia link
 Folia 已经通过「Folia 对接」连着，舞台推送暂停	Folia is connected through the Folia link; pushing to the stage is paused
 Folia 歌词舞台	Folia lyric stage
@@ -85,6 +90,7 @@ LX_VST3_HOST_PATH 指向的宿主程序不存在	The program of LX_VST3_HOST_PAT
 Lofty 读取本地 FLAC/MP3/WAV/ALAC 标签、时长与内嵌封面。	Reads tags, length and covers of FLAC, MP3, WAV and ALAC files.
 MCP AI 协同服务（任何 AI 可控可改）	MCP server for AI
 MCP 停用	MCP off
+MCP 就绪	MCP ready
 MCP与同步	MCP & sync
 MPV 专业播放引擎	MPV engine
 MPV 加载超时	MPV took too long to load
@@ -97,10 +103,12 @@ MPV 无法使用该输出设备，请选择系统默认输出	MPV can't use this
 MPV 无法打开音频设备，请在设置中选择其他输出设备或原生引擎	MPV can't open the audio device. Choose another device or the Rust engine in Settings
 MPV 无法解码或输出此音频	MPV can't decode or play this sound
 MPV 没有装好	MPV was not installed
+MPV 没有输出	MPV returned nothing
 MPV 程序的位置只能在这台电脑的窗口里选择	The path of MPV can only be chosen in the window on this computer
 MPV 设备查询超时	MPV took too long to list devices
 MPV 进程已退出	MPV has quit
 Mac 应用	Mac app
+OBS 浏览器源	OBS browser source
 QQ 音乐	QQ Music
 QQ 音乐扫码服务拒绝连接（{}）	The QQ Music scan service refused ({})
 QQ 音乐扫码服务重定向次数过多	Too many redirects from the QQ Music scan service
@@ -148,8 +156,10 @@ WebDAV 请求失败，{}	WebDAV failed: {}
 WebDAV 远程音乐列表	WebDAV music
 Windows 与浏览器使用的语言	The language of Windows, or of the browser for the web page
 Windows 切换深浅色时，自动更换主题	Changes the theme when Windows changes between light and dark
+Windows 放不了这个视频，请换成 H.264 编码的 MP4	Windows cannot play this video. Use an MP4 with H.264
 Windows 窗口	Windows
 [地址已隐藏]	[address hidden]
+config 要写成 {} 的形式	config has to be written as {}
 ffmpeg 没有输出	ffmpeg returned nothing
 macOS Apple Music 深空炭灰与玫瑰红点缀，通透毛玻璃侧栏与顶部 LCD 播控条。	Charcoal gray with rose red, a translucent sidebar and the playback bar at the top.
 macOS Apple Music 纯白画布 + 浅灰磨砂侧栏 + 标志性玫瑰红强调色。	White with a light gray sidebar and rose red.
@@ -181,11 +191,14 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 {} 小时前更新	Updated {} h ago
 {} 已匹配{}	{} matched{}
 {} 更新	Updated {}
+{} 有错，没有生效：{}	{} has a mistake and was not used: {}
+{} 有错：{}	{} has a mistake: {}
 {} 条	{} rules
 {} 条不喜欢规则	{} dislike rules
 {} 条规则	{} rules
 {} 次播放	{} plays
 {} 的歌单	Playlists of {}
+{} 的设置有错：{}	A setting of {} is wrong: {}
 {} 秒	{} s
 {} 秒后开始唱	Starts in {} s
 {} 米	{} m
@@ -213,6 +226,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 {}（优先）	{} (first)
 {}（低于请求）	{} (lower than asked)
 {}（已按设置自动切至下一首）	{} (skipped to the next song)
+{}（没有连接）	{} (not connected)
 {}，{} 项设置在这里用不了，已跳过	{}. {} settings don't apply here and were skipped
 {}，已改为直通播放。调整效果链可重新加载。	{}. Playing without effects. Change the chain to load it again.
 {}，正在重试（{}/{}）	{}. Trying again ({}/{})
@@ -227,20 +241,25 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 ‹ 平台音乐	‹ Accounts
 ‹ 我的曲库	‹ My library
 ‹ 搜索结果	‹ Results
-⏱{}分 ▾	⏱{} min ▾
-▶ 播放全部	▶ Play all
-● MCP 就绪	● MCP on
+● MCP 就绪	● MCP ready
 ✓ 保持展开	✓ Keep open
 ⠿ 拖动侧边栏	⠿ Drag the sidebar
 「{}」不再自动更新	"{}" is no longer updated at start
+「{}」不能再运行程序	“{}” can no longer run programs
 「{}」中重复的歌曲	Songs "{}" holds twice
+「{}」只能是 true 或 false	“{}” can only be true or false
+「{}」只能是 {}	“{}” can only be {}
 「{}」在其他程序里要用来打字，全局快捷键请加上 Ctrl、Alt 或 Win	"{}" is needed for typing. Add Ctrl, Alt or Win for shortcuts that work everywhere
 「{}」是内置预设，请换一个名称	"{}" is built in. Choose another name
 「{}」有新版本时{}提醒	"{}": {} new versions
 「{}」现在排在第 {} 位	"{}" is now number {}
 「{}」的值无效	"{}" has an invalid value
+「{}」的文件有错，仍用原来的设置：{}	The file of “{}” has a mistake, the settings stay as they were: {}
+「{}」编译在播放器里，没有单独的文件，已打开播放器所在的位置。点「编辑」会生成一份可以修改的配置文件	“{}” is part of the player and has no file of its own, so the folder of the player was opened. “Edit” makes a settings file you can change
 「{}」缺少视频编号，无法操作收藏夹	"{}" has no video id
 「{}」要以 -- 开头，每行一个	"{}" must begin with --, one per line
+「{}」要是 {} 到 {} 之间的整数	“{}” has to be a whole number from {} to {}
+「{}」要用引号写成文字	“{}” has to be text in quotes
 「{}」转换失败：{}	"{}" failed: {}
 「{}」里已经有了	"{}" already has it
 「{}」里有 {} 首歌曲可能重复	"{}" may have {} songs twice
@@ -249,6 +268,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 「歌名」「歌手」「专辑」「平台」「音质」会换成每首歌自己的内容，其他文字和符号照样保留。例如「歌手 - 专辑 - 歌名 [音质]」得到「周杰伦 - 叶惠美 - 晴天 [无损].flac」。没有专辑等信息时自动省略。	These words are replaced for every song: 歌名 title, 歌手 artist, 专辑 album, 平台 platform, 音质 quality. Everything else stays. "歌手 - 专辑 - 歌名 [音质]" gives "周杰伦 - 叶惠美 - 晴天 [无损].flac". What a song does not have is left out.
 一个音源没有找到时，最多问几个	How many are asked when one does not find the song
 一次可以转换 1 到 1000 个文件	Convert 1 to 1000 files at a time
+一首快放完时提前缓冲下一首	Buffer the next song before this one ends
 三段均衡器测试音轨 (44.1kHz WAV)	44.1 kHz WAV
 上一级	Up
 上一首	Previous
@@ -292,6 +312,8 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 不保存	None
 不再	ignore
 不再优先使用	Don't use first
+不再保持展开	Do not keep it open
+不再允许运行程序	Stop Allowing Programs
 不再提醒新版本	Ignore new versions
 不喜欢	Don't play again
 不喜欢的歌曲	Disliked songs
@@ -311,7 +333,10 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 不用打开窗口就能切歌、开关歌词	Change songs and lyrics without opening the window
 不能从备份导入网络文件路径	Network paths can't be imported from backups
 不能从备份导入音频直链	Links can't be imported from backups
+不能使用录音的保存位置「{}」：{}	Recordings cannot be saved in “{}”: {}
+不能写入录音文件：{}	The recording cannot be written: {}
 不能拖出屏幕	Keep inside the screen
+不能运行批处理文件，请写真正的程序	Batch files can't be run. Name the program itself
 不认识这种格式	Unknown format
 不认识这种音质	Unknown quality
 不透明度	Opacity
@@ -328,9 +353,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 专辑为空或曲目未公开	The album is empty or not public
 专辑封面	Album covers
 两种方式用的是同一份歌单和设置	Both use the same playlists and settings
+两者都录	Both
 严格音质	Strict quality
 个人文件夹	Home
 个歌单	playlists
+中文字体	Chinese fonts
 临时列表	Temporary list
 为了安全，只能在运行 LX Music 的电脑的应用窗口里选择	For safety this can only be chosen in the app window on the computer that runs LX Music
 主机	Host
@@ -354,12 +381,16 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 云端数据格式无效	Invalid cloud data
 云端歌单一直在变化，请稍后再试	The playlists in the cloud keep changing. Try again later
 云端的全部歌单会换成本机的歌单，其他设备同步后也会随之改变。	All playlists in the cloud become those of this computer. Other devices follow when they sync.
-云端的全部歌单会换成这台电脑的歌单，确定吗？	All playlists in the cloud become those of this computer. Continue?
+云端的全部歌单会换成本机的歌单，确定吗？	All playlists in the cloud will be replaced by the ones on this device. Continue?
 云端的自定义音源会换成已启用的音源，确定吗？	The sources in the cloud become the enabled ones. Continue?
 云端的自定义音源会换成本机已启用的音源。	The sources in the cloud become the enabled ones of this computer.
 云端还没有歌单	No playlists in the cloud yet
 云端还没有自定义音源	No sources in the cloud yet
 人声	Vocal
+人声提前	Voice earlier by
+人声比听到的提前多少毫秒，人声总是慢半拍时调大	How many milliseconds earlier the voice is put. Raise it when the voice is always late
+人声音量	Voice level
+人声音量，百分比	Voice level in percent
 仅	Only on
 仅使用公开免费音源	Only free songs
 仅写自身数据区	Writes its own data only
@@ -373,6 +404,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 从下方列表添加效果器	Add effects from the list below
 从下方列表添加效果器。音频按从上到下的顺序处理。	Add effects from the list below. Sound runs from top to bottom.
 从原版 LX Music 导入	Import from the original LX Music
+从字体文件导入。使用后整个界面都换成它，缺少的字由主题的字体补上。	Imported from a font file. The whole interface uses it once chosen, and the theme's font fills in missing characters.
 从平台歌单移除	Remove from the platform playlist
 从平台歌单移除 {} 首歌曲？其他设备上也会一起移除。	Remove {} songs from the platform playlist? They also disappear on your other devices.
 从播放列表移除	Remove from the queue
@@ -404,10 +436,13 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 使用	Use
 使用 GBK 编码	Use GBK
 使用中	In use
+使用主题自己的字体。	Uses the font that comes with the theme.
 使用代理	Use a proxy
 使用另一台电脑显示的地址和连接码	With the address and code it shows
+使用哪一个	Which one to use
 使用时自动启动	Starts when needed
 使用独立 MPV 进程播放本地或已缓冲音频，支持倍速、跳转与循环。	Plays through a separate MPV process.
+使用电脑上安装的任意一款字体，缺少的字由主题的字体补上。	Uses any font installed on the computer. The theme's font fills in missing characters.
 使用这个程序	Use this program
 使用这份歌词	Use these lyrics
 使用这张图片	Use this picture
@@ -430,8 +465,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 保存上传文件失败: {}	Can't save the uploaded file: {}
 保存上传脚本失败: {}	Can't save the uploaded script: {}
 保存为新预设…	Save as new preset…
+保存位置	Save in
+保存位置，要写完整路径，空的时候用下载目录里的「录音」文件夹	Where to save, as a full path. Empty: the folder 录音 in that of the downloads
 保存到哪个文件夹	Save to which folder
 保存在 plugins/themes/aurora-studio.plugin.json，修改色值保存即可热重载生效。	Saved in plugins/themes/aurora-studio.plugin.json. Change the colors and save to see them.
+保存字体失败：{}	The font cannot be saved: {}
 保持展开	Keep open
 修改	Edit
 修改…	Change…
@@ -441,10 +479,17 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 倍速播放时保持原调	Keep the pitch at other speeds
 倾诉	Tilt
 停止	Stop
+停止 {}	Stop {}
+停止录音	Stop recording
+停止播放并关闭后台服务	Stops the music and the background service
 停止测试	Stop the test
+停止试音	Stop Test
 停止键	Stop key
 停用	Off
+允许	Allow
 允许 Folia 搜歌、读取我的列表并控制播放	Let Folia search, read My Lists and control playback
+允许…	Allow…
+允许「{}」运行这台电脑上的程序？	Allow “{}” to run programs on this computer?
 先尝试	First
 先扫描本机的 VST3 插件，再从下方添加。音频按从上到下的顺序处理。	Scan for VST3 effects, then add them below. Sound runs from top to bottom.
 全局快捷键	Global shortcuts
@@ -484,6 +529,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 其他设备连接时使用的端口，默认 23332	Other devices connect to this port, usually 23332
 内容太多，只显示一部分。可以直接输入路径。	Too much to show all of it. You can type the path.
 内置原生	Built in
+内置插件的 id 不能改	The id of a built-in plugin cannot be changed
 内置无损试音	Built-in samples
 内置音效	Built-in
 写入失败: {}	Can't write: {}
@@ -493,13 +539,19 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 出错	Error
 出错：{}	Error: {}
 分别选择一个浅色主题和一个深色主题	Choose a light and a dark theme
+分成两个文件	Two files
 分段设置	By section
+分类	Category
+分类不存在	There is no such group
+分类名称	Name of the group
+分类名称最多 24 个字	Names of groups have at most 24 characters
 分类还在加载，请稍后再试	Categories are still loading
 切到下一首时不用等待	No wait at the change to the next song
+切换显示方式	Change the view
+切歌、歌词变化时运行，开头有全部接口的说明	Runs when the song or line changes. Explains the whole API at the top
 列表	Lists
 列表地址	Address of the list
 列表循环	Repeat list
-列表循环 ▾	Repeat list ▾
 列表是一个 JSON 文件，格式与原版的 GitCode 音乐索引相同，歌曲路径从它所在的位置算起。清空地址后不再使用。	The list is a JSON file like the GitCode music index of the original. Paths of songs start where it is. Clear the address to stop using it.
 列表里还没有歌曲	There are no songs in this list yet
 刚刚	just now
@@ -511,9 +563,13 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 删除「{}」？	Delete "{}"?
 删除「{}」？文件会保留在插件目录的 .removed 文件夹。	Delete "{}"? Its file stays in .removed in the plugin folder.
 删除「{}」？文件会移到插件目录的 .removed 文件夹。	Delete "{}"? Its files are moved to .removed in the plugin folder.
+删除分类	Delete group
+删除分类…	Delete group…
+删除分类「{}」？里面的插件不会删除，仍在原来的分组。	Delete the group “{}”? Its plugins are not deleted and stay in their own group.
 删除均衡器预设「{}」？	Delete equalizer preset "{}"?
 删除失败：{}	Can't delete: {}
 删除布局预设「{}」？	Delete the layout preset “{}”?
+删除我设置的	Delete my key
 删除插件	Delete plugin
 删除插件…	Delete…
 删除歌单	Delete playlist
@@ -527,6 +583,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 删除预设	Delete preset
 删除预设「{}」？	Delete preset "{}"?
 刷新	Refresh
+前进 10 秒	Forward 10 seconds
 前面还有 {} 首	{} earlier songs
 剩余 {} 分，选此关闭	{} min left, choose to turn off
 剪切	Cut
@@ -548,11 +605,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 升降调	Pitch
 单曲	Songs
 单曲循环	Repeat song
-单曲循环 ▾	Repeat song ▾
 单行	Single
 卫生间	Bathroom
 原声	Off
 原声音量	Dry
+原声音量（%）	Dry level (%)
 原平台无法下载时，用其他平台的同一首歌	Downloads the same song elsewhere if its platform fails
 原文件无法删除	The original file can't be deleted
 原样输出	Unchanged output
@@ -588,23 +645,32 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 另一个播放引擎，能独占输出设备、指定采样率，也用来播放 MV	Another engine, which can use an output device alone and at a fixed sample rate. Music videos need it too
 另一个播放引擎，能独占输出设备和指定采样率。这台电脑还没有安装	Another engine, which can use an output device alone and at a fixed sample rate. Not installed yet
 另外添加的文件夹	Added folder
-只接受 512 MiB 以内的非空音频	Only files up to 512 MiB are accepted
+只听声音	Sound only
+只录播放器	Player only
+只录麦克风	Microphone only
 只支持 HTTP 代理	Only HTTP proxies are supported
 只支持 HTTPS 地址	Only HTTPS addresses are supported
 只有 MPV 引擎需要另外安装程序	Only the MPV engine needs a program to be installed
 只有平台指纹匹配，请核对候选结果	Only the platform's fingerprint matches. Check the results
+只有播放器	The player only
+只有播放器时，其他程序的声音不会录进去。在浏览器网页里发声时要选电脑的全部声音	With the player only, other programs are not recorded. Choose everything when a page in the browser makes the sound
 只有桌面客户端能显示视频	Only the desktop window can show videos
 只用公开的免费歌曲	Only free public songs
 只留下转换后的文件	Only the converted file stays
 只能删除自己保存的预设	Only your own presets can be deleted
+只能在运行播放器的电脑上允许	This can only be allowed on the computer that runs the player
+只能在运行播放器的电脑上打开。位置：{}	It can only be opened on the computer that runs the player. Place: {}
 只能按 name、artist、album、duration 或 platform 排序	Sort by name, artist, album, duration or platform
 只能清空最近播放和待播清单	Only history and the queue can be cleared
 只能调整自己歌单里的顺序	Only your own playlists can be reordered
 只能转换本地或已下载的歌曲，请先下载	Only local and downloaded songs can be converted. Download it first
 只读取当前目录中的音乐文件，切换目录后需重新连接。凭据仅在内存中保留，关闭曲库插件即断开。	Only reads music in this folder. The password stays in memory and is forgotten when the plugin is turned off.
 只读受限目录	Reads chosen folders
+可以执行命令: {}	May run commands: {}
 可以把文件转换为 FLAC、ALAC、WAV、MP3 或 AAC，标签与封面会保留	Converts files to FLAC, ALAC, WAV, MP3 or AAC. Tags and covers are kept
 可以用 JavaScript 开发自己的插件。编辑后保存，立即生效	You can write your own in JavaScript. Changes apply when saved
+可以用图片、GIF 动图和视频。视频没有声音，看不见时自动暂停；关闭「动画」后停住不动	A picture, an animated GIF or a video. Videos are silent and pause while out of sight. They stand still when Animations is off
+可以选已安装的任意字体，也可以导入字体文件，导入的字体是插件	Choose any installed font or import a font file. Imported fonts are plugins
 可用插件	Available
 可用插件 {}	Available: {}
 可用插件 {} / {}	Available: {} / {}
@@ -626,6 +692,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 同名歌单	Same name
 同时下载	Downloads at a time
 同时保存歌词文件	Save lyrics files
+同时运行的程序太多	Too many programs are running at once
 同歌手作品	More by this artist
 同步与备份插件已停用	The backup plugin is off
 同步前的备份	Backups before syncing
@@ -642,9 +709,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 同目录放入同名 LRC 即可显示歌词	Put an LRC file of the same name next to the song to see lyrics
 名称	Name
 名称=值; 名称=值	name=value; name=value
+后退 10 秒	Back 10 seconds
 后面还有 {} 首	{} more songs
 向识曲服务查询中	Asking the services
 听不出这首歌的音高：{}	Could not hear the pitch of this song: {}
+听歌时做事	While Listening
 听歌识曲	Recognize
 听歌识曲插件	Recognition plugin
 听歌识曲插件已停用	The recognition plugin is off
@@ -664,6 +733,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 启用插件	Turn on
 周一	Mon
 命令无效：{}	Invalid command: {}
+命令请发到 /api/command	Send commands to /api/command
 命名方式里必须有「歌名」	File names must contain the title
 和	 and 
 咪咕	Migu
@@ -693,8 +763,9 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 图片	Pictures
 图片不能超过 40 MB	Pictures can't be larger than 40 MB
 图片遮盖	Picture cover
+在 OBS 里添加「浏览器」来源并填入地址，背景透明，不用显示歌词窗口。字体、字号和颜色跟随上面的设置	Add a Browser source in OBS and enter this address. The background is transparent and the lyrics window is not needed. Font, size and colours follow the settings above
 在 acrcloud.com 创建 Audio & Video Recognition 项目后获得。Secret 使用 Windows 账户加密保存。	You get these from an Audio & Video Recognition project at acrcloud.com. The secret is encrypted with your Windows account.
-在 acrcloud.com 创建 Audio & Video Recognition 项目后获得。Secret 加密保存在运行 LX Music 的电脑上。	You get these from an Audio & Video Recognition project at acrcloud.com. The secret is kept encrypted on the computer that runs LX Music.
+在 acrcloud.com 创建 Audio & Video Recognition 项目后获得。Secret 加密保存在运行 LX Music 的设备上。	From an Audio & Video Recognition project at acrcloud.com. The secret is stored encrypted on the device LX Music runs on.
 在{}没有找到「{}」的同一版本，没有收藏	The same version of "{1}" was not found on {0}, so nothing was saved
 在任务栏图标上显示进度	Progress on the taskbar icon
 在任务栏显示	Show on the taskbar
@@ -702,14 +773,18 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 在其他程序里也能使用	Also works in other programs
 在另一台电脑的同步设置中查看。以前连接过的设备可以不填连接码。	Shown in the sync settings of the other computer. Devices that connected before need no code.
 在左上角输入歌名、歌手，或粘贴歌单链接	Enter a title or artist at the top left, or paste a playlist link
+在左侧加一页，有按钮、开关、歌曲和子页面	Adds a page on the left with buttons, switches, songs and tabs
 在控制中心显示	Show in Control Center
+在搜索页显示热门搜索	Show popular searches on the search page
 在搜索页显示网易云、QQ、酷狗、酷我和咪咕的热门搜索词，每半小时更新一次。	Shows what is searched most on NetEase, QQ, Kugou, Kuwo and Migu. Updated every half hour.
 在播放器所在电脑出声	Playing on the computer of the player
 在播放栏和歌词页显示内嵌图片、同目录封面或平台专辑图。	Shows covers from files, folders or platforms in the playback bar and on the lyrics page.
+在曲库中打开	Open in the library
 在本机保存收藏、历史、待播清单和自建歌单。	Keeps favorites, history, queue and your playlists on this computer.
 在本机记录最近的搜索词，条数可在设置中调整，可清空或关闭。	Remembers recent searches on this computer. Choose how many in Settings.
 在歌曲列表里标出来自哪个平台	Shows in lists which platform a song is from
 在歌曲旁边存一个同名的 .lrc 文件，给不显示内嵌歌词的播放器用	An .lrc file with the same name beside the song, for players that do not show lyrics from inside
+在歌词页播放歌曲的视频，可以随时在画面和只听声音之间切换。支持哔哩哔哩歌曲（360p 到 8K）、本地视频文件和视频直链，可全屏。	Plays the video of a song on the lyrics page. Switch between picture and sound only at any time. Works with Bilibili songs (360p to 8K), local video files and direct video links, also in full screen.
 在歌词页播放歌曲的视频，画面由 MPV 解码。支持哔哩哔哩歌曲（360p 到 8K）、本地视频文件和视频直链，可全屏。	Plays the video of a song on the lyrics page with MPV. Bilibili (360p to 8K), local files and links, also full screen.
 在歌词页查看歌曲的热门评论和最新评论，支持网易云、QQ、酷狗、酷我、咪咕和汽水音乐。只在打开评论时联网。	Popular and new comments from NetEase, QQ, Kugou, Kuwo, Migu and Soda Music on the lyrics page. Goes online only when you open them.
 在歌词页随音乐起伏	Moves with the music on the lyrics page
@@ -717,6 +792,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 在浏览器登录该平台后，从开发者工具的请求头中复制 Cookie。验证通过后加密保存在这台电脑上。	Sign in to the platform in a browser and copy the cookie from the request headers in its developer tools. It is checked, encrypted and kept on this computer.
 在浏览器里打开，可留在后台播放	Opens in your browser and plays on in the background
 在独立进程中加载 VST3 效果器，可排序、旁通、打开插件界面，并自动保存参数。用于 Rust 原生引擎。	Loads VST3 effects in a separate process. Reorder, bypass, open their windows; settings are saved. For the Rust engine.
+在电脑桌面上显示歌词	Show lyrics on the desktop
 在程序坞图标上显示进度	Progress on the Dock icon
 在系统媒体面板中显示	Show in the system media panel
 在线	Online
@@ -727,11 +803,13 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 在网页中打开	Open web page
 在菜单栏显示图标	Icon in the menu bar
 在菜单栏显示歌词	Lyrics in the menu bar
+在车载屏幕上显示歌词	Lyrics on the Car Screen
 在运行 LX Music 的 Windows 电脑上，其他程序里也能使用	Works in all programs on the Windows computer that runs LX Music
 在运行 LX Music 的 Windows 电脑上，点击网页里的链接时搜索、打开歌单或播放	Links on web pages search, open playlists or play on the Windows computer that runs LX Music
 在运行 LX Music 的电脑上，其他程序里也能使用	Also in other programs, on the computer that runs LX Music
 在运行 LX Music 的电脑上，点击网页里的链接时搜索、打开歌单或播放	Links on web pages search, open playlists or play, on the computer that runs LX Music
 在运行 LX Music 的电脑的窗口里选择	Choose it in the window of the computer that runs LX Music
+在运行播放器的设备上录音，保存位置在「设置」里	Records on the device the player runs on. The folder is in Settings
 在这台设备出声	Playing on this device
 地址	Address
 地址以 https:// 或 http:// 开头，留空则清除设置	Addresses begin with https:// or http://. Empty deletes the settings
@@ -743,7 +821,9 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 均衡器 {}	EQ {}
 均衡器只有 10 个频段	The equalizer has 10 bands
 均衡器：{}	Equalizer: {}
+填写	Enter
 填写…	Enter…
+填写秒数…	Type the seconds…
 填歌名，或「歌名 歌手」。没填的平台会跳过。每个平台取第一条搜索结果，逐档请求地址并读取文件开头，核对真实音质。	Enter a title, or title and artist. Empty platforms are skipped. The first result of each platform is requested in every quality and its file is checked.
 填歌名，或「歌名 歌手」，没填的平台会跳过。会逐档请求地址并读取文件开头，核对真实音质。	Enter a title, or title and artist. Empty platforms are skipped. Every quality is requested and its file is checked.
 填进 AI 助手的 MCP 设置里	Goes into the MCP settings of the AI assistant
@@ -753,14 +833,16 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 声音	Sound
 声音从哪里出来	Where the sound comes from
 声音从打开的网页里出来，服务器和 NAS 不需要声卡。音效插件对它不起作用。	The sound comes from the open web page, so servers and NAS need no sound card. Sound effects don't apply.
+声音原样输出，不经过音效和音量平衡	Untouched output, without effects and loudness balance
 声音断续时调大，调大后效果器反应会慢一点	Raise it when the sound breaks up. Effects then react a little later
-声音由运行本程序的电脑采集	The computer that runs LX Music records
+声音由运行本程序的设备采集	Sound is captured by the device LX Music runs on
 声音绕着听者缓慢旋转，可调距离与转速，建议佩戴耳机。	The sound slowly circles the listener. Best with headphones.
 声音距离	Distance
 备份与 WebDAV 同步插件已停用，请在插件中心启用	The backup plugin is off. Turn it on in Plugins
 备份文件 (*.lxmc;*.json)	Backups (*.lxmc;*.json)
 备份超过 64 MiB	The backup is larger than 64 MiB
 复制	Copy
+复制地址	Copy address
 复制歌名	Copy title
 复制歌词	Copy lyrics
 复制结果	Copy results
@@ -768,6 +850,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 外观	Appearance
 外语歌词下面加上中文翻译	A Chinese translation below foreign lyrics
 外部进程插件必须显式声明权限范围	Plugins with their own process must list their permissions
+多了一个逗号	There is a comma too many
 多声道音频只能转换为 WAV、MP3 或 AAC	Sound with more channels can only become WAV, MP3 or AAC
 多少分钟后停止	Stop after minutes
 多少分钟后停止播放（1 到 1440）	Stop playing after minutes (1 to 1440)
@@ -779,9 +862,13 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 失败	Failed
 好	OK
 字体	Font
+字体「{}」已经导入过	The font “{}” was already imported
+字体名称无效	The name of the font is not valid
+字体文件超过 120 MB	The font file is larger than 120 MB
 字号	Size
 存为歌单	Save as playlist
 存为预设	Save as preset
+存成什么格式	The format of the file
 安全拦截 [{}]: {}	Blocked [{}]: {}
 安全门禁拒绝启用: {}	Can't enable: {}
 安装 MPV 时出错	Something went wrong while installing MPV
@@ -794,11 +881,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 官方主题不能直接修改，请先新建一个主题	Official themes can't be changed. Create your own first
 官方插件不能删除，可以停用	Official plugins can't be deleted, only turned off
 官方插件运行时已就绪	Official plugins are ready
-定时停 ▾	Sleep ▾
 定时停止	Sleep timer
 定时停止前播完当前歌曲	Sleep timer lets the song end
 定时停止播放	Sleep timer
 定时停止播放时间已到，已自动暂停	Time is up. Playback is paused
+定时停止时先放完当前这首	The sleep timer lets the song finish
 定时停止：这首歌已播完	Sleep timer: this song has ended
 定时时间已到，播完这首歌后停止	Time is up. Playback stops after this song
 实时消息过大	The message is too large
@@ -811,12 +898,15 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 宽松	Relaxed
 对方完全改成和本机一样	Make the other device the same as this one
 对方覆盖本机	Replace this side
+对着麦克风说话，绿条会跟着动	Speak into the microphone and the green bar moves
 对齐	Alignment
 对齐方式只能是 left、center 或 right	Alignment is left, center or right
 导入	Import
 导入…	Import…
 导入备份	Import a backup
 导入失败:	Import failed:
+导入字体文件	Import a font file
+导入字体文件…	Import a font file…
 导入导出 LXMC/JSON 歌单与全库备份；与 WebDAV 云端自动同步歌单，兼容原版文件，也可存取自定义音源。	Imports and exports playlists and the whole library, and syncs playlists over WebDAV with files the original can read. Can also store custom sources.
 导入本地歌曲	Import local songs
 导入本地歌词…	Import Lyrics File…
@@ -829,6 +919,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 导入歌词文件	Import a lyrics file
 导入歌词文件…	Import a lyrics file…
 导入此文件夹	Import this folder
+导入的字体	Imported fonts
 导入自定义音源（.js）后，就能播放各平台的歌曲	Import a custom source (.js) to play songs from the platforms
 导入落雪音源脚本（.js）后，可以播放各平台的完整歌曲。没有音源时只能播放免费歌曲和本地音乐。	Import LX source scripts (.js) to play full songs from the platforms. Without them only free songs and local music play.
 导入选中的 {} 首	Import {} selected songs
@@ -845,6 +936,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 导出脚本…	Export script…
 导出设置	Export settings
 导出音源脚本	Export source script
+封面	Cover
 封面图片存进歌曲文件里，在其他播放器、手机和车机上也能看到	The cover is stored in the song file, so other players, phones and cars show it too
 小	Small
 小调	Minor
@@ -856,6 +948,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 小键盘 /	Numpad /
 小键盘 0	Numpad 0
 小键盘 {}	Numpad {}
+少了逗号或括号	A comma or bracket is missing
 尚未同步歌单	Not synced yet
 尚未扫描	Not scanned yet
 就是这首	This is it
@@ -884,6 +977,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 已从歌单移除{}	Removed {} from the playlist
 已保存	Saved
 已保存为本地歌单「{}」（共 {} 首）	Saved as "{}" ({} songs)
+已保存到「下载」文件夹：{}	Saved to Downloads: {}
 已保存均衡器预设「{}」	Saved preset "{}"
 已保存布局预设「{}」	Saved the layout preset “{}”
 已保存并热重载插件: {}	Plugin saved: {}
@@ -898,6 +992,8 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 已停止：	Stopped:
 已停止：{}	Stopped: {}
 已停用	Off
+已允许	Allowed
+已允许「{}」运行程序	“{}” may run programs now
 已关闭	off
 已关闭 Folia 对接	Folia connection off
 已关闭 Folia 歌词舞台推送	Folia lyric stage off
@@ -905,6 +1001,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 已切换预设: {}	Preset: {}
 已创建并挂载用户插件: {} ({})	Plugin created: {} ({})
 已删除「{}」，文件保留在插件目录的 .removed 文件夹	Deleted "{}". Its files are in .removed in the plugin folder
+已删除分类「{}」，里面的插件不受影响	Group “{}” deleted. Its plugins are not affected
 已删除自建歌单	Playlist deleted
 已删除该条识别记录	Deleted
 已加入下载: {}{}	Downloading: {}{}
@@ -922,6 +1019,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 已取消屏蔽	Shown again
 已取消收藏	Removed from favorites
 已启用	On
+已唱部分的颜色	Colour of what is sung
 已唱颜色	Sung color
 已在 WebDAV 新建歌单备份	Created a backup on WebDAV
 已在下载列表中	Already in the list
@@ -957,7 +1055,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 已开启 Folia 歌词舞台推送	Folia lyric stage on
 已开启定时停止：{} 分钟后自动暂停播放	Playback pauses in {} minutes
 已开启自动同步	Automatic sync on
-已录取 {} 秒，共 12 秒	{} of 12 seconds recorded
+已录取 {} 秒，共 {} 秒	{} of {} seconds recorded
 已恢复 {} 默认配置	Restored {}
 已恢复到该备份	Restored from the backup
 已恢复官方默认实现: {}	Restored: {}
@@ -983,6 +1081,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 已收藏到「{}」	Saved to "{}"
 已断开同步	Disconnected
 已新建「{}」	Created "{}"
+已新建分类「{}」	Group “{}” created
 已新建插件「{}」	Created plugin "{}"
 已新建歌单「{}」	Created "{}"
 已显示	Shown
@@ -1008,7 +1107,10 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 已经下载过了	Already downloaded
 已经换了一首歌	Another song is playing now
 已经收藏过了，见歌单「{}」	Already saved as "{}"
+已经有「{}」这个分类了	There is a group named “{}” already
 已经有同名的文件夹	There is a folder of that name already
+已经有这个分类了	There is a group with this name already
+已记住，以后播放这首歌都用你设置的调	Remembered: this song always plays with your key
 已连接	Connected
 已连接 Folia	Connected to Folia
 已连接 Folia（端口 {}）	Connected to Folia (port {})
@@ -1025,6 +1127,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 布局应为 JSON 对象	The layout must be a JSON object
 布局无效：{}	Invalid layout: {}
 布局预设	Layout presets
+布局：拖动界面上的部件	Layout: drag the parts of the interface
 平台	Platform
 平台专有档位，无法请求	Only for this platform's members
 平台暂未开放该请求（{}）	The platform refused ({})
@@ -1060,13 +1163,17 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 开发说明	Developer guide
 开启	on
 开启同步	Turn on sync
+开启环绕	Turn the sound around you
 开启自动同步	Turn on automatic sync
 开头的落雪	, a
 开始	Start
+开始录音	Start recording
 开始扫描 VST3 插件	Scanning for VST3 effects
 开始测试	Start
 开始识别	Start
 开放 API 端口	OpenAPI port
+开机后自动启动	Start with the Device
+开车时用的大字界面，和车载屏幕上的歌单、歌名、歌词。安卓车机上自动打开。	A large view for driving, and your lists, song names and lyrics on the screen of the car. Turns on by itself on Android head units.
 当前不是本地歌单，无法移除曲目	Songs can only be removed from your own playlists
 当前列表不可播放	This list can't be played
 当前列表没有可收藏的歌曲	No songs to save
@@ -1083,18 +1190,38 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 当前环境不支持导入设置	Settings can't be imported here
 当前音乐来源已切换为「{}」	Source: {}
 当前预设恢复默认	Reset this preset
+录下麦克风的人声、播放器的声音，或者两者都录。直播歌词和 K 歌里也有录音按钮	Records your voice through the microphone, the sound of the player, or both. The live lyrics and karaoke have a record button too
+录什么	What to record
+录什么：both 两者都录，voice 只录麦克风，music 只录播放器，split 分成两个文件	What to record: both, voice for the microphone, music for the player, or split for two files
+录出来人声比伴奏慢时调大，用蓝牙耳机时常常需要	Raise it when the voice comes after the music in the recording, as often with Bluetooth headphones
 录取 12 秒电脑声音或麦克风，比对 Shazam、酷狗和网易云，可选 ACRCloud。仅在点击识别后采集，录音不保存。	Records 12 seconds from the computer or microphone and asks Shazam, Kugou and NetEase, optionally ACRCloud. Only records after you click, and keeps nothing.
-录取 12 秒电脑播放的声音，录音不会保存	Records 12 seconds of what the computer plays. Nothing is kept
+录取 {} 秒电脑播放的声音，录音不会保存	Records {} seconds of what the computer plays. Nothing is kept
 录屏软件找不到歌词窗口时开启	Use this when recording software can't find the window
+录屏软件抠像时选一种纯色。显示方式选「直播」时，窗口可以被录屏软件找到	Choose a plain colour to key it out in a recording program. With the mode Live, recording programs can find the window
+录音	Record
+录音、K 歌的音高和听歌识曲都用这一个	Used for recordings, the pitch when singing and song recognition
+录音写不进文件：{}	The recording cannot be written: {}
 录音已中断	Recording was interrupted
+录音已保存	Recording saved
+录音已保存到 {}	Recording saved in {}
+录音已保存到 {}，但是没有录到声音，请检查麦克风和播放设备	Recording saved in {}, but no sound was recorded. Check the microphone and the output device
+录音已保存到 {}，但是没有录到播放器的声音。声音从网页发出时，请把「音乐来自」改成电脑的全部声音	Recording saved in {}, but the player was silent. If a web page makes the sound, set “Music from” to everything on this computer
+录音已保存到 {}，但是没有录到电脑的声音，录的时候要在这台电脑上播放歌曲	Recording saved in {}, but the computer was silent. Play a song on this computer while recording
+录音已保存到 {}，但是麦克风没有声音，请检查系统里选的麦克风	Recording saved in {}, but the microphone was silent. Check which one the system uses
+录音已保存到 {}，这个系统不能单独录播放器的声音，其他程序的声音也录进去了	Recording saved in {}, other programs were recorded too, because this system cannot tell them apart
+录音插件	The recorder plugin
+录音插件已停用	The recorder plugin is off
+录音插件已停用，请在插件中心启用	The recorder plugin is off. Turn it on in the plugin centre
+录音文件已关闭	The recording file is closed
+录音的保存位置必须是完整路径	The folder for recordings has to be a full path
 录音设备已断开（{}）	The recording device was removed ({})
+录音设备已断开，前面的已经保存（{}）	The recording device is gone. What was recorded before is saved ({})
+录音设备没有准备好	The recording device is not ready
+录音设置…	Recording settings…
 录音（仅识别时）	Records while recognizing
 待播 {}	Queue {}
 待播清单	Queue
 微信	WeChat
-微信扫码或粘贴 Cookie…	WeChat or cookie…
-微信扫码登录 QQ 音乐	Sign in to QQ Music with WeChat
-微信登录 QQ 音乐	Sign in to QQ Music with WeChat
 微信登录未返回授权码	WeChat returned no code
 微信登录票据交换失败	WeChat did not accept the ticket
 微内核启动 · lx-kernel v0.3 (无特权全插件 + MCP 协同)	Started
@@ -1112,18 +1239,21 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 快退 5 秒	Back 5 seconds
 总在其他窗口之上	Always on top
 总在最前	Always on top
+总是	Always
 恢复	Restore
 恢复全部默认快捷键？	Restore all shortcuts?
 恢复到这个备份？已连接的设备也会随之更改，当前内容会先备份。	Restore this backup? Connected devices change too. The current playlists are backed up first.
 恢复原声	Turn all off
 恢复原始时间（现在 {} 秒）	Original timing (now {} s)
+恢复原来的时间	Original timing
+恢复原来的时间（现在 {} 秒）	Original timing (now {} s)
 恢复原调	Back to the original key
 恢复备份	Restore backup
 恢复备份前	Before restoring a backup
 恢复桌面歌词的全部默认设置？	Restore all desktop lyrics settings?
 恢复自动歌词	Use the original lyrics
-恢复自动结果	Use the found key
 恢复默认	Restore
+恢复默认…	Restore…
 恢复默认快捷键	Restore shortcuts
 慢歌	Slow
 我喜欢	Favorites
@@ -1135,6 +1265,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 我的曲库	My library
 我的歌单	My playlists
 我的精选歌单	My picks
+我设置的	My key
 或	or
 所有文件	All files
 所有文件 (*.*)	All files (*.*)
@@ -1142,7 +1273,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 所选输出设备已断开，已改用系统默认设备	The output device was removed. Using the system default
 手动选歌后重新随机	Shuffle anew after choosing a song
 手机	Phone
+手机与车机	Phone and Car
+手机存储	Phone Storage
 手机版和其他电脑可以在「设置 → 同步」中连接到这里	Phones and other computers connect here in their settings under Sync
+打不开文件夹：{}。位置：{}	The folder cannot be opened: {}. Location: {}
+打不开访达。位置：{}	Finder cannot be opened. Location: {}
 打开	Open
 打开 LX Music	Open LX Music
 打开 LX Music 应用时	When the LX Music app is opened
@@ -1153,6 +1288,8 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 打开下载目录	Open download folder
 打开应用	Open App
 打开应用窗口	Open App Window
+打开录音所在位置	Show the recordings
+打开所在位置	Show in folder
 打开手机上的{}，扫描二维码	Open {} on your phone and scan the QR code
 打开手机上的{}，扫描左侧二维码	Open {} on your phone and scan the code on the left
 打开插件窗口失败，{}	Can't open the window: {}
@@ -1172,7 +1309,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 扫描中…	Scanning…
 扫描失败，{}	Scan failed: {}
 扫描插件	Scan
-扫码或 Cookie 登录 QQ 音乐、网易云、酷狗和哔哩哔哩，读取自己的歌单与每日推荐，增删平台歌单里的歌。登录状态加密保存在本机。	Sign in to QQ Music, NetEase, Kugou and Bilibili by QR code or cookie to use your playlists and daily songs. Sign-ins are encrypted on this computer.
+扫码或 Cookie 登录 QQ 音乐、网易云、酷狗、哔哩哔哩和汽水音乐，读取自己的歌单与每日推荐，增删平台歌单里的歌（汽水音乐只能读取）。登录状态加密保存在本机。	Sign in to QQ Music, NetEase, Kugou, Bilibili and Soda Music by QR code or cookie to use your playlists and daily songs (Soda Music to read only). Sign-ins are encrypted on this computer.
 扫码登录{}	Sign in to {} by QR code
 找不到	Missing
 找不到同步服务的地址	The address of the sync service was not found
@@ -1180,6 +1317,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 找不到服务器	Server not found
 找不到服务器，请检查网络	Server not found. Check your network
 找不到用户目录	User folder not found
+找不到程序：{}	Program not found: {}
 找不到落雪源文件: {}	Source file not found: {}
 找不到设置中的 MPV：{}	The MPV in Settings was not found: {}
 找不到设置中的 MPV：{}。先用内置引擎播放	The MPV in the settings is not there: {}. The built-in engine plays instead
@@ -1194,21 +1332,26 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 找到「{}」相关歌曲 {} 首	"{}": {} songs
 把 {} 首歌曲从平台歌单「{}」中移除？手机等其他设备上也会一起移除。	Remove {} songs from the platform playlist "{}"? They also disappear on your other devices.
 把「{}」从平台歌单「{}」中移除？手机等其他设备上也会一起移除。	Remove "{}" from the platform playlist "{}"? It also disappears on your other devices.
+把「{}」恢复成默认？名称、说明和它的设置都会还原。	Restore “{}”? Its name, description and settings go back to how they came.
 把你唱的音高画在下方，不会录音	Draws the pitch you sing below. Nothing is recorded
 把当前预设恢复成最初的样子？	Reset this preset to how it came?
-把本地或已下载的歌曲转换为 FLAC、ALAC、WAV、MP3（320 kbps）或 AAC，保留标签与封面；使用系统自带的编码器，找到 ffmpeg 时还支持 WavPack。	Converts songs to FLAC, ALAC, WAV, MP3 (320 kbps) or AAC and keeps tags and covers. With ffmpeg also WavPack.
+把本地或已下载的歌曲转换为 FLAC、ALAC、WAV、MP3（320 kbps）或 AAC，保留标签与封面；使用系统自带的编码器，找到 MPV 或 ffmpeg 时还支持 WavPack，在 macOS 上还支持 MP3。	Converts songs to FLAC, ALAC, WAV, MP3 (320 kbps) or AAC and keeps tags and covers. With MPV or ffmpeg also WavPack, and MP3 on macOS.
 把本机歌单恢复到 {} 的状态？已连接的设备也会随之更改。当前内容会先备份。	Restore the playlists of {}? Connected devices change too. The current ones are backed up first.
 把歌单保存在自己的网盘或 NAS，不需要两台设备同时在线	Keeps playlists in your own cloud or NAS. Devices need not be on at the same time
+把正在唱的一句放在系统显示歌名的地方，用蓝牙连接的汽车和手表也能看到	Puts the sung line where the system shows the song name, also for cars and watches connected by Bluetooth
 把正在播放的歌曲、封面和逐字歌词推送到 Folia 的歌词舞台。	Sends the song, its cover and lyrics to the lyric stage of Folia.
 把正在播放的歌曲推送到 Folia 的歌词舞台	Send the playing song to Folia's lyrics stage
 把用不着的部件拖到这里	Drag parts you don't need here
+抖音或汽水音乐	Douyin or Soda Music
 拒绝写入插件目录之外的路径	Paths outside the plugin folder can't be written
 拒绝访问插件目录之外的路径	Paths outside the plugin folder can't be read
+拔掉耳机等输出设备时暂停	Pause when headphones or another output are unplugged
 拖动任意部件，松开就保存。点一下可以从菜单里选位置	Drag any part; letting go saves it. Click one to choose from a menu
 拖动侧边栏	Drag the sidebar
 拖动播放栏	Drag the playback bar
 拖动界面上的部件	Drag the parts of the page
 拖动界面上的部件，松开就保存。可以存成多套预设	Drag the parts of the page; letting go saves. Keep several presets
+按下一首、调音量时，先由你的代码处理	Your code handles “next song” or a volume change first
 按住任意部件拖到想放的位置，松开就保存。点一下部件可以从菜单里选位置	Drag any part to where you want it; letting go saves it. Click a part to choose a place from a menu
 按平台	Platform
 按歌单分文件夹	A folder for each playlist
@@ -1225,7 +1368,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 排列方向	Direction
 排序	Sort
 排行榜	Charts
+接管内容 {}	{} kinds of content taken over
+接管操作	Take Over Commands
+接管操作 {}	{} commands taken over
 推荐	Recommended
+提供接口 {}	{} functions for others
 提前 1 秒	1 s earlier
 提前加载下一首	Load the next song early
 提示:	Note:
@@ -1234,8 +1381,10 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 插件不能删除音效预设	Plugins can't delete effect presets
 插件不能执行「{}{}{}」	Plugins can't do "{}{}{}"
 插件中心	Plugins
+插件只能切换主题、布局、语言和字体	Plugins can only switch themes, layouts, languages and fonts
 插件名称	Name of the plugin
 插件已停用	The plugin is off
+插件文件已更新，马上生效	Plugin files updated
 插件日志	Plugin log
 插件标识只能包含字母、数字、连字符或下划线	Plugin ids only contain letters, digits, hyphens and underscores
 插件没有「{}」这个操作	The plugin has no action "{}"
@@ -1265,7 +1414,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 摇滚	Rock
 撤销	Undo
 播完停止	Stop at the end
-播完停止 ▾	Stop at end ▾
 播完当前歌曲再停	Let the song end first
 播放	Play
 播放 / 暂停	Play / Pause
@@ -1281,12 +1429,17 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 播放列表里只剩这一首了	This is the only song left in the queue
 播放器已退出	The player has quit
 播放器已退出，请重新启动	The player has quit. Please restart
+播放器没有回答	The player did not answer
+播放失败时重试几次	How often to try again when playing fails
 播放失败时，同一首歌再试几次	How often the same song is tried again
 播放失败自动跳下一首：{}	Skip songs that fail: {}
 播放引擎	Audio engine
 播放引擎不能用脚本开发，请在 Rust 代码里实现，见 README	Playback engines can't be scripts. They are written in Rust, see the README
+播放引擎插件已停止	The playback engine plugin has stopped
+播放引擎插件没有回应	The playback engine plugin doesn't respond
 播放控制	Playback controls
 播放提示: {}	Can't play: {}
+播放时不让电脑睡眠	Keep the computer awake while playing
 播放时其他程序没有声音	Other programs are silent while playing
 播放时把调性告诉机架里的 Auto-Tune	Tells the Auto-Tune in the effect chain the key as the song plays
 播放时阻止电脑睡眠	Keep the computer awake while playing
@@ -1301,11 +1454,13 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 播放歌曲后在这里显示歌词	Lyrics appear here when a song plays
 播放歌曲后开始	Play a song and start
 播放歌曲后自动加载	Loads when a song plays
+播放设备已更换	The output device was changed
 播放进度	Position
 播放速度	Speed
 播放量从高到低	Most played
 播放键	Play key
 收到托盘 / 显示	To tray / Show
+收到的文件是空的	The file that came is empty
 收到系统托盘后继续播放。窗口内快捷键、全局快捷键和键盘的播放键都可以在设置里修改。	Keeps playing from the tray. Shortcuts in the window, everywhere and media keys can be changed in Settings.
 收藏为歌单	Save as playlist
 收藏到	Save to
@@ -1315,12 +1470,21 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 收起	Close
 收起来	Put away
 收起来的部件	Put away
+改动界面 {}	{} changes to the interface
+改名、隐藏、移动界面上的任何一项，或换控件	Rename, hide or move anything in the interface, or give it another control
+改成横排	Turn to horizontal
+改成竖排	Turn to vertical
 改用本地 .js 文件	Use a .js file
+改界面	Change the Interface
 改过的歌词	Edited lyrics
+改过的调会记住，以后播放这首歌都用它	A key you change is remembered and used whenever this song plays
 放回主页	Put back on Home
 放回屏幕顶部	Back to the top of the screen
 放在底部	At the bottom
 放在顶部	At the top
+放大字号	Larger text
+放大画面	Enlarge the picture
+放进分类	Put in a group
 效果器已不在链中	The effect is no longer in the chain
 效果缓冲 {} 帧，下一首生效	Buffer: {} frames, from the next song on
 效果链	Chain
@@ -1333,14 +1497,20 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 数据以明文传输，请只在可信的网络中开启	Data is not encrypted. Only use it in networks you trust
 数据文件夹	Data folder
 数量过多可能会被音源限制	Sources may limit you if there are too many
+整个界面的字体，同一时间使用其中一个。导入的字体文件会成为这里的插件，也能用在桌面歌词上	The font of the whole interface, one at a time. Font files you import become plugins here and also work for the desktop lyrics
 整个磁盘	Whole disk
 整首歌听完只要几秒	A whole song takes a few seconds
 整首歌用同一个调，Auto-Tune 中途不会换调	One key for the whole song, Auto-Tune does not change it on the way
 整首统一	Whole song
+文件不完整，少了括号或引号	The file is not complete: a bracket or quote is missing
 文件名含有无法识别的字符	The file name has unreadable characters
 文件命名	File names
 文件夹	Folder
+文件有错：	The file has a mistake: 
+文件有错：{}	The file has a mistake: {}
 文件超过 64 MiB	The file is larger than 64 MiB
+文件超过 {} MB 的上限，可以在插件中心编辑「下载中心」调整	The file is larger than the limit of {} MB. You can change it by editing “Downloads” in the plugin centre
+文件超过 {} MiB	The file is larger than {} MiB
 文件过大	The file is too large
 文字	Text
 文字颜色	Text color
@@ -1348,22 +1518,31 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 文本（.txt）	Text (.txt)
 文稿	Documents
 断开	Disconnect
+新平台 {}	{} new platforms
 新年快乐	New Year
 新建	Create
 新建主题	New theme
+新建分类	New group
+新建分类…	New group…
 新建插件	New plugin
 新建文件夹	New folder
 新建歌单	New playlist
 新建歌单…	New playlist…
 新建语言	New language
+新按钮 {}	{} new buttons
+新播放模式 {}	{} new play modes
+新收藏的歌曲放在列表最前面	New favourites go to the top
 新歌单	New playlist
 新歌单的名称	Name of the new playlist
 新添加的歌曲	New songs
 新版本：{}	New version: {}
+新页面	New Page
+新页面 {}	{} new pages
 新预设的名称	Name of the preset
 旁通	Bypass
 无	None
 无损	Lossless
+无损歌曲下载完后自动转换	Convert lossless songs after the download
 无损音质	Lossless
 无效	Gone
 无效指令: {}	Invalid command: {}
@@ -1393,9 +1572,12 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 无法保存同步记录：{}	Can't save the sync record: {}
 无法保存同步设置：{}	Can't save sync settings: {}
 无法保存图片: {}	Can't save the picture: {}
+无法保存背景: {}	The background cannot be saved: {}
+无法全屏	Full screen is not available
 无法分析这首歌：{}	Can't analyze this song: {}
 无法启动 MPV: {}	Can't start MPV: {}
 无法启动 VST3 宿主: {}	Can't start the VST3 host: {}
+无法启动「{}」：{}	Couldn't start “{}”: {}
 无法启动指纹计算	Can't compute the fingerprint
 无法启用被安全拦截的插件: {}	This plugin is blocked: {}
 无法处理图片	Can't process the picture
@@ -1403,9 +1585,13 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 无法录制电脑声音（{} {}）	Can't record the computer ({} {})
 无法打开端口 {}：{}	Can't open port {}: {}
 无法打开这个文件夹: {}	Could not open this folder: {}
+无法打开这个视频，请使用 MP4、WebM 或 MOV	This video cannot be opened. Use MP4, WebM or MOV
 无法打开这张图片，请使用 JPG、PNG 或 WebP	Can't open this picture. Use JPG, PNG or WebP
+无法打开这张图片，请使用 JPG、PNG、WebP 或 GIF	This picture cannot be opened. Use JPG, PNG, WebP or GIF
 无法找到播放器目录	The program folder was not found
 无法播放时	When a song can't be played
+无法显示背景图片	The background picture cannot be shown
+无法更新 {}：{}	{} could not be updated: {}
 无法登记 lxmusic:// 链接	Can't register lxmusic:// links
 无法监听 {}: {}	Can't listen on {}: {}
 无法确认	Unknown
@@ -1419,7 +1605,9 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 无法读取图片: {}	Can't read the picture: {}
 无法读取已保存的凭据，请重新填写	Saved credentials can't be read. Enter them again
 无法读取歌曲索引：{}	Can't read the song index: {}
+无法读取这个文件: {}	This file cannot be read: {}
 无法读取这个文件，歌词文件不能超过 2 MB	Can't read this file. Lyrics can't be larger than 2 MB
+无法读取：{}	Cannot be read: {}
 无法连接同步服务：{}	Can't reach the sync service: {}
 无法连接播放器	The player does not answer
 无网络权限	No network access
@@ -1434,10 +1622,13 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 显示 / 关闭	Show / Hide
 显示下载进度	Show the download
 显示全部	Show All
+显示在其他应用上方，可以拖动。第一次打开时系统会询问悬浮窗权限	Shown above other apps and can be dragged. The system asks for permission the first time
 显示方式	View
 显示方式只能是 single、double、translation、flow、steps 或 tilt	The view is single, double, translation, flow, steps or tilt
+显示方式只能是 single、double、translation、flow、steps、tilt 或 live	The mode can only be single, double, translation, flow, steps, tilt or live
 显示桌面歌词	Show desktop lyrics
 显示歌曲的平台	Show the platform of songs
+显示歌词	Show the lyrics
 显示歌词岛	Show Lyric Island
 显示热门搜索	Show popular searches
 显示繁体字	Traditional characters
@@ -1452,6 +1643,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 更低的音质	a lower quality
 更多	More
 更多…	More…
+更多选项	More options
 更宽的插件目录侧栏和紧凑歌单行高，可直接修改数值即时调整界面骨架。	A wider sidebar and compact rows. Change the numbers to adjust the interface.
 更换	New
 更换端口	Change port
@@ -1464,6 +1656,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 最后	Last
 最多保存 {} 个预设	At most {} presets
 最多添加 128 个插件文件夹	At most 128 folders
+最大化	Maximize
 最小化	Minimize
 最小化 / 还原	Minimize / Restore
 最新	New
@@ -1515,6 +1708,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 未读取到账号	No account found
 未读取到音频数据	No sound data
 未返回 QQ 音乐搜索建议	QQ Music returned no suggestions
+未选择	Not chosen
 本地	Local
 本地导入	Import from Local File
 本地文件夹扫描插件已停用	The local music plugin is off
@@ -1526,6 +1720,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 本机 OpenAPI	OpenAPI
 本机完全改成和对方一样	Make this computer the same as the other device
 本机的全部歌单会换成云端的歌单。当前歌单会先备份，可在本页恢复。	All playlists here become those of the cloud. The current ones are backed up first and can be restored on this page.
+本机的全部歌单会换成云端的歌单，当前歌单会先备份。确定吗？	All playlists on this device will be replaced by the ones in the cloud. The current ones are backed up first. Continue?
 本机覆盖对方	Replace the other side
 本机运行着原版 LX Music 并开启「Folia 对接」时，可借用它播放在线歌曲、读取歌词。	Uses a running original LX Music with "Folia" turned on to play online songs and read lyrics.
 杜比全景声	Dolby Atmos
@@ -1536,6 +1731,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 某些设备上中文乱码时开启	For devices that show garbled Chinese
 某些设备上中文乱码时选择 GBK	Choose GBK if a device shows garbled Chinese
 柔和	Soft
+查找字体	Find a font
 查找插件	Find plugins
 查找插件…	Find plugins…
 查找插件，留空显示全部	Find plugins, empty for all
@@ -1562,6 +1758,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 桌面歌词插件	Desktop lyrics plugin
 桌面歌词插件已停用	The desktop lyrics plugin is off
 桌面歌词插件已停用，请在插件中心启用	The desktop lyrics plugin is off. Turn it on in Plugins
+桌面歌词的字体	Font of the desktop lyrics
 桌面歌词设置…	Desktop lyrics settings…
 桌面词	Lyrics
 检测到插件文件改动，已自动热重载	Plugin files changed and were reloaded
@@ -1570,6 +1767,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 榜单不可用	This chart is not available
 榜单未返回歌曲列表	The chart returned no songs
 槽位热切换 [{}] -> {}	{} -> {}
+横屏时用大字和大按钮，适合开车。自动时由系统判断是不是车机	Large text and buttons in landscape, made for driving. Automatic turns it on for head units
 横排	Horizontal
 橙	Orange
 橙黄橘绿	Orange
@@ -1598,6 +1796,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 歌单已重命名为「{}」	Renamed to "{}"
 歌单广场	Playlists
 歌单或设置，也可以是原版导出的文件	Playlists or settings, also from the original
+歌单编号无效	The number of the playlist is not valid
 歌单缺少歌曲列表	The playlist has no songs
 歌单读取失败: {}	Can't read the playlist: {}
 歌单里没有可用的歌曲	The playlist has no usable songs
@@ -1619,6 +1818,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 歌曲、歌手、歌单链接	Songs, artists, links
 歌曲、歌手、链接	Songs, artists, links
 歌曲从多到少	Most songs
+歌曲列表（JSON）的网址。访问令牌在设置的「连接与备份」里填写，不会写进这个文件	Address of the song list (JSON). The access token belongs in the settings and is not written to this file
 歌曲屏蔽	Dislikes
 歌曲屏蔽插件已停用	The dislikes plugin is off
 歌曲已失效，请刷新	The song is out of date. Refresh the list
@@ -1645,17 +1845,18 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 歌词封面	Lyrics and covers
 歌词岛	Lyric Island
 歌词岛 - LX Music	Lyric Island - LX Music
-歌词延后 0.1 秒	0.1 s later
-歌词延后 0.5 秒	0.5 s later
+歌词延后 {} 秒	{} s later
 歌词引擎	Lyrics
-歌词提前 0.1 秒	0.1 s earlier
-歌词提前 0.1 秒（{}）	0.1 s earlier ({})
-歌词提前 0.5 秒	0.5 s earlier
+歌词提前 {} 秒	{} s earlier
+歌词提前多少秒，延后填负数	Seconds earlier, negative for later
 歌词搜索与绑定	Find lyrics
 歌词搜索插件已停用，请在插件中心启用	The find lyrics plugin is off. Turn it on in Plugins
 歌词文件	Lyrics
 歌词文件编码	Encoding of lyrics files
+歌词时间	Lyrics timing
+歌词时间每次移动	Lyrics timing step
 歌词时间轴偏移: {} 秒	Lyrics offset: {} s
+歌词时间：填写秒数，或选择每次移动多少	Lyrics timing: type the seconds or choose the step
 歌词格式无法读取	Can't read the lyrics
 歌词窗口显示在运行 LX Music 的 Mac 上。	The lyrics window appears on the Mac that runs LX Music.
 歌词窗口显示在运行 LX Music 的 Windows 电脑上。	The lyrics window appears on the Windows computer that runs LX Music.
@@ -1664,6 +1865,8 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 歌词页字号	Size on the lyrics page
 歌词页封面下方随音乐起伏的频谱。只在显示时计算。声音由 MPV 或 Folia 播放时不显示。	Bars below the cover on the lyrics page that move with the music. Not shown when MPV or Folia plays.
 歌词页的 K 歌模式：逐字变色、开唱倒计时，下方滚动显示每个字的时间和音高，跟唱和直播时能提前看到下一句什么时候开始。音高由程序从歌曲里听出来，仅供参考。	Karaoke on the lyrics page: words fill as they are sung, a countdown before the voice comes in, and a band with the time and pitch of every word, so you can see when the next line starts. The program hears the pitch from the song, so take it as a guide.
+歌词页调整时间的按钮每按一次，歌词提前或延后多少	How far one press of the timing buttons on the lyrics page moves the lyrics
+歌词页调整时间的菜单每按一次，歌词提前或延后多少	How far one choice in the timing menu of the lyrics page moves the lyrics
 歌词（{}）	lyrics ({})
 正在{}平台歌单「{}」…	Changing {} playlist "{}"…
 正在上传歌单…	Uploading playlists…
@@ -1695,9 +1898,13 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 正在启动音源「{}」…	Starting source "{}"…
 正在唱的一句跟在图标右边	The line being sung, beside the icon
 正在安装 MPV	Installing MPV
+正在导入字体…	Importing the font…
 正在开启同步服务…	Starting the sync service…
+正在录音	Recording
+正在录音 {}	Recording {}
 正在打开插件窗口	Opening the window
 正在打开视频 · {}	Opening the video · {}
+正在打开链接…	Opening the link…
 正在扫描 {}	Scanning {}
 正在扫描插件	Scanning
 正在搜索{}{}「{}」…	Searching {} {} "{}"…
@@ -1715,7 +1922,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 正在比对曲库…	Comparing…
 正在测试 {} 个音源	Testing {} sources
 正在聆听…	Listening…
-正在聆听… {} / 12 秒	Listening… {} / 12 s
+正在聆听… {} / {} 秒	Listening… {} / {} s
 正在获取二维码	Getting a QR code
 正在解开 MPV	Unpacking MPV
 正在识别…	Listening…
@@ -1724,6 +1931,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 正在读取 WebDAV 目录…	Reading the WebDAV folder…
 正在读取{}歌单…	Reading the {} playlist…
 正在读取哔哩哔哩视频…	Reading the Bilibili video…
+正在读取字体…	Reading the fonts…
 正在读取歌单…	Loading playlists…
 正在读取歌词…	Loading lyrics…
 正在读取热门搜索…	Loading popular searches…
@@ -1736,15 +1944,19 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 正在通过麦克风识曲…	Listening to the microphone…
 正在验证	Checking
 正文字号	Text size
+此系统还不能听电脑的声音，请改用麦克风	The sound of the computer cannot be heard on this system yet. Use the microphone instead
 此系统还不能识别电脑声音，请改用麦克风	This system can't record the computer yet. Use the microphone
 母带	Master
 母带 Master	Master
-母带 ▾	Master ▾
 每个字唱出时向四周散开，滚动时不显示	Each word throws sparks when it is sung. Not shown when scrolling
 每个歌单的歌曲放进一个同名文件夹	The songs of a playlist go into a folder with its name
+每个音源最多用多少内存（MB），音源下次启动时生效	Memory for each source (MB), from its next start
+每按一次移动多少秒	Seconds per press
+每按一次，歌词提前或延后多少毫秒	Milliseconds the lyrics move with one press
 每日推荐	Daily songs
 每日推荐 · {}	Daily songs · {}
 每次启动时会更新「{}」	"{}" is updated at every start
+每次移动多少	Step
 每次询问	Always ask
 每行一个参数	One argument per line
 每行一条：「歌名@歌手」屏蔽一首歌，「歌名」屏蔽所有同名歌曲，「@歌手」屏蔽该歌手。清空即可全部恢复。	One per line: "title@artist" hides a song, "title" all songs of that name, "@artist" an artist. Clear all to show everything.
@@ -1755,10 +1967,15 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 汽水音乐 (qs) · 搜索与播放	Soda Music (qs)
 汽水音乐上没有找到，可能已经删除或没有公开	Not found on Soda Music. It may be deleted or private
 汽水音乐只公开了这首歌的 {} 秒试听（会员歌曲），完整播放需要换平台或启用支持汽水音乐的自定义音源	Soda Music only gives a {}-second preview of this member song. Allow another platform or turn on a custom source that supports Soda Music
+汽水音乐暂不支持每日推荐	Soda Music has no daily songs
 汽水音乐没有公开这首歌	Soda Music does not show this song
 汽水音乐没有公开这首歌的音频	Soda Music has no public audio of this song
 汽水音乐没有回应	Soda Music did not answer
 汽水音乐没有这个榜单	Soda Music has no such chart
+汽水音乐登录失败（{}）	Signing in to Soda Music failed ({})
+汽水音乐的歌单只能读取，不能修改	Playlists of Soda Music can only be read
+汽水音乐的登录已失效，请重新登录	The sign-in to Soda Music has expired. Please sign in again
+汽水音乐要求再做一次安全验证，播放器里无法完成。请过一段时间再试	Soda Music asks for another security check that the player cannot do. Please try again later
 汽水音乐请求失败（{}）	Soda Music refused the request ({})
 汽水音乐返回的资料无法读取	The answer of Soda Music could not be read
 沉浸环绕声	Surround Audio
@@ -1768,13 +1985,17 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 没有 MIDI 输出，修音速度要在 Auto-Tune 里调	No MIDI output. Set the retune speed in Auto-Tune
 没有「{}」这一项	There is no "{}"
 没有「{}」这个分类	There is no category "{}"
+没有「{}」这个参数，可以用的有：{}	There is no setting “{}”. There are: {}
+没有「{}」这个参数，这个模块没有可以调的参数	There is no setting “{}”; this module has none
 没有「{}」这个快捷键操作	There is no shortcut for "{}"
 没有「{}」这个步骤，只能是 script、quality 或 platform	There is no step "{}". Use script, quality or platform
 没有「{}」这个设置	There is no setting "{}"
 没有「{}」这个部件	There is no part called “{}”
+没有「{}」这种开头	There is no beginning called “{}”
 没有从平台收藏的歌单	No playlists were saved from platforms
 没有使用麦克风的权限，请在“系统设置 › 隐私与安全性 › 麦克风”里允许 LX Music	No permission for the microphone. Allow LX Music in System Settings › Privacy & Security › Microphone
 没有使用麦克风的权限，请在浏览器里允许	No permission for the microphone. Please allow it in the browser
+没有保存成功：{}	Could not save: {}
 没有保存数据：{}	Data was not saved: {}
 没有写入权限	No permission to write
 没有匹配的公开歌曲	No matching public songs
@@ -1792,6 +2013,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 没有在这台电脑上找到，可以选择它的文件夹	Not found on this computer. You can choose its folder
 没有建成文件夹: {}	Could not create the folder: {}
 没有录制电脑声音的权限，请在“系统设置 › 隐私与安全性 › 录屏与系统录音”里允许 LX Music	No permission to record the computer. Allow LX Music in System Settings › Privacy & Security › Screen & System Audio Recording
+没有悬浮窗权限，请在系统设置里允许	Not allowed to show over other apps. Allow it in the system settings
 没有所选音质时自动降低一级	Takes the next lower quality if this one is missing
 没有打开应用窗口	Couldn't open the app window
 没有打开曲库	The library is not open
@@ -1809,6 +2031,8 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 没有找到歌词，换个关键词试试	No lyrics found. Try other words
 没有找到相关{}，换个关键词试试	No {} found. Try other words
 没有找到相关歌单	No playlists found
+没有找到程序「{}」，请先安装，或在清单里写完整路径	“{}” was not found. Install it, or write its whole path in the manifest
+没有找到这个字体	No such font
 没有找到这样的插件	No such plugin
 没有找到麦克风	No microphone found
 没有提供歌曲评论	has no comments
@@ -1820,9 +2044,12 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 没有符合筛选的歌曲	No songs match the filter
 没有等待选择的同步	No sync is waiting
 没有结果	No result
+没有能打开这个链接的应用	No app can open this link
 没有脚本，启用后不起作用	No script, so it does nothing
 没有规则	No rules
 没有访问 {} 的权限，请把它写进插件清单的 permissions	No permission to access {}. Add it to the permissions in the plugin manifest
+没有读取文件的权限，请在系统设置里允许	No access to files. Allow it in the system settings
+没有读取音乐的权限，请在系统设置里允许	No access to music files. Allow it in the system settings
 没有转换任务	Nothing to convert
 没有转换任务。本地歌曲右侧的按钮可以转换格式。	Nothing to convert. Use the button next to local songs.
 没有返回有效的播放地址	No valid address
@@ -1834,11 +2061,13 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 没有这个歌单	This playlist doesn't exist
 没有这个混响环境	This room doesn't exist
 没有这个画质	This quality is not available
+没有这个音乐平台，提供它的插件可能停用了	There is no such music platform. The plugin that brings it may be off
 没有这种排序	Unknown order
 没有连上平台，点这里重试	No connection. Click to try again
 没有连上平台，请重试	No connection. Try again
 没有适合这个系统的官方安装包。在终端运行 {}，装好后再选择一次	The mpv project has no package for this system. Run {} in a terminal, then choose the engine again
 没有适合这个系统的官方安装包。用软件包管理器安装 mpv 后，再选择一次	The mpv project has no package for this system. Install mpv with your package manager, then choose the engine again
+没有麦克风权限，请在系统设置里允许	No access to the microphone. Allow it in the system settings
 沿用已保存的密码	Keep the saved password
 洛雪歌单 (*.lxmc)	LX playlists (*.lxmc)
 洛雪歌单（.lxmc）	LX playlist (.lxmc)
@@ -1858,7 +2087,10 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 浏览	Browse
 浏览器不允许复制	The browser doesn't allow copying
 浏览器只允许 https 或本机地址使用麦克风	Browsers only allow the microphone on https or on this computer
+浏览器找不到「{}」，音高先用系统的麦克风	The browser cannot find “{}”. The pitch uses the system microphone
 浏览器播放	Play in the browser
+浏览器放不了这个背景视频，请换成 H.264 编码的 MP4	The browser cannot play this background video. Use an MP4 with H.264
+浏览器放不了这种格式的视频，继续只放声音	The browser cannot play this kind of video. Only the sound goes on
 浏览器无法播放这首歌	The browser can't play this song
 深 ·	Dark ·
 深 · {}	Dark · {}
@@ -1867,10 +2099,12 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 混响	Reverb
 混响  {}	Reverb  {}
 混响 {}	Reverb {}
+混响环境的名称，留空为关闭	Name of the room, empty for none
 添加	Add
 添加到	added to
 添加到…	Add to…
 添加到歌单	Add to playlist
+添加插件…	Add plugins…
 添加文件…	Add files…
 添加文件夹	Add folder
 添加文件夹…	Add folder…
@@ -1911,13 +2145,16 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 热门搜索	Popular searches
 热门搜索插件已停用	The popular searches plugin is off
 然后	Then
+状态	State
 独占输出设备	Exclusive output
 独立的窗口，可收到托盘	A window of its own that can go to the tray
 独立进程	Own process
 环境混响	Reverb
 环境混响：{}	Reverb: {}
 环境音量	Wet
+环境音量（%）	Room level (%)
 环绕一圈	Round
+现在 {} 秒	Now {} s
 现在使用：{}	In use: {}
 现在整首歌用同一个调，请先切换到分段设置	The whole song has one key now, switch to sections first
 用 Cookie 登录{}	Sign in to {} by cookie
@@ -1934,6 +2171,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 用手机扫码即可，登录后可以打开自己的歌单、每日推荐，并把歌曲加入平台歌单	Scan with your phone to open your playlists and daily songs and to add songs to them
 用本机歌单覆盖云端…	Replace the cloud with this computer…
 用本机歌单覆盖对方的同名歌单	Replace playlists of the same name over there
+用来播放 U 盘里的歌曲、把歌曲下载到任意文件夹。只听手机里的歌曲时不用打开	To play songs from USB drives and download to any folder. Not needed for songs on the phone
 用真实空间的录音做卷积混响：教堂、大厅、电影院、电话等 13 种环境，可调原声与环境音量并另存。	Convolution reverb from recordings of 13 real rooms such as churches, halls and cinemas.
 用空格分开，只接受声音输出和缓冲相关的参数	Separated by spaces. Only arguments for sound output and buffering
 由系统媒体面板处理，可在「外观」中关闭面板后单独设置	Handled by the system media panel. Turn the panel off under Appearance to set them yourself
@@ -1941,8 +2179,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 电影院	Cinema
 电脑	Computer
 电脑声音	Computer
+电脑的全部声音	Everything on this computer
 电话	Telephone
+画质	Picture quality
 界面与布局	Layout
+界面字体	Interface font
 界面染色	Tint
 界面渲染	Draws the interface
 界面语言	Language
@@ -1954,9 +2195,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 登录你常用的音乐平台	Sign in to your music platforms
 登录失败（code {}）	Sign-in failed (code {})
 登录失败，请检查 Cookie 是否有效	Sign-in failed. Check the cookie
+登录已取消	Sign-in cancelled
 登录平台账号，收藏到平台歌单…	Sign in to save to platform playlists…
 登录成功但未获取到凭证	Signed in, but got no credentials
 登录成功但未返回音乐凭证	Signed in, but got no music credentials
+登录方式	Sign in with
 登录未完成	Sign-in not finished
 登录状态已失效，请重新登录	Your sign-in has expired. Sign in again
 登录状态用 Windows 账户加密，只保存在这台电脑上	Your sign-in is encrypted with your Windows account and stays on this computer
@@ -1967,10 +2210,13 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 目录加载中断	Loading was interrupted
 目录过大，请指定子文件夹	The folder is too large. Choose a subfolder
 目标格式	Format
+直播	Live
+直播歌词和 K 歌里的录音按钮：录下麦克风的人声和电脑播放的音乐，可以存成无损的 FLAC、WAV 或 MP3 等格式，也可以分成两个文件。	The record button of the live lyrics and karaoke: records your voice and the music this computer plays, as lossless FLAC or WAV, as MP3 and other formats, or as two files.
 直链	Link
 相似歌曲	Similar songs
 相似歌曲 · {}	Similar to {}
 相同	the same
+看这首歌的视频，声音不会断	Watch the video of this song, the sound goes on
 矩阵混响 1	Matrix reverb 1
 矩阵混响 2	Matrix reverb 2
 确定	OK
@@ -1992,6 +2238,9 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 移除歌曲	Remove songs
 移除设备	Remove device
 程序位置	Program
+程序没有打开管道	The program didn't open the pipe
+程序的路径写得不对	The path of the program is wrong
+程序能读写你的文件，也能上网。只允许你信任的插件。脚本改过以后要重新允许。	Programs can read and change your files and use the internet. Only allow plugins you trust. If the script changes, you'll be asked again.
 空格	Space
 窄	Narrow
 窗口	Window
@@ -2009,12 +2258,14 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 端口 {}	Port {}
 端口 {} 被其他程序占用，请换一个	Port {} is used by another program. Choose another
 端口要在 1024 到 65535 之间	Ports are from 1024 to 65535
+第 {} 行第 {} 列：{}	Line {}, column {}: {}
 第一次启动时把这台电脑上原版 LX Music 的歌单合并到这里，之后可在设置中再次导入。只读取原版的数据，不会改动。	Merges the playlists of the original LX Music on this computer at the first start. You can import again in Settings. The data of the original is only read, never changed.
 第一段总是从头开始	The first part always begins at the start
 等待 Folia 连接。请使用 Folia 落雪对接版，在 Folia 里选择「落雪」平台	Waiting for Folia. Use the LX edition of Folia and pick the "LX Music" platform in it
 等待下载	Waiting
 等待歌曲缓冲完	Waiting for the song to load
 等待转换	Waiting
+等音源回应最多几秒	Seconds to wait for a source
 筛选	Filter
 筛选当前列表，留空恢复全部	Filter this list, empty shows all
 筛选：{}	Filter: {}
@@ -2024,6 +2275,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 管理音源	Manage sources
 管理音源 >	Manage sources >
 米	m
+类型	Type
 粉装玉琢	Pink
 粘贴	Paste
 粘贴 Cookie 登录	Paste a cookie
@@ -2033,6 +2285,8 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 粘贴落雪音源脚本（.js）的地址，最大 9 MB：	Paste the address of an LX source script (.js), up to 9 MB:
 粘贴音源脚本的网址，以 https:// 或 http:// 开头，最大 9 MB	Paste the address of a source script. It starts with https:// or http://, up to 9 MB
 系统切换深浅色时，自动更换主题	Changes the theme when the system changes between light and dark
+系统字体	System font
+系统字体要在显示界面的这台设备上也装有才看得到，导入的字体在哪里都能用	A system font only shows if this device has it too. Imported fonts work everywhere
 系统托盘/热键	Tray and shortcuts
 系统托盘不可用	The system tray is not available
 系统托盘与快捷键	Tray and shortcuts
@@ -2044,6 +2298,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 系统编码器出错（{}）	The system encoder failed ({})
 系统编码器没有启动	The system encoder did not start
 系统缺少媒体功能（Media Foundation）	Media Foundation is missing on this system
+系统网页组件（Android System WebView）的版本太旧：{}。请更新到 105 或更新的版本，再打开 LX Music。	This device's web component (Android System WebView) is too old: {}. Please update it to version 105 or later, then open LX Music again.
 系统随机数不可用	No random numbers from the system
 系统集成	Integrations
 系统默认输出	System default
@@ -2066,6 +2321,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 继续在后台播放，从托盘图标打开或退出	Keeps playing. Open or quit from the tray icon
 续传版本发生变化	The file has changed since
 绿	Green
+绿幕	Green screen
 绿意盎然	Green
 绿色	Green
 缓冲	Buffer
@@ -2077,6 +2333,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 编辑清单	Edit manifest
 编辑清单…	Edit manifest…
 编辑脚本	Edit script
+缩小字号	Smaller text
 缺少	missing
 缺少 VST3 宿主，请将 {} 放在播放器的 bin 文件夹下	The VST3 host is missing. Put {} into the bin folder of the player
 缺少曲名	No title
@@ -2102,6 +2359,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 网页	Web page
 网页中同样有效，浏览器保留的按键除外	Also works in the web page, except for keys the browser keeps
 网页在浏览器里打开，程序留在托盘	The page opens in your browser, the program stays in the tray
+网页服务没有运行	The web service is not running
 网页版	Web version
 罗马音	Romanization
 罗马音放在译文上方	Romanization above translation
@@ -2109,8 +2367,10 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 翻译	Translation
 聚合	All
 聚合搜索	All platforms
+背景	Background
 背景图片	Picture
 背景带多少主题色	How much of the accent color the background takes
+背景遮盖	Background cover
 背景颜色	Background
 脚本内容与已有的音源「{}」相同	This script is the same as source "{}"
 脚本地址	Address of the script
@@ -2126,6 +2386,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 自动找到的 MPV	MPV found automatically
 自动换源	Use other platforms
 自动查找	Find automatically
+自动识别	Automatic
 自动识别 · 可信度 {}%	Found by listening · {}% certain
 自动轮询已启用落雪源	Sources are used in turn
 自定义	Custom
@@ -2135,7 +2396,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 自定义音源插件	Custom sources plugin
 自定义音源插件已停用	The custom sources plugin is off
 自定义音源插件已停用，请在插件中心启用	The custom sources plugin is off. Turn it on in Plugins
+自己决定下一首放什么	You decide what plays next
 自己填写的歌词	Your own lyrics
+自己建的分类。插件同时也在原来的分组里，用法不变	A group of your own. Its plugins also stay in their own group and work as before
+自己的搜索、排行榜和播放地址	Your own search, charts and song addresses
+自己的样式	Own styles
 自己的歌单和每日推荐	Your playlists and daily songs
 自己设置	Set by you
 自建歌单	Created by me
@@ -2144,8 +2409,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 至臻音质	Premium
 臻品	Premium
 臻品 2.0	Premium 2.0
-臻品 ▾	Premium ▾
-臻品2.0 ▾	Premium 2.0 ▾
+臻品2.0	Premium 2.0
 臻品全景声 5.1	Premium Atmos 5.1
 臻品全景声 7.1.4	Premium Atmos 7.1.4
 臻品母带	Premium Master
@@ -2163,6 +2427,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 获取歌单歌曲失败	Can't get the songs of the playlist
 获取歌曲详情失败	Can't get song details
 获取每日推荐失败	Can't get daily songs
+获取汽水音乐二维码失败	Could not get the code of Soda Music
 获取用户歌单失败	Can't get playlists
 获取相似歌曲失败	Can't get similar songs
 获取酷狗二维码失败	Can't get a QR code from Kugou
@@ -2177,6 +2442,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 落雪源导入成功	Source imported
 落雪音源脚本 (*.js)	LX source scripts (*.js)
 蓝	Blue
+蓝幕	Blue screen
 蓝田生玉	Blue
 蛋雅深蓝	Deep Blue
 蝰蛇全景声	Viper Atmos
@@ -2188,21 +2454,27 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 装好的 MPV 无法启动：{}	The installed MPV does not start: {}
 装好的 MPV 无法在这个系统上运行（{}）	The installed MPV does not run on this system ({})
 装好的 MPV 没有反应	The installed MPV does not answer
+西文和其他字体	Latin and other fonts
 要先在「外观」里打开「在控制中心显示」	Turn on "Show in Control Center" under Appearance first
+要运行 {}，还没有允许	Wants to run {}, not allowed yet
+要运行程序: {}	Wants to run: {}
 覆盖云端	Replace the cloud
 覆盖本机	Replace this computer
 规则	Rules
 视频	Video
+视频不能超过 300 MB	Videos can be up to 300 MB
 视频打不开，先只播放声音（{}）	The video doesn't open, playing sound only ({})
 视频播放	Video
 视频播放插件已停用，请在插件中心启用	The video plugin is off. Turn it on in Plugins
+视频服务器没有说明文件大小	The video server does not tell how large the file is
 视频窗口已关闭	The video window was closed
 解析失败 {}: {}	Can't parse {}: {}
+解锁歌词	Unlock the lyrics
 订阅 QQ 音乐扫码状态失败	Can't watch the QQ Music scan
 让 AI 助手搜歌、播放和修改设置	Lets AI assistants search, play and change settings
-让其他设备连接本机	Let other devices connect
-让其他设备连接这台电脑	Let other devices connect to this computer
+让其他设备连接本机	Let other devices connect to this one
 让本机的 Folia 搜歌、读取我的列表并控制播放，播放仍由本软件完成。只在本机开放，凭令牌访问。	Lets Folia on this computer search, read your lists and control playback. LX Music plays the sound. Needs a token.
+记住多少条搜索，0 为不记录	How many searches to remember, 0 for none
 记住播放进度	Remember the position
 记住选择，以后直接打开（在设置里可以改）	Remember this and open directly (can be changed in Settings)
 设备同步	Device sync
@@ -2235,6 +2507,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 词	Lyrics
 译文	Translation
 试听列表	Listening
+试音	Test
 该 Folia 插件已停用，请在插件中心启用	This Folia plugin is off. Turn it on in Plugins
 该 WebDAV 目录下没有支持的音乐文件	No supported music in this WebDAV folder
 该候选已失效	This result is no longer valid
@@ -2256,6 +2529,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 语言	Language
 语言文件	Language files
 请使用 IP 地址或 localhost 访问，域名需加入 LX_WEB_HOSTS	Use the IP address or localhost. Domains must be in LX_WEB_HOSTS
+请先启用「设备同步」插件，再改端口	Turn on the plugin “Device sync” first, then change the port
 请先启用一个音乐平台	Turn on a music platform first
 请先启用该效果器	Enable this effect first
 请先启用这个音源	Enable this source first
@@ -2275,6 +2549,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 请在插件中心启用至少一个平台	Turn on at least one platform in Plugins
 请在电脑或平板的大屏幕上调整布局	Arrange the layout on a larger screen
 请填写 1024 到 65535 之间的数字	Enter a number from 1024 to 65535
+请填写分类名称	Please enter a name for the group
 请填写名称	Enter a name
 请填写完整的 ACRCloud 主机、Key 和 Secret	Enter host, key and secret of ACRCloud
 请填写完整的保存路径	Enter a full path
@@ -2305,15 +2580,18 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 请输入完整的 HTTPS 文件夹地址	Enter the whole HTTPS address of the folder
 请输入完整的 HTTPS 文件夹地址。	Enter the full HTTPS address of the folder.
 请输入搜索关键词	Enter something to search
+请输入数字	Please enter a number
 请输入新歌单名称：	Name of the playlist:
 请输入服务端显示的连接码	Enter the code the server shows
 请输入正确的同步服务地址，例如 http://192.168.1.10:23332	Enter the address of the sync service, such as http://192.168.1.10:23332
 请输入酷狗歌单链接或酷狗码	Enter a Kugou playlist link or code
+请选择 .ttf、.otf 或 .ttc 字体文件	Choose a .ttf, .otf or .ttc font file
 请选择 mpv 程序本身	Choose the mpv program itself
 请选择存在的文件夹	Choose a folder that exists
 请选择自己的歌单	Choose one of your own playlists
 请重新连接 WebDAV 音乐文件夹	Connect the WebDAV folder again
 读取 HTTPS 目录中的歌曲，缓冲后播放。登录凭据仅保留在内存中。	Plays songs from an HTTPS folder. The password is only kept in memory.
+读取全部文件	Access All Files
 读取内嵌/缓存/在线歌词，解析逐字时间轴、双语翻译与 LRC 导出。	Reads lyrics from files, cache and platforms with word timing, translation and romanization. Exports LRC.
 读取原版数据的插件已停用，请在插件中心启用	The original library plugin is off. Turn it on in Plugins
 读取失败 {}: {}	Can't read {}: {}
@@ -2336,19 +2614,26 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 跟随系统	System default
 跟随系统深浅	Follow the system
 跟随系统深浅色	Follow the system appearance
+跟随系统（{}）	System Default ({})
 路径	Path
 跳过同名文件	Skip files that exist
+车机	In the Car
+车机模式	Car View
+转一圈用几秒	Seconds for one turn
 转换为	Convert to
-转换为 {} 需要 ffmpeg，请把 ffmpeg 放到程序目录或加入 PATH	Converting to {} needs ffmpeg. Put it into the program folder or PATH
+转换为 {} 需要 MPV 或 ffmpeg，可以在设置的「播放」里安装 MPV	Converting to {} needs MPV or ffmpeg. MPV can be installed in the settings under Playback
+转换后删除原文件	Delete the original afterwards
 转换失败	Conversion failed
 转换完成：{}	Converted: {}
+转换成什么格式	The format to convert to
 转换成功后删除原文件	Delete the original after converting
 转换格式	Convert
 转换格式…	Convert…
-转换这个格式需要 ffmpeg，请把 ffmpeg 放到程序目录或加入 PATH	This format needs ffmpeg. Put it into the program folder or PATH
+转换这个格式需要 MPV 或 ffmpeg，可以在设置的「播放」里安装 MPV	This format needs MPV or ffmpeg. MPV can be installed in the settings under Playback
 软件图标	App icon
 较低音质	Lower quality
 较高	Higher
+输入图片或视频的路径，回车使用	Path of a picture or video, Enter to use it
 输入图片路径，回车使用	Path of a picture, then Enter
 输入在线链接…	Enter a link…
 输入或粘贴以	Enter or paste the address of an LX source script, beginning with
@@ -2359,11 +2644,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 输出目录必须是完整路径	Enter the full path of the output folder
 输出设备	Output device
 输出设备 -> {}	Output device: {}
-输出设备 ▾	Output ▾
 输出设备不可用，请重新选择	The output device is not available. Choose another
 输出设备不可用，请重新选择系统默认设备	The output device is not available. Choose the system default
 输出设备已断开，播放已暂停	The output device was removed. Playback is paused
 输出设备断开时暂停	Pause when the output device is removed
+输出采样率，0 为跟随文件，其他值不低于 8000	Output sample rate. 0 follows the file, others are at least 8000
 达标	OK
 运行 LX Music 的电脑上的图片，回车使用	A picture on the computer that runs LX Music. Enter to use it
 运行 LX Music 的电脑上的文件夹，回车导入	A folder on the computer that runs LX Music. Enter to import
@@ -2375,9 +2660,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 近墨者黑	Ink
 返回的内容不是音频	The answer is not audio
 还原	Reset
+还没有允许这个插件运行「{}」，请在插件中心点「允许」	This plugin may not run “{}” yet. Choose Allow in the plugin center
 还没有启用自定义音源	No custom sources are enabled
 还没有喜欢的歌曲，点歌曲旁的爱心就会出现在这里	No liked songs yet. Click the heart next to a song and it is shown here
 还没有导入音源	No sources imported yet
+还没有录音	There is no recording yet
 还没有打开歌单广场	Playlists are not open yet
 还没有打开评论	No comments are open
 还没有播放歌曲	Nothing has been played yet
@@ -2387,40 +2674,50 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 还没有评论	No comments yet
 还没有输出。脚本里用 console.log 输出内容。	Nothing yet. Scripts write here with console.log.
 还没有音源	No sources yet
+这一部分是插件自己写的网页，在网页版里显示	This part is a page the plugin wrote itself. It shows in the browser.
 这不是 LX Music 的备份文件	Not a backup of LX Music
 这不是{}的歌单链接	Not a playlist link of {}
 这个任务不能重试	This can't be tried again
 这个分类下没有歌单	No playlists in this category
+这个分类里还没有插件	No plugins in this group yet
 这个名称不能用作文件夹名	This name cannot be used for a folder
 这个平台的插件已停用	This platform is off
 这个平台的插件已停用，请在插件中心启用。	This platform is off. Turn it on in Plugins.
+这个插件不需要运行程序	This plugin doesn't run any programs
 这个插件已停止	This plugin has stopped
 这个插件没有运行	This plugin is not running
+这个播放引擎插件没有运行，请在插件中心查看原因	This playback engine plugin isn't running. The plugin center shows why
 这个操作只能在 LX Music 的窗口里使用	This only works in the window of LX Music
+这个文件不是可用的字体	This file is not a usable font
 这个文件夹里没有原版 LX Music 的数据	This folder has no data of the original LX Music
 这个时间不能作为一段的开头	A part can't begin here
 这个歌单不是从平台收藏的，无法更新	This playlist was not saved from a platform and can't be updated
 这个歌单不是从平台收藏的，无法自动更新	This playlist was not saved from a platform and can't be updated
 这个系统没有可以自动安装的 MPV	There is no MPV to install automatically on this system
 这个系统需要 ffmpeg 才能转换为该格式	This system needs ffmpeg for this format
+这个视频服务器不支持跳转	This video server does not support jumping to a position
 这个账号还没有歌单	This account has no playlists yet
 这个部件不能放在那里	This part can't go there
 这五个词会换成每首歌自己的内容，其他文字和符号照样保留。没有专辑等信息时自动省略	These five words are replaced for every song: 歌名 title, 歌手 artist, 专辑 album, 平台 platform, 音质 quality. Everything else stays. What a song does not have is left out
 这台电脑已经有 MPV 了	MPV is already on this computer
-这台电脑的全部歌单会换成云端的歌单，当前歌单会先备份。确定吗？	All playlists here become those of the cloud. The current ones are backed up first. Continue?
+这台电脑没有桌面环境。位置：{}	This computer has no desktop. Location: {}
+这台设备没有选择文件的应用	This device has no app to choose files
 这是网页，不是音源脚本。GitHub 链接请使用 Raw 原始文件地址	This is a web page, not a source script. For GitHub use the Raw address
 这里已经是一段的开头	A part already begins here
 这里没有别的文件夹	No folders in here
 这里没有可以下载的在线歌曲	No online songs to download here
 这里没有文件夹和可用的文件	No folders or usable files in here
 这里没有歌曲	No songs here
+这里的写法不对，文字要用双引号	This is not valid here; text needs double quotes
 这里还没有歌曲	No songs here yet
 这里还没有歌曲。点歌曲右侧的下载按钮即可下载。	No songs here yet. Click the download button next to a song.
 这首歌听不出调性	No key can be heard in this song
 这首歌已经不在播放	This song is no longer playing
 这首歌暂时没有歌词	No lyrics for this song yet
 这首歌没有视频	This song has no video
+这首歌现在用自动识别的结果，你设置的调还留着	This song uses the key that was found; your own is kept
 这首歌还没有下载完	This song is not downloaded yet
+这首歌还没有自己设置的调性	You have not set a key for this song yet
 进行中	Running
 连不上	No connection
 连不上服务器，请检查网络或代理	Can't reach the server. Check your network or proxy
@@ -2432,7 +2729,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 连接中断，正在重试	Connection lost, trying again
 连接中断，正在重试 · {}%	Connection lost, trying again · {}%
 连接中断，请稍后再试	The connection was lost. Try again later
-连接到另一台电脑	Connect to another computer
+连接到另一台设备	Connect to another device
 连接同步服务	Connect to a sync service
 连接已关闭	The connection is closed
 连接已断开	Disconnected
@@ -2453,6 +2750,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 退出全屏	Exit full screen
 退出登录	Sign out
 退出账号「{}」？本机保存的登录状态会删除。	Sign out "{}"? The sign-in on this computer is deleted.
+适合车机。有的系统还要在它自己的设置里允许自启动	For head units. Some systems also need it allowed in their own settings
 选择 MPV 程序	Choose the MPV program
 选择 mpv 程序	Choose the mpv program
 选择…	Choose…
@@ -2460,26 +2758,33 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 选择包含 VST3 插件的文件夹	Choose a folder with VST3 effects
 选择原版 LX Music 的数据文件夹	Choose the data folder of the original LX Music
 选择多首	Select several
+选择字体	Choose a font
+选择字体…	Choose a font…
+选择录什么	Choose what to record
+选择录音的保存位置	Choose where recordings are saved
 选择播放倍速	Choose the speed
 选择文件…	Choose a file…
 选择本地文件（.js）…	Choose a file (.js)…
 选择歌曲	Select songs
 选择歌词	Choose lyrics
 选择此文件夹	Choose this folder
+选择背景	Choose a background
 选择背景图片	Choose a picture
 选择落雪音乐自定义音源脚本 (.js)	Choose an LX source script (.js)
+选择要放进这个分类的插件，可以在左边查找。插件仍在原来的分组，用法不变	Choose the plugins for this group; you can search on the left. They also stay in their own group and work as before
 选择要转换的音频，可多选	Choose audio files to convert
-选择运行 LX Music 的电脑上的文件夹或歌曲	A folder or songs on the computer that runs LX Music
+选择运行 LX Music 的设备上的文件夹或歌曲	Choose a folder or songs on the device LX Music runs on
 选择音源脚本	Choose a source script
 选择麦克风	Choose a microphone
 选择默认播放引擎插件	Choose the playback engine
 选择默认播放模式	Choose the play mode
 选择默认音频输出设备	Choose the output device
+透明	Transparent
 透明置顶的歌词窗口：逐字点亮，单行、双行或翻译，横排或竖排，可锁定穿透并自定义字体、颜色与透明度。	A transparent lyrics window on top of others: word by word, one or two lines or translation, horizontal or vertical. Can be locked; fonts, colors and opacity are yours to choose.
 逐字	Word-timed
 逐字 / 翻译 / 罗马音歌词引擎	Lyrics
 逐字点亮	Word by word
-通过系统默认麦克风录取 12 秒，录音不会保存	Records 12 seconds from the microphone. Nothing is kept
+通过系统默认麦克风录取 {} 秒，录音不会保存	Records {} seconds from the microphone. Nothing is kept
 部分曲目没有该档位，会回落成 320K	Some songs don't have it and play in 320K
 部分歌曲缺少数字歌曲 ID	Some songs have no number
 部分歌曲缺少酷狗歌曲 Hash	Some songs have no Kugou hash
@@ -2508,9 +2813,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 重低音	Bass
 重做	Redo
 重命名…	Rename…
+重命名分类	Rename group
 重命名歌单	Rename playlist
 重斤球紫	Purple
 重新下载	Download again
+重新打开后从上次的位置继续	Go on where it stopped after a restart
 重新检查全部插件	Check all plugins again
 重新识别	Find again
 重新载入	Reload
@@ -2530,14 +2837,17 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 链接里缺少歌名	The link has no title
 链接里缺少歌名或歌曲编号	The link has no title or song id
 锁定 / 解锁	Lock / Unlock
+锁定后点按会穿过歌词，在通知栏或这里解锁	Once locked, taps go through the lyrics. Unlock in the notification or here
 锁定后鼠标移入时变淡	Fade under the mouse when locked
 锁定桌面歌词	Lock desktop lyrics
 锁定歌词	Lock
+锁定歌词，鼠标可以点到后面	Lock the lyrics, clicks go through them
 错误	Error
 键盘上的播放键	Media keys
 键盘和耳机上的播放键也要靠它	The play keys of keyboards and headphones need it too
 阴影颜色	Shadow
 阶梯	Steps
+附加参数，每项一个。MPV 程序的位置只能在这台电脑的设置里选	Extra arguments, one per item. Where MPV is can only be chosen in the settings of this computer
 降低音质	Lower quality
 降级	Lower
 降级为 {}	Lowered to {}
@@ -2545,10 +2855,10 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 随 Web 服务提供本机播放控制、歌词查询和实时状态订阅。	Playback control, lyrics and live state for programs on this computer.
 随机打乱	Random
 随机播放	Shuffle
-随机播放 ▾	Shuffle ▾
 随机播放会放完整个歌单再重复，开启后每次选歌都重新开始	Shuffle plays the whole list before repeating. This starts over whenever you choose a song
 隐藏	Hidden
 隐藏 LX Music	Hide LX Music
+隔几分钟更新一次	Minutes between updates
 需要在设置中切换音源	Needs another source, see Settings
 需要导入音源	Needs a source
 需要访问令牌，请打开 /?token=你的令牌	An access token is needed. Open /?token=your token
@@ -2563,6 +2873,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 音乐人歌曲榜	Independent artists
 音乐平台	Platforms
 音乐文件	Music
+音乐来自	Music from
+音乐来自哪里只能是 player 或 computer	The music comes from player or computer
+音乐来自：player 只有播放器，computer 电脑的全部声音	Where the music comes from: player alone, or everything on this computer
+音乐音量	Music level
+音乐音量，百分比	Music level in percent
 音准 {}%	In tune {}%
 音名只能是 0（C）到 11（B）	Notes are from 0 (C) to 11 (B)
 音效	Sound effects
@@ -2590,6 +2905,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 音源请求超时	The source timed out
 音源负责提供歌曲的播放地址	Sources provide the address a song is played from
 音调	Pitch
+音调（%），100 为原调	Pitch (%), 100 is the original
 音质	Quality
 音质测试	Quality test
 音量	Volume
@@ -2617,7 +2933,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 顺序只能是 up、down 或 random	The order is up, down or random
 顺序已调整，随机播放时不按这个顺序	Order changed. Shuffle does not follow it
 顺序播放	In order
-顺序播放 ▾	In order ▾
 预览版 · Apache License 2.0	Preview · Apache License 2.0
 预览版 · Apache License 2.0 · 内存占用 {} MB	Preview · Apache License 2.0 · {} MB of memory
 预设	Presets
@@ -2636,11 +2951,13 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 麦克风已断开（{}）	The microphone was disconnected ({})
 麦克风没有收到声音，请靠近音源后重试	The microphone heard nothing. Move closer and try again
 麦克风音高	My Pitch
+麦克风：录音和音高都用这一个	Microphone for recordings and the pitch
 黄	Yellow
 黑灯瞎火	Black
 黑色	Black
 默认优先播放音质	Preferred quality
 默认优先播放音质已设为「{}」	Preferred quality: {}
+默认位置	Default folder
 默认播放设置...	Playback settings...
 默认目录	Default folder
 默认输出设备	Default output device
@@ -2656,3 +2973,5 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 ，{} 首已经有了	, {} were already there
 ，低于音源所说的{}	, lower than the {} it claims
 ，这首歌没有{}	, this song has no {}
+和歌词页的 K 歌一样：开唱前倒数，下方滚动显示每个字的时间和音高	Like Karaoke on the lyrics page: a countdown before the singing, and below it the time and pitch of every word
+录屏软件抠像时选一种纯色。显示方式选「直播」时和歌词页的 K 歌一样，窗口可以被录屏软件找到	Choose a plain colour to key out in recording software. In Live, it looks like Karaoke on the lyrics page and recording software can find the window

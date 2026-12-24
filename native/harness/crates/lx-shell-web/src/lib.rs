@@ -6,10 +6,12 @@
 mod folders;
 mod guard;
 mod lean;
+mod live;
 mod api_port;
 mod open_api;
 mod sound;
 pub use api_port::spawn_open_api;
+pub use folders::offer as offer_folders;
 use lx_contract::KernelCommand;
 use lx_kernel::Kernel;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -17,7 +19,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-const PAGES: &str = concat!(include_str!("lang.js"), include_str!("stage.js"), include_str!("sing.js"), include_str!("desk.js"), include_str!("pages.js"), "const EFFECT_KINDS = `", include_str!("../../lx-contract/assets/effect-kinds.tsv"), "`\n", include_str!("fuzzy.js"), "const MENU_TABLE = `", include_str!("../../lx-contract/assets/menu-icons.tsv"), "`\n", include_str!("menu.js"));
+const PAGES: &str = concat!(include_str!("lang.js"), include_str!("stage.js"), include_str!("sing.js"), include_str!("desk.js"), include_str!("pages.js"), "const EFFECT_KINDS = `", include_str!("../../lx-contract/assets/effect-kinds.tsv"), "`\n", include_str!("fuzzy.js"), "const MENU_TABLE = `", include_str!("../../lx-contract/assets/menu-icons.tsv"), "`\nconst STARTERS = `", include_str!("../../lx-contract/assets/starters.tsv"), "`\n", include_str!("menu.js"), include_str!("own.js"), include_str!("phone.js"));
 const ICON: &[u8] = include_bytes!("../../../assets/icons/app.png");
 const TOUCH: &[u8] = include_bytes!("../../../assets/icons/full.png");
 /// Browsers keep the icon of an address for weeks, whatever the answer says. A new icon has a new address.
@@ -54,15 +56,7 @@ pub fn spawn_web_shell(
         .unwrap_or_else(|_| bind_addr.to_string());
     let url = format!("http://{}", local_addr.replace("0.0.0.0", "127.0.0.1"));
 
-    thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let k = Arc::clone(&kernel);
-            let plat = platform_label.clone();
-            thread::spawn(move || {
-                let _ = handle_client(stream, k, &plat);
-            });
-        }
-    });
+    thread::spawn(move || serve(listener, kernel, platform_label));
 
     Ok(WebShellHandle {
         bind_addr: local_addr,
@@ -86,14 +80,35 @@ pub fn run_web_shell_blocking(
         "[lx-shell-web] Web/Docker Shell 已启动: http://{}",
         local_addr.replace("0.0.0.0", "127.0.0.1")
     );
-    for stream in listener.incoming().flatten() {
-        let k = Arc::clone(&kernel);
-        let plat = platform_label.clone();
-        thread::spawn(move || {
-            let _ = handle_client(stream, k, &plat);
-        });
-    }
+    serve(listener, kernel, platform_label);
     Ok(())
+}
+
+/// Answers for as long as the program runs. An iPhone takes the socket away from an app that sleeps, so
+/// a broken one is opened again at the same place.
+fn serve(mut listener: TcpListener, kernel: Arc<Mutex<Kernel>>, platform_label: String) {
+    let place = listener.local_addr();
+    let mut failed = 0u32;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                failed = 0;
+                let (k, plat) = (Arc::clone(&kernel), platform_label.clone());
+                thread::spawn(move || {
+                    let _ = handle_client(stream, k, &plat);
+                });
+            }
+            Err(_) => {
+                failed += 1;
+                thread::sleep(std::time::Duration::from_millis(50 * u64::from(failed.min(20))));
+                if let (true, Ok(place)) = (failed > 2, &place) {
+                    if let Ok(new) = TcpListener::bind(place) {
+                        listener = new;
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn handle_client(
@@ -158,10 +173,11 @@ fn handle_client(
         return open_api::serve(&mut stream,kernel,platform_label,path,query,None);
     }
 
-    if method == "POST" && ["/api/import-list", "/api/upload-lx-source", "/api/command"].contains(&path) && content_length > body.len() {
+    if method == "POST" && ["/api/import-list", "/api/upload-lx-source", "/api/upload-font", "/api/command"].contains(&path) && content_length > body.len() {
         // Playlists of a whole library are large, and so are some scripts.
-        if content_length > 64 * 1024 * 1024 {
-            return write_response(&mut stream, "413 Payload Too Large", "text/plain; charset=utf-8", "文件超过 64 MiB".as_bytes());
+        let most = if path == "/api/upload-font" { 120 } else { 64 };
+        if content_length > most * 1024 * 1024 {
+            return write_response(&mut stream, "413 Payload Too Large", "text/plain; charset=utf-8", format!("文件超过 {most} MiB").as_bytes());
         }
         body = vec![0u8; content_length];
         reader.read_exact(&mut body)?;
@@ -238,12 +254,34 @@ fn handle_client(
             let json = if have.is_empty() { serde_json::to_vec(&snap).unwrap_or_default() } else { lean::state(snap, &have) };
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &json)
         }
-        ("GET", "/api/theme-picture") => {
+        ("GET", "/live") => write_response(&mut stream, "200 OK", "text/html; charset=utf-8", live::PAGE.as_bytes()),
+        ("GET", "/api/live") => {
+            let snap = kernel.lock().unwrap().snapshot(platform_label);
+            let all = live::state(&snap, &extract_query_param(query, "have").unwrap_or_default(), &extract_query_param(query, "locale").unwrap_or_default());
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", all.to_string().as_bytes())
+        }
+        ("GET" | "HEAD", "/api/theme-picture") => {
             let id = extract_query_param(query, "id").unwrap_or_default();
-            let picture = kernel.lock().unwrap().theme_picture(&id);
+            let still = extract_query_param(query, "still").is_some();
+            if let Some((path, mime)) = kernel.lock().unwrap().theme_film(&id).filter(|_| !still) {
+                return sound::send(&mut stream, Some(sound::file(path, mime)), &range, method == "HEAD");
+            }
+            let guard = kernel.lock().unwrap();
+            let picture = if still { guard.theme_still(&id) } else { guard.theme_picture(&id) };
+            drop(guard);
             match picture {
                 Some(picture) => write_response(&mut stream, "200 OK", "image/jpeg", &picture),
                 None => write_response(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not Found"),
+            }
+        }
+        // How loud the microphone is, for the meter beside its name.
+        ("GET", "/api/microphone") => {
+            stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?;
+            loop {
+                let level = kernel.lock().unwrap().microphone();
+                stream.write_all(format!("data: {}\n\n", level.map_or("null".into(), |v| v.to_string())).as_bytes())?;
+                thread::sleep(std::time::Duration::from_millis(if level.is_some() { 60 } else { 500 }));
             }
         }
         ("GET", "/api/spectrum") => {
@@ -255,7 +293,7 @@ fn handle_client(
                 let bars = kernel.lock().unwrap().spectrum().unwrap_or_default();
                 quiet += 1;
                 if last.as_ref() != Some(&bars) {
-                    write!(stream, "data: {}\n\n", serde_json::to_string(&bars).unwrap_or_default())?;
+                    stream.write_all(format!("data: {}\n\n", serde_json::to_string(&bars).unwrap_or_default()).as_bytes())?;
                     (last, quiet) = (Some(bars), 0);
                 } else if quiet % 40 == 0 {
                     // Tells whether anybody is still there.
@@ -331,6 +369,15 @@ fn handle_client(
                     let near = caller.in_app && WINDOW.get().is_some() && stream.peer_addr().is_ok_and(|a| a.ip().to_canonical().is_loopback());
                     let refused = match &cmd {
                         KernelCommand::Options { action } if !near => action.from_afar(),
+                        // Who sits elsewhere would not see the folder. It says where to look instead.
+                        KernelCommand::RevealPlugin { plugin_id } if std::env::var_os("LX_DOCKER").is_some() || !stream.peer_addr().is_ok_and(|a| a.ip().to_canonical().is_loopback()) => {
+                            guard.plugin_place(plugin_id).and_then(|(path, _)| Err(format!("只能在运行播放器的电脑上打开。位置：{}", path.display())))
+                        }
+                        // Programs run on this computer: who sits at it decides.
+                        KernelCommand::AllowProgram { allow: true, .. } if !caller.at_home(stream.peer_addr().ok().map(|a| a.ip())) => Err("只能在运行播放器的电脑上允许".into()),
+                        KernelCommand::Record { action: lx_contract::RecordAction::Reveal } if std::env::var_os("LX_DOCKER").is_some() || !stream.peer_addr().is_ok_and(|a| a.ip().to_canonical().is_loopback()) => {
+                            Err(format!("只能在运行播放器的电脑上打开。位置：{}", guard.snapshot(platform_label).record.folder))
+                        }
                         _ => Ok(()),
                     };
                     let exec_res = refused.and_then(|()| guard.execute(cmd));
@@ -349,6 +396,28 @@ fn handle_client(
                 }
             }
         }
+        // What plugins and the player offer to other programs, by name.
+        ("GET", "/api/interfaces") => {
+            let all = kernel.lock().unwrap().interfaces();
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &serde_json::to_vec(&all).unwrap_or_default())
+        }
+        ("POST", "/api/call") => {
+            let asked = serde_json::from_slice::<serde_json::Value>(&body).ok().filter(|v| v["name"].is_string());
+            // The kernel is free while they work: they may need it.
+            let ask = kernel.lock().unwrap().caller();
+            let said = match (asked, ask) {
+                (Some(mut v), Some(ask)) => {
+                    let args = Some(v["args"].take()).filter(|a| !a.is_null()).unwrap_or_else(|| serde_json::json!({}));
+                    ask(v["name"].as_str().unwrap_or_default(), args)
+                }
+                _ => Err("要写 { \"name\": 接口名, \"args\": 参数 }".into()),
+            };
+            let payload = match said {
+                Ok(result) => serde_json::json!({ "ok": true, "result": result }),
+                Err(error) => serde_json::json!({ "ok": false, "error": error }),
+            };
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &serde_json::to_vec(&payload).unwrap_or_default())
+        }
         ("POST", "/mcp") => {
             let raw = String::from_utf8_lossy(&body);
             match lx_mcp::handle_mcp_request(&kernel, &raw) {
@@ -361,6 +430,31 @@ fn handle_client(
         ("GET" | "HEAD", "/api/audio") => {
             let sound = extract_query_param(query, "sound").and_then(|n| n.parse().ok()).unwrap_or_default();
             let open = kernel.lock().unwrap().sound(sound);
+            sound::send(&mut stream, open, &range, method == "HEAD")
+        }
+        ("GET", "/api/fonts") => {
+            let list = kernel.lock().unwrap().fonts();
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &serde_json::to_vec(&list()).unwrap_or_default())
+        }
+        ("GET" | "HEAD", "/api/font") => {
+            let file = extract_query_param(query, "id").and_then(|id| kernel.lock().unwrap().font_file(&id));
+            sound::send(&mut stream, file.map(|path| sound::file(path, "font/sfnt")), &range, method == "HEAD")
+        }
+        ("POST", "/api/upload-font") => {
+            let name = extract_query_param(query, "name").unwrap_or_default().to_ascii_lowercase();
+            let ending = ["ttf", "otf", "ttc"].into_iter().find(|e| name.ends_with(&format!(".{e}"))).unwrap_or("bin");
+            let path = std::env::temp_dir().join(format!("lx-font-{}-{:p}.{ending}", std::process::id(), &body));
+            let written = std::fs::write(&path, &body).map_err(|e| format!("保存字体失败：{e}"));
+            let mut guard = kernel.lock().unwrap();
+            let done = written.and_then(|()| guard.execute(KernelCommand::Font { action: lx_contract::FontAction::Import { path: path.to_string_lossy().into_owned(), apply: extract_query_param(query, "apply").as_deref() != Some("0") } }));
+            let snap = guard.snapshot(platform_label);
+            drop(guard);
+            let _ = std::fs::remove_file(&path);
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &outcome(done, snap, &extract_query_param(query, "have").unwrap_or_default()))
+        }
+        ("GET" | "HEAD", "/api/film") => {
+            let song = extract_query_param(query, "song").unwrap_or_default();
+            let open = kernel.lock().unwrap().film(&song);
             sound::send(&mut stream, open, &range, method == "HEAD")
         }
         ("POST", "/api/heard") => {

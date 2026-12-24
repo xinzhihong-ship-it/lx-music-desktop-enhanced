@@ -85,10 +85,10 @@ fn status(fx: &EffectsDto) -> String {
 impl Pane<'_> {
     unsafe fn find(&mut self, r: RECT) {
         let (th, on) = (self.th, self.st.effect_typing);
-        let line = if on { argb(&th.accent, 255) } else { self.hairline() };
-        self.fill(r, 8, Some(argb(&th.bg_surface, 255)), Some(line));
+        let fill = self.tint(self.over(&r));
+        self.fill(r, 99, Some(fill), on.then_some(argb(&th.accent, 200)));
         self.hit(r, HitAction::FilterEffects(false));
-        let mut inner = rc(r.left + self.px(10), r.top, r.right - r.left - self.px(36), r.bottom - r.top);
+        let mut inner = rc(r.left + self.px(14), r.top, r.right - r.left - self.px(42), r.bottom - r.top);
         let mut shown = self.st.effect_filter.clone();
         if shown.is_empty() {
             if !on {

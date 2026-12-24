@@ -3,4 +3,5 @@ data
 plugins
 **/*.log
 *.md
+!PLUGINS.zh-CN.md
 verify_*

@@ -21,6 +21,9 @@ fn song(name: String, singer: String) -> String {
 }
 
 pub fn hot(source: &str) -> Result<Vec<String>> {
+    bus::or("hot", || json!({ "source": source }), |v| bus::words_in(&v), || hot_here(source))
+}
+fn hot_here(source: &str) -> Result<Vec<String>> {
     let list = match source {
         "kw" => {
             let v = json_url("https://hotword.kuwo.cn/hotword.s?prod=kwplayer_ar_9.3.0.1&corp=kuwo&newver=2&vipver=9.3.0.1&source=kwplayer_ar_9.3.0.1_40.apk&p2p=1&notrace=0&uid=0&plat=kwplayer_ar&rformat=json&encoding=utf8&tabid=1")?;
@@ -62,6 +65,9 @@ pub fn hot(source: &str) -> Result<Vec<String>> {
 }
 
 pub fn tips(source: &str, text: &str) -> Result<Vec<String>> {
+    bus::or("tips", || json!({ "source": source, "text": text }), |v| bus::words_in(&v), || tips_here(source, text))
+}
+fn tips_here(source: &str, text: &str) -> Result<Vec<String>> {
     let q = net::encode(text);
     let mut list = match source {
         "kw" => {

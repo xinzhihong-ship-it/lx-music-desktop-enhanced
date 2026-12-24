@@ -20,8 +20,12 @@ use std::{
 };
 
 /// The original waits as long for an answer.
-const PATIENCE: Duration = Duration::from_secs(20);
-const IDLE: Duration = Duration::from_secs(120);
+fn patience() -> Duration {
+    crate::limits::SCRIPT_ANSWER.seconds()
+}
+fn idle() -> Duration {
+    crate::limits::SCRIPT_IDLE.seconds()
+}
 /// A script that failed is not started again before this.
 const RETRY: Duration = Duration::from_secs(20);
 /// Best first. Both names of 24-bit FLAC are one level.
@@ -257,7 +261,7 @@ impl Worker {
                 if let Some(error) = trouble.take() {
                     return Err(error.into());
                 }
-                if started.elapsed() > PATIENCE {
+                if started.elapsed() > patience() {
                     return Err("音源初始化超时".into());
                 }
             }
@@ -273,10 +277,10 @@ impl Worker {
             trouble = None;
             let now = Instant::now();
             self.asks.retain(|_, ask| ask.until > now || { let _ = ask.reply.send(Err("音源请求超时".into())); false });
-            if self.ready && self.asks.is_empty() && used.elapsed() > IDLE {
+            if self.ready && self.asks.is_empty() && used.elapsed() > idle() {
                 return Ok(());
             }
-            let ends = self.asks.values().map(|a| a.until).chain([if self.ready { used + IDLE } else { started + PATIENCE }]);
+            let ends = self.asks.values().map(|a| a.until).chain([if self.ready { used + idle() } else { started + patience() }]);
             let next = ends.chain(engine.next_timer()).min().unwrap_or(now) + Duration::from_millis(1);
             let result = match receive.recv_timeout(next.saturating_duration_since(now)) {
                 Ok(Msg::Response(response)) => engine.respond(response),
@@ -288,7 +292,7 @@ impl Worker {
                     used = Instant::now();
                     self.next += 1;
                     ask["key"] = self.next.into();
-                    self.asks.insert(self.next, Ask { reply, until: used + PATIENCE });
+                    self.asks.insert(self.next, Ask { reply, until: used + patience() });
                     self.waiting.push(ask);
                     Ok(())
                 }
@@ -352,7 +356,7 @@ fn send(path: &Path, ask: Value) -> Result<Value> {
             sessions.insert(path.to_owned(), session);
         }
     }
-    answer.recv_timeout(PATIENCE * 2 + Duration::from_secs(5)).map_err(|_| "音源没有回应")?.map_err(Into::into)
+    answer.recv_timeout(patience() * 2 + Duration::from_secs(5)).map_err(|_| "音源没有回应")?.map_err(Into::into)
 }
 /// Starts a script and waits until its abilities are known. Blocks.
 pub fn probe(path: &Path) -> Result<State> {

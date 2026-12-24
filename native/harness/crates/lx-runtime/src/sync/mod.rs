@@ -377,6 +377,17 @@ impl Sync {
         self.start(None);
         Ok(())
     }
+    /// The port others use, also while this computer is no server.
+    pub fn port(&self) -> u16 {
+        Some(lock(&self.core.config).port).filter(|p| *p != 0).unwrap_or(PORT)
+    }
+    pub fn set_port(&self, port: u16) -> Result<()> {
+        if lock(&self.core.config).role == Role::Server {
+            return self.serve(true, port);
+        }
+        self.core.configure(|c| c.port = port);
+        Ok(())
+    }
     pub fn connect(&self, host: &str, code: &str) -> Result<()> {
         let address = wire::Address::parse(host)?;
         self.stop();

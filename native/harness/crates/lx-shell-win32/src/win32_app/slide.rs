@@ -19,18 +19,27 @@ pub(super) enum Slide {
     ThemeTint,
     ThemeDim,
     Retune,
+    RecordVoice,
+    RecordMusic,
+    RecordAhead,
+    /// One of a plugin, set when the button is released.
+    Own(usize),
 }
 
 impl Slide {
     /// `ratio` runs from the left or from the bottom.
-    fn command(self, ratio: f32) -> KernelCommand {
+    pub fn command(self, ratio: f32) -> KernelCommand {
         let between = |low: f32, high: f32| (low + (high - low) * ratio).round();
         let action = match self {
+            Slide::Own(index) => return own::slide_command(index, ratio).unwrap_or(KernelCommand::Ui { action: lx_contract::ui::UiAction::Look { page: String::new(), args: serde_json::Value::Null } }),
             Slide::Seek(duration) => return KernelCommand::SeekMs { position_ms: (duration as f64 * 1000. * ratio as f64) as u64 },
             Slide::Volume => return KernelCommand::SetVolume { volume: between(0., 100.) as u8 },
             Slide::LyricSize => return desk::set(serde_json::json!({ "size": between(12., 96.) as u16 })),
             Slide::LyricGap => return desk::set(serde_json::json!({ "gap": between(0., 80.) as u16 })),
             Slide::LyricOpacity => return desk::set(serde_json::json!({ "opacity": between(10., 100.) as u16 })),
+            Slide::RecordVoice => return settings::record_set(serde_json::json!({ "voice": between(0., 60.) as u16 * 5 })),
+            Slide::RecordMusic => return settings::record_set(serde_json::json!({ "music": between(0., 60.) as u16 * 5 })),
+            Slide::RecordAhead => return settings::record_set(serde_json::json!({ "ahead": between(0., 100.) as u16 * 5 })),
             Slide::ThemeTint => return themes::edit(serde_json::json!({ "tint": between(0., 100.) as u8 })),
             Slide::ThemeDim => return themes::edit(serde_json::json!({ "dim": between(0., 100.) as u8 })),
             Slide::Retune => return key::command(lx_contract::SongKeyAction::Set { hand_over: None, retune: Some(between(0., 100.) as u8) }),
@@ -80,14 +89,14 @@ pub(super) fn moved(st: &mut UiState, x: i32, y: i32) -> bool {
 /// The button came up again.
 pub(super) fn release(st: &mut UiState) -> bool {
     let Some(drag) = st.drag.take() else { return false };
-    if let Slide::Seek(_) = drag.kind {
+    if let Slide::Seek(_) | Slide::Own(_) = drag.kind {
         let _ = st.kernel.lock().unwrap().execute(drag.kind.command(drag.ratio));
     }
     unsafe { ReleaseCapture() };
     true
 }
 fn send(st: &UiState) {
-    if let Some(drag) = st.drag.filter(|d| !matches!(d.kind, Slide::Seek(_))) {
+    if let Some(drag) = st.drag.filter(|d| !matches!(d.kind, Slide::Seek(_) | Slide::Own(_))) {
         let _ = st.kernel.lock().unwrap().execute(drag.kind.command(drag.ratio));
     }
 }

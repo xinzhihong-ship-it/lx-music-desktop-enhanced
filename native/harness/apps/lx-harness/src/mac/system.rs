@@ -451,6 +451,7 @@ pub unsafe fn report() -> serde_json::Value {
         let there = !WINDOW.is_null();
         serde_json::json!({
             "window": { "seen": there && send!(WINDOW, "isVisible"; bool), "small": there && send!(WINDOW, "isMiniaturized"; bool), "full": there && send!(WINDOW, "styleMask"; usize) & 1 << 14 != 0 },
+            "top": frame::report(),
             "card": { "on": all.card.on, "title": read(get("MPMediaItemPropertyTitle")), "at": value("MPNowPlayingInfoPropertyElapsedPlaybackTime"), "rate": value("MPNowPlayingInfoPropertyPlaybackRate"), "art": art, "answers": all.card.answers },
             "bar": all.bar.as_ref().map(|b| serde_json::json!({ "song": b.shown[0], "line": b.shown[1], "entries": send!(send!(b.item, "menu"), "numberOfItems"; isize), "icon": !send!(send!(b.item, "button"), "image").is_null() })),
             "dock": all.dock,

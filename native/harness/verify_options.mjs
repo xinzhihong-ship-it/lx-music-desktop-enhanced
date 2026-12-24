@@ -40,7 +40,8 @@ on(EVENT_NAMES.request, ({ info }) => new Promise((done, fail) => {
   const place = '/${script}/' + info.type + '/' + info.musicInfo.songmid
   request('${base}/ask' + place, {}, (error, response) => error || response.statusCode !== 200 ? fail(new Error('没有')) : done('${base}/song' + place))
 }))
-send(EVENT_NAMES.inited, { sources: { kw: { type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k', 'flac'] } } })`)
+const all = { type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k', 'flac'] }
+send(EVENT_NAMES.inited, { sources: { kw: all, wy: all } })`)
   }
   if (kind === 'ask') {
     asked.push(`${script} ${quality} ${id}`)
@@ -156,6 +157,31 @@ try {
     poor = () => false
     await ok(set({ strict_quality: false }))
 
+    // What was not to be had in the chosen quality is asked for again when that is chosen once more, and by itself
+    // when another source comes in. The song goes on where it was.
+    const free = { ...song(9), id: 'wy_9', source: 'wy' }, more = { type: 'playListPart_v2', data: { id: 'y', name: '补', list: [free] } }
+    s = (await (await fetch(web + '/api/import-list', { method: 'POST', body: JSON.stringify(more) })).json()).snapshot
+    await ok(command('open-playlist', { playlist_id: s.playlists.find(l => l.name === '补').id }))
+    works = (script, quality) => quality === '128k'
+    await ok(set({ prepare_next: false, scripts: 0, retries: 0, steps: ['script', 'quality'] }))
+    await ok(command('play-track', { track_id: 'id:wy_9' }))
+    await until('the low one', s => s.playback.playing && !s.playback.loading && s.playback.current_track?.id === 'id:wy_9')
+    await ok(command('seek-ms', { position_ms: 6000 })); await until('further on', s => s.playback.position_ms >= 6000 && !s.playback.loading)
+    works = () => true; asked = []
+    await ok(command('set-preferred-quality', { quality: 'flac' }))
+    s = await until('asked again', s => asked.length && s.playback.playing && !s.playback.loading && /FLAC/.test(s.status_message))
+    assert.deepEqual(asked, [`${A} flac 9`]); assert.ok(s.playback.position_ms >= 6000, String(s.playback.position_ms))
+    asked = []
+    await ok(command('set-preferred-quality', { quality: 'flac' })); await sleep(300); assert.deepEqual(asked, [], 'it has that already')
+    works = (script, quality) => script === 'C' || quality === '128k'
+    await ok(command('play-track', { track_id: 'id:wy_9' })); await until('low again', s => asked.some(a => a.includes('128k')) && s.playback.playing && !s.playback.loading && /128K/.test(s.status_message))
+    asked = []
+    await ok(command('import-lx-source-online', { url: `${base}/script/C` }))
+    await until('the new source is asked by itself', s => asked.includes('C flac 9') && s.playback.playing && !s.playback.loading)
+    const third = (await state()).sources.scripts.find(x => x.name === 'C')
+    await ok(command('toggle-plugin', { plugin_id: third.id }))
+    await ok(command('set-active-lx-source', { source_id: 'auto' }))
+    await ok(command('open-playlist', { playlist_id: list }))
     // The next song is there before this one ends, and is not asked for twice.
     works = () => true
     asked = []

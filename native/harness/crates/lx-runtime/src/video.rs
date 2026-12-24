@@ -1,8 +1,10 @@
 //! Songs with a picture. MPV draws into a window the desktop shell lends.
-use crate::{bili, library::{Song, Source}, Result};
+use crate::{bili, browser::Bytes, library::{Song, Source}, net, Result};
 use std::{
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, AtomicIsize, Ordering},
+    sync::{atomic::{AtomicBool, AtomicIsize, Ordering}, Mutex},
+    time::Instant,
 };
 
 /// `player.video` qualities of the original, best first. Empty stands for "auto".
@@ -83,15 +85,260 @@ pub(crate) struct Stream {
 }
 /// Asks the network for a video of a platform.
 pub(crate) fn find(song: &Song, quality: &str) -> Result<Stream> {
+    find_for(song, quality, false)
+}
+fn find_for(song: &Song, quality: &str, page: bool) -> Result<Stream> {
     match kind(song).ok_or("这首歌没有视频")? {
         Kind::File(path) => Ok(Stream { picture: plain(&path.canonicalize()?), ..Default::default() }),
         Kind::Link(url) => Ok(Stream { picture: url, ..Default::default() }),
         Kind::Bili => {
-            let v = bili::video(song, quality)?;
+            let v = bili::video(song, quality, page)?;
             Ok(Stream { picture: v.video, sound: v.audio, quality: v.quality, qualities: v.qualities })
         }
     }
 }
+
+/// What a page shows: the picture alone, it goes along with the sound of the player.
+pub struct Film {
+    pub bytes: Box<dyn Bytes>,
+    pub length: u64,
+    pub mime: &'static str,
+}
+/// Addresses of a platform are good for hours. A page asks many times for parts of the same one.
+struct Found {
+    song: String,
+    wanted: String,
+    at: Instant,
+    stream: Stream,
+}
+static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+fn found() -> std::sync::MutexGuard<'static, Option<Found>> {
+    FOUND.lock().unwrap_or_else(|e| e.into_inner())
+}
+/// The quality a page plays for this song and those it could have.
+pub fn on_page(song: &str) -> Option<(String, Vec<String>)> {
+    found().as_ref().filter(|f| f.song == song).map(|f| (f.stream.quality.clone(), f.stream.qualities.clone()))
+}
+/// Opens it. Asks the network, so nothing should be locked meanwhile.
+pub fn film(song: &Song, wanted: &str) -> Result<Film> {
+    if let Some(Kind::File(path)) = kind(song) {
+        let file = std::fs::File::open(&path)?;
+        return Ok(Film { length: file.metadata()?.len(), bytes: Box::new(file), mime: mime(&path) });
+    }
+    let key = song.key();
+    let known = found().as_ref().filter(|f| f.song == key && f.wanted == wanted && f.at.elapsed().as_secs() < 3000).map(|f| f.stream.clone());
+    let fresh = known.is_none();
+    let look = || -> Result<Stream> {
+        let stream = find_for(song, wanted, true)?;
+        *found() = Some(Found { song: key.clone(), wanted: wanted.into(), at: Instant::now(), stream: stream.clone() });
+        Ok(stream)
+    };
+    let stream = match known {
+        Some(stream) => stream,
+        None => look()?,
+    };
+    let remote = match Remote::open(&stream.picture) {
+        // The address may have run out.
+        Err(_) if !fresh => Remote::open(&look()?.picture)?,
+        other => other?,
+    };
+    let path = stream.picture.split(['?', '#']).next().unwrap_or_default();
+    Ok(Film { length: remote.length, bytes: Box::new(remote), mime: mime(Path::new(path)) })
+}
+/// Browsers look into the file themselves when the name does not say what they know.
+fn mime(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase().as_str() {
+        "webm" | "mkv" => "video/webm",
+        "avi" => "video/x-msvideo",
+        "flv" => "video/x-flv",
+        "ts" => "video/mp2t",
+        _ => "video/mp4",
+    }
+}
+/// A file on a server, read from any place on.
+struct Remote {
+    url: String,
+    length: u64,
+    at: u64,
+    body: Option<net::Response>,
+}
+impl Remote {
+    fn open(url: &str) -> Result<Self> {
+        let first = Self::ask(url, 0)?;
+        let whole = first.range().and_then(|r| r.rsplit_once('/')?.1.parse().ok());
+        let length = whole.or_else(|| first.len()).ok_or("视频服务器没有说明文件大小")?;
+        Ok(Self { url: url.into(), length, at: 0, body: Some(first) })
+    }
+    fn ask(url: &str, from: u64) -> Result<net::Response> {
+        let head = bili::media_headers(url).unwrap_or_default();
+        let ours = !head.is_empty();
+        let reply = net::follow(url, &format!("Accept: */*\r\n{head}Range: bytes={from}-\r\n"), true)
+            .map_err(|e| if ours && ["403", "412", "567"].iter().any(|s| e.to_string().ends_with(s)) { bili::refusal(403).into() } else { e })?;
+        if from > 0 && reply.status != 206 {
+            return Err("这个视频服务器不支持跳转".into());
+        }
+        Ok(reply)
+    }
+}
+impl Read for Remote {
+    fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+        if self.at >= self.length {
+            return Ok(0);
+        }
+        if self.body.is_none() {
+            self.body = Some(Self::ask(&self.url, self.at).map_err(|e| std::io::Error::other(e.to_string()))?);
+        }
+        let n = self.body.as_mut().map_or(Ok(0), |b| b.read(to))?;
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+impl Seek for Remote {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        let at = match to {
+            SeekFrom::Start(n) => n,
+            SeekFrom::End(n) => self.length.saturating_add_signed(n),
+            SeekFrom::Current(n) => self.at.saturating_add_signed(n),
+        };
+        if at != self.at {
+            (self.at, self.body) = (at, None);
+        }
+        Ok(at)
+    }
+}
+
+/// A film as its sound alone. The native decoder stumbles over pictures between the sound, so the
+/// entries of all other tracks in an MP4 are read as empty space.
+pub(crate) struct SoundOnly<R> {
+    from: R,
+    at: u64,
+    /// Where the names of those entries are.
+    hidden: Vec<u64>,
+}
+impl<R: Read + Seek> SoundOnly<R> {
+    pub fn new(mut from: R) -> std::io::Result<Self> {
+        let hidden = silent_tracks(&mut from).unwrap_or_default();
+        from.seek(SeekFrom::Start(0))?;
+        Ok(Self { from, at: 0, hidden })
+    }
+}
+/// Name, start of the content and end of the box at `at`.
+fn mp4_box(from: &mut (impl Read + Seek), at: u64) -> std::io::Result<([u8; 4], u64, u64)> {
+    let mut head = [0; 16];
+    from.seek(SeekFrom::Start(at))?;
+    from.read_exact(&mut head[..8])?;
+    let name = [head[4], head[5], head[6], head[7]];
+    let size = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as u64;
+    match size {
+        1 => {
+            from.read_exact(&mut head[8..])?;
+            Ok((name, at + 16, at.saturating_add(u64::from_be_bytes(head[8..].try_into().unwrap_or_default()))))
+        }
+        0 => Ok((name, at + 8, u64::MAX)),
+        _ => Ok((name, at + 8, at + size)),
+    }
+}
+fn silent_tracks(from: &mut (impl Read + Seek)) -> std::io::Result<Vec<u64>> {
+    let mut at = 0;
+    let (mut inside, end) = loop {
+        let (name, inside, end) = mp4_box(from, at)?;
+        match &name {
+            b"moov" => break (inside, end),
+            _ if at == 0 && &name != b"ftyp" => return Ok(Vec::new()),
+            _ if end <= at + 7 => return Ok(Vec::new()),
+            _ => at = end,
+        }
+    };
+    let (mut silent, mut ids, mut parts) = (Vec::new(), Vec::new(), None);
+    while inside + 8 <= end {
+        let (name, content, next) = mp4_box(from, inside)?;
+        if &name == b"trak" && !sounds(from, content, next)? {
+            silent.push(inside + 4);
+            ids.extend(track_id(from, content, next)?);
+        } else if &name == b"mvex" {
+            parts = Some((content, next));
+        }
+        if next <= inside + 7 {
+            break;
+        }
+        inside = next;
+    }
+    // A film in parts describes every track a second time.
+    if let Some((mut at, end)) = parts {
+        while at + 8 <= end {
+            let (name, content, next) = mp4_box(from, at)?;
+            if &name == b"trex" && ids.contains(&number(from, content + 4)?) {
+                silent.push(at + 4);
+            }
+            if next <= at + 7 {
+                break;
+            }
+            at = next;
+        }
+    }
+    Ok(silent)
+}
+fn number(from: &mut (impl Read + Seek), at: u64) -> std::io::Result<u32> {
+    let mut four = [0; 4];
+    from.seek(SeekFrom::Start(at))?;
+    from.read_exact(&mut four)?;
+    Ok(u32::from_be_bytes(four))
+}
+/// The number in the `tkhd` of a track.
+fn track_id(from: &mut (impl Read + Seek), mut at: u64, end: u64) -> std::io::Result<Option<u32>> {
+    while at + 8 <= end {
+        let (name, content, next) = mp4_box(from, at)?;
+        if &name == b"tkhd" {
+            // The times before it are longer in the second version.
+            let long = number(from, content)? >> 24 == 1;
+            return number(from, content + if long { 20 } else { 12 }).map(Some);
+        }
+        if next <= at + 7 {
+            break;
+        }
+        at = next;
+    }
+    Ok(None)
+}
+/// Looks for `mdia/hdlr` with the kind of the track.
+fn sounds(from: &mut (impl Read + Seek), mut at: u64, mut end: u64) -> std::io::Result<bool> {
+    while at + 8 <= end {
+        let (name, content, next) = mp4_box(from, at)?;
+        match &name {
+            b"mdia" => (at, end) = (content, next),
+            b"hdlr" => {
+                let mut kind = [0; 12];
+                from.seek(SeekFrom::Start(content))?;
+                from.read_exact(&mut kind)?;
+                return Ok(&kind[8..] == b"soun");
+            }
+            _ if next <= at + 7 => break,
+            _ => at = next,
+        }
+    }
+    Ok(false)
+}
+impl<R: Read> Read for SoundOnly<R> {
+    fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.from.read(to)?;
+        for name in &self.hidden {
+            for (i, letter) in b"free".iter().enumerate() {
+                if let Some(place) = (name + i as u64).checked_sub(self.at).filter(|p| *p < n as u64) {
+                    to[place as usize] = *letter;
+                }
+            }
+        }
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+impl<R: Seek> Seek for SoundOnly<R> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.at = self.from.seek(to)?;
+        Ok(self.at)
+    }
+}
+
 /// Without the prefix Windows adds, which MPV takes for a protocol in some places.
 fn plain(path: &Path) -> String {
     let text = path.to_string_lossy();
@@ -106,6 +353,56 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn hides_the_picture_from_the_decoder() {
+        let cell = |name: &[u8], inside: &[u8]| [&(inside.len() as u32 + 8).to_be_bytes()[..], name, inside].concat();
+        let track = |kind: &[u8], id: u8| cell(b"trak", &[cell(b"tkhd", &[&[0; 15][..], &[id]].concat()), cell(b"mdia", &cell(b"hdlr", &[&[0; 8], kind, &[0; 9]].concat()))].concat());
+        let file = [cell(b"ftyp", b"isom"), cell(b"mdat", b"trak"), cell(b"moov", &[cell(b"mvhd", &[1; 9]), track(b"vide", 1), track(b"soun", 2), cell(b"mvex", &[cell(b"trex", &[0, 0, 0, 0, 0, 0, 0, 2]), cell(b"trex", &[0, 0, 0, 0, 0, 0, 0, 1])].concat())].concat())].concat();
+        let mut read = SoundOnly::new(std::io::Cursor::new(&file)).unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        // In small bites, the name may lie across two.
+        while { let mut bite = [0; 3]; let n = read.read(&mut bite).unwrap(); out.extend(&bite[..n]); n > 0 } {}
+        // Behind ftyp, mdat, the name of moov and mvhd. The word in the sound itself stays.
+        let hidden = 12 + 12 + 8 + 17 + 4;
+        let mut want = file.clone();
+        want[hidden..hidden + 4].copy_from_slice(b"free");
+        let last = want.len() - 12;
+        assert_eq!(&want[last..last + 4], b"trex");
+        want[last..last + 4].copy_from_slice(b"free");
+        assert!(out == want && out != file);
+        let broken = SoundOnly::new(std::io::Cursor::new(vec![7; 50])).unwrap();
+        assert!(broken.hidden.is_empty());
+    }
+    #[test]
+    fn reads_a_film_on_a_server_from_any_place() {
+        use std::io::{BufRead, BufReader, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/film.mp4", server.local_addr().unwrap());
+        let serve = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for _ in 0..2 {
+                let mut stream = server.accept().unwrap().0;
+                let from: usize = BufReader::new(&stream).lines().map_while(|l| l.ok()).take_while(|l| !l.is_empty())
+                    .find_map(|l| l.to_lowercase().strip_prefix("range: bytes=")?.trim_end_matches('-').parse().ok()).unwrap();
+                asked.push(from);
+                let body: Vec<u8> = (from..200).map(|n| n as u8).collect();
+                let _ = stream.write_all(format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-199/200\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+                let _ = stream.write_all(&body);
+            }
+            asked
+        });
+        let mut film = Remote::open(&url).unwrap();
+        assert_eq!(film.length, 200);
+        let mut four = [0; 4];
+        film.read_exact(&mut four).unwrap();
+        assert_eq!(four, [0, 1, 2, 3]);
+        film.seek(SeekFrom::Start(150)).unwrap();
+        film.read_exact(&mut four).unwrap();
+        assert_eq!(four, [150, 151, 152, 153]);
+        film.seek(SeekFrom::End(0)).unwrap();
+        assert_eq!(film.read(&mut four).unwrap(), 0);
+        assert_eq!(serve.join().unwrap(), [0, 150]);
+    }
     #[test]
     fn knows_songs_with_a_picture() {
         let online = |source: &str, meta| Song::from_info(json!({"id":"1","name":"a","source":source,"meta":meta})).unwrap();

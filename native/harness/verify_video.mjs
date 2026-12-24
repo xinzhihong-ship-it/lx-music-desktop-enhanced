@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -40,7 +40,7 @@ const start = async (output) => {
     const s = await state(); assert.fail(`${hint}: ${s.status_message} ${JSON.stringify(s.video)} ${JSON.stringify(s.playback)}`)
   }
   const mcp = async args => JSON.parse((await (await fetch(base + '/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'lx_video', arguments: args } }) })).json()).result.content[0].text)
-  return { child, state, send, command, until, mcp }
+  return { child, base, state, send, command, until, mcp }
 }
 let app
 try {
@@ -110,11 +110,24 @@ try {
   app.child.kill()
   await once(app.child, 'exit')
 
-  // Next start: the quality is back; a server without a window says so.
+  // Next start: the quality is back. Without a window the picture goes to the page, the sound goes on.
   app = await start('')
   s = await app.state()
   assert.deepEqual([s.video.ready, s.video.wanted, s.video.on], [false, '720p60', false])
-  assert.match((await app.send('video', { action: { op: 'show', on: true } })).error, /桌面/)
+  await app.command('set-volume', { volume: 0 })
+  await app.command('import-local-paths', { paths: [film] })
+  s = await app.until(s => s.tracks.some(t => t.title.includes('影片')), 'import')
+  const song = s.tracks.find(t => t.title.includes('影片')).id
+  await app.command('play-track', { track_id: song })
+  await app.until(s => s.playback.playing && s.playback.position_ms > 500, 'sound')
+  const part = range => fetch(`${app.base}/api/film?song=${encodeURIComponent(song)}`, { headers: { Range: range } })
+  assert.equal((await part('bytes=0-9')).status, 404)
+  s = await app.command('video', { action: { op: 'show', on: true } })
+  assert.deepEqual([s.video.on, s.video.available, s.video.showing, s.playback.playing], [true, true, false, true])
+  const bytes = await readFile(film), piece = await part('bytes=1000-1999')
+  assert.deepEqual([piece.status, piece.headers.get('content-type'), piece.headers.get('content-range')], [206, 'video/mp4', `bytes 1000-1999/${bytes.length}`])
+  assert.ok(Buffer.from(await piece.arrayBuffer()).equals(bytes.subarray(1000, 2000)))
+  assert.equal((await fetch(app.base + '/api/film?song=other')).status, 404)
   console.log('video verified')
 } finally {
   app?.child.kill()

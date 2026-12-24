@@ -6,6 +6,8 @@ use std::{
 };
 use windows_sys::Win32::Networking::WinHttp::*;
 struct Handle(*mut c_void);
+// WinHTTP lets every thread use a handle, and this one has a single owner.
+unsafe impl Send for Handle {}
 impl Drop for Handle {
     fn drop(&mut self) {
         unsafe {

@@ -4,7 +4,7 @@ use super::kit::*;
 use super::*;
 use lx_contract::{AccountAction, AccountDto, AccountLoginDto};
 
-const PLATFORMS: [(&str, &str); 4] = [("wy", "网易云音乐"), ("tx", "QQ 音乐"), ("kg", "酷狗音乐"), ("bili", "哔哩哔哩")];
+const PLATFORMS: [(&str, &str); 5] = [("wy", "网易云音乐"), ("tx", "QQ 音乐"), ("kg", "酷狗音乐"), ("bili", "哔哩哔哩"), ("qs", "汽水音乐")];
 
 fn command(action: AccountAction) -> KernelCommand {
     KernelCommand::Account { action }
@@ -45,9 +45,12 @@ unsafe fn login_card(p: &mut Pane, r: RECT, login: &AccountLoginDto) {
     }
     let x = plate.right + p.px(28);
     let w = r.right - x - p.px(20);
-    let app = if login.wechat { "微信" } else { login.label.as_str() };
+    let app = if login.wechat { "微信" } else if login.source == "qs" { "抖音或汽水音乐" } else { login.label.as_str() };
     let title = if login.scan { format!("用{app}扫码登录") } else { format!("登录{}", login.label) };
-    p.text(HEADING, rc(x, r.top + p.px(30), w, p.px(28)), &title, &th.text_primary, LEFT);
+    // QQ Music takes a code of its own app or one of WeChat.
+    let ways = login.scan && login.source == "tx";
+    let (top, y) = if ways { (18, 160) } else { (30, 150) };
+    p.text(HEADING, rc(x, r.top + p.px(top), w, p.px(28)), &title, &th.text_primary, LEFT);
     let (text, color) = match login.stage.as_str() {
         "starting" => ("请稍候…".to_string(), &th.text_secondary),
         "waiting" => (format!("打开手机上的{app}，扫描左侧二维码"), &th.text_secondary),
@@ -55,10 +58,14 @@ unsafe fn login_card(p: &mut Pane, r: RECT, login: &AccountLoginDto) {
         "expired" => ("二维码已失效，请重新获取".into(), &th.accent),
         _ => (login.message.clone(), &th.accent),
     };
-    p.text(SMALL, rc(x, r.top + p.px(64), w, p.px(22)), &text, color, LEFT);
+    p.text(SMALL, rc(x, r.top + p.px(top + 34), w, p.px(22)), &text, color, LEFT);
     let note = "登录状态用 Windows 账户加密，只保存在这台电脑上";
-    p.text(CAPTION, rc(x, r.top + p.px(90), w, p.px(20)), note, &th.text_muted, LEFT);
-    let y = r.top + p.px(150);
+    p.text(CAPTION, rc(x, r.top + p.px(top + 60), w, p.px(20)), note, &th.text_muted, LEFT);
+    if ways {
+        let choices = [("QQ 音乐".to_string(), !login.wechat, scan("tx", false)), ("微信".to_string(), login.wechat, scan("tx", true))];
+        p.segments(x, r.top + p.px(112), &choices);
+    }
+    let y = r.top + p.px(y);
     let mut x = x;
     if login.scan {
         let again = matches!(login.stage.as_str(), "expired" | "failed");
@@ -70,6 +77,9 @@ unsafe fn login_card(p: &mut Pane, r: RECT, login: &AccountLoginDto) {
 }
 
 unsafe fn empty(p: &mut Pane, y: i32) {
+    if own::hidden("登录你常用的音乐平台") {
+        return;
+    }
     let th = p.th;
     let (left, w) = (p.area.left, p.width());
     let r = rc(left, y, w, p.px(210));
@@ -77,15 +87,33 @@ unsafe fn empty(p: &mut Pane, y: i32) {
     p.text(HEADING, rc(left, y + p.px(34), w, p.px(28)), "登录你常用的音乐平台", &th.text_primary, CENTER);
     let note = "用手机扫码即可，登录后可以打开自己的歌单、每日推荐，并把歌曲加入平台歌单";
     p.text(CAPTION, rc(left, y + p.px(64), w, p.px(20)), note, &th.text_muted, CENTER);
-    let (bw, gap) = (p.px(124), p.px(10));
-    let mut x = left + (w - bw * 4 - gap * 3) / 2;
+    let (bw, gap) = (p.px(112), p.px(10));
+    let many = PLATFORMS.len() as i32;
+    let mut x = left + (w - bw * many - gap * (many - 1)) / 2;
     for (source, name) in PLATFORMS {
         p.button(rc(x, y + p.px(104), bw, p.px(34)), name, Tone::Soft, Some(scan(source, false)));
         x += bw + gap;
     }
     let half = p.px(140);
     let more = rc(left + w / 2 - half, y + p.px(150), half * 2, p.px(28));
-    p.button(more, "微信扫码或粘贴 Cookie…", Tone::Quiet, Some(HitAction::Later(PostAction::AddAccount)));
+    p.button(more, "粘贴 Cookie 登录…", Tone::Quiet, Some(HitAction::Later(PostAction::AddCookie)));
+}
+
+/// The platforms to sign in to, side by side.
+unsafe fn ways(p: &mut Pane) {
+    let (left, mut y) = (p.area.left, p.area.top);
+    let title = "添加账号";
+    p.text(SMALL, rc(left, y, p.px(120), p.px(26)), title, &p.th.text_primary, LEFT);
+    let start = left + p.chip_width(title) + p.px(4);
+    let mut x = start;
+    let cookie = ("粘贴 Cookie 登录…", HitAction::Later(PostAction::AddCookie));
+    for (name, action) in PLATFORMS.into_iter().map(|(source, name)| (name, scan(source, false))).chain([cookie]) {
+        if x + p.chip_width(name) > p.area.right && x > start {
+            (x, y) = (start, y + p.px(32));
+        }
+        x += p.chip(x, y, name, false, action) + p.px(8);
+    }
+    p.area.top = y + p.px(26 + 16);
 }
 
 unsafe fn chips(p: &mut Pane, y: i32, accounts: &[AccountDto], selected: &str) {
@@ -98,9 +126,8 @@ unsafe fn chips(p: &mut Pane, y: i32, accounts: &[AccountDto], selected: &str) {
         if r.right > p.area.right {
             break;
         }
-        let line = p.hairline();
-        let fill = if on { &th.accent_soft } else { &th.bg_surface };
-        p.fill(r, 17, Some(argb(fill, 255)), (!on).then_some(line));
+        let fill = if on { argb(&th.accent_soft, 255) } else { p.tint(p.over(&r)) };
+        p.fill(r, 99, Some(fill), None);
         let face = rc(r.left + p.px(6), r.top + p.px(6), p.px(22), p.px(22));
         p.art(face, &a.avatar, a.id.len(), 11);
         let color = if on { &th.accent } else { &th.text_primary };
@@ -113,7 +140,7 @@ unsafe fn chips(p: &mut Pane, y: i32, accounts: &[AccountDto], selected: &str) {
 pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     let data = &snap.accounts;
     let th = p.th;
-    let head = p.header("平台音乐", "自己的歌单和每日推荐");
+    p.header("平台音乐", "自己的歌单和每日推荐");
     let (left, w, h) = (p.area.left, p.width(), p.px(28));
     if !data.enabled {
         p.disabled("平台账号插件已停用", "integration.platform-accounts");
@@ -121,20 +148,19 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     }
     let login = data.login.as_ref().filter(|l| l.stage != "done");
     let account = data.accounts.iter().find(|a| a.id == data.selected).or(data.accounts.first());
-    if account.is_some() {
-        let r = rc(head.right - p.px(92), head.top + p.px(3), p.px(92), h);
-        p.button(r, "添加账号", Tone::Soft, Some(HitAction::Later(PostAction::AddAccount)));
+    // Signing in stays at the top, however many playlists follow and wherever they are scrolled to.
+    if account.is_some() || login.is_some() {
+        ways(&mut p);
+    }
+    if let Some(login) = login {
+        let card = rc(left, p.area.top, w, p.px(216));
+        login_card(&mut p, card, login);
+        p.area.top += p.px(216 + 16);
     }
     let lists = account.map_or(&[][..], |a| &a.playlists);
     let grid = Grid::new(&p, lists.len());
-    let mut content = if login.is_some() { p.px(216 + 20) } else { 0 };
-    content += if account.is_some() { p.px(34 + 20 + 40 + 20) + grid.height + p.px(20) } else { p.px(210) };
+    let content = if account.is_some() { p.px(34 + 20 + 40 + 20) + grid.height + p.px(20) } else { p.px(210) };
     let mut y = p.scroll(content);
-    if let Some(login) = login {
-        let card = rc(left, y, w, p.px(216));
-        login_card(&mut p, card, login);
-        y += p.px(216 + 20);
-    }
     let Some(a) = account else {
         if login.is_none() {
             empty(&mut p, y);
@@ -190,32 +216,22 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     p.end_scroll();
 }
 
-/// Ways to sign in, offered at the pointer.
-pub(super) unsafe fn add(h: HWND) {
-    let mut labels: Vec<String> = PLATFORMS.iter().map(|(_, name)| format!("扫码登录{name}")).collect();
-    labels.extend(["微信扫码登录 QQ 音乐".into(), String::new(), "粘贴 Cookie 登录…".into()]);
-    let action = match tray::menu(h, &labels) {
-        n @ 1..=4 => AccountAction::Scan { source: PLATFORMS[n - 1].0.into(), wechat: false },
-        5 => AccountAction::Scan { source: "tx".into(), wechat: true },
-        7 => {
-            let n = tray::menu(h, &PLATFORMS.map(|(_, name)| name.to_string()));
-            let Some((source, name)) = n.checked_sub(1).and_then(|n| PLATFORMS.get(n)) else { return };
-            let check = |v: &[String]| {
-                if v[0].contains('=') {
-                    Result::Ok(())
-                } else {
-                    Err("请粘贴完整的 Cookie，格式为 名称=值; 名称=值".into())
-                }
-            };
-            let title = format!("用 Cookie 登录{name}");
-            let note = "在浏览器登录该平台后，从开发者工具的请求头中复制 Cookie。验证通过后加密保存在这台电脑上。";
-            let fields = vec![Field::new("Cookie", "", Kind::Lines)];
-            let Some(mut v) = form::show(h, &title, note, "登录", fields, &check) else { return };
-            AccountAction::Cookie { source: (*source).into(), cookie: v.remove(0) }
+/// Sign in with a cookie: the platform is chosen at the pointer.
+pub(super) unsafe fn add_cookie(h: HWND) {
+    let n = tray::menu(h, &PLATFORMS.map(|(_, name)| name.to_string()));
+    let Some((source, name)) = n.checked_sub(1).and_then(|n| PLATFORMS.get(n)) else { return };
+    let check = |v: &[String]| {
+        if v[0].contains('=') {
+            Result::Ok(())
+        } else {
+            Err("请粘贴完整的 Cookie，格式为 名称=值; 名称=值".into())
         }
-        _ => return,
     };
-    tray::run(h, command(action));
+    let title = format!("用 Cookie 登录{name}");
+    let note = "在浏览器登录该平台后，从开发者工具的请求头中复制 Cookie。验证通过后加密保存在这台电脑上。";
+    let fields = vec![Field::new("Cookie", "", Kind::Lines)];
+    let Some(mut v) = form::show(h, &title, note, "登录", fields, &check) else { return };
+    tray::run(h, command(AccountAction::Cookie { source: (*source).into(), cookie: v.remove(0) }));
 }
 
 /// The open list when it is a platform playlist this account can edit.

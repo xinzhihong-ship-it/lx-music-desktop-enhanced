@@ -253,6 +253,9 @@ const LABELS: [(&str, &str, &str); 9] = [
     ("master", "臻品母带", "母带"), ("atmos_plus", "臻品音质 2.0", "臻品 2.0"), ("atmos", "臻品音质", "臻品"), ("hires", "Hi-Res 24bit", "Hi-Res"),
     ("flac24bit", "Hi-Res 24bit", "Hi-Res"), ("flac", "FLAC 无损", "无损"), ("320k", "320K 高品", "320K"), ("192k", "192K 较高", "192K"), ("128k", "128K 标准", "128K"),
 ];
+pub fn known(q: &str) -> bool {
+    LABELS.iter().any(|l| l.0 == q)
+}
 pub fn label(q: &str) -> &'static str {
     LABELS.iter().find(|l| l.0 == q).map_or("未知音质", |l| l.1)
 }

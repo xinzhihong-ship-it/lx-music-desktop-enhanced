@@ -368,7 +368,8 @@ const VIDEO: [(u32, &str); 9] = [
     (127, "8K"), (120, "4K"), (116, "1080p60"), (112, "1080p+"), (80, "1080p"), (74, "720p60"), (64, "720p"), (32, "480p"), (16, "360p"),
 ];
 /// Picture and sound of a song's video, at most `wanted`; empty means the best one offered.
-pub fn video(song: &Song, wanted: &str) -> Result<Video> {
+/// Browsers do not know every coding, so for a page the one that all of them know comes first.
+pub fn video(song: &Song, wanted: &str, page: bool) -> Result<Video> {
     let info = song.info()?;
     if info["source"] != "bili" {
         return Err("该歌曲没有视频".into());
@@ -381,7 +382,9 @@ pub fn video(song: &Song, wanted: &str) -> Result<Video> {
         let Some(at) = VIDEO.iter().position(|q| Some(q.0 as u64) == row["id"].as_u64()) else { continue };
         let urls = addresses(row);
         if !urls.is_empty() {
-            all.push((at, std::cmp::Reverse(row["bandwidth"].as_u64().unwrap_or_default()), urls));
+            // 7 is H.264, 12 H.265, 13 AV1.
+            let coding = if page { row["codecid"].as_u64().unwrap_or(99) } else { 0 };
+            all.push((at, (coding, std::cmp::Reverse(row["bandwidth"].as_u64().unwrap_or_default())), urls));
         }
     }
     if all.is_empty() {
@@ -487,7 +490,7 @@ mod tests {
         let info = songs[0].info().unwrap();
         let url = audio_urls(&info).unwrap().remove(0);
         assert!(media_headers(&url).is_some(), "{url}");
-        let mv = video(&songs[0], "").unwrap();
+        let mv = video(&songs[0], "", false).unwrap();
         println!("video {} of {:?}, separate sound {}", mv.quality, mv.qualities, mv.audio.is_some());
         println!("lyrics {:?}", lyrics(&info).map(|t| t[0].chars().take(80).collect::<String>()));
     }

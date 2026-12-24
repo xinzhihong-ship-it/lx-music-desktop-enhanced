@@ -20,7 +20,7 @@ fn main() {
         cc::Build::new()
             .cpp(true)
             .cpp_link_stdlib(None)
-            .file("vendor/encode/encode.cpp")
+            .files(["vendor/encode/encode.cpp", "vendor/encode/listen.cpp"])
             .flag_if_supported("-fno-exceptions")
             .flag_if_supported("-fno-rtti")
             .opt_level(2)

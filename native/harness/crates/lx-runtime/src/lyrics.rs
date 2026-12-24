@@ -155,7 +155,7 @@ pub(crate) fn soda(text: &str, translation: String) -> Tracks {
     [plain, translation, String::new(), if words.contains('<') { words } else { String::new() }]
 }
 /// Whether a track has at least one line with a time.
-fn has_lines(track: &str) -> bool {
+pub(crate) fn has_lines(track: &str) -> bool {
     !crate::media::raw_lines(track).0.is_empty()
 }
 fn unzip(data: &[u8]) -> Result<Vec<u8>> {
@@ -180,6 +180,7 @@ pub(crate) fn of(v: &Value, art: &mut String) -> Result<Tracks> {
         Some("kg") => kugou(v),
         Some("kw") => kuwo(id()?).or_else(|_| kuwo_page(id()?, art)),
         Some("mg") => migu(m),
+        Some(own) if crate::bus::platform(own).is_some() => crate::bus::song_lyrics(v),
         _ => Err(NONE.into()),
     }?;
     if has_lines(&found[0]) || has_lines(&found[3]) { Ok(found) } else { Err(NONE.into()) }
