@@ -258,12 +258,12 @@ public final class MainActivity extends Activity implements Core.Listener {
 
         @Override
         public void onPageFinished(WebView v, String url) {
-            // Boxes in cars come with a web view of years ago, which cannot read the page at all.
+            // The web view of a box in a car may be older than the page for old ones can bear.
             v.evaluateJavascript("typeof phoneBack", kind -> {
                 if (v != page || "\"function\"".equals(kind)) return;
                 Matcher old = Pattern.compile("Chrome/(\\d+)").matcher(v.getSettings().getUserAgentString());
                 v.setVisibility(View.GONE);
-                say(Core.words("系统网页组件（Android System WebView）的版本太旧：{}。请更新到 105 或更新的版本，再打开 LX Music。")[0].replace("{}", old.find() ? old.group(1) : "?"));
+                say(Core.words("系统网页组件（Android System WebView）的版本太旧：{}。请更新到 58 或更新的版本，再打开 LX Music。")[0].replace("{}", old.find() ? old.group(1) : "?"));
             });
             ready = true;
             safe = "";
@@ -444,7 +444,7 @@ public final class MainActivity extends Activity implements Core.Listener {
     }
 
     private boolean allFiles() {
-        return Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : has(Manifest.permission.READ_EXTERNAL_STORAGE);
+        return Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : has(Manifest.permission.READ_EXTERNAL_STORAGE) && (Build.VERSION.SDK_INT > 29 || has(Manifest.permission.WRITE_EXTERNAL_STORAGE));
     }
 
     private void ask(String what) {

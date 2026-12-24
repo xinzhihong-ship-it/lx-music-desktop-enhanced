@@ -2049,6 +2049,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 没有规则	No rules
 没有访问 {} 的权限，请把它写进插件清单的 permissions	No permission to access {}. Add it to the permissions in the plugin manifest
 没有读取文件的权限，请在系统设置里允许	No access to files. Allow it in the system settings
+没有存储权限，请在系统设置里允许	No access to the storage. Allow it in the system settings
 没有读取音乐的权限，请在系统设置里允许	No access to music files. Allow it in the system settings
 没有转换任务	Nothing to convert
 没有转换任务。本地歌曲右侧的按钮可以转换格式。	Nothing to convert. Use the button next to local songs.
@@ -2298,7 +2299,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 系统编码器出错（{}）	The system encoder failed ({})
 系统编码器没有启动	The system encoder did not start
 系统缺少媒体功能（Media Foundation）	Media Foundation is missing on this system
-系统网页组件（Android System WebView）的版本太旧：{}。请更新到 105 或更新的版本，再打开 LX Music。	This device's web component (Android System WebView) is too old: {}. Please update it to version 105 or later, then open LX Music again.
+系统网页组件（Android System WebView）的版本太旧：{}。请更新到 58 或更新的版本，再打开 LX Music。	This device's web component (Android System WebView) is too old: {}. Please update it to version 58 or later, then open LX Music again.
 系统随机数不可用	No random numbers from the system
 系统集成	Integrations
 系统默认输出	System default
@@ -2975,3 +2976,14 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 ，这首歌没有{}	, this song has no {}
 和歌词页的 K 歌一样：开唱前倒数，下方滚动显示每个字的时间和音高	Like Karaoke on the lyrics page: a countdown before the singing, and below it the time and pitch of every word
 录屏软件抠像时选一种纯色。显示方式选「直播」时和歌词页的 K 歌一样，窗口可以被录屏软件找到	Choose a plain colour to key out in recording software. In Live, it looks like Karaoke on the lyrics page and recording software can find the window
+声音输出没有回应，请重新播放	The sound output does not answer. Please play the song again
+内置麦克风	Built-in Microphone
+内置麦克风（背面）	Built-in Microphone (Back)
+有线耳机的麦克风	Headset Microphone
+线路输入	Line In
+线路输出	Line Out
+有线耳机	Wired Headphones
+扬声器	Speaker
+界面有一处没有显示出来：	Part of the page could not be shown: 
+这个页面没有显示出来	This page could not be shown
+其他页面不受影响。把下面的内容拍下来反馈，就能找到原因。	Other pages still work. Take a picture of the text below and report it, and the cause can be found.

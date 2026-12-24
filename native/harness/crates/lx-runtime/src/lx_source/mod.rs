@@ -262,7 +262,7 @@ impl Worker {
                     return Err(error.into());
                 }
                 if started.elapsed() > patience() {
-                    return Err("音源初始化超时".into());
+                    return Err(SILENT[0].into());
                 }
             }
             if self.ready {
@@ -276,7 +276,7 @@ impl Worker {
             }
             trouble = None;
             let now = Instant::now();
-            self.asks.retain(|_, ask| ask.until > now || { let _ = ask.reply.send(Err("音源请求超时".into())); false });
+            self.asks.retain(|_, ask| ask.until > now || { let _ = ask.reply.send(Err(SILENT[1].into())); false });
             if self.ready && self.asks.is_empty() && used.elapsed() > idle() {
                 return Ok(());
             }
@@ -331,6 +331,12 @@ fn platforms(info: &Value) -> Result<BTreeMap<String, Support>> {
     Ok(out)
 }
 
+/// What is said when a script did not answer in time.
+const SILENT: [&str; 3] = ["音源初始化超时", "音源请求超时", "音源没有回应"];
+pub(crate) fn was_silent(error: &str) -> bool {
+    SILENT.iter().any(|s| error.ends_with(s))
+}
+
 /// Asks a script and waits for its answer. Starts it when needed.
 fn ask(path: &Path, source: &str, action: &str, info: Value) -> Result<Value> {
     send(path, json!({"source": source, "action": action, "info": info}))
@@ -356,7 +362,7 @@ fn send(path: &Path, ask: Value) -> Result<Value> {
             sessions.insert(path.to_owned(), session);
         }
     }
-    answer.recv_timeout(patience() * 2 + Duration::from_secs(5)).map_err(|_| "音源没有回应")?.map_err(Into::into)
+    answer.recv_timeout(patience() * 2 + Duration::from_secs(5)).map_err(|_| SILENT[2])?.map_err(Into::into)
 }
 /// Starts a script and waits until its abilities are known. Blocks.
 pub fn probe(path: &Path) -> Result<State> {

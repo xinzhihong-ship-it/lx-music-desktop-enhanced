@@ -132,6 +132,50 @@ pub fn want_microphones() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(find_microphones);
 }
+/// What a device is called here. `None` for what is of no use for singing or listening.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn title(name: &str, _input: bool) -> Option<String> {
+    Some(name.into())
+}
+#[cfg(target_os = "android")]
+pub(crate) use of_android as title;
+/// A phone says `product:kind:place`, and names the line of its calls and the radio as well.
+#[cfg(any(test, target_os = "android"))]
+pub(crate) fn of_android(name: &str, input: bool) -> Option<String> {
+    // The product and the place may have colons of their own.
+    let parts: Vec<&str> = name.split(':').collect();
+    let (at, title) = parts.iter().enumerate().skip(1).find_map(|(at, kind)| {
+        Some((at, match (*kind, input) {
+            ("BuiltinMic", true) if parts.get(at + 1) == Some(&"back") => "内置麦克风（背面）",
+            ("BuiltinMic", true) => "内置麦克风",
+            ("WiredHeadset", true) => "有线耳机的麦克风",
+            ("LineAnalog" | "LineDigital" | "AuxLine", true) => "线路输入",
+            ("BuiltinSpeaker", false) => "扬声器",
+            ("WiredHeadset" | "WiredHeadphones", false) => "有线耳机",
+            ("LineAnalog" | "LineDigital" | "AuxLine", false) => "线路输出",
+            ("Hdmi" | "HdmiArc" | "HdmiEarc", false) => "HDMI",
+            ("UsbDevice" | "UsbHeadset" | "UsbAccessory" | "BleHeadset" | "Bus", _) | ("BluetoothSCO", true) | ("BluetoothA2DP" | "BleSpeaker" | "HearingAid" | "Dock", false) => "",
+            _ => return None,
+        }))
+    })?;
+    Some(if title.is_empty() { parts[..at].join(":") } else { title.into() })
+}
+/// Every name once.
+pub(crate) fn once(all: impl Iterator<Item = String>) -> Vec<String> {
+    all.fold(Vec::new(), |mut done, name| {
+        if !done.contains(&name) {
+            done.push(name);
+        }
+        done
+    })
+}
+#[test]
+fn devices_of_a_phone() {
+    let all = ["default", "NP05J:BuiltinEarpiece", "NP05J:BuiltinSpeaker", "NP05J:Telephony", "NP05J:BuiltinMic:bottom", "NP05J:BuiltinMic:back", "NP05J:FmTuner", "USB: Audio:UsbDevice:card=1;device=0", "My Buds:BluetoothSCO:00:11:22:33:44:55", "My Buds:BluetoothA2DP:00:11:22:33:44:55", "NP05J:BuiltinMic:bottom"];
+    let shown = |input| once(all.iter().filter_map(|n| of_android(n, input)));
+    assert_eq!(shown(true), ["内置麦克风", "内置麦克风（背面）", "USB: Audio", "My Buds"]);
+    assert_eq!(shown(false), ["扬声器", "USB: Audio", "My Buds"]);
+}
 /// Asking the system takes a moment, so nobody waits for it.
 pub fn find_microphones() {
     let _ = std::thread::Builder::new().name("lx-microphones".into()).spawn(|| {
@@ -139,9 +183,8 @@ pub fn find_microphones() {
             Microphones { all: vec!["Test microphone".into(), "Second microphone".into()], usual: "Test microphone".into() }
         } else {
             let host = cpal::default_host();
-            let mut all: Vec<String> = host.input_devices().map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default();
-            all.dedup();
-            Microphones { all, usual: host.default_input_device().and_then(|d| d.name().ok()).unwrap_or_default() }
+            let all = host.input_devices().map(|d| once(d.filter_map(|d| title(&d.name().ok()?, true)))).unwrap_or_default();
+            Microphones { all, usual: host.default_input_device().and_then(|d| title(&d.name().ok()?, true)).unwrap_or_default() }
         };
         let new = Some(now);
         let mut old = hold(&FOUND);
@@ -170,7 +213,7 @@ pub(crate) fn heard(samples: &[f32]) {
 }
 pub(crate) fn microphone() -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
     let (host, chosen) = (cpal::default_host(), hold(&CHOSEN).clone());
-    let own = if chosen.is_empty() { None } else { host.input_devices().ok().and_then(|mut all| all.find(|d| d.name().is_ok_and(|n| n == chosen))) };
+    let own = if chosen.is_empty() { None } else { host.input_devices().ok().and_then(|mut all| all.find(|d| d.name().is_ok_and(|n| title(&n, true).is_some_and(|t| t == chosen)))) };
     // One that is not plugged in must not keep the user from singing.
     let device = own.or_else(|| host.default_input_device()).ok_or("未找到麦克风")?;
     let config = device.default_input_config().map_err(|e| format!("无法使用麦克风，请检查系统的麦克风权限（{e}）"))?;

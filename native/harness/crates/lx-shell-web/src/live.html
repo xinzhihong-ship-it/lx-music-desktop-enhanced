@@ -14,7 +14,7 @@ let song = { key: '', lines: [], texts: [] }, now = null, seen = 0, faces = '', 
 if (/^#?[0-9a-f]{3,8}$/i.test(back)) document.body.style.background = '#' + back.replace('#', ''); else back = ''
 async function look() {
   try {
-    const s = await (await fetch(`/api/live?have=${encodeURIComponent(song.key)}&locale=${navigator.language}`)).json()
+    const s = await (await fetch(`/api/live?have=${encodeURIComponent(song.key)}&locale=${navigator.language}`, { credentials: 'same-origin' })).json()
     if (s.lines) song = { key: s.key, lines: s.lines.map((l, line) => ({ ...l, line })), texts: s.lines }
     now = s; seen = performance.now()
     canvas.style.fontFamily = s.font; canvas.style.opacity = s.opacity / 100

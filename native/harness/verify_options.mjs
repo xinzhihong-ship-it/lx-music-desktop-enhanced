@@ -169,7 +169,8 @@ try {
     await ok(command('seek-ms', { position_ms: 6000 })); await until('further on', s => s.playback.position_ms >= 6000 && !s.playback.loading)
     works = () => true; asked = []
     await ok(command('set-preferred-quality', { quality: 'flac' }))
-    s = await until('asked again', s => asked.length && s.playback.playing && !s.playback.loading && /FLAC/.test(s.status_message))
+    // The words about the choice come before the song does.
+    s = await until('asked again', s => asked.length && s.playback.playing && !s.playback.loading && s.playback.quality === '无损' && !s.playback.quality_lowered)
     assert.deepEqual(asked, [`${A} flac 9`]); assert.ok(s.playback.position_ms >= 6000, String(s.playback.position_ms))
     asked = []
     await ok(command('set-preferred-quality', { quality: 'flac' })); await sleep(300); assert.deepEqual(asked, [], 'it has that already')

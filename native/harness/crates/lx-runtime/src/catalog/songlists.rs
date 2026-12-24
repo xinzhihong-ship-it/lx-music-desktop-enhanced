@@ -31,7 +31,8 @@ fn find_here(source: &str, text: &str, page: u64, size: u64) -> Result<Page<Onli
     let (v, total) = match source {
         "wy" => (json_url(&format!("{WY}/search/get?s={q}&type=1000&limit={size}&offset={}", from * size))?, "/result/playlistCount"),
         "tx" => (qq_json(&format!("https://c.y.qq.com/soso/fcgi-bin/client_music_search_songlist?page_no={from}&num_per_page={size}&format=json&query={q}&remoteplace=txt.yqq.playlist&inCharset=utf8&outCharset=utf-8"))?, "/data/sum"),
-        "kg" => (json_url(&format!("https://msearchretry.kugou.com/api/v3/search/special?keyword={q}&page={page}&pagesize={size}&showtype=10&filter=0&version=7910&sver=2"))?, "/data/total"),
+        // `api/v3/search/special` is empty most of the time.
+        "kg" => (json_url(&format!("https://songsearch.kugou.com/special_search?keyword={q}&page={page}&pagesize={size}&platform=WebFilter"))?, "/data/total"),
         "kw" => (json_url(&format!("https://search.kuwo.cn/r.s?all={q}&pn={from}&rn={size}&rformat=json&encoding=utf8&ft=playlist&client=kt&vermerge=1&mobi=1"))?, "/TOTAL"),
         "mg" => (migu_search_json(text, &q, page, true)?, "/songListResultData/totalCount"),
         _ => return Err("不支持该歌单平台".into()),
@@ -58,12 +59,12 @@ fn parse_cards(source: &str, data: &Value) -> Result<Vec<OnlineSonglistItem>> {
             "song_count",
         ),
         "kg" => (
-            "/data/info",
+            "/data/lists",
             "specialid",
             "specialname",
             "/nickname",
-            "playcount",
-            "songcount",
+            "total_play_count",
+            "song_count",
         ),
         "kw" => (
             "/abslist",
@@ -107,10 +108,11 @@ fn parse_cards(source: &str, data: &Value) -> Result<Vec<OnlineSonglistItem>> {
                 author: row.pointer(author).map(string).unwrap_or_default(),
                 play_count: number(&row[plays]).unwrap_or_default(),
                 track_count: number(&row[count]).unwrap_or_default(),
-                cover: ["coverImgUrl", "imgurl", "pic", "musicListPicUrl"]
+                cover: ["coverImgUrl", "imgurl", "img", "pic", "musicListPicUrl"]
                     .iter()
                     .map(|key| string(&row[*key]))
                     .find(|url| url.starts_with("http"))
+                    .map(|url| if source == "kg" { url.replacen("/150/", "/240/", 1) } else { url })
                     .unwrap_or_default(),
                 created: ["createtime", "createTime", "publish_time", "publishtime"].iter().map(|key| plaza::moment(&row[*key])).max().unwrap_or(0),
                 updated: ["modify_time", "updateTime"].iter().map(|key| plaza::moment(&row[*key])).max().unwrap_or(0),
@@ -299,7 +301,7 @@ mod tests {
             ),
             (
                 "kg",
-                json!({"data":{"info":[{"specialid":123,"specialname":"A","songcount":7}]}}),
+                json!({"data":{"lists":[{"specialid":123,"specialname":"A","song_count":7}]}}),
             ),
             (
                 "kw",

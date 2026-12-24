@@ -24,10 +24,26 @@ const ICON: &[u8] = include_bytes!("../../../assets/icons/app.png");
 const TOUCH: &[u8] = include_bytes!("../../../assets/icons/full.png");
 /// Browsers keep the icon of an address for weeks, whatever the answer says. A new icon has a new address.
 fn with_icons(page: &str) -> String {
-    let mark = |bytes: &[u8]| bytes.iter().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193));
     page.replace("/icon.png", &format!("/icon.png?v={:08x}", mark(ICON))).replace("/touch.png", &format!("/touch.png?v={:08x}", mark(TOUCH)))
 }
+fn mark(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193))
+}
 const UI_HTML: &str = include_str!("ui.html");
+/// The same page in the script and styles of 2017, packed. `old/make.mjs` writes it. Boxes in cars have a web
+/// view of that time, which nobody can update.
+const OLD_PAGE: &[u8] = include_bytes!("old.html.gz");
+fn is_old(browser: &str) -> bool {
+    let version = browser.split("Chrome/").nth(1).and_then(|v| v.split('.').next()?.parse::<u32>().ok());
+    version.is_some_and(|v| v < 105)
+}
+#[test]
+fn old_browsers_have_a_page_of_their_own() {
+    assert!(is_old("Mozilla/5.0 (Linux; Android 8.1.0; car Build/OPM1; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/61.0.3163.98 Safari/537.36"));
+    assert!(!is_old("Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36") && !is_old("Version/18.0 Safari/605.1.15") && !is_old(""));
+    let now: Vec<u8> = UI_HTML.bytes().chain(PAGES.bytes()).filter(|b| *b != b'\r').collect();
+    assert_eq!(format!("{:08x}", mark(&now)), include_str!("old.mark").trim(), "the page changed: run node crates/lx-shell-web/old/make.mjs");
+}
 
 pub struct WebShellHandle {
     pub bind_addr: String,
@@ -131,6 +147,7 @@ fn handle_client(
     let mut caller = guard::Caller::default();
     let mut content_length: usize = 0;
     let mut range = String::new();
+    let mut browser = String::new();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line)? == 0 || line == "\r\n" || line == "\n" {
@@ -142,6 +159,8 @@ fn handle_client(
                 content_length = v.trim().parse().unwrap_or(0);
             } else if k.eq_ignore_ascii_case("range") {
                 range = v.trim().to_owned();
+            } else if k.eq_ignore_ascii_case("user-agent") {
+                browser = v.trim().to_owned();
             }
         }
     }
@@ -231,6 +250,9 @@ fn handle_client(
             let snap = kernel.lock().unwrap().snapshot(platform_label);
             let payload = outcome(done, snap, &extract_query_param(query, "have").unwrap_or_default());
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &payload)
+        }
+        ("GET", "/") | ("GET", "/index.html") if is_old(&browser) => {
+            write_response(&mut stream, "200 OK", "text/html; charset=utf-8\r\nContent-Encoding: gzip", OLD_PAGE)
         }
         ("GET", "/") | ("GET", "/index.html") => {
             write_response(&mut stream, "200 OK", "text/html; charset=utf-8", with_icons(UI_HTML).replacen("/*PAGES*/", PAGES, 1).as_bytes())

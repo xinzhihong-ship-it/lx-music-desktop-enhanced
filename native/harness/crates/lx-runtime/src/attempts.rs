@@ -81,6 +81,8 @@ struct Search<'a> {
     song: &'a Song,
     wanted: &'a str,
     scripts: Vec<PathBuf>,
+    /// Those that did not answer in time. Another question would only take as long again.
+    silent: Vec<PathBuf>,
     levels: usize,
     /// Whether the quality may go down.
     lower: bool,
@@ -147,7 +149,7 @@ impl Tries for Search<'_> {
             // Whatever that is, going down was allowed.
             return (pick.script == 0).then(|| self.public(pick.platform)).flatten();
         }
-        let path = self.scripts.get(pick.script)?;
+        let path = self.scripts.get(pick.script).filter(|p| !self.silent.contains(p))?;
         let (other, info) = self.songs.get(pick.platform)?;
         let source = info["source"].as_str().unwrap_or_default();
         match lx_source::link(path, source, info, self.wanted, self.lower.then_some(pick.quality)) {
@@ -157,6 +159,9 @@ impl Tries for Search<'_> {
             }
             Ok(None) => None,
             Err(e) => {
+                if lx_source::was_silent(&e.to_string()) {
+                    self.silent.push(path.clone());
+                }
                 // A failure says more than "does not have this platform".
                 if pick.platform == 0 && (self.error.is_none() || !e.to_string().contains("不支持")) {
                     self.error = Some(e);
@@ -201,6 +206,7 @@ pub(crate) fn find(song: &Song, wanted: &str, other: bool, playing: bool) -> Res
         song,
         wanted,
         scripts,
+        silent: Vec::new(),
         levels: lx_source::levels(wanted),
         lower,
         songs: vec![(None, info)],
@@ -213,7 +219,8 @@ pub(crate) fn find(song: &Song, wanted: &str, other: bool, playing: bool) -> Res
     if let Some(place) = walk(&steps, Pick::default(), &mut search) {
         return Ok(place);
     }
-    if !lower {
+    // Sources that took all the time must not cost what is there without them.
+    if !lower || Instant::now() > search.end {
         for i in 0..search.songs.len() {
             if let Some(place) = search.public(i).and_then(|p| search.judged(p, wanted)) {
                 return Ok(place);

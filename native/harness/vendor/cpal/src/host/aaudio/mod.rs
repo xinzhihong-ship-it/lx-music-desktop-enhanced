@@ -358,6 +358,10 @@ impl DeviceTrait for Device {
         &self,
     ) -> Result<Self::SupportedInputConfigs, SupportedStreamConfigsError> {
         if let Some(info) = &self.0 {
+            // Everything was listed as a microphone, loudspeakers too.
+            if !info.direction.is_input() {
+                return Ok(vec![].into_iter());
+            }
             Ok(device_supported_configs(info, false))
         } else {
             Ok(default_supported_configs(false))
@@ -368,6 +372,9 @@ impl DeviceTrait for Device {
         &self,
     ) -> Result<Self::SupportedOutputConfigs, SupportedStreamConfigsError> {
         if let Some(info) = &self.0 {
+            if !info.direction.is_output() {
+                return Ok(vec![].into_iter());
+            }
             Ok(device_supported_configs(info, true))
         } else {
             Ok(default_supported_configs(true))

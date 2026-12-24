@@ -41,7 +41,7 @@ const strength = (wav, hz) => {
   return { level: levels[levels.length >> 1], least: levels[2], seconds: all / rate }
 }
 
-let wire, port
+let wire, port, resized = false
 try {
   const api = +(await sh('getprop ro.build.version.sdk')).trim()
   await sh(`am force-stop ${APP}`)
@@ -52,6 +52,9 @@ try {
     await writeFile(file, tone(hz, 40))
     await sh('mkdir -p /sdcard/Music/lxtest'); await adb('push', file, `/sdcard/Music/lxtest/${['第一首', '第二首'][i]}.wav`)
   }
+  // What follows is for the page of a phone, so a tablet or the screen of a car becomes one. verify_taps.mjs looks at those.
+  const last = text => text.trim().split('\n').pop().match(/\d+/g).map(Number), short = Math.min(...last(await sh('wm size'))) * 160 / last(await sh('wm density'))[0]
+  if (short >= 600) { resized = true; await sh('wm size 720x1280; wm density 320; settings put system accelerometer_rotation 0; settings put system user_rotation 0'); await sleep(2000) }
   await sh(`logcat -c; input keyevent 224; wm dismiss-keyguard`)
 
   // The page, over the wire of the developer tools.
@@ -93,8 +96,15 @@ try {
   await run(`window.may=null; phoneMay('files').then(v=>{may=v})`)
   await until('the system asks', async () => /permissioncontroller|packageinstaller/.test(await sh('dumpsys window | grep mCurrentFocus || true')))
   await shot('asks')
-  await sh('input keyevent BACK'); await until('no', () => run('return may===false'))
-  for (const p of api >= 33 ? ['READ_MEDIA_AUDIO', 'READ_MEDIA_VIDEO', 'POST_NOTIFICATIONS'] : ['READ_EXTERNAL_STORAGE']) await sh(`pm grant ${APP} android.permission.${p}`)
+  if (api < 29) { // Back does not close it there.
+    await sh('uiautomator dump /data/local/tmp/ask.xml')
+    const [l, t, r, b] = (await sh('cat /data/local/tmp/ask.xml')).match(/permission_deny_button"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/).slice(1).map(Number)
+    await sh(`input tap ${(l + r) >> 1} ${(t + b) >> 1}`)
+  } else await sh('input keyevent BACK')
+  await until('no', () => run('return may===false'))
+  // Until Android 10 the folder for recordings and downloads is asked for before it is used.
+  for (const p of ["{cmd:'record',action:{op:'toggle'}}", "{cmd:'download',action:{op:'add'}}"]) assert.equal(await run(`return needsOf(${p}).includes('save')`), api <= 29)
+  for (const p of api >= 33 ? ['READ_MEDIA_AUDIO', 'READ_MEDIA_VIDEO', 'POST_NOTIFICATIONS'] : api > 29 ? ['READ_EXTERNAL_STORAGE'] : ['READ_EXTERNAL_STORAGE', 'WRITE_EXTERNAL_STORAGE']) await sh(`pm grant ${APP} android.permission.${p}`)
   assert.equal(await run(`return await phoneMay('files')`), true)
   const places = await run(`return (await (await fetch('/api/folders')).json())`)
   assert.ok(JSON.stringify(places).includes('/storage/emulated/0'), JSON.stringify(places).slice(0, 400))
@@ -133,6 +143,22 @@ try {
   await finger(`document.querySelector('.lyr-icon')`); await until('the page before', () => run(`return page!=='lyrics'`))
   await cmd('set-preferred-quality', { quality: '320k' }); await cmd('play-track', { track_id: one.id }); await when('plays on', s => s.playback.playing && s.playback.position_ms > 500)
   console.log('fingers ok')
+
+  // A menu lies over the lyrics, and they go on behind it.
+  await cmd('seek-ms', { position_ms: 1000 }); await run(`page!=='lyrics'&&toggleLyricsStage()`); await sleep(700)
+  await finger(`document.querySelector('.lyr-icon:last-of-type')`); await until('a menu', () => run(`return !!document.querySelector('.menu')`))
+  const began = await run('return songTime()'); await sleep(5000)
+  assert.ok(await run('return songTime()') - began > 4000, 'the song goes on behind a menu'); assert.equal(await run(`return !!document.querySelector('.menu')`), true)
+  await sh('input keyevent BACK'); await until('closed', () => run(`return !document.querySelector('.menu')`))
+  // The output rests after a while. Whatever comes then finds it awake.
+  for (const [what, act] of [['another place', () => cmd('seek-ms', { position_ms: 20000 })], ['another song', () => cmd('play-track', { track_id: two.id })]]) {
+    await cmd('toggle-play'); await when('paused', s => !s.playback.playing); await sleep(12000)
+    await act(); if (what === 'another place') await cmd('toggle-play')
+    const from = (await when(what, s => s.playback.playing && !s.playback.loading, 8)).playback.position_ms
+    await when(what + ' is heard', s => s.playback.position_ms > from + 500, 5)
+  }
+  await cmd('play-track', { track_id: one.id }); await when('plays on', s => s.playback.playing && s.playback.position_ms > 500)
+  console.log('menus and long pauses ok')
 
   // The system shows it, and keeps it alive.
   let m = await until('the system says it plays', async () => { const m = await session(); return m.playing && m })
@@ -181,6 +207,11 @@ try {
   assert.ok(own.level > 0.02 && own.level > 20 * other.level, `660 Hz ${own.level}, 440 Hz ${other.level}`)
   assert.ok(own.least > 0.7 * own.level, `without holes: ${own.least} of ${own.level}`)
   await sh(`pm grant ${APP} android.permission.RECORD_AUDIO`)
+  // Only microphones, under names that say what they are.
+  await cmd('record', { action: { op: 'devices' } })
+  s = await when('microphones', s => s.record.mics.length)
+  assert.ok(s.record.mics.every(n => !/:|Speaker|Telephony|^default$/.test(n)) && s.record.mics.includes('内置麦克风'), s.record.mics.join())
+  assert.ok(s.audio_devices.every(n => !/:Builtin|Telephony|^default$/.test(n)), s.audio_devices.join())
   await cmd('record', { action: { op: 'set', settings: { what: 'both' } } })
   await cmd('record', { action: { op: 'toggle' } }); await when('records the voice', s => s.record.on && s.record.started)
   // Playing is 2, the microphone 80.
@@ -223,6 +254,7 @@ try {
 } finally {
   wire?.close()
   if (port) await adb('forward', '--remove', 'tcp:' + port).catch(() => {})
+  if (resized) await sh('wm size reset; wm density reset').catch(() => {})
   await sh('rm -rf /sdcard/Music/lxtest').catch(() => {})
   await rm(root, { recursive: true, force: true })
 }
