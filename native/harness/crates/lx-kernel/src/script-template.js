@@ -10,6 +10,11 @@
  *                                seek-ms { position_ms }、set-volume { volume }、toggle-like { track_id }、
  *                                search-online { query, source }、lists { action: { op: 'play', list_id } }、
  *                                sound { action: { op: 'curve', id: '流行' } }
+ *   lx.page({ id, name, at: '左下角', show: () => [ … ] })   加一个页面
+ *   lx.add('歌曲菜单', { name, do: (_, about) => … })        在界面任何地方加一项
+ *   lx.change('下载管理', { name: '下载' })   改界面上的任何一项：name、note、hide、before、after 或换控件
+ *   lx.command('next-track', (cmd, usual) => …)   接管播放器的任何操作，usual() 是原来的做法
+ *   lx.provide、lx.call、lx.emit、lx.platform、lx.mode、lx.style   见 plugins 文件夹里的「插件开发说明.md」
  *   lx.action('名称', () => …)   在插件中心增加一个按钮
  *   lx.notice('文字')            显示一条提示
  *   lx.store.get(键, 默认值) / set(键, 值) / delete(键)   保存自己的数据

@@ -20,8 +20,8 @@
 |---|---|---|
 | 适合谁 | 日常使用，想要装好就能用 | 想要更轻、更好看、能自由定制，愿意试用新东西 |
 | 技术 | Electron、Vue 3，在原项目代码上修改 | Rust 重写，不带 Chromium |
-| 打开方式 | 桌面应用 | Windows 原生窗口、macOS 应用、浏览器网页、NAS / Docker |
-| 安装包 | Windows、macOS、Linux | Windows x64、macOS（Apple 芯片），其他自己编译 |
+| 打开方式 | 桌面应用 | Windows 原生窗口、macOS 应用、安卓手机和车机、iPhone、浏览器网页、NAS / Docker |
+| 安装包 | Windows、macOS、Linux | Windows x64、macOS（Apple 芯片）、安卓、Docker 镜像（x64），iOS 要自己签名，其他自己编译 |
 | 自动更新 | 有 | 没有，到 Releases 查看 |
 | 代码 | 仓库根目录 | [`native/harness`](native/harness) |
 
@@ -36,6 +36,7 @@
 - **界面重新设计**：19 套主题，播放栏、侧栏和主页的部件可以拖到任意位置并存成预设；支持简体、繁体和英文。
 - **K 歌模式**：逐字变色、开唱倒计时和音高条，可以用麦克风看音准，可以升降调和找伴奏。
 - **同一个播放器，到处打开**：应用窗口和网页看到的是同一份歌单和播放状态，手机浏览器也能用。
+- **手机和车机**：安卓版、iOS 版完整运行在设备上，横屏的安卓车机自动换成大字大按钮的界面。
 - **能让 AI 控制**：内置 MCP，可以让 AI 助手搜歌、播放、管理歌单、调整外观和写插件。
 - 桌面歌词、歌词岛、听歌识曲、VST3 效果链、MPV、多端同步、WebDAV、Folia 对接也都有。
 
@@ -99,7 +100,7 @@
 - **macOS**：`.dmg`
 - **Linux**：`.deb` / `.rpm` / `.AppImage` / `.pacman`
 
-覆盖安装会保留原有设置和列表。标着 Pre-release 的是测试版，其中名称里带「原生版」的是上面介绍的 Rust 原生版，文件名以 `LX-Music-native` 开头。
+覆盖安装会保留原有设置和列表。标着 Pre-release 的是测试版，其中名称里带「原生版」的是上面介绍的 Rust 原生版，文件名以 `LX-Music-native` 或 `LX-Music-0.1.0` 开头。
 
 ### 支持的系统
 

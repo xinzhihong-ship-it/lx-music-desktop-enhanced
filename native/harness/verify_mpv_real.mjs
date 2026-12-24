@@ -57,8 +57,20 @@ try {
     assert.ok(!apps.some(a => /type="Foreground"/.test(a)), 'an icon in the Dock')
   }
   console.log('plays through the MPV that was fetched')
+  // A crash of the player must not leave the song playing on its own.
+  const helpers = async () => {
+    const text = windows
+      ? (await promisify(execFile)('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name='mpv.exe'" | ForEach-Object CommandLine`], { windowsHide: true })).stdout
+      : (await promisify(execFile)('/bin/ps', ['-axo', 'command='])).stdout
+    return text.split('\n').filter(l => l.includes(`lx-mpv-${child.pid}-`))
+  }
+  assert.ok((await helpers()).length > 0, 'the helper is known')
+  child.kill('SIGKILL')
+  await once(child, 'exit')
+  for (const end = Date.now() + 8000; (await helpers()).length; await sleep(200)) assert.ok(Date.now() < end, 'MPV was left behind')
+  console.log('ends with a player that crashes')
 } finally {
   child.kill()
-  if (child.exitCode === null) await once(child, 'exit')
+  if (child.exitCode === null && child.signalCode === null) await once(child, 'exit')
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 }

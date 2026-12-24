@@ -1,6 +1,7 @@
 //! Plugins the user writes in JavaScript. Each runs in an engine of its own on its own thread, hears
 //! what the player does and asks it to do things. What it may ask is up to whoever reads `wishes`.
 use crate::{
+    bus::{self, Call, Origin, Said},
     lx_source::engine::{Engine, Response, STACK},
     pulse, Result,
 };
@@ -27,6 +28,14 @@ pub struct Script {
     pub path: PathBuf,
     /// Servers it may talk to, with those below them.
     pub domains: Vec<String>,
+    /// Commands it may give besides the usual ones.
+    pub commands: Vec<String>,
+    /// Programs of this computer it wants to run.
+    pub programs: Vec<String>,
+    /// What the user agreed to, see `program::seal`.
+    pub seal: String,
+    /// The folder of the plugins.
+    pub home: PathBuf,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Phase {
@@ -47,8 +56,93 @@ pub struct Status {
 /// Something a script asks for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Wish {
-    Run { id: String, key: u64, cmd: Value },
     Notice { name: String, text: String },
+    /// For the other plugins.
+    Say { name: String, data: Value },
+}
+/// Commands that belong to the user alone: they say what plugins may do. `ui` is how plugins hear of their buttons.
+const ALONE: [&str; 13] = [
+    "save-user-plugin", "create-user-plugin", "remove-user-plugin", "toggle-plugin", "activate-plugin", "reload-user-plugins", "fork-plugin-for-edit", "reset-plugin-override",
+    "reveal-plugin", "allow-program", "script", "ui", "apply-preset",
+];
+/// A plugin may do these in its own way when the user gives them, but not give them: they read and write files,
+/// start programs or let others in.
+const CLOSED: [&str; 14] = [
+    "export-source", "account", "sync", "cloud", "folia", "mpv", "vst3", "sources", "import-lx-source-script", "import-lx-source-online", "export-backup", "import-backup", "moving",
+    "import-local-paths",
+];
+pub fn may_take(command: &str) -> bool {
+    !ALONE.contains(&command)
+}
+/// With a password, a login or a code to connect in it. These never reach a plugin, whatever it takes over.
+pub fn is_secret(cmd: &Value) -> bool {
+    let op = cmd["action"]["op"].as_str().unwrap_or_default();
+    match cmd["cmd"].as_str().unwrap_or_default() {
+        "account" => op == "cookie",
+        "sync" => op == "connect",
+        "cloud" => op == "configure",
+        _ => false,
+    }
+}
+/// Playing, lists and lyrics. Nothing here reads or writes files the user did not name.
+const USUAL: [&str; 40] = [
+    "toggle-play", "play-all", "next-track", "prev-track", "seek", "seek-ms", "set-volume", "set-muted", "set-playback-mode", "set-speed", "set-sleep-timer",
+    "play-track", "search-online", "open-playlist", "open-chart", "open-songlist", "load-related", "toggle-like", "add-to-play-queue", "add-track-to-playlist",
+    "create-playlist", "toggle-lyric-translation", "toggle-lyric-roman", "toggle-desktop-lyrics", "adjust-lyric-offset", "set-eq-preset", "lists", "sound",
+    "queue", "plaza", "comments", "lyric-finder", "song-key", "desktop-lyric", "search", "video", "filter-current-playlist", "set-preferred-quality", "open-link", "recognize",
+];
+/// Whether a script may give this command. `more`: what its manifest names.
+pub fn may_run(cmd: &Value, more: &[String]) -> std::result::Result<(), String> {
+    let name = cmd["cmd"].as_str().unwrap_or_default();
+    let op = cmd["action"]["op"].as_str().unwrap_or_default();
+    let gone = name == "sound" && op.starts_with("remove") || name == "queue" && op == "clear";
+    let closed = ALONE.contains(&name) || CLOSED.contains(&name) || name == "heard" || name == "record" && !["start", "stop", "toggle"].contains(&op);
+    let usual = USUAL.contains(&name) && !gone && (name != "lists" || ["add", "play", "queue"].contains(&op));
+    if usual || !closed && more.iter().any(|m| m == name) {
+        return Ok(());
+    }
+    let what = format!("插件不能执行「{name}{}{op}」", if op.is_empty() { "" } else { " " });
+    Err(if closed || name.is_empty() { what } else { format!("{what}，要用就把「{name}」写进插件清单的 permissions：{{ \"kind\": \"commands\", \"scope\": [\"{name}\"] }}") })
+}
+/// A command on its way to the player.
+pub struct Order {
+    pub cmd: Value,
+    pub origin: Origin,
+    reply: mpsc::Sender<std::result::Result<Option<String>, String>>,
+}
+impl Order {
+    pub fn answer(&self, result: std::result::Result<Option<String>, String>) {
+        let _ = self.reply.send(result);
+    }
+}
+/// Tests that give orders take turns: there is one player for all of them.
+#[cfg(test)]
+pub(crate) static TURN: Mutex<()> = Mutex::new(());
+static ORDERS: Mutex<Vec<Order>> = Mutex::new(Vec::new());
+pub fn orders() -> Vec<Order> {
+    std::mem::take(&mut *ORDERS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+/// Lets the player do a command and waits until it is done.
+pub fn command(cmd: Value, origin: Origin) -> std::result::Result<Option<String>, String> {
+    let (reply, answer) = mpsc::channel();
+    ORDERS.lock().unwrap_or_else(|e| e.into_inner()).push(Order { cmd, origin, reply });
+    pulse::wake();
+    answer.recv_timeout(Duration::from_secs(60)).map_err(|_| "播放器没有回答".to_owned())?
+}
+static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// A line for the user.
+pub(crate) fn tell_user(text: &str) {
+    SAID.lock().unwrap_or_else(|e| e.into_inner()).push(text.chars().take(200).collect());
+    pulse::wake();
+}
+pub fn said() -> Vec<String> {
+    std::mem::take(&mut *SAID.lock().unwrap_or_else(|e| e.into_inner()))
+}
+static COMPLAINTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+/// Something for the log of a plugin that somebody else noticed.
+pub(crate) fn complain(plugin: &str, text: &str) {
+    COMPLAINTS.lock().unwrap_or_else(|e| e.into_inner()).push((plugin.into(), text.into()));
+    pulse::wake();
 }
 #[derive(Default)]
 struct Shared {
@@ -62,6 +156,8 @@ fn lock(board: &Board) -> MutexGuard<'_, Shared> {
 }
 enum Msg {
     Tell(Value),
+    /// A question of the bus for the function with this number.
+    Ask(u64, Call),
     Response(Response),
     Close,
 }
@@ -136,14 +232,10 @@ impl Host {
             let _ = session.send.send(Msg::Tell(json!({ "event": event, "data": data })));
         }
     }
-    /// How a wish went.
-    pub fn answer(&self, id: &str, key: u64, result: std::result::Result<Option<String>, String>) {
-        if let Some(session) = self.sessions.get(id) {
-            let (message, error) = match result {
-                Ok(message) => (message, None),
-                Err(error) => (None, Some(error)),
-            };
-            let _ = session.send.send(Msg::Tell(json!({ "done": key, "message": message, "error": error })));
+    /// The same for something a plugin said.
+    pub fn pass_on(&self, name: &str, data: &Value) {
+        for session in self.sessions.values() {
+            let _ = session.send.send(Msg::Tell(json!({ "event": name, "own": true, "data": data })));
         }
     }
     pub fn act(&self, id: &str, name: &str) -> std::result::Result<(), String> {
@@ -154,6 +246,11 @@ impl Host {
         session.send.send(Msg::Tell(json!({ "act": name }))).map_err(|_| "这个插件已停止".into())
     }
     pub fn wishes(&self) -> Vec<Wish> {
+        for (id, text) in std::mem::take(&mut *COMPLAINTS.lock().unwrap_or_else(|e| e.into_inner())) {
+            if self.sessions.contains_key(&id) {
+                say(&self.board, &id, &text);
+            }
+        }
         lock(&self.board).wishes.drain(..).collect()
     }
     pub fn version(&self) -> u64 {
@@ -196,6 +293,8 @@ fn open(script: &Script, data: &Path, before: Option<std::thread::JoinHandle<()>
             let _ = before.join();
         }
         let end = serve(&own, &kept, back, &receive, ending.clone(), &board);
+        bus::withdraw(&own.id);
+        crate::foreign::withdraw(&own.id);
         // Another run of it has its own say.
         if let (Err(e), false) = (end, ending.load(Ordering::Relaxed)) {
             say(&board, &own.id, &format!("已停止：{e}"));
@@ -211,14 +310,54 @@ fn open(script: &Script, data: &Path, before: Option<std::thread::JoinHandle<()>
     };
     Session { script: script.clone(), stamp: stamp(&script.path), send, closing, thread }
 }
+struct Starting;
+impl Starting {
+    fn new() -> Self {
+        bus::STARTING.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+impl Drop for Starting {
+    fn drop(&mut self) {
+        bus::STARTING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 fn serve(script: &Script, kept: &Path, send: mpsc::Sender<Msg>, receive: &mpsc::Receiver<Msg>, closing: Arc<AtomicBool>, board: &Board) -> Result<()> {
     if std::fs::metadata(&script.path)?.len() > CODE {
         return Err("脚本太大".into());
     }
     let code = std::fs::read(&script.path)?;
+    // Looked at here, in what really runs.
+    let allowed = !script.programs.is_empty() && crate::program::seal(&script.programs, &code) == script.seal;
+    let mut programs: HashMap<u64, crate::program::Program> = HashMap::new();
     let code = String::from_utf8_lossy(&code);
+    let mut starting = Some(Starting::new());
     let store: Value = std::fs::read(kept).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_else(|| json!({}));
     let about = json!({ "plugin": true, "id": script.id, "name": script.name, "version": script.version, "store": store });
+    let own = send.clone();
+    let mut asked: HashMap<u64, (String, Call)> = HashMap::new();
+    let mut names: HashMap<u64, String> = HashMap::new();
+    let mut count = 0;
+    // Work for others, away from the engine: `run` may take its time.
+    let busy = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let work = |key: Value, run: Box<dyn FnOnce() -> std::result::Result<Value, String> + Send>| {
+        let (send, busy) = (own.clone(), busy.clone());
+        let tell = move |result: std::result::Result<Value, String>| {
+            let message = match result {
+                Ok(value) => json!({ "done": key, "value": value }),
+                Err(error) => json!({ "done": key, "error": error }),
+            };
+            let _ = send.send(Msg::Tell(message));
+        };
+        if busy.fetch_add(1, Ordering::Relaxed) >= 64 {
+            busy.fetch_sub(1, Ordering::Relaxed);
+            return tell(Err("同时做的事太多".into()));
+        }
+        std::thread::spawn(move || {
+            tell(run());
+            busy.fetch_sub(1, Ordering::Relaxed);
+        });
+    };
     let mut engine = Engine::new(&about, closing.clone(), move || {
         let send = send.clone();
         Box::new(move |response| {
@@ -230,14 +369,124 @@ fn serve(script: &Script, kept: &Path, send: mpsc::Sender<Msg>, receive: &mpsc::
     edit(board, &script.id, |s| s.phase = Phase::Running);
     loop {
         let mut store = None;
+        let first = starting.take();
         while let Some(event) = engine.event() {
             let text = || event["text"].as_str().unwrap_or_default();
             match event["kind"].as_str() {
                 Some("run") => {
-                    let wish = Wish::Run { id: script.id.clone(), key: event["key"].as_u64().unwrap_or_default(), cmd: event["cmd"].clone() };
-                    lock(board).wishes.push_back(wish);
-                    pulse::wake();
+                    let (cmd, allowed) = (event["cmd"].clone(), may_run(&event["cmd"], &script.commands));
+                    // Its own way of doing a command does not count for what it asks for itself.
+                    let origin = bus::beside(&script.id, &format!("command:{}", cmd["cmd"].as_str().unwrap_or_default()));
+                    work(event["key"].clone(), Box::new(move || allowed.and_then(|()| command(cmd, origin)).map(|text| text.map_or(Value::Null, Value::String))));
                 }
+                Some("offer") => {
+                    let (n, name) = (event["n"].as_u64().unwrap_or_default(), event["name"].as_str().unwrap_or_default());
+                    let back = Mutex::new(own.clone());
+                    let send = move |call: Call| back.lock().unwrap_or_else(|e| e.into_inner()).send(Msg::Ask(n, call)).is_ok();
+                    match bus::offer(&script.id, name, event["when"].as_object().cloned().unwrap_or_default(), event["about"].as_str().unwrap_or_default(), Arc::new(send)) {
+                        Ok(_) => _ = names.insert(n, name.to_owned()),
+                        Err(e) => say(board, &script.id, &format!("没有接管：{e}")),
+                    }
+                }
+                Some("reply") => {
+                    if let Some((_, call)) = event["of"].as_u64().and_then(|of| asked.remove(&of)) {
+                        call.answer(match event["error"].as_str() {
+                            Some(e) => Said::Answer(Err(e.to_owned())),
+                            None if event["pass"] == true => Said::Pass,
+                            None => Said::Answer(Ok(event["value"].clone())),
+                        });
+                    }
+                }
+                Some("usual") => {
+                    let found = event["of"].as_u64().and_then(|of| asked.get(&of)).map(|(name, call)| (name.clone(), call.origin.clone()));
+                    let args = event["args"].clone();
+                    work(event["key"].clone(), Box::new(move || {
+                        let (name, origin) = found.ok_or("已经回答过了，不能再用 usual")?;
+                        bus::usual_of(&origin, &name, args)
+                    }));
+                }
+                Some("call") => {
+                    let (name, args) = (event["name"].as_str().unwrap_or_default().to_owned(), event["args"].clone());
+                    work(event["key"].clone(), Box::new(move || if name.starts_with("command:") { Err("命令用 lx.run".into()) } else { bus::call(&name, args) }));
+                }
+                Some("say") => {
+                    let name = event["name"].as_str().unwrap_or_default().chars().take(120).collect::<String>();
+                    if ["track", "state", "line"].contains(&name.as_str()) || name.is_empty() {
+                        say(board, &script.id, &format!("事件不能叫「{name}」"));
+                    } else {
+                        lock(board).wishes.push_back(Wish::Say { name, data: event["data"].clone() });
+                        pulse::wake();
+                    }
+                }
+                Some("platform") => {
+                    let short = |v: &Value| v.as_str().unwrap_or_default().trim().chars().take(16).collect::<String>();
+                    let id = bus::fixed(&short(&event["id"]));
+                    let pairs = |v: &Value| v.as_array().into_iter().flatten().take(200).map(|c| (c["id"].clone(), short(&c["name"]))).collect::<Vec<_>>();
+                    let sorts = pairs(&event["sorts"]).into_iter().filter_map(|(id, name)| Some((bus::fixed(id.as_str()?), bus::fixed(&name)))).collect::<Vec<_>>();
+                    let sorts = if sorts.is_empty() { vec![("recommend", "推荐")] } else { sorts };
+                    let platform = bus::Platform {
+                        id,
+                        name: bus::fixed(&short(&event["name"])),
+                        short: bus::fixed(&short(&event["short"]).chars().take(4).collect::<String>()),
+                        plugin: script.id.clone(),
+                        charts: pairs(&event["charts"]).into_iter().map(|(n, name)| (bus::list_id(id, &n), name)).collect(),
+                        sorts: Box::leak(sorts.into_boxed_slice()),
+                        links: event["links"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|l| l.trim().to_ascii_lowercase()).filter(|l| l.contains('.')).collect(),
+                    };
+                    if let Err(e) = bus::add_platform(platform) {
+                        say(board, &script.id, &format!("没有加上平台：{e}"));
+                    }
+                }
+                Some("mode") => {
+                    let name = event["name"].as_str().unwrap_or_default().chars().take(12).collect();
+                    bus::add_mode(bus::Mode { id: event["id"].as_str().unwrap_or_default().to_owned(), name });
+                }
+                Some("ui") => {
+                    let mut style = event["style"].as_str().unwrap_or_default().to_owned();
+                    if let Err(e) = bus::ui::plain_style(&style) {
+                        say(board, &script.id, &format!("没有使用 lx.style：{e}"));
+                        style.clear();
+                    }
+                    bus::ui::set(bus::ui::Part { plugin: script.id.clone(), entries: event["entries"].clone(), changes: event["changes"].clone(), style });
+                }
+                Some("engine") => {
+                    let back = Mutex::new(own.clone());
+                    crate::foreign::add(&script.id, Arc::new(move |what| _ = back.lock().unwrap_or_else(|e| e.into_inner()).send(Msg::Tell(json!({ "engine": what })))));
+                }
+                Some("playing") => crate::foreign::say(&script.id, event["report"].clone()),
+                Some("start") => {
+                    let (n, name) = (event["n"].as_u64().unwrap_or_default(), event["name"].as_str().unwrap_or_default());
+                    let args = event["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>();
+                    let back = Mutex::new(own.clone());
+                    let tell = move |mut what: Value| {
+                        what["program"] = n.into();
+                        let _ = back.lock().unwrap_or_else(|e| e.into_inner()).send(Msg::Tell(what));
+                    };
+                    let started = if !script.programs.iter().any(|p| p == name) {
+                        Err(format!("清单里没有写要运行「{name}」：{{ \"kind\": \"programs\", \"scope\": [\"{name}\"] }}").into())
+                    } else if !allowed {
+                        Err(format!("还没有允许这个插件运行「{name}」，请在插件中心点「允许」").into())
+                    } else if programs.len() >= 8 {
+                        Err("同时运行的程序太多".into())
+                    } else {
+                        crate::program::Program::start(name, &args, &script.home, Arc::new(tell))
+                    };
+                    match started {
+                        Ok(program) => _ = programs.insert(n, program),
+                        Err(e) => {
+                            say(board, &script.id, &e.to_string());
+                            let _ = own.send(Msg::Tell(json!({ "program": n, "exit": null, "error": e.to_string() })));
+                        }
+                    }
+                }
+                Some("write") => {
+                    if let Some(program) = event["n"].as_u64().and_then(|n| programs.get(&n)) {
+                        program.write(text());
+                    }
+                }
+                Some("stop") => _ = event["n"].as_u64().and_then(|n| programs.remove(&n)),
+                Some("fresh") => bus::ui::refresh(&script.id, event["page"].as_str().unwrap_or_default()),
+                Some("go") => bus::ui::go(event["page"].as_str().unwrap_or_default(), event["args"].clone()),
                 Some("notice") => {
                     let text = text().chars().take(200).collect();
                     lock(board).wishes.push_back(Wish::Notice { name: script.name.clone(), text });
@@ -254,6 +503,8 @@ fn serve(script: &Script, kept: &Path, send: mpsc::Sender<Msg>, receive: &mpsc::
                 _ => {}
             }
         }
+        // What it offers is known now.
+        drop(first);
         if let Some(store) = store {
             if let Err(e) = keep(kept, &store) {
                 say(board, &script.id, &format!("没有保存数据：{e}"));
@@ -263,6 +514,12 @@ fn serve(script: &Script, kept: &Path, send: mpsc::Sender<Msg>, receive: &mpsc::
         let wait = engine.next_timer().map_or(Duration::from_secs(3600), |at| at.saturating_duration_since(now) + Duration::from_millis(1));
         match receive.recv_timeout(wait) {
             Ok(Msg::Tell(message)) => engine.ask(&message)?,
+            Ok(Msg::Ask(n, mut call)) => {
+                count += 1;
+                let args = std::mem::take(&mut call.args);
+                asked.insert(count, (names.get(&n).cloned().unwrap_or_default(), call));
+                engine.ask(&json!({ "ask": count, "n": n, "args": args }))?;
+            }
             Ok(Msg::Response(response)) => engine.respond(response)?,
             Ok(Msg::Close) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -308,17 +565,18 @@ mod tests {
     }
     #[test]
     fn scripts_hear_and_ask() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let dir = folder("talk");
         let path = dir.join("a.js");
         std::fs::write(&path, r#"
             let count = lx.store.get('count', 0)
             lx.on('track', track => { lx.store.set('count', ++count); console.log(track.name, count) })
-            lx.on('line', line => { if (line.text === '跳过') lx.run({ cmd: 'next-track' }).then(m => console.log('done', m), e => console.log('refused', e.message)) })
+            lx.on('line', line => { if (line && line.text === '跳过') lx.run({ cmd: 'next-track' }).then(m => console.log('done', m), e => console.log('refused', e.message)) })
             lx.on('state', () => { throw new Error('oops') })
             lx.action('问好', () => lx.notice('你好，' + lx.now.track.name))
             lx.fetch('https://other.example/').catch(error => console.log(error.message))
         "#).unwrap();
-        let script = Script { id: "user.a".into(), name: "甲".into(), version: "1".into(), path: path.clone(), domains: vec!["allowed.example".into()] };
+        let script = Script { id: "user.a".into(), name: "甲".into(), version: "1".into(), path: path.clone(), domains: vec!["allowed.example".into()], commands: vec![], programs: vec![], seal: String::new(), home: PathBuf::new() };
         let mut host = Host::default();
         assert!(host.sync(&[script.clone()], &dir));
         assert!(!host.sync(&[script.clone()], &dir));
@@ -332,10 +590,9 @@ mod tests {
         host.tell("state", &json!({ "playing": true }));
         until("an error is told", || log(&host, "出错：oops"));
         host.tell("line", &json!({ "text": "跳过" }));
-        let wish = until("a wish", || host.wishes().pop());
-        let Wish::Run { id, key, cmd } = wish else { panic!() };
-        assert_eq!((id.as_str(), &cmd), ("user.a", &json!({ "cmd": "next-track" })));
-        host.answer(&id, key, Err("没有下一首".into()));
+        let order = until("an order", || orders().pop());
+        assert_eq!(order.cmd, json!({ "cmd": "next-track" }));
+        order.answer(Err("没有下一首".into()));
         until("the answer", || log(&host, "refused 没有下一首"));
         assert!(host.act("user.a", "不存在").is_err());
         host.act("user.a", "问好").unwrap();

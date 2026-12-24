@@ -203,7 +203,8 @@ pub(super) unsafe fn sync(h: HWND, on: bool) {
 }
 /// Shows a menu of plain entries; an empty one is a rule. The number of the chosen one, 0 for none.
 pub(super) unsafe fn menu(h: HWND, labels: &[String]) -> usize {
-    let rows = labels.iter().enumerate().map(|(i, label)| {
+    let _in = own::inside(&["菜单"]);
+    let rows = labels.iter().enumerate().filter(|(_, label)| !own::hidden(label)).map(|(i, label)| {
         let what = if label.is_empty() { popup::What::Line } else { popup::What::Do(i + 1) };
         let mut row = popup::Row::new(label.trim_start_matches(['✓', ' ']), what);
         row.mark = (label.starts_with(['✓', ' '])).then(|| label.starts_with('✓'));
@@ -229,7 +230,7 @@ pub(super) enum Item {
     Kept(String, bool, HitAction),
     Sub(String, Vec<Item>),
 }
-fn rows(items: Vec<Item>, actions: &mut Vec<HitAction>) -> Vec<popup::Row> {
+pub(super) fn rows(items: Vec<Item>, actions: &mut Vec<HitAction>) -> Vec<popup::Row> {
     use popup::{Row, What};
     fn number(actions: &mut Vec<HitAction>, action: HitAction) -> What {
         actions.push(action);
@@ -255,6 +256,12 @@ fn rows(items: Vec<Item>, actions: &mut Vec<HitAction>) -> Vec<popup::Row> {
 }
 /// Shows a menu at the mouse and does what was chosen. False when nothing was.
 pub(super) unsafe fn choose(h: HWND, items: Vec<Item>) -> bool {
+    choose_about(h, items, "", own::About::default())
+}
+/// The same for songs (`kind` is `song`) or a list of them (`list`), where plugins may have entries of their own.
+pub(super) unsafe fn choose_about(h: HWND, items: Vec<Item>, kind: &str, about: own::About) -> bool {
+    let _in = own::menu_place(kind);
+    let items = own::menu(items, kind, about);
     let mut actions = Vec::new();
     let rows = rows(items, &mut actions);
     let id = popup::show(h, rows);
@@ -331,7 +338,7 @@ pub(super) unsafe fn clicked(h: HWND, msg: u32) {
     }
 }
 pub(super) unsafe fn track_menu(h: HWND, x: i32, y: i32) {
-    if queue::menu(h, x, y) {
+    if queue::menu(h, x, y) || hub::right_click(h, x, y) {
         return;
     }
     let list = STATE.with(|c| {
@@ -362,7 +369,8 @@ pub(super) unsafe fn track_menu(h: HWND, x: i32, y: i32) {
     });
     let (Some(id), Some(snap)) = (id, picked::state()) else { return };
     let ids = picked::under(&id, &snap);
-    choose(h, picked::menu(&snap, ids));
+    let about = own::About { tracks: ids.clone(), ..Default::default() };
+    choose_about(h, picked::menu(&snap, ids), "song", about);
 }
 pub(super) unsafe fn copy(h: HWND, text: &str) -> bool {
     use windows_sys::Win32::System::{

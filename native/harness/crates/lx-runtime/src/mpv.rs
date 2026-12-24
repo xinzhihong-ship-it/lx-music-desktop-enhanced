@@ -1,6 +1,4 @@
-#[cfg(windows)]
-use crate::process;
-use crate::{video::{Screen, Stream}, Result};
+use crate::{process, video::{Screen, Stream}, Result};
 use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
@@ -13,9 +11,9 @@ use std::{
 pub mod install;
 
 #[cfg(windows)]
-type Wire = std::fs::File;
+pub(crate) type Wire = std::fs::File;
 #[cfg(unix)]
-type Wire = std::os::unix::net::UnixStream;
+pub(crate) type Wire = std::os::unix::net::UnixStream;
 
 /// What the user adds to every start of MPV.
 #[derive(Clone, Default, PartialEq)]
@@ -124,7 +122,7 @@ pub fn missing() -> String {
         line => format!("没有找到 MPV，先用内置引擎播放。在终端运行 {line}，装好后会自动换过来"),
     }
 }
-fn executable() -> Result<PathBuf> {
+pub(crate) fn executable() -> Result<PathBuf> {
     let chosen = extras().path;
     if !chosen.is_empty() {
         check_path(&chosen).map_err(|_| format!("找不到设置中的 MPV：{chosen}"))?;
@@ -151,7 +149,7 @@ fn executable() -> Result<PathBuf> {
 }
 
 /// Where people and package managers put it.
-fn usual_places() -> Vec<PathBuf> {
+pub(crate) fn usual_places() -> Vec<PathBuf> {
     let below = |name: &str, dirs: &[&str]| -> Vec<PathBuf> { std::env::var_os(name).map(|root| dirs.iter().map(|d| Path::new(&root).join(d)).collect()).unwrap_or_default() };
     let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect()).unwrap_or_default();
     #[cfg(windows)]
@@ -175,8 +173,11 @@ fn usual_places() -> Vec<PathBuf> {
     }
 }
 
+fn read_events(reader: Wire, tx: mpsc::Sender<Value>) {
+    read_lines(reader, |line| serde_json::from_slice(line).map_or(true, |value| tx.send(value).is_ok()));
+}
 // A blocking read on a cloned synchronous Windows pipe also blocks the writer.
-fn read_events(mut reader: Wire, tx: mpsc::Sender<Value>) {
+pub(crate) fn read_lines(mut reader: Wire, mut take: impl FnMut(&[u8]) -> bool) {
     let mut buf = [0u8; 8192];
     let mut pending = Vec::new();
     loop {
@@ -212,10 +213,8 @@ fn read_events(mut reader: Wire, tx: mpsc::Sender<Value>) {
         }
         for &b in &buf[..n] {
             if b == b'\n' {
-                if let Ok(value) = serde_json::from_slice(&pending) {
-                    if tx.send(value).is_err() {
-                        return;
-                    }
+                if !take(&pending) {
+                    return;
                 }
                 pending.clear();
             } else if pending.len() < 1024 * 1024 {
@@ -229,12 +228,16 @@ fn read_events(mut reader: Wire, tx: mpsc::Sender<Value>) {
 struct Process {
     #[cfg(windows)]
     job: Option<process::Job>,
+    #[cfg(unix)]
+    guard: Option<process::Guard>,
     child: Child,
     #[cfg(unix)]
     folder: PathBuf,
 }
 impl Drop for Process {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        drop(self.guard.take());
         let _ = self.child.kill();
         let _ = self.child.wait();
         #[cfg(unix)]
@@ -347,9 +350,15 @@ impl Session {
             child: cmd.spawn().map_err(|e| format!("无法启动 MPV: {e}"))?,
             #[cfg(unix)]
             folder,
+            #[cfg(unix)]
+            guard: None,
             #[cfg(windows)]
             job: None,
         };
+        #[cfg(unix)]
+        {
+            process.guard = Some(process::Guard::watch(&process.child, Some(&process.folder)));
+        }
         #[cfg(windows)]
         {
             process.job = Some(process::Job::attach(&process.child)?);

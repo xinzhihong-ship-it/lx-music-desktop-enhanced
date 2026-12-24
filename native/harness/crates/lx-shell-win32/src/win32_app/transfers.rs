@@ -92,12 +92,12 @@ unsafe fn frame(p: &mut Pane, r: RECT, name: &str, note: &str, state: &str, perc
     let th = p.th;
     if p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
         let shade = if th.dark { 255 } else { 0 };
-        p.fill(rc(r.left, r.top + 1, p.width(), r.bottom - r.top - 2), 8, Some(argb_rgb(shade, shade, shade, 10)), None);
+        p.fill(rc(r.left, r.top + 1, p.width(), r.bottom - r.top - 2), 12, Some(argb_rgb(shade, shade, shade, 10)), None);
     }
     let side = p.px(38);
     let mark = rc(r.left + p.px(8), (r.top + r.bottom - side) / 2, side, side);
     let failed = state == "failed";
-    p.fill(mark, 8, Some(argb(if failed { &th.bg_surface_hover } else { &th.accent_soft }, 255)), None);
+    p.fill(mark, 10, Some(argb(if failed { &th.bg_surface_hover } else { &th.accent_soft }, 255)), None);
     let color = if failed { &th.text_muted } else { &th.accent };
     if state == "running" {
         p.text(CAPTION, mark, &format!("{percent}%"), color, CENTER);
@@ -183,7 +183,7 @@ unsafe fn conversion(p: &mut Pane, r: RECT, t: &ConversionDto) {
     tools(p, r, edge, items);
 }
 
-fn snapshot() -> Option<KernelSnapshot> {
+pub(super) fn snapshot() -> Option<KernelSnapshot> {
     Some(tray::kernel()?.lock().unwrap().snapshot("Win32"))
 }
 pub(super) unsafe fn page_menu(h: HWND) {
@@ -216,6 +216,12 @@ pub(super) unsafe fn pick_format(h: HWND) {
     let Some(snap) = snapshot() else { return };
     if let Some(format) = format(h, &snap) {
         tray::run(h, set(serde_json::json!({ "format": format })));
+    }
+}
+pub(super) unsafe fn pick_record_format(h: HWND) {
+    let Some(snap) = snapshot() else { return };
+    if let Some(format) = format(h, &snap) {
+        tray::run(h, settings::record_set(serde_json::json!({ "format": format })));
     }
 }
 pub(super) unsafe fn convert_track(h: HWND, id: String) {

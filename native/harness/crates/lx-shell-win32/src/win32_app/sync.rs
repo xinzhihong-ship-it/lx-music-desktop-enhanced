@@ -50,6 +50,9 @@ fn choice_height(c: &SyncChoiceDto) -> i32 {
 }
 
 unsafe fn server_card(p: &mut Pane, r: RECT, d: &SyncDto) {
+    if own::hidden("让其他设备连接本机") {
+        return;
+    }
     let th = p.th;
     p.card(r);
     let (x, w) = (r.left + p.px(20), r.right - r.left - p.px(40));
@@ -85,10 +88,13 @@ unsafe fn server_card(p: &mut Pane, r: RECT, d: &SyncDto) {
 }
 
 unsafe fn client_card(p: &mut Pane, r: RECT, d: &SyncDto) {
+    if own::hidden("连接到另一台设备") {
+        return;
+    }
     let th = p.th;
     p.card(r);
     let (x, w) = (r.left + p.px(20), r.right - r.left - p.px(40));
-    p.text(HEADING, rc(x, r.top + p.px(16), w, p.px(24)), "连接到另一台电脑", &th.text_primary, LEFT);
+    p.text(HEADING, rc(x, r.top + p.px(16), w, p.px(24)), "连接到另一台设备", &th.text_primary, LEFT);
     let y = r.top + p.px(46);
     let form = |code| Some(HitAction::Later(PostAction::SyncConnect(code)));
     if d.role != "client" {
@@ -114,6 +120,9 @@ unsafe fn client_card(p: &mut Pane, r: RECT, d: &SyncDto) {
 }
 
 unsafe fn cloud_card(p: &mut Pane, r: RECT, c: &CloudDto) {
+    if own::hidden("WebDAV 云端") {
+        return;
+    }
     let th = p.th;
     p.card(r);
     let (x, w) = (r.left + p.px(20), r.right - r.left - p.px(40));

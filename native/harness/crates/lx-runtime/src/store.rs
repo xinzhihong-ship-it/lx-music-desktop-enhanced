@@ -95,6 +95,20 @@ fn change(db: &Connection) -> rusqlite::Result<rusqlite::Transaction<'_>> {
     rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
 }
 impl Store {
+    /// The folder of the program has another place, as on an iPhone after every update. What is kept names files in it.
+    pub fn relocate(&self, from: &str, to: &str) -> Result<()> {
+        let change = self.change()?;
+        let columns: Vec<(String, String)> = change
+            .prepare("SELECT m.name, c.name FROM sqlite_master m, pragma_table_info(m.name) c WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%' AND upper(c.type)='TEXT'")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (table, column) in columns {
+            let (table, column) = (table.replace('"', "\"\""), column.replace('"', "\"\""));
+            change.execute(&format!("UPDATE OR IGNORE \"{table}\" SET \"{column}\"=replace(\"{column}\",?1,?2) WHERE instr(\"{column}\",?1)"), [from, to])?;
+        }
+        change.commit()?;
+        Ok(())
+    }
     pub(crate) fn change(&self) -> rusqlite::Result<rusqlite::Transaction<'_>> {
         change(&self.0)
     }

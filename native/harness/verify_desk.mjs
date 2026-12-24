@@ -165,16 +165,16 @@ try {
     assert.equal(guide, await readFile(join(plugins, '插件开发说明.md'), 'utf8'))
     // Every manifest in the guide is one the program takes, and all of them are used.
     const shown = [...guide.matchAll(/```json\n([\s\S]*?)```/g)].map(m => JSON.parse(m[1])).filter(m => m.config && Object.keys(m.config).length)
-    assert.deepEqual(shown.map(m => m.group), ['theme', 'layout', 'language', 'integration'])
-    const folder = { theme: 'themes', layout: 'layouts', language: 'languages', integration: 'scripts' }
+    assert.deepEqual(shown.map(m => m.group), ['theme', 'layout', 'language', 'font', 'integration'])
+    const folder = { theme: 'themes', layout: 'layouts', language: 'languages', font: 'fonts', integration: 'scripts' }
     for (const m of shown) {
       await mkdir(join(plugins, folder[m.group]), { recursive: true })
-      if (m.config.script_file) await writeFile(join(plugins, m.config.script_file), [...guide.matchAll(/```js\n([\s\S]*?)```/g)].at(-1)[1])
+      if (m.config.script_file) await writeFile(join(plugins, m.config.script_file), [...guide.slice(0, guide.indexOf(m.id)).matchAll(/```js\n([\s\S]*?)```/g)].at(-1)[1])
       await writeFile(join(plugins, folder[m.group], m.id.split('.').at(-1) + '.plugin.json'), JSON.stringify(m))
     }
     await ok('reload-user-plugins')
     for (const m of shown) s = await ok(m.group === 'integration' ? 'toggle-plugin' : 'activate-plugin', { plugin_id: m.id })
-    assert.deepEqual([s.theme.accent, s.layout.free, s.layout.slots.center, s.language.base], ['#3FBF7F', { volume: [0.98, 0.8] }, ['controls'], 'en-us'])
+    assert.deepEqual([s.theme.accent, s.layout.free, s.layout.slots.center, s.language.base, s.theme.font], ['#3FBF7F', { volume: [0.98, 0.8] }, ['controls'], 'en-us', 'LXGW WenKai'])
     s = await until('the script', s => s.scripts.some(x => x.id === 'user.integration.now-playing' && x.state === 'running'))
     assert.deepEqual(s.scripts.find(x => x.id === 'user.integration.now-playing').actions, ['下一首'])
     const source = join(root, '我的音源.js')

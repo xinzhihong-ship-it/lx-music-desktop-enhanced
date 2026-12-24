@@ -198,7 +198,7 @@ impl Platforms {
                 .into_iter()
                 .map(|(a, lists)| AccountDto {
                     label: label(&a.source).into(),
-                    daily: a.source != "bili",
+                    daily: !["bili", "qs"].contains(&a.source.as_str()),
                     id: a.id,
                     source: a.source,
                     nickname: a.nickname,

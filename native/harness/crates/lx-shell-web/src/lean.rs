@@ -64,6 +64,10 @@ pub(super) fn state(mut snap: KernelSnapshot, have: &str) -> Vec<u8> {
         "tracks" tracks;
         "recent" recent;
         "scripts" scripts;
+        "ui.entries" ui.entries;
+        "ui.changes" ui.changes;
+        "ui.styles" ui.styles;
+        "ui.pages" ui.pages;
         "charts" charts;
         "plaza.hot" plaza.hot;
         "plaza.groups" plaza.groups;

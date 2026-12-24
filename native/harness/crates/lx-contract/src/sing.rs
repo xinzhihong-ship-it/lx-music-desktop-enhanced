@@ -2,6 +2,19 @@
 use crate::{memo::Shared, LyricLineDto};
 use serde::{Deserialize, Serialize};
 
+/// When a page for streaming asked last, in seconds of the clock.
+static WATCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn seconds() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs())
+}
+/// Somebody outside looks at the sheet.
+pub fn sing_watched() {
+    WATCHED.store(seconds(), std::sync::atomic::Ordering::Relaxed);
+}
+pub fn sing_is_watched() -> bool {
+    seconds() < WATCHED.load(std::sync::atomic::Ordering::Relaxed) + 10
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SingWordDto {
     pub at: u64,

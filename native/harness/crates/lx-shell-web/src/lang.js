@@ -58,15 +58,19 @@ const say = text => {
 }
 // Names, lyrics, comments and what is typed stay as they are.
 const AS_IS = '.lyr-lines, .lyr-song, .talk-item p, .t-name > span:first-child, .t-alb, textarea, script, style, [data-raw]'
+// What stood there before, for whoever looks for something by its name.
+const written = new WeakMap()
+const plain = node => { const w = written.get(node); return w && w[0] === node.data ? w[1] : node.data }
+const plainOf = (el, key) => { const now = el.getAttribute(key), w = written.get(el)?.[key]; return w && w[0] === now ? w[1] : now }
 const sayAll = root => {
-  if (root.nodeType === 3) { if (!root.parentElement?.closest(AS_IS)) { const to = say(root.data); if (to !== root.data) root.data = to } return }
+  if (root.nodeType === 3) { if (!root.parentElement?.closest(AS_IS)) { const to = say(root.data); if (to !== root.data) { written.set(root, [to, root.data]); root.data = to } } return }
   if (root.nodeType !== 1 || root.closest(AS_IS)) return
   const walk = document.createTreeWalker(root, 5, { acceptNode: n => n.nodeType === 1 && n.matches(AS_IS) ? 2 : 1 })
   for (let n = root; n; n = walk.nextNode()) {
-    if (n.nodeType === 3) { const to = say(n.data); if (to !== n.data) n.data = to; continue }
+    if (n.nodeType === 3) { const to = say(n.data); if (to !== n.data) { written.set(n, [to, n.data]); n.data = to } continue }
     for (const name of ['title', 'placeholder', 'aria-label', 'label']) {
       const now = n.getAttribute(name)
-      if (now && CHINESE.test(now)) { const to = say(now); if (to !== now) n.setAttribute(name, to) }
+      if (now && CHINESE.test(now)) { const to = say(now); if (to !== now) { written.set(n, { ...written.get(n), [name]: [to, now] }); n.setAttribute(name, to) } }
     }
   }
 }

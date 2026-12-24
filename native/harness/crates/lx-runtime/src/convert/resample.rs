@@ -3,7 +3,7 @@
 /// Zero crossings of the filter on each side.
 const REACH: f64 = 24.;
 
-pub(super) struct Resampler {
+pub(crate) struct Resampler {
     up: usize,
     down: usize,
     channels: usize,

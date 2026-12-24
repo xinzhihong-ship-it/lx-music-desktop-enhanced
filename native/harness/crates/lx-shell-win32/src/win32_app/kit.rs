@@ -61,6 +61,17 @@ impl<'a> Pane<'a> {
             argb_rgb(0, 0, 0, 20)
         }
     }
+    /// Behind a button or a chosen row: the colour of the text, very thin. More of it under the mouse.
+    pub fn tint(&self, over: bool) -> u32 {
+        argb(&self.th.text_primary, if over { 36 } else { 20 })
+    }
+    pub fn over(&self, r: &RECT) -> bool {
+        self.st.hover_pt.is_some_and(|(x, y)| pt_in(r, x, y))
+    }
+    /// What a button without words does, for when the mouse rests on it.
+    pub fn hint(&mut self, r: RECT, words: &str) {
+        self.st.hints.push((r, words.to_owned()));
+    }
     pub unsafe fn text(&mut self, font: usize, r: RECT, text: &str, color: &str, flags: u32) {
         draw_text(self.dc, self.st.fonts[font], r, text, colorref(color), flags);
     }
@@ -68,14 +79,25 @@ impl<'a> Pane<'a> {
     pub unsafe fn plain(&mut self, font: usize, r: RECT, text: &str, color: &str, flags: u32) {
         draw_plain(self.dc, self.st.fonts[font], r, text, colorref(color), flags);
     }
+    /// How loud the microphone is. Moves while it is open.
+    pub unsafe fn meter(&mut self, r: RECT) {
+        let level = lx_runtime::recognize::level().unwrap_or(0.);
+        let round = (r.bottom - r.top) / 2;
+        self.fill(r, round, Some(argb_rgb(128, 128, 136, 90)), None);
+        let w = ((r.right - r.left) as f32 * level) as i32;
+        if w > round * 2 {
+            let color = if level > 0.94 { argb_rgb(255, 69, 58, 255) } else if level > 0.82 { argb_rgb(255, 204, 0, 255) } else { argb_rgb(52, 199, 89, 255) };
+            self.fill(RECT { right: r.left + w, ..r }, round, Some(color), None);
+        }
+        self.st.meters.0.push(r);
+    }
     pub unsafe fn fill(&mut self, r: RECT, radius: i32, fill: Option<u32>, line: Option<u32>) {
         if !self.g.is_null() {
             gp_round_rect(self.g, r, self.px(radius) as f32, fill, line);
         }
     }
     pub unsafe fn card(&mut self, r: RECT) {
-        let line = self.hairline();
-        self.fill(r, 12, Some(argb(&self.th.bg_surface, themes::card_alpha(self.th))), Some(line));
+        self.fill(r, 16, Some(argb(&mix(&self.th.bg_surface, &self.th.text_primary, 0.025), themes::card_alpha(self.th))), None);
     }
     /// A picture, or a coloured placeholder while it loads or when there is none.
     pub unsafe fn art(&mut self, r: RECT, cover: &str, seed: usize, radius: i32) {
@@ -92,17 +114,15 @@ impl<'a> Pane<'a> {
     }
     /// A square cover with a name and a note below, as laid out by `Grid`.
     pub unsafe fn tile(&mut self, r: RECT, cover: &str, seed: usize, name: &str, note: &str, action: HitAction) {
-        if !self.visible(&r) {
+        if !self.visible(&r) || own::hidden(name) {
             return;
         }
         let th = self.th;
         let side = r.right - r.left;
         let art = rc(r.left, r.top, side, side);
-        self.art(art, cover, seed, 10);
-        let line = self.hairline();
-        self.fill(art, 10, None, Some(line));
+        self.art(art, cover, seed, 14);
         if self.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
-            self.fill(art, 10, Some(argb_rgb(0, 0, 0, 46)), None);
+            self.fill(art, 14, Some(argb_rgb(0, 0, 0, 40)), None);
         }
         self.plain(SMALL, rc(r.left, art.bottom + self.px(7), side, self.px(20)), name, &th.text_primary, LEFT);
         self.text(CAPTION, rc(r.left, art.bottom + self.px(27), side, self.px(18)), note, &th.text_muted, LEFT);
@@ -115,9 +135,9 @@ impl<'a> Pane<'a> {
         }
         let size = self.px(38);
         let b = rc(corner.0 - size - self.px(9), corner.1 - size - self.px(9), size, size);
-        self.fill(b, 19, Some(argb(&self.th.accent, 255)), None);
+        self.fill(b, 19, Some(argb_rgb(255, 255, 255, 235)), None);
         if !self.g.is_null() {
-            draw_transport_icon(self.g, (b.left + b.right) as f32 / 2., (b.top + b.bottom) as f32 / 2., self.px(12) as f32, 0, argb(&self.th.accent_text, 255));
+            draw_transport_icon(self.g, (b.left + b.right) as f32 / 2., (b.top + b.bottom) as f32 / 2., self.px(12) as f32, 0, argb_rgb(24, 24, 28, 255));
         }
         self.hit(b, HitAction::Run(cmd));
     }
@@ -159,11 +179,29 @@ impl<'a> Pane<'a> {
     }
     /// A small picture that can be pressed.
     pub unsafe fn icon(&mut self, r: RECT, kind: AppleIcon, on: bool, action: HitAction) {
+        // Pictures have the names they have on the web page.
+        let name = match kind {
+            AppleIcon::More => "更多",
+            AppleIcon::Queue => "下一首播放",
+            AppleIcon::Heart | AppleIcon::HeartFull => "喜欢",
+            AppleIcon::Downloads => "下载",
+            AppleIcon::Remove => "移除",
+            _ => "",
+        };
+        if !own::drawn(&r, name) {
+            return;
+        }
         let th = self.th;
-        let hover = self.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
+        let hover = self.over(&r);
         if hover {
-            let line = self.hairline();
-            self.fill(r, 7, Some(line), None);
+            self.fill(r, 99, Some(self.tint(false)), None);
+        }
+        let words = match action {
+            HitAction::QueuePanel(_) => "收起",
+            _ => name,
+        };
+        if !words.is_empty() {
+            self.hint(r, words);
         }
         let color = argb(if on { &th.accent } else if hover { &th.text_primary } else { &th.text_secondary }, 255);
         if !self.g.is_null() {
@@ -172,56 +210,102 @@ impl<'a> Pane<'a> {
         self.hit(r, action);
     }
     pub unsafe fn button(&mut self, r: RECT, label: &str, tone: Tone, action: Option<HitAction>) {
+        if own::hidden(label) {
+            return;
+        }
         let th = self.th;
-        let hover = action.is_some() && self.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
-        let line = self.hairline();
-        let (fill, border, color) = match tone {
-            Tone::Primary => (Some(argb(&th.accent, 255)), None, &th.accent_text),
-            Tone::Soft => (Some(argb(&th.accent_soft, 255)), None, &th.accent),
-            Tone::Plain => (Some(argb(&th.bg_surface_hover, 150)), Some(line), &th.text_primary),
-            Tone::Quiet => (None, None, &th.text_secondary),
+        let hover = action.is_some() && self.over(&r);
+        let (fill, color) = match tone {
+            Tone::Primary => (Some(argb(&th.accent, 255)), &th.accent_text),
+            Tone::Soft => (Some(argb(&th.accent_soft, 255)), &th.accent),
+            Tone::Plain => (Some(self.tint(hover)), &th.text_primary),
+            Tone::Quiet => (hover.then_some(self.tint(false)), &th.text_secondary),
         };
-        self.fill(r, 8, fill, border);
-        if hover {
+        self.fill(r, 99, fill, None);
+        if hover && matches!(tone, Tone::Primary | Tone::Soft) {
             let shade = if th.dark { 255 } else { 0 };
-            self.fill(r, 8, Some(argb_rgb(shade, shade, shade, 20)), None);
+            self.fill(r, 99, Some(argb_rgb(shade, shade, shade, 20)), None);
         }
         let color = if action.is_some() { color } else { &th.text_muted };
-        self.text(CAPTION, r, label, color, CENTER);
+        self.label(r, label, color);
         if let Some(action) = action {
             self.hit(r, action);
         }
     }
     pub unsafe fn chip_width(&self, label: &str) -> i32 {
-        language::width(self.dc, self.st.fonts[CAPTION], label) + self.px(24)
+        let (front, text, after) = signs(label);
+        let signs = if front.is_some() { 17 } else { 0 } + if after.is_some() { 14 } else { 0 };
+        language::width(self.dc, self.st.fonts[CAPTION], text) + self.px(24 + signs)
+    }
+    /// The words of a button in its middle. A mark in them is drawn as a picture.
+    pub unsafe fn label(&mut self, r: RECT, label: &str, color: &str) {
+        let (front, text, after) = signs(label);
+        if front.is_none() && after.is_none() {
+            return self.text(CAPTION, r, text, color, CENTER);
+        }
+        if !own::drawn(&r, label) {
+            return;
+        }
+        let words = language::say(text).into_owned();
+        let (a, b) = (if front.is_some() { self.px(17) } else { 0 }, if after.is_some() { self.px(14) } else { 0 });
+        let w = typography::width(self.dc, self.st.fonts[CAPTION], &words).min(r.right - r.left - a - b - self.px(12)).max(0);
+        let x = (r.left + r.right - w - a - b) / 2;
+        let middle = (r.top + r.bottom) as f32 / 2.;
+        if !self.g.is_null() {
+            if let Some(icon) = front {
+                draw_apple_icon(self.g, (x + self.px(6)) as f32, middle, self.px(11) as f32, icon, argb(color, 255));
+            }
+            if let Some(icon) = after {
+                draw_apple_icon(self.g, (x + a + w + self.px(9)) as f32, middle, self.px(10) as f32, icon, argb(color, 190));
+            }
+        }
+        self.plain(CAPTION, RECT { left: x + a, right: x + a + w + self.px(2), ..r }, &words, color, LEFT);
+    }
+    /// What is chosen, with an arrow that says there is more.
+    pub unsafe fn select(&mut self, r: RECT, value: &str, open: bool, color: &str) {
+        let th = self.th;
+        let fill = if open { argb(&th.accent_soft, 255) } else { self.tint(self.over(&r)) };
+        self.fill(r, 99, Some(fill), None);
+        self.plain(SMALL, RECT { left: r.left + self.px(14), right: r.right - self.px(28), ..r }, value, if open { &th.accent } else { color }, LEFT);
+        if !self.g.is_null() {
+            draw_apple_icon(self.g, (r.right - self.px(17)) as f32, (r.top + r.bottom) as f32 / 2., self.px(11) as f32, AppleIcon::Down, argb(if open { &th.accent } else { &th.text_secondary }, 220));
+        }
     }
     /// A round button as wide as its text. Returns that width.
     pub unsafe fn chip(&mut self, x: i32, y: i32, label: &str, on: bool, action: HitAction) -> i32 {
+        if own::hidden(label) {
+            return 0;
+        }
         let w = self.chip_width(label).min(self.area.right - x);
         let r = rc(x, y, w, self.px(26));
         let th = self.th;
-        let hover = self.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
-        let line = self.hairline();
-        let fill = argb(if on { &th.accent } else if hover { &th.bg_surface_hover } else { &th.bg_surface }, 255);
-        self.fill(r, 13, Some(fill), if on { None } else { Some(line) });
-        self.text(CAPTION, r, label, if on { &th.accent_text } else { &th.text_secondary }, CENTER);
+        let fill = if on { argb(&th.accent_soft, 255) } else { self.tint(self.over(&r)) };
+        self.fill(r, 99, Some(fill), None);
+        self.label(r, label, if on { &th.accent } else { &th.text_primary });
         self.hit(r, action);
         w
     }
     pub unsafe fn segments_width(&self, items: &[(String, bool, HitAction)]) -> i32 {
-        items.iter().map(|i| self.chip_width(&i.0)).sum::<i32>() + self.px(4)
+        items.iter().filter(|i| !own::hidden(&i.0)).map(|i| self.chip_width(&i.0)).sum::<i32>() + self.px(4)
     }
     /// Choices that belong together, one of them raised.
     pub unsafe fn segments(&mut self, x: i32, y: i32, items: &[(String, bool, HitAction)]) {
         let th = self.th;
+        if items.iter().all(|i| own::hidden(&i.0)) {
+            return;
+        }
         let all = rc(x, y, self.segments_width(items), self.px(30));
-        self.fill(all, 9, Some(argb(&th.bg_surface, 255)), None);
+        self.fill(all, 99, Some(self.tint(false)), None);
         let mut x = x + self.px(2);
-        for (label, on, action) in items {
+        let mut items = items.to_vec();
+        own::arrange(&mut items, |i| i.0.clone());
+        for (label, on, action) in &items {
             let r = rc(x, y + self.px(2), self.chip_width(label), self.px(26));
             if *on {
-                let line = self.hairline();
-                self.fill(r, 7, Some(argb(&th.bg_surface_hover, 255)), Some(line));
+                if !th.dark {
+                    self.fill(RECT { top: r.top + 1, bottom: r.bottom + 1, ..r }, 99, Some(argb_rgb(0, 0, 0, 22)), None);
+                }
+                self.fill(r, 99, Some(argb_rgb(255, 255, 255, if th.dark { 46 } else { 255 })), None);
             }
             self.text(CAPTION, r, label, if *on { &th.text_primary } else { &th.text_secondary }, CENTER);
             self.hit(r, action.clone());
@@ -254,7 +338,7 @@ impl<'a> Pane<'a> {
     pub unsafe fn after(&self, row: &RECT, title: &str) -> i32 {
         row.left + language::width(self.dc, self.st.fonts[TITLE], title) + self.px(20)
     }
-    /// Page title with a rule below. The remaining area is what the page scrolls in.
+    /// Page title. The remaining area is what the page scrolls in.
     pub unsafe fn header(&mut self, title: &str, note: &str) -> RECT {
         let a = self.area;
         let th = self.th;
@@ -263,9 +347,7 @@ impl<'a> Pane<'a> {
         let used = self.after(&row, title) - a.left;
         let sub = rc(a.left + used, a.top + self.px(6), self.width() - used, self.px(26));
         self.text(CAPTION, sub, note, &th.text_muted, LEFT);
-        let line = self.hairline();
-        self.fill(rc(a.left, a.top + self.px(42), self.width(), 1), 0, Some(line), None);
-        self.area.top += self.px(52);
+        self.area.top += self.px(50);
         row
     }
     /// Clip to the page area and apply the wheel offset. Returns the first y to draw at.
@@ -289,6 +371,15 @@ impl<'a> Pane<'a> {
         }
         a.top - self.st.scroll_y
     }
+    /// Draws and answers only in `r` until `end_scroll`. Gives its top.
+    pub unsafe fn clip_to(&mut self, r: RECT) -> i32 {
+        self.saved = SaveDC(self.dc);
+        IntersectClipRect(self.dc, r.left, r.top, r.right, r.bottom);
+        if !self.g.is_null() {
+            GdipSetClipRectI(self.g, r.left, r.top, r.right - r.left, r.bottom - r.top, CombineModeReplace);
+        }
+        r.top
+    }
     pub unsafe fn end_scroll(&mut self) {
         if self.saved != 0 {
             if !self.g.is_null() {
@@ -300,6 +391,22 @@ impl<'a> Pane<'a> {
     }
     pub fn visible(&self, r: &RECT) -> bool {
         r.bottom > self.area.top && r.top < self.area.bottom
+    }
+}
+
+/// The marks around the name of a button, as pictures: play, shuffle, and the arrow of a list.
+fn signs(label: &str) -> (Option<AppleIcon>, &str, Option<AppleIcon>) {
+    let (front, rest) = match label.strip_prefix("▶ ") {
+        Some(rest) => (Some(AppleIcon::Start), rest),
+        None if label == "随机播放" => (Some(AppleIcon::Shuffle), label),
+        None => (None, label),
+    };
+    match rest.strip_suffix('▾') {
+        Some(rest) => (front, rest.trim_end(), Some(AppleIcon::Down)),
+        None => match rest.strip_suffix('▴') {
+            Some(rest) => (front, rest.trim_end(), Some(AppleIcon::Up)),
+            None => (front, rest, None),
+        },
     }
 }
 

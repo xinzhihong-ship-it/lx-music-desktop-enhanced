@@ -60,6 +60,7 @@ pub(super) unsafe fn pace(hwnd: HWND, st: &mut UiState) {
     let pace = match (st.live, st.bars.alive) {
         // Two pictures of the screen are the finest a timer can do.
         (Some(_), _) if st.live_rest < 33 => 15,
+        (None, false) if !st.meters.0.is_empty() && lx_runtime::recognize::level().is_some() => 80,
         (None, false) => 250,
         _ => 33,
     };
@@ -99,6 +100,7 @@ pub(super) unsafe fn tick(hwnd: HWND, st: &mut UiState) -> Option<KernelSnapshot
         st.look = Some(look);
     }
     let now = snap.playback.position_ms;
+    motion::follow(hwnd, st, &snap, hidden);
     if hidden {
         st.canvas = Canvas::default();
         // Show a fresh picture as soon as the window returns.
@@ -107,6 +109,7 @@ pub(super) unsafe fn tick(hwnd: HWND, st: &mut UiState) -> Option<KernelSnapshot
         return Some(snap).filter(|_| !st.is_screenshot);
     }
 
+    own::tick(st);
     let covers = covers::arrived();
     let controls = st.screen.controls();
     let over_video = std::mem::replace(&mut st.controls, controls) != controls;
@@ -130,9 +133,14 @@ pub(super) unsafe fn tick(hwnd: HWND, st: &mut UiState) -> Option<KernelSnapshot
             InvalidateRect(hwnd, &part, 0);
         }
     }
+    // Once more after the microphone has closed, so that nothing stays in the meter.
+    if !st.meters.0.is_empty() && st.meters.1.elapsed() >= Duration::from_millis(75) && lx_runtime::recognize::level().is_some() {
+        st.meters.1 = std::time::Instant::now();
+        st.meters.0.iter().for_each(|r| { InvalidateRect(hwnd, r, 0); });
+    }
     bars::step(hwnd, st);
     pace(hwnd, st);
-    if age.is_some_and(|t| t >= Duration::from_secs(3)) && !snap.playback.playing {
+    if age.is_some_and(|t| t >= Duration::from_secs(3)) && !snap.playback.playing && !motion::on(st) {
         st.canvas = Canvas::default();
     }
     // The bar moves a pixel at a time, the clock once a second.

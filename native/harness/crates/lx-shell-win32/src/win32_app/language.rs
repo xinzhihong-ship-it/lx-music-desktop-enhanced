@@ -30,6 +30,9 @@ pub(super) fn follow(new: &Arc<LanguageDto>) -> bool {
     })
 }
 pub(super) fn say(text: &str) -> Cow<'_, str> {
+    if let Some(new) = own::renamed(text) {
+        return Cow::Owned(new);
+    }
     CHOSEN.with(|c| match c.borrow().words.as_ref().and_then(|w| w.say(text)) {
         Some(new) => Cow::Owned(new.to_string()),
         None => Cow::Borrowed(text),

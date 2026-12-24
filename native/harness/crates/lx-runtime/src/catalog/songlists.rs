@@ -17,6 +17,10 @@ fn qq_json(url: &str) -> Result<Value> {
 
 /// Playlists on one platform. No match is an empty page.
 pub fn find(source: &str, text: &str, page: u64, size: u64) -> Result<Page<OnlineSonglistItem>> {
+    let ask = || json!({ "source": source, "text": text, "page": page, "size": size });
+    bus::or("songlists", ask, |v| bus::lists_in(&v, source, page, size), || find_here(source, text, page, size))
+}
+fn find_here(source: &str, text: &str, page: u64, size: u64) -> Result<Page<OnlineSonglistItem>> {
     if source == crate::soda::ID {
         let (items, more) = crate::soda::lists(text, page)?;
         // It does not say how many there are.
@@ -175,10 +179,13 @@ pub fn open_songlist(source: &str, id: u64) -> Result<Vec<Song>> {
     Ok(read(source, id)?.songs)
 }
 /// A playlist by its number, with all its songs.
-pub(super) fn read(source: &str, id: u64) -> Result<Shared> {
+pub(crate) fn read(source: &str, id: u64) -> Result<Shared> {
     if id == 0 {
         return Err("歌单 ID 无效".into());
     }
+    bus::or("songlist", || json!({ "source": source, "id": bus::list_text(source, id) }), |v| bus::shared_in(&v, source), || read_here(source, id))
+}
+fn read_here(source: &str, id: u64) -> Result<Shared> {
     if source == crate::soda::ID {
         return crate::soda::playlist(id);
     }

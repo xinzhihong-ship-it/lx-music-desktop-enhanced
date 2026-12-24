@@ -1,30 +1,43 @@
 //! Between the player and the scripts of the user: what they hear and what they may do.
-use lx_contract::{KernelCommand, LyricLineDto, PluginGate, ScriptAction, ScriptDto, Shared, SoundAction};
+use lx_contract::{BlockDto, ChangeDto, EntryDto, PageDto, StyleDto, UiAction, UiDto, KernelCommand, LyricLineDto, OfferDto, PluginGate, ScriptAction, ScriptDto, Shared};
 use lx_runtime::{
+    bus,
     library::Song,
-    scripts::{Host, Phase, Script, Wish},
+    scripts::{Host, Order, Phase, Script, Wish},
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::Arc, time::Instant};
 
-/// Playing, lists and lyrics. Nothing here reads or writes files the user did not name, installs
-/// anything or changes what other plugins may do.
-const ALLOWED: [&str; 28] = [
-    "toggle-play", "play-all", "next-track", "prev-track", "seek", "seek-ms", "set-volume", "set-muted", "set-playback-mode", "set-speed", "set-sleep-timer",
-    "play-track", "search-online", "open-playlist", "open-chart", "open-songlist", "load-related", "toggle-like", "add-to-play-queue", "add-track-to-playlist",
-    "create-playlist", "toggle-lyric-translation", "toggle-lyric-roman", "toggle-desktop-lyrics", "adjust-lyric-offset", "set-eq-preset", "lists", "sound",
-];
-fn permitted(cmd: &Value) -> Result<KernelCommand, String> {
-    let name = cmd["cmd"].as_str().unwrap_or_default();
-    let op = cmd["action"]["op"].as_str().unwrap_or_default();
-    if !ALLOWED.contains(&name) || name == "lists" && !["add", "play", "queue"].contains(&op) {
-        return Err(format!("插件不能执行「{name}{}{op}」", if op.is_empty() { "" } else { " " }));
+/// Orders of plugins on their way through the kernel, by number.
+#[derive(Default)]
+pub(super) struct Turns(std::collections::HashMap<u64, Order>, u64);
+impl Turns {
+    pub fn take(&mut self) -> Vec<(u64, KernelCommand)> {
+        let mut out = Vec::new();
+        for order in lx_runtime::scripts::orders() {
+            match serde_json::from_value(order.cmd.clone()) {
+                Ok(cmd) => {
+                    self.1 += 1;
+                    self.0.insert(self.1, order);
+                    out.push((self.1, cmd));
+                }
+                Err(e) => order.answer(Err(format!("命令无效：{e}"))),
+            }
+        }
+        out
     }
-    let cmd = serde_json::from_value(cmd.clone()).map_err(|e| format!("命令无效：{e}"))?;
-    if let KernelCommand::Sound { action: SoundAction::RemoveCurve { .. } | SoundAction::RemoveRoom { .. } } = &cmd {
-        return Err("插件不能删除音效预设".into());
+    pub fn finish(&mut self, turn: u64, result: Result<Option<String>, String>) {
+        if let Some(order) = self.0.remove(&turn) {
+            order.answer(result);
+        }
     }
-    Ok(cmd)
+    pub fn take_over(&self, cmd: &KernelCommand, turn: u64) -> bool {
+        if !bus::any_command() {
+            return false;
+        }
+        let origin = self.0.get(&turn).map(|o| o.origin.clone()).unwrap_or_default();
+        serde_json::to_value(cmd).is_ok_and(|cmd| bus::command(&cmd, origin))
+    }
 }
 
 pub(super) struct Now<'a> {
@@ -46,7 +59,8 @@ struct Told {
 pub(super) struct Scripts {
     host: Host,
     told: Told,
-    shown: lx_contract::Memo<u64, Shared<ScriptDto>>,
+    shown: lx_contract::Memo<(u64, u64), Shared<ScriptDto>>,
+    ui: lx_contract::Memo<u64, UiDto>,
 }
 fn track(song: &Song) -> Value {
     let info = song.info().unwrap_or(Value::Null);
@@ -63,7 +77,7 @@ impl Scripts {
             return Vec::new();
         }
         let Some(data) = data else { return Vec::new() };
-        let list = list.into_iter().map(|s| Script { id: s.id, name: s.name, version: s.version, path: s.path, domains: s.domains }).collect::<Vec<_>>();
+        let list = list.into_iter().map(|s| Script { id: s.id, name: s.name, version: s.version, path: s.path, domains: s.domains, commands: s.commands, programs: s.programs, seal: s.seal, home: s.home }).collect::<Vec<_>>();
         if self.host.sync(&list, data) {
             self.told = Told::default();
         }
@@ -94,26 +108,54 @@ impl Scripts {
         }
         self.host.wishes()
     }
-    pub fn permitted(cmd: &Value) -> Result<KernelCommand, String> {
-        permitted(cmd)
-    }
-    pub fn answer(&self, id: &str, key: u64, result: Result<Option<String>, String>) {
-        self.host.answer(id, key, result);
+    pub fn pass_on(&self, name: &str, data: &Value) {
+        self.host.pass_on(name, data);
     }
     pub fn act(&self, action: &ScriptAction) -> Result<(), String> {
         match action {
             ScriptAction::Act { id, name } => self.host.act(id, name),
         }
     }
+    /// `song` finds a song of the shown list, `list` a playlist.
+    pub fn ui_act(&self, action: &UiAction, song: impl Fn(&str) -> Option<Song>, list: Value) -> Result<(), String> {
+        match action {
+            UiAction::Look { page, args } => {
+                bus::ui::look(page, args);
+                Ok(())
+            }
+            UiAction::Press { run, value, tracks, .. } => {
+                let songs: Vec<Value> = tracks.iter().take(1000).filter_map(|id| song(id)).map(|s| bus::song_out(&s)).collect();
+                bus::ui::press(run, json!({ "value": value, "songs": songs, "list": list }))
+            }
+            UiAction::Songs { .. } => Ok(()),
+        }
+    }
+    pub fn ui(&self) -> UiDto {
+        self.ui.get(bus::version(), || {
+            let parts = bus::ui::parts();
+            let go = bus::ui::goal();
+            UiDto {
+                entries: Arc::new(parts.iter().flat_map(|p| read(&p.entries, &p.plugin, "界面", |e: &mut EntryDto| e.plugin.clone_from(&p.plugin))).collect()),
+                changes: Arc::new(parts.iter().flat_map(|p| read(&p.changes, &p.plugin, "界面", |c: &mut ChangeDto| c.plugin.clone_from(&p.plugin))).collect()),
+                styles: Arc::new(parts.iter().filter(|p| !p.style.trim().is_empty()).map(|p| StyleDto { plugin: p.plugin.clone(), css: p.style.clone() }).collect()),
+                pages: Arc::new(bus::ui::pages().into_iter().map(page).collect()),
+                go: go.0,
+                go_to: serde_json::from_value(go.1).unwrap_or_default(),
+            }
+        })
+    }
     pub fn dto(&self) -> Shared<ScriptDto> {
-        self.shown.get(self.host.version(), || {
+        self.shown.get((self.host.version(), bus::version()), || {
+            let offers = bus::offers();
             let mut all = self.host.status().into_iter().map(|(id, s)| {
                 let (state, error) = match s.phase {
                     Phase::Starting => ("starting", String::new()),
                     Phase::Running => ("running", String::new()),
                     Phase::Failed(e) => ("failed", e),
                 };
-                ScriptDto { id, state: state.into(), error, log: s.log, actions: s.actions }
+                let own = offers.iter().filter(|o| o.1 == id).map(|(name, _, when, about)| OfferDto { name: name.clone(), when: when.clone(), about: about.clone() }).collect();
+                let does = does(&id, &offers);
+                ScriptDto { id, state: state.into(), error, log: s.log, actions: s.actions, offers: own, does }
             }).collect::<Vec<_>>();
             all.sort_by(|a, b| a.id.cmp(&b.id));
             Arc::new(all)
@@ -121,17 +163,105 @@ impl Scripts {
     }
 }
 
+/// What a plugin adds and changes, in a few words.
+fn does(id: &str, offers: &[(String, String, String, String)]) -> String {
+    let parts = bus::ui::parts();
+    let count = |of: fn(&bus::ui::Part) -> &Value| parts.iter().filter(|p| p.plugin == id).filter_map(|p| of(p).as_array()).map(Vec::len).sum::<usize>();
+    let own = || offers.iter().filter(|o| o.1 == id).map(|o| (o.0.as_str(), o.2.as_str()));
+    let platforms = bus::platforms().into_iter().filter(|p| p.plugin == id).map(|p| format!("source={}", p.id)).collect::<Vec<_>>();
+    let usual = |name: &str| bus::usual::ALL.iter().any(|u| u.0 == name);
+    let contents = own().filter(|(name, when)| usual(name) && *name != "next" && !platforms.iter().any(|p| p == when)).count();
+    [
+        ("新平台", platforms.len()),
+        ("新播放模式", bus::modes().iter().filter(|m| m.id.rsplit_once('/').is_some_and(|x| x.0 == id)).count()),
+        ("新页面", own().filter(|(name, _)| name.starts_with("page:")).count()),
+        ("新按钮", count(|p| &p.entries)),
+        ("改动界面", count(|p| &p.changes)),
+        ("接管操作", own().filter(|(name, _)| name.starts_with("command:")).count()),
+        ("接管内容", contents),
+        ("提供接口", own().filter(|(name, _)| !usual(name) && !["page:", "press:", "command:"].iter().any(|p| name.starts_with(p))).count()),
+    ]
+    .iter()
+    .filter(|(_, n)| *n > 0)
+    .map(|(what, n)| format!("{what} {n}"))
+    .chain(parts.iter().any(|p| p.plugin == id && !p.style.trim().is_empty()).then(|| "自己的样式".to_owned()))
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
+/// What a plugin sent as a list. One that is written wrongly is left out, not all of them.
+fn read<T: serde::de::DeserializeOwned>(list: &Value, plugin: &str, what: &str, fill: impl Fn(&mut T)) -> Vec<T> {
+    let mut out = Vec::new();
+    for v in list.as_array().into_iter().flatten().take(1000) {
+        match serde_json::from_value::<T>(v.clone()) {
+            Ok(mut t) => {
+                fill(&mut t);
+                out.push(t);
+            }
+            Err(e) => bus::complain(plugin, &format!("{what}里有一项写得不对：{e}")),
+        }
+    }
+    out
+}
+fn page(p: bus::ui::Page) -> PageDto {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let plugin = p.id.rsplit_once('/').map_or("", |x| x.0);
+    PageDto {
+        name: text(&p.data["name"]),
+        note: text(&p.data["note"]),
+        parent: text(&p.data["parent"]),
+        tabs: serde_json::from_value(p.data["tabs"].clone()).unwrap_or_default(),
+        blocks: read(&p.data["blocks"], plugin, "页面", |_: &mut BlockDto| ()),
+        loading: p.loading,
+        error: p.error,
+        id: p.id,
+        args: p.args,
+    }
+}
+
+#[test]
+fn secrets_never_reach_a_plugin() {
+    use lx_contract::{AccountAction, CloudAction, SyncAction};
+    use lx_runtime::scripts::{is_secret, may_take};
+    for cmd in [
+        KernelCommand::Account { action: AccountAction::Cookie { source: "tx".into(), cookie: "a".into() } },
+        KernelCommand::Sync { action: SyncAction::Connect { host: "a".into(), code: "b".into() } },
+        KernelCommand::Cloud { action: CloudAction::Configure { url: "a".into(), user: "b".into(), pass: Some("c".into()), path: String::new(), auto: false } },
+    ] {
+        assert!(is_secret(&serde_json::to_value(&cmd).unwrap()));
+    }
+    // These two are not even written down.
+    assert!(serde_json::to_value(KernelCommand::BrowseWebDav { url: "a".into(), user: "b".into(), pass: "c".into() }).is_err());
+    assert!(may_take("account") && may_take("vst3") && !may_take("toggle-plugin"));
+}
+/// For programs outside. Commands have their own way, which knows what they may do.
+pub(super) fn ask(name: &str, args: Value) -> Result<Value, String> {
+    if ["command:", "press:", "page:"].iter().any(|own| name.starts_with(own)) {
+        return Err("命令请发到 /api/command".into());
+    }
+    bus::call(name, args)
+}
+pub(super) fn interfaces() -> Vec<lx_contract::InterfaceDto> {
+    let text = |t: &str| t.to_owned();
+    let usual = bus::usual::ALL.iter().filter(|u| !["command:命令名", "mcp", "menu", "next"].contains(&u.0));
+    let usual = usual.map(|(name, about, takes, gives)| lx_contract::InterfaceDto { name: text(name), about: text(about), takes: text(takes), gives: text(gives), ..Default::default() });
+    let own = bus::offers().into_iter().filter(|o| !["press:", "page:", "command:"].iter().any(|p| o.0.starts_with(p)));
+    usual.chain(own.map(|(name, plugin, when, about)| lx_contract::InterfaceDto { name, plugin, when, about, ..Default::default() })).collect()
+}
+
+#[test]
+fn both_sides_mean_the_same() {
+    let programs = ["mpv".to_owned(), "C:/a b".to_owned()];
+    assert_eq!(lx_contract::seal(&programs, b"code"), lx_runtime::program::seal(&programs, b"code"));
+}
 #[test]
 fn scripts_may_only_play() {
-    assert!(matches!(permitted(&json!({ "cmd": "next-track" })), Ok(KernelCommand::NextTrack)));
-    assert!(permitted(&json!({ "cmd": "lists", "action": { "op": "play", "list_id": "native:favorites" } })).is_ok());
-    for bad in [json!({ "cmd": "save-user-plugin", "relative_path": "a", "content": "" }), json!({ "cmd": "lists", "action": { "op": "export", "list_id": "a", "path": "C:/a" } }), json!({}), json!({ "cmd": "seek-ms" })] {
-        assert!(permitted(&bad).is_err(), "{bad}");
+    use lx_runtime::scripts::may_run;
+    let run = |cmd: Value| may_run(&cmd, &["download".into(), "account".into(), "record".into()]);
+    for fine in [json!({ "cmd": "next-track" }), json!({ "cmd": "lists", "action": { "op": "play", "list_id": "native:favorites" } }), json!({ "cmd": "download", "action": { "op": "clear" } }), json!({ "cmd": "record", "action": { "op": "start" } })] {
+        assert!(run(fine.clone()).is_ok(), "{fine}");
     }
-    for name in ALLOWED {
-        // Every name is one the player knows: only what it needs is missing.
-        if let Err(e) = permitted(&json!({ "cmd": name, "action": { "op": "play" } })) {
-            assert!(!e.contains("unknown variant `") || e.contains("`play`"), "{name}: {e}");
-        }
+    for bad in [json!({ "cmd": "save-user-plugin", "relative_path": "a", "content": "" }), json!({ "cmd": "lists", "action": { "op": "export", "list_id": "a", "path": "C:/a" } }), json!({}), json!({ "cmd": "account" }), json!({ "cmd": "record", "action": { "op": "set", "settings": {} } }), json!({ "cmd": "toggle-plugin" }), json!({ "cmd": "appearance" })] {
+        assert!(run(bad.clone()).is_err(), "{bad}");
     }
 }

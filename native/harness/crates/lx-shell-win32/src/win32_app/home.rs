@@ -19,35 +19,15 @@ unsafe fn heading(p: &mut Pane, y: i32, name: &str, more: Option<(String, HitAct
     }
 }
 
-/// A record looking out of a coloured card.
+/// A coloured card.
 unsafe fn card(p: &mut Pane, r: RECT, seed: usize, c: &ChartItem) {
-    if p.g.is_null() || !p.visible(&r) {
+    if p.g.is_null() || !p.visible(&r) || own::hidden(&c.name) {
         return;
     }
-    let radius = p.px(12);
+    let radius = p.px(14);
     draw_apple_art(p.g, p.dc, p.st.fonts[HEADING], r, seed, "", radius as f32);
-    let clip = make_round_path(r, radius as f32);
-    if !clip.is_null() {
-        let mut before = 0;
-        GdipSaveGraphics(p.g, &mut before);
-        GdipSetClipPath(p.g, clip, CombineModeIntersect);
-        let (x, y, size) = ((r.right - p.px(22)) as f32, (r.bottom - p.px(4)) as f32, p.px(70) as f32);
-        gp_circle(p.g, x, y, size, 0xe2121020);
-        for groove in 0..9 {
-            let ring = size * (0.95 - groove as f32 * 0.058);
-            let mut pen = null_mut();
-            if GdipCreatePen1(0x24ffffff, 1., UnitPixel, &mut pen) == 0 {
-                GdipDrawEllipse(p.g, pen, x - ring, y - ring, ring * 2., ring * 2.);
-                GdipDeletePen(pen);
-            }
-        }
-        gp_circle(p.g, x, y, size * 0.36, [0xffef6578, 0xff6cbcff, 0xffffa955, 0xffb599ff][seed % 4]);
-        gp_circle(p.g, x, y, size * 0.06, 0xff171421);
-        GdipRestoreGraphics(p.g, before);
-        GdipDeletePath(clip);
-    }
     if p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y) && pt_in(&p.area, x, y)) {
-        p.fill(r, 12, Some(argb_rgb(0, 0, 0, 36)), None);
+        p.fill(r, 14, Some(argb_rgb(0, 0, 0, 30)), None);
     }
     let w = r.right - r.left - p.px(28);
     p.text(CAPTION, rc(r.left + p.px(14), r.top + p.px(12), w, p.px(18)), lx_contract::platform_name(&c.source), "#FFFFFF", LEFT);
@@ -75,7 +55,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     p.button(add, "添加音乐", Tone::Plain, Some(HitAction::Later(PostAction::AddMusic)));
 
     // Without a source of their own most songs of the platforms stay silent.
-    let bare = snap.sources.scripts.is_empty() && !snap.charts.is_empty();
+    let bare = snap.sources.scripts.is_empty() && !snap.charts.is_empty() && !own::hidden("还没有音源");
     let hint = if bare { p.px(64 + 22) } else { 0 };
     let grid = Grid::with(&p, 1, 116);
     let recent = grid.columns() as usize;

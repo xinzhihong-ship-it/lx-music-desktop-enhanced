@@ -4,7 +4,12 @@ pub mod preset;
 pub mod security;
 pub mod user_plugins;
 
+mod categories;
+mod config;
+mod fonts;
+mod reveal;
 mod themes;
+pub use reveal::show as show_file;
 pub use user_plugins::GUIDE_FILE;
 use lx_contract::{
     default_sidebar_items, CapabilityRuntime, FetchedSource, KernelCommand, KernelSnapshot, LayoutTokens,
@@ -28,6 +33,7 @@ pub trait PluginBundle {
 
 struct GateView<'a> {
     records: &'a BTreeMap<String, PluginRecord>,
+    allowed: &'a BTreeMap<String, String>,
     plugins_dir: &'a Path,
 }
 
@@ -63,10 +69,11 @@ impl<'a> PluginGate for GateView<'a> {
     fn user_scripts(&self) -> Vec<lx_contract::UserScript> {
         let of = |rec: &PluginRecord| {
             let m = &rec.manifest;
-            let own = rec.enabled && m.runtime == lx_contract::PluginRuntime::SandboxedScript && m.group != PluginGroup::Source && !matches!(rec.security, SecurityLevel::Blocked(_));
+            let own = (if m.group.is_exclusive() { rec.active } else { rec.enabled }) && m.runtime == lx_contract::PluginRuntime::SandboxedScript && m.group != PluginGroup::Source && !matches!(rec.security, SecurityLevel::Blocked(_));
             let rel = m.config["script_file"].as_str().filter(|rel| own && security::is_safe_plugin_relpath(rel))?;
             let domains = m.permissions.iter().filter_map(|p| if let lx_contract::Permission::NetDomains(d) = p { Some(d.clone()) } else { None }).flatten().collect();
-            Some(lx_contract::UserScript { id: m.id.clone(), name: m.name.clone(), version: m.version.clone(), path: self.plugins_dir.join(rel), domains })
+            let commands = m.permissions.iter().filter_map(|p| if let lx_contract::Permission::Commands(c) = p { Some(c.clone()) } else { None }).flatten().collect();
+            Some(lx_contract::UserScript { id: m.id.clone(), name: m.name.clone(), version: m.version.clone(), path: self.plugins_dir.join(rel), domains, commands, programs: programs(m), home: self.plugins_dir.to_path_buf(), seal: self.allowed.get(&m.id).cloned().unwrap_or_default() })
         };
         self.records.values().filter_map(of).collect()
     }
@@ -90,7 +97,8 @@ pub struct Kernel {
     builtin_manifests: Vec<PluginManifest>,
     builtin_ids: HashSet<String>,
     records: Watched<BTreeMap<String, PluginRecord>>,
-    views: Memo<u64, Views>,
+    views: Memo<(u64, u64), Views>,
+    categories: Watched<Vec<lx_contract::PluginCategory>>,
     presets: Shared<PresetConfig>,
     active_preset: String,
     runtime: Option<Box<dyn CapabilityRuntime>>,
@@ -102,8 +110,17 @@ pub struct Kernel {
     last_watch_check: std::time::Instant,
     kernel_notice: Option<(String, std::time::Instant)>,
     halves: themes::Halves,
+    system_font: String,
     /// Whether the system is dark, once a window has said so.
     system_dark: Option<bool>,
+    /// The settings in the file of a built-in plugin when it and the player last agreed.
+    agreed: BTreeMap<String, serde_json::Value>,
+    /// Plugins that may run programs, with what the user agreed to.
+    allowed: BTreeMap<String, String>,
+    /// What is wrong with files of built-in plugins. True if the file cannot be read at all.
+    problems: BTreeMap<String, (bool, String)>,
+    /// What was chosen before is restored: files may be compared.
+    settled: bool,
     /// Chosen plugins whose files are gone or cannot be read, in groups that need one.
     gone: BTreeMap<PluginGroup, String>,
 }
@@ -114,6 +131,28 @@ struct PluginChoices {
     changes: BTreeMap<String,bool>,
     #[serde(default)]
     themes: themes::Halves,
+    #[serde(default)]
+    categories: Vec<lx_contract::PluginCategory>,
+    /// The font of the system that was chosen last.
+    #[serde(default)]
+    font: String,
+    #[serde(default)]
+    agreed: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    allowed: BTreeMap<String, String>,
+}
+
+/// The copy of an official plugin the user edits holds its settings and texts. What the plugin can do
+/// is in the program, so an older copy must not go on saying what was true then.
+fn as_of_now(copy: &mut PluginManifest, official: &PluginManifest) {
+    let b = official.clone();
+    (copy.version, copy.group, copy.runtime, copy.author) = (b.version, b.group, b.runtime, b.author);
+    (copy.provides, copy.requires, copy.permissions, copy.platforms) = (b.provides, b.requires, b.permissions, b.platforms);
+}
+
+/// The programs a plugin wants to run.
+fn programs(m: &PluginManifest) -> Vec<String> {
+    m.permissions.iter().filter_map(|p| if let lx_contract::Permission::Programs(names) = p { Some(names.clone()) } else { None }).flatten().collect()
 }
 
 /// What the player speaks until another language is chosen.
@@ -127,6 +166,11 @@ impl Kernel {
             .and_then(|raw| serde_json::from_slice::<PluginChoices>(&raw).ok())
             .unwrap_or_default();
         self.halves = choices.themes.clone();
+        self.system_font = choices.font.clone();
+        *self.categories = choices.categories;
+        self.agreed = choices.agreed;
+        self.allowed = choices.allowed;
+        self.ask_for_programs();
         let preset = if self.presets.iter().any(|p|p.id==choices.preset) {
             choices.preset
         } else {self.active_preset.clone()};
@@ -142,8 +186,12 @@ impl Kernel {
 
     fn save_choices(&mut self) {
         self.gone.clear();
+        self.write_choices();
+        self.last_plugins_fingerprint=compute_dir_fingerprint(&self.plugins_dir);
+    }
+    fn write_choices(&mut self) {
         let Some(preset)=self.presets.iter().find(|p|p.id==self.active_preset) else {return};
-        let mut choices = PluginChoices { preset:self.active_preset.clone(), themes:self.halves.clone(), ..Default::default() };
+        let mut choices = PluginChoices { preset:self.active_preset.clone(), themes:self.halves.clone(), font:self.system_font.clone(), categories:self.categories.to_vec(), agreed:self.agreed.clone(), allowed:self.allowed.clone(), ..Default::default() };
         for (id,record) in self.records.iter() {
             if matches!(record.security, SecurityLevel::Blocked(_)) {continue;}
             let exclusive=record.manifest.group.is_exclusive();
@@ -161,7 +209,6 @@ impl Kernel {
             std::fs::rename(&temp,file)
         })();
         if result.is_err() {self.set_notice("插件选择仅本次有效，无法写入插件目录");}
-        self.last_plugins_fingerprint=compute_dir_fingerprint(&self.plugins_dir);
     }
 
     pub fn new(plugins_dir: PathBuf) -> Self {
@@ -173,6 +220,7 @@ impl Kernel {
             records: Watched::default(),
             presets: preset::default_presets().into(),
             views: Memo::default(),
+            categories: Watched::default(),
             active_preset: "preset.official-original".into(),
             runtime: None,
             open_api_state: Default::default(),
@@ -183,7 +231,12 @@ impl Kernel {
             last_watch_check: std::time::Instant::now(),
             kernel_notice: None,
             halves: Default::default(),
+            system_font: String::new(),
             system_dark: None,
+            agreed: BTreeMap::new(),
+            allowed: BTreeMap::new(),
+            problems: BTreeMap::new(),
+            settled: false,
             gone: BTreeMap::new(),
         };
         kernel.log("微内核启动 · lx-kernel v0.3 (无特权全插件 + MCP 协同)");
@@ -194,6 +247,13 @@ impl Kernel {
         &self.plugins_dir
     }
 
+    /// What asks the functions of plugins. It is used without the kernel, which they may need themselves.
+    pub fn caller(&self) -> Option<lx_contract::Caller> {
+        self.runtime.as_ref()?.caller()
+    }
+    pub fn interfaces(&self) -> Vec<lx_contract::InterfaceDto> {
+        self.runtime.as_ref().map(|r| r.interfaces()).unwrap_or_default()
+    }
     pub fn is_mcp_enabled(&self) -> bool {
         self.records
             .get("integration.mcp-server")
@@ -214,6 +274,8 @@ impl Kernel {
 
     pub fn mount_runtime(&mut self, runtime: Box<dyn CapabilityRuntime>) {
         self.runtime = Some(runtime);
+        self.learn_usual();
+        self.show_fonts();
         self.log("官方插件运行时已就绪");
     }
 
@@ -224,6 +286,8 @@ impl Kernel {
         self.reload_user_plugins();
         self.restore_choices();
         self.poll_runtime();
+        self.settled = true;
+        self.take_files();
     }
 
     pub fn poll_runtime(&mut self) {
@@ -235,20 +299,32 @@ impl Kernel {
                 self.last_plugins_fingerprint = fp;
                 self.reload_user_plugins();
                 self.log("检测到插件文件改动，已自动热重载");
-                self.kernel_notice = Some((
-                    "检测到插件源码保存，已自动热重载生效".into(),
-                    std::time::Instant::now(),
-                ));
             } else {
                 self.last_plugins_fingerprint = fp;
+                if self.settled {
+                    self.follow_settings();
+                }
             }
         }
         let gate = GateView {
             records: &self.records,
+            allowed: &self.allowed,
             plugins_dir: &self.plugins_dir,
         };
         let Some(rt) = self.runtime.as_mut() else { return };
         rt.poll(&gate);
+        for (turn, cmd) in rt.take_orders() {
+            // Plugins may change how the player looks, not which plugins run.
+            let looks = |id: &str| self.records.get(id).is_some_and(|r| matches!(r.manifest.group, PluginGroup::Theme | PluginGroup::Layout | PluginGroup::Language | PluginGroup::Font));
+            let result = match &cmd {
+                KernelCommand::ActivatePlugin { plugin_id } if !looks(plugin_id) => Err("插件只能切换主题、布局、语言和字体".into()),
+                _ => self.execute_as(cmd, turn).map(|text| Some(text).filter(|t| t != "ok")),
+            };
+            if let Some(rt) = self.runtime.as_mut() {
+                rt.finish_order(turn, result);
+            }
+        }
+        let Some(rt) = self.runtime.as_mut() else { return };
         let engine = rt.take_engine();
         for FetchedSource { name, text, url } in rt.take_sources() {
             let result = if url.is_empty() {
@@ -279,9 +355,12 @@ impl Kernel {
     pub fn sound(&self, sound: u64) -> Option<lx_contract::OpenSound> {
         self.runtime.as_ref()?.sound(sound)
     }
+    pub fn film(&self, song: &str) -> Option<lx_contract::OpenSound> {
+        self.runtime.as_ref()?.film(song)
+    }
 
     pub fn queue(&self, first: Option<usize>, count: usize) -> lx_contract::PlayQueueDto {
-        let gate = GateView { records: &self.records, plugins_dir: &self.plugins_dir };
+        let gate = GateView { records: &self.records, plugins_dir: &self.plugins_dir, allowed: &self.allowed };
         self.runtime.as_ref().map(|r| r.queue(first, count, &gate)).unwrap_or_default()
     }
 
@@ -294,6 +373,9 @@ impl Kernel {
         self.open_api_state = state;
     }
 
+    pub fn microphone(&self) -> Option<u8> {
+        self.runtime.as_ref()?.microphone()
+    }
     pub fn spectrum(&self) -> Option<Vec<u8>> {
         self.records.get("lyrics.visualizer").filter(|r| r.enabled)?;
         self.runtime.as_ref()?.spectrum()
@@ -315,6 +397,8 @@ impl Kernel {
         if let SecurityLevel::Blocked(ref reason) = security {
             self.log(format!("安全拦截 [{}]: {}", id, reason));
         }
+        // A copy that was only opened, not changed, is no change.
+        let is_overridden = is_override && self.builtin_manifests.iter().any(|b| b.id == id && (b.config != manifest.config || b.name != manifest.name || b.description != manifest.description));
         let existing = self.records.get(&id).cloned();
         let record = PluginRecord {
             manifest,
@@ -330,7 +414,9 @@ impl Kernel {
             },
             security,
             load_ms: 1,
-            is_overridden: is_override && self.builtin_ids.contains(&id),
+            is_overridden,
+            problem: String::new(),
+            asks: Vec::new(),
             built_in: self.builtin_ids.contains(&id),
         };
         self.records.insert(id, record);
@@ -364,13 +450,27 @@ impl Kernel {
 
         // Overlay all user & override files from disk
         let (disk_manifests, warnings) = user_plugins::scan_user_plugins(&self.plugins_dir);
-        for w in warnings {
-            self.log(w);
+        self.problems.clear();
+        let hot = self.settled.then(std::time::Instant::now);
+        self.kernel_notice = hot.map(|now| ("插件文件已更新，马上生效".into(), now)).or(self.kernel_notice.take());
+        for (rel, why) in warnings {
+            self.log(format!("{rel} 有错：{why}"));
+            self.kernel_notice = hot.map(|now| (format!("{rel} 有错，没有生效：{why}"), now)).or(self.kernel_notice.take());
+            if let Some(b) = self.builtin_manifests.iter().find(|b| config::file_name(&b.id) == rel) {
+                let id = b.id.clone();
+                if let Some(rec) = self.records.get_mut(&id) {
+                    rec.problem = why.clone();
+                }
+                self.problems.insert(id, (true, why));
+            }
         }
         let count = disk_manifests.len();
-        for m in disk_manifests {
+        for mut m in disk_manifests {
             let id = m.id.clone();
             let is_ov = self.builtin_ids.contains(&id);
+            if let Some(official) = self.builtin_manifests.iter().find(|b| b.id == id) {
+                as_of_now(&mut m, official);
+            }
             self.register_manifest(m, is_ov);
             if let Some(&(en, act)) = prev_states.get(&id) {
                 if let Some(rec) = self.records.get_mut(&id) {
@@ -381,9 +481,47 @@ impl Kernel {
                 }
             }
         }
+        self.ask_for_programs();
         self.fill_groups(chosen);
+        self.show_fonts();
+        self.take_files();
         self.last_plugins_fingerprint = compute_dir_fingerprint(&self.plugins_dir);
         self.log(format!("热重载插件目录 ({} 个可编辑文件)", count));
+    }
+
+    /// What the user would agree to for this plugin as it is now.
+    fn seal_of(&self, m: &PluginManifest) -> Option<String> {
+        let programs = programs(m);
+        let rel = m.config["script_file"].as_str().filter(|rel| !programs.is_empty() && security::is_safe_plugin_relpath(rel))?;
+        Some(lx_contract::seal(&programs, &std::fs::read(self.plugins_dir.join(rel)).ok()?))
+    }
+    fn ask_for_programs(&mut self) {
+        let new: Vec<(String, Vec<String>)> = self.records.values().filter(|r| !programs(&r.manifest).is_empty() || !r.asks.is_empty()).map(|r| {
+            let id = &r.manifest.id;
+            let fine = self.seal_of(&r.manifest).is_some_and(|now| self.allowed.get(id) == Some(&now));
+            (id.clone(), if fine { Vec::new() } else { programs(&r.manifest) })
+        }).collect();
+        for (id, asks) in new {
+            if let Some(rec) = self.records.get_mut(&id) {
+                rec.asks = asks;
+            }
+        }
+    }
+    fn allow_program(&mut self, id: &str, allow: bool) -> Result<String, String> {
+        let rec = self.records.get(id).ok_or("插件不存在")?;
+        let name = rec.manifest.name.clone();
+        if allow {
+            let seal = self.seal_of(&rec.manifest).ok_or("这个插件不需要运行程序")?;
+            self.allowed.insert(id.into(), seal);
+        } else {
+            self.allowed.remove(id);
+        }
+        self.ask_for_programs();
+        self.save_choices();
+        self.poll_runtime();
+        let message = if allow { format!("已允许「{name}」运行程序") } else { format!("「{name}」不能再运行程序") };
+        self.set_notice(message.clone());
+        Ok(message)
     }
 
     /// Something has to be active in groups that hold one plugin. What was chosen returns with its file.
@@ -447,6 +585,9 @@ impl Kernel {
     /// Materialize ANY plugin (even built-in official ones) to an editable file on disk
     /// so every single plugin in Plugin Hub supports "编辑源码" and AI MCP editing!
     pub fn fork_plugin_for_edit(&mut self, plugin_id: &str) -> Result<String, String> {
+        if self.settled {
+            self.follow_settings();
+        }
         let rec = self
             .records
             .get(plugin_id)
@@ -455,23 +596,24 @@ impl Kernel {
         if let Some(rel) = rec.manifest.source_path {
             return Ok(rel);
         }
-        let safe_name: String = plugin_id
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '-'
-                }
-            })
-            .collect();
-        let rel_path = format!("overrides/{}.plugin.json", safe_name);
+        let rel_path = config::file_name(plugin_id);
         let mut manifest = rec.manifest;
         manifest.editable = true;
         manifest.source_path = Some(rel_path.clone());
         let json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
-        user_plugins::write_user_plugin_file(&self.plugins_dir, &rel_path, &json)?;
-        self.reload_user_plugins();
+        // One that cannot be read stays for the user to repair.
+        if !self.plugins_dir.join(&rel_path).exists() {
+            if self.is_module(plugin_id) {
+                self.write_module(&manifest)?;
+                self.agreed.insert(plugin_id.into(), manifest.config.clone());
+                self.write_choices();
+            } else {
+                user_plugins::write_user_plugin_file(&self.plugins_dir, &rel_path, &json)?;
+            }
+            let notice = self.kernel_notice.take();
+            self.reload_user_plugins();
+            self.kernel_notice = notice;
+        }
         self.log(format!("已导出可编辑源码: plugins/{}", rel_path));
         Ok(rel_path)
     }
@@ -480,10 +622,16 @@ impl Kernel {
         if !self.builtin_ids.contains(plugin_id) {
             return Err("仅官方内置插件支持恢复出厂默认".into());
         }
+        let module = self.is_module(plugin_id);
+        if module {
+            self.reset_module(plugin_id)?;
+        }
+        let broken = config::file_name(plugin_id);
         if let Some(rel) = self
             .records
             .get(plugin_id)
             .and_then(|r| r.manifest.source_path.clone())
+            .or_else(|| self.plugins_dir.join(&broken).exists().then_some(broken))
         {
             let full = self.plugins_dir.join(&rel);
             if full.exists() {
@@ -491,6 +639,10 @@ impl Kernel {
             }
             self.reload_user_plugins();
             self.log(format!("已恢复官方默认实现: {}", plugin_id));
+            return Ok(format!("已恢复 {} 默认配置", plugin_id));
+        }
+        if module {
+            self.follow_settings();
             return Ok(format!("已恢复 {} 默认配置", plugin_id));
         }
         Ok("当前已是官方默认配置".into())
@@ -502,8 +654,8 @@ impl Kernel {
             return;
         };
 
-        // A preset is about how the player looks and works, not which language it speaks.
-        for rec in self.records.values_mut().filter(|r| r.manifest.group != PluginGroup::Language) {
+        // A preset is about how the player looks and works, not which language it speaks or how its letters look.
+        for rec in self.records.values_mut().filter(|r| ![PluginGroup::Language, PluginGroup::Font].contains(&r.manifest.group)) {
             rec.enabled = false;
             rec.active = false;
         }
@@ -629,6 +781,13 @@ impl Kernel {
 
     /// Failures are also shown in the status bar, so shells need not repeat them.
     pub fn execute(&mut self, cmd: KernelCommand) -> Result<String, String> {
+        self.execute_as(cmd, 0)
+    }
+    /// Every command comes by here, whoever gives it. A plugin that takes it does it from now on by itself.
+    fn execute_as(&mut self, cmd: KernelCommand, turn: u64) -> Result<String, String> {
+        if self.runtime.as_mut().is_some_and(|rt| rt.take_over(&cmd, turn)) {
+            return Ok("ok".into());
+        }
         let result = self.dispatch(cmd);
         if let Err(e) = &result {
             self.set_notice(e.clone());
@@ -761,6 +920,7 @@ impl Kernel {
                 relative_path,
                 content,
             } => {
+                self.check_file(&relative_path, &content)?;
                 user_plugins::write_user_plugin_file(&self.plugins_dir, &relative_path, &content)?;
                 self.reload_user_plugins();
                 self.log(format!("已保存并热重载插件: {}", relative_path));
@@ -770,11 +930,20 @@ impl Kernel {
                 group_id,
                 slug,
                 name,
+                starter,
             } => {
-                let (pid, rel) =
-                    user_plugins::scaffold_user_plugin(&self.plugins_dir, &group_id, &slug, &name)?;
+                // In a group of the user it is a script, which also stands with the other scripts.
+                let own = self.categories.iter().position(|c| c.id == group_id);
+                let kind = if own.is_some() { "integration" } else { &group_id };
+                let (pid, rel) = user_plugins::scaffold_user_plugin(&self.plugins_dir, kind, &slug, &name, &starter)?;
+                if let Some(i) = own {
+                    self.categories[i].plugins.push(pid.clone());
+                }
                 self.reload_user_plugins();
-                self.activate_plugin(&pid);
+                // One that wants to run programs waits until the user has agreed.
+                if self.records.get(&pid).is_none_or(|r| r.asks.is_empty()) {
+                    self.activate_plugin(&pid);
+                }
                 self.save_choices();
                 self.log(format!("已新建插件「{}」", name));
                 Ok(rel)
@@ -798,7 +967,8 @@ impl Kernel {
                 }
                 let rec = self.records.get(&plugin_id).ok_or("插件不存在")?;
                 let name = rec.manifest.name.clone();
-                let files = [rec.manifest.source_path.as_deref(), rec.manifest.config["script_file"].as_str()];
+                let files = [rec.manifest.source_path.as_deref(), rec.manifest.config["script_file"].as_str(), rec.manifest.config["font_file"].as_str()];
+                self.hide_font(&plugin_id);
                 for rel in files.into_iter().flatten() {
                     user_plugins::remove_user_plugin_file(&self.plugins_dir, rel)?;
                 }
@@ -809,8 +979,12 @@ impl Kernel {
                 self.set_notice(message.clone());
                 Ok(message)
             }
+            KernelCommand::Font { action } => self.change_font(action),
+            KernelCommand::Category { action } => self.change_categories(action),
+            KernelCommand::AllowProgram { plugin_id, allow } => self.allow_program(&plugin_id, allow),
+            KernelCommand::RevealPlugin { plugin_id } => self.reveal_plugin(&plugin_id),
             KernelCommand::ExportSource { plugin_id, target_path } => {
-                let gate = GateView { records: &self.records, plugins_dir: &self.plugins_dir };
+                let gate = GateView { records: &self.records, plugins_dir: &self.plugins_dir, allowed: &self.allowed };
                 let script = gate.lx_scripts().into_iter().find(|s| s.id == plugin_id).ok_or("音源不存在")?;
                 std::fs::copy(&script.path, &target_path).map_err(|e| format!("导出失败：{e}"))?;
                 let message = format!("已导出音源「{}」", script.name);
@@ -826,6 +1000,7 @@ impl Kernel {
                 self.kernel_notice = None;
                 let gate = GateView {
                     records: &self.records,
+                    allowed: &self.allowed,
                     plugins_dir: &self.plugins_dir,
                 };
                 if let Some(rt) = self.runtime.as_mut() {
@@ -882,7 +1057,7 @@ impl Kernel {
             std::hash::Hash::hash(stem, &mut hash);
             slug = format!("lx-src-{:08x}", std::hash::Hasher::finish(&hash) as u32);
         }
-        let gate = GateView { records: &self.records, plugins_dir: &self.plugins_dir };
+        let gate = GateView { records: &self.records, plugins_dir: &self.plugins_dir, allowed: &self.allowed };
         let present = gate.lx_scripts();
         for script in &present {
             if std::fs::read(&script.path).is_ok_and(|old| old == raw.as_bytes()) && script.name == name {
@@ -913,7 +1088,7 @@ impl Kernel {
             provides: vec!["media.source.lx".into()],
             requires: vec![],
             permissions: vec![lx_contract::Permission::NetDomains(vec!["user-imported-lx-source".into()])],
-            platforms: ["windows", "macos", "linux", "web", "docker"].map(String::from).to_vec(),
+            platforms: ["windows", "macos", "linux", "web", "docker", "android", "ios"].map(String::from).to_vec(),
             editable: true,
             source_path: Some(manifest_rel.clone()),
             config: serde_json::json!({
@@ -997,7 +1172,7 @@ impl Kernel {
                     Some(id) => id,
                     None => {
                         let slug = (1..).map(|n| format!("my-{n}")).find(|s| !self.records.contains_key(&format!("user.layout.{s}")) && !self.plugins_dir.join(format!("layouts/{s}.plugin.json")).exists()).expect("a free number");
-                        let (id, _) = user_plugins::scaffold_user_plugin(&self.plugins_dir, "layout", &slug, &name)?;
+                        let (id, _) = user_plugins::scaffold_user_plugin(&self.plugins_dir, "layout", &slug, &name, "")?;
                         self.reload_user_plugins();
                         id
                     }
@@ -1068,8 +1243,11 @@ impl Kernel {
                     total_count: members.len(),
                     enabled_count,
                     active_names,
+                    own: false,
+                    plugins: Vec::new(),
                 }
             })
+            .chain(self.own_groups())
             .collect();
         Views {
             plugins: Arc::new(self.records.values().cloned().collect()),
@@ -1084,11 +1262,12 @@ impl Kernel {
     pub fn snapshot(&mut self, platform_label: &str) -> KernelSnapshot {
         self.poll_runtime();
 
-        let views = self.views.get(self.records.version(), || self.views());
+        let views = self.views.get((self.records.version(), self.categories.version()), || self.views());
 
         let proj: RuntimeProjection = {
             let gate = GateView {
                 records: &self.records,
+                allowed: &self.allowed,
                 plugins_dir: &self.plugins_dir,
             };
             if let Some(rt) = self.runtime.as_ref() {
@@ -1127,7 +1306,7 @@ impl Kernel {
             ("bili", "哔哩哔哩", "B站", "source.bilibili-public"),
             ("git", "歌曲索引", "索引", "source.song-index"),
         ];
-        let any_plat = plat_specs.iter().any(|(_, _, _, pid)| is_on(pid));
+        let any_plat = plat_specs.iter().any(|(_, _, _, pid)| is_on(pid)) || !proj.platforms.is_empty();
         let mut platforms = Vec::new();
         for (id, label, short, pid) in plat_specs {
             platforms.push(SourcePlatformDto {
@@ -1138,6 +1317,7 @@ impl Kernel {
                 enabled: is_on(pid) && (id != "git" || !proj.options.song_index.is_empty()),
             });
         }
+        platforms.extend(proj.platforms);
         platforms.push(SourcePlatformDto {
             id: "all".into(),
             label: "聚合搜索".into(),
@@ -1200,7 +1380,9 @@ impl Kernel {
             mpv: proj.mpv,
             jobs: proj.jobs,
             sing: proj.sing,
+            record: proj.record,
             scripts: proj.scripts,
+                ui: proj.ui,
             video: proj.video,
             sync: proj.sync,
             cloud: proj.cloud,

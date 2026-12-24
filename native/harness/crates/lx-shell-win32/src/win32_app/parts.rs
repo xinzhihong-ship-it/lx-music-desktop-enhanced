@@ -5,7 +5,9 @@ use kit::{Pane, CAPTION, CENTER, LEFT};
 use lx_contract::LAYOUT_PARTS;
 
 const BOLD: usize = 2;
-const GAP: i32 = 6;
+const GAP: i32 = 4;
+/// A button that is a picture.
+const PICTURE: i32 = 34;
 
 pub(super) fn name(id: &str) -> &'static str {
     LAYOUT_PARTS.iter().find(|p| p.0 == id).map_or("", |p| p.1)
@@ -25,59 +27,92 @@ fn pills(snap: &KernelSnapshot) -> Vec<(String, bool, bool)> {
     out
 }
 fn speed(snap: &KernelSnapshot) -> String {
-    format!("{} ▾", format!("{:.2}x", snap.playback.speed_percent as f32 / 100.).replace(".00x", ".0x"))
+    format!("{:.2}x", snap.playback.speed_percent as f32 / 100.).replace(".00x", ".0x")
 }
+/// Minutes until the music stops.
 fn sleep(snap: &KernelSnapshot) -> String {
-    snap.playback.sleep_timer_rem_sec.map_or("定时停 ▾".into(), |rem| format!("⏱{}分 ▾", (rem / 60).max(1)))
+    snap.playback.sleep_timer_rem_sec.map_or(String::new(), |rem| (rem / 60).max(1).to_string())
 }
 fn queue(snap: &KernelSnapshot) -> String {
     match snap.playback.queue_count {
-        0 => "播放列表".into(),
-        n => format!("播放列表 {n}"),
+        0 => String::new(),
+        n => n.to_string(),
     }
 }
-fn mcp(snap: &KernelSnapshot) -> &'static str {
-    if snap.mcp_enabled { "● MCP 就绪" } else { "MCP 停用" }
-}
 
+/// A button of a plugin: `own:` and its number.
+fn own_part(id: &str) -> Option<(String, HitAction)> {
+    own::buttons("bar").into_iter().nth(id.strip_prefix("own:")?.parse().ok()?)
+}
 /// Nothing for the song that plays, which takes what is left.
 unsafe fn width(p: &Pane, snap: &KernelSnapshot, id: &str) -> i32 {
     let text = |t: &str, more: i32, least: i32| (language::width(p.dc, p.st.fonts[CAPTION], t) + p.px(more)).max(p.px(least));
+    if let Some((label, _)) = own_part(id) {
+        return p.chip_width(&label);
+    }
     match id {
         "controls" => p.px(92),
-        "mode" => text(mode_short_label(snap.playback.active_mode_idx), 14, 74),
-        "speed" => text(&speed(snap), 14, 52),
-        "quality" => text(quality_short_label(&snap.playback.preferred_quality), 14, 56),
-        "lyrics" => text("桌面词", 14, 50),
-        "volume" => p.px(98),
-        "queue" => text(&queue(snap), 34, 60),
-        "layout" => text("布局", 32, 52),
+        "mode" | "lyrics" | "layout" | "output" => p.px(PICTURE),
+        "speed" => text(&speed(snap), 18, 46),
+        "quality" => text(quality_short_label(&snap.playback.preferred_quality), 18, 50),
+        "volume" => p.px(104),
+        "queue" => pictured(p, &queue(snap)),
+        "sleep" => pictured(p, &sleep(snap)),
         "sound" => {
             let all = pills(snap);
             let wide: i32 = all.iter().map(|(label, ..)| p.chip_width(label) + p.px(8)).sum();
             if all.is_empty() && p.st.arrange.on { text(name(id), 24, 40) } else { (wide - p.px(8)).max(0) }
         }
-        "sleep" => text(&sleep(snap), 14, 64),
-        "output" => text("输出设备 ▾", 16, 64),
-        "mcp" => text(mcp(snap), 16, 78),
+        "mcp" => text("MCP", 32, 40),
         _ => 0,
     }
 }
 
-unsafe fn plate(p: &mut Pane, r: RECT, radius: i32, fill: &str, line: bool) {
-    let hair = p.hairline();
-    p.fill(r, radius, Some(argb(fill, 255)), line.then_some(hair));
+/// How wide a picture with a few letters beside it is.
+unsafe fn pictured(p: &Pane, words: &str) -> i32 {
+    if words.is_empty() { p.px(PICTURE) } else { language::width(p.dc, p.st.fonts[CAPTION], words) + p.px(PICTURE + 8) }
+}
+/// Nothing around a button until the mouse is over it or what it stands for is in use.
+unsafe fn plate(p: &mut Pane, r: RECT, on: bool) {
+    let over = p.over(&r);
+    if on || over {
+        let fill = if on { argb(&p.th.accent_soft, 255) } else { p.tint(false) };
+        p.fill(r, 99, Some(fill), None);
+    }
 }
 /// A button with a text that opens a menu below or above it.
-unsafe fn opener(p: &mut Pane, r: RECT, label: &str, on: bool, color: &str, radius: i32, menu: ActivePopover) {
+unsafe fn opener(p: &mut Pane, r: RECT, label: &str, on: bool, menu: ActivePopover) {
     let th = p.th;
-    let open = p.st.popover == menu;
-    plate(p, r, radius, if on || open { &th.accent_soft } else { &th.bg_surface }, true);
-    p.text(CAPTION, r, label, if on || open { &th.accent } else { color }, CENTER);
-    if open && p.st.popover_anchor.right <= p.st.popover_anchor.left {
+    let on = on || p.st.popover == menu;
+    plate(p, r, on);
+    p.text(CAPTION, r, label, if on { &th.accent } else { &th.text_primary }, CENTER);
+    opens(p, r, menu);
+}
+unsafe fn opens(p: &mut Pane, r: RECT, menu: ActivePopover) {
+    if p.st.popover == menu && p.st.popover_anchor.right <= p.st.popover_anchor.left {
         p.st.popover_anchor = r;
     }
     p.hit(r, HitAction::OpenDropdown(menu, r));
+}
+/// A button that is a picture, maybe with a few letters. Plugins know it by its name, the mouse shows what it does.
+unsafe fn picture(p: &mut Pane, r: RECT, icon: AppleIcon, words: &str, on: bool, name: &str, hint: &str) -> bool {
+    if !own::drawn(&r, name) {
+        return false;
+    }
+    let th = p.th;
+    plate(p, r, on);
+    let color = if on { &th.accent } else if p.over(&r) { &th.text_primary } else { &th.text_secondary };
+    // Where there is little room the picture has to do.
+    let small = words.is_empty() || r.right - r.left < pictured(p, words);
+    let x = if small { (r.left + r.right) / 2 } else { (r.left + r.right - pictured(p, words)) / 2 + p.px(17) };
+    if !p.g.is_null() {
+        draw_apple_icon(p.g, x as f32, (r.top + r.bottom) as f32 / 2., p.px(13) as f32, icon, argb(color, 255));
+    }
+    if !small {
+        p.plain(CAPTION, RECT { left: x + p.px(12), ..r }, words, color, LEFT);
+    }
+    p.hint(r, hint);
+    true
 }
 
 /// Draws one part into `all`, which is at least as large as it needs.
@@ -85,30 +120,50 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, id: &str, all: RECT) {
     let th = p.th;
     let mid = (all.top + all.bottom) / 2;
     let line = |h: i32| RECT { top: mid - h / 2, bottom: mid - h / 2 + h, ..all };
-    let r = line(p.px(26));
+    let r = line(p.px(30));
     let pb = &snap.playback;
+    if let Some((label, action)) = own_part(id) {
+        return p.button(line(p.px(26)), &label, kit::Tone::Plain, Some(action));
+    }
     match id {
         "controls" => {
             // In a wide place the three stand in its middle.
             let x = (all.left + all.right) / 2 - p.px(46);
             let color = [argb(&th.text_secondary, 225), argb(&th.text_primary, 240)];
             for (at, size, icon, tint, action) in [(14, 11, 2, 0, HitAction::PrevTrack), (46, 15, if pb.playing { 1 } else { 0 }, 1, HitAction::TogglePlay), (78, 11, 3, 0, HitAction::NextTrack)] {
+                let spot = rc(x + p.px(at - 15), mid - p.px(15), p.px(30), p.px(30));
+                plate(p, spot, false);
                 if !p.g.is_null() {
                     draw_transport_icon(p.g, (x + p.px(at)) as f32, mid as f32, p.px(size) as f32, icon, color[tint]);
                 }
-                p.hit(rc(x + p.px(at - 15), mid - p.px(15), p.px(30), p.px(30)), action);
+                p.hit(spot, action);
             }
         }
-        "mode" => opener(p, r, mode_short_label(pb.active_mode_idx), false, &th.text_primary, 7, ActivePopover::Mode),
-        "speed" => opener(p, r, &speed(snap), pb.speed_percent != 100, &th.text_secondary, 7, ActivePopover::Speed),
-        "quality" => opener(p, r, quality_short_label(&pb.preferred_quality), false, &th.accent, 7, ActivePopover::Quality),
-        "sleep" => opener(p, r, &sleep(snap), pb.sleep_timer_rem_sec.is_some(), &th.text_secondary, 11, ActivePopover::SleepTimer),
-        "output" => opener(p, r, "输出设备 ▾", false, &th.text_secondary, 11, ActivePopover::SettingsDevice),
+        "mode" => {
+            let at = pb.active_mode_idx;
+            let on = matches!(at, 2 | 3) || p.st.popover == ActivePopover::Mode;
+            if picture(p, r, mode_icon(at), "", on, mode_label(snap), mode_label(snap)) {
+                opens(p, r, ActivePopover::Mode);
+            }
+        }
+        "speed" => opener(p, r, &speed(snap), pb.speed_percent != 100, ActivePopover::Speed),
+        "quality" => opener(p, r, quality_short_label(&pb.preferred_quality), false, ActivePopover::Quality),
+        "sleep" => {
+            let on = pb.sleep_timer_rem_sec.is_some() || p.st.popover == ActivePopover::SleepTimer;
+            if picture(p, r, AppleIcon::Clock, &sleep(snap), on, name(id), "定时停止") {
+                opens(p, r, ActivePopover::SleepTimer);
+            }
+        }
+        "output" => {
+            let on = p.st.popover == ActivePopover::SettingsDevice;
+            if picture(p, r, AppleIcon::Speaker, "", on, name(id), "输出设备") {
+                opens(p, r, ActivePopover::SettingsDevice);
+            }
+        }
         "lyrics" => {
-            let on = pb.desktop_lyrics_open;
-            plate(p, r, 7, if on { &th.accent } else { &th.bg_surface }, !on);
-            p.text(CAPTION, r, "桌面词", if on { &th.accent_text } else { &th.text_secondary }, CENTER);
-            p.hit(r, HitAction::ToggleDesktopLyrics);
+            if picture(p, r, AppleIcon::Words, "", pb.desktop_lyrics_open, name(id), "桌面歌词") {
+                p.hit(r, HitAction::ToggleDesktopLyrics);
+            }
         }
         "volume" => {
             let speaker = rc(all.left, mid - p.px(11), p.px(22), p.px(22));
@@ -131,51 +186,40 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, id: &str, all: RECT) {
         }
         "queue" => {
             let open = p.st.queue.open;
-            plate(p, r, 7, if open { &th.accent_soft } else { &th.bg_surface }, true);
-            let color = if open { &th.accent } else { &th.text_secondary };
-            let label = queue(snap);
-            // Where there is little room the picture has to do.
-            let wide = language::width(p.dc, p.st.fonts[CAPTION], &label);
-            let small = r.right - r.left < wide + p.px(28);
-            let x = if small { (r.left + r.right) / 2 } else { (r.left + r.right - wide - p.px(18)) / 2 + p.px(6) };
-            if !p.g.is_null() {
-                draw_apple_icon(p.g, x as f32, mid as f32, p.px(12) as f32, AppleIcon::Queue, argb(color, 240));
+            if picture(p, r, AppleIcon::Queue, &queue(snap), open, name(id), "播放列表") {
+                p.hit(r, HitAction::QueuePanel(!open));
             }
-            if !small {
-                p.text(CAPTION, RECT { left: x + p.px(12), ..r }, &label, color, LEFT);
-            }
-            p.hit(r, HitAction::QueuePanel(!open));
         }
         "layout" => {
-            plate(p, r, 7, &th.bg_surface, true);
-            let wide = language::width(p.dc, p.st.fonts[CAPTION], "布局");
-            let x = (r.left + r.right - wide - p.px(18)) / 2 + p.px(6);
-            if !p.g.is_null() {
-                draw_apple_icon(p.g, x as f32, mid as f32, p.px(11) as f32, AppleIcon::Sliders, argb(&th.text_secondary, 230));
+            if picture(p, r, AppleIcon::Parts, "", false, name(id), "布局") {
+                p.hit(r, HitAction::Arrange(true));
             }
-            p.text(CAPTION, RECT { left: x + p.px(12), ..r }, "布局", &th.text_secondary, LEFT);
-            p.hit(r, HitAction::Arrange(true));
         }
         "sound" => {
-            let (mut x, h) = (all.left, p.px(24));
+            let (mut x, h) = (all.left, p.px(26));
             let all_pills = pills(snap);
             if all_pills.is_empty() && p.st.arrange.on {
-                plate(p, r, 11, &th.bg_surface, true);
+                let fill = p.tint(false);
+                p.fill(r, 99, Some(fill), None);
                 p.text(CAPTION, r, name(id), &th.text_muted, CENTER);
             }
             for (label, on, room) in all_pills {
                 let w = p.chip_width(&label).min(all.right - x);
                 let r = rc(x, mid - h / 2, w, h);
-                plate(p, r, 11, if on { &th.accent_soft } else { &th.bg_surface }, !on);
-                p.text(CAPTION, r, &label, if on { &th.accent } else { &th.text_secondary }, CENTER);
+                let fill = if on { argb(&th.accent_soft, 255) } else { p.tint(p.over(&r)) };
+                p.fill(r, 99, Some(fill), None);
+                p.text(CAPTION, r, &label, if on { &th.accent } else { &th.text_primary }, CENTER);
                 p.hit(r, HitAction::Later(PostAction::SoundMenu(room)));
                 x += w + p.px(8);
             }
         }
         "mcp" => {
-            let on = snap.mcp_enabled;
-            plate(p, r, 11, if on { &th.accent_soft } else { &th.bg_surface }, false);
-            p.text(CAPTION, r, mcp(snap), if on { &th.accent } else { &th.text_muted }, CENTER);
+            plate(p, r, false);
+            if !p.g.is_null() {
+                gp_circle(p.g, (r.left + p.px(13)) as f32, mid as f32, p.px(3) as f32, if snap.mcp_enabled { argb_rgb(52, 199, 89, 255) } else { argb(&th.text_muted, 160) });
+            }
+            p.plain(CAPTION, RECT { left: r.left + p.px(22), ..r }, "MCP", &th.text_muted, LEFT);
+            p.hint(r, if snap.mcp_enabled { "MCP 就绪" } else { "MCP 停用" });
             p.hit(r, HitAction::SwitchPage("settings".into()));
         }
         "now" => now(p, snap, line(p.px(40))),
@@ -191,29 +235,33 @@ unsafe fn now(p: &mut Pane, snap: &KernelSnapshot, r: RECT) {
     let seed = pb.current_track.as_ref().and_then(|c| snap.tracks.iter().position(|t| t.id == c.id)).unwrap_or(0);
     let dur = pb.duration_sec.max(1);
     let hair = p.hairline();
-    p.fill(r, 8, Some(if th.dark { argb_rgb(50, 50, 54, 255) } else { argb_rgb(242, 242, 245, 255) }), Some(hair));
-    let cover = rc(r.left, r.top, h, h);
+    let fill = p.tint(false);
+    p.fill(r, 12, Some(fill), None);
+    let inset = p.px(4);
+    let cover = rc(r.left + inset, r.top + inset, h - inset * 2, h - inset * 2);
     if !p.g.is_null() {
-        if !album_image(p.g, snap, cover, p.px(7) as f32) {
-            draw_apple_art(p.g, p.dc, p.st.fonts[CAPTION], cover, seed, "", p.px(7) as f32);
+        if !album_image(p.g, snap, cover, p.px(8) as f32) {
+            draw_apple_art(p.g, p.dc, p.st.fonts[CAPTION], cover, seed, "", p.px(8) as f32);
         }
         if p.st.page == "lyrics" {
-            p.fill(cover, 7, None, Some(argb(&th.accent, 230)));
+            p.fill(cover, 8, None, Some(argb(&th.accent, 230)));
         }
     }
     let held = p.st.drag.filter(|d| matches!(d.kind, slide::Slide::Seek(_)));
     let ratio = held.map_or((pb.position_ms as f32 / 1000. / dur as f32).clamp(0., 1.), |d| d.ratio);
-    let track = rc(cover.right, r.bottom - 3, w - h, 3);
-    p.fill(track, 1, Some(hair), None);
-    let done = ((w - h) as f32 * ratio) as i32;
+    let track = rc(cover.right + p.px(10), r.bottom - p.px(5), w - h - p.px(18), p.px(3).max(2));
+    p.fill(track, 2, Some(hair), None);
+    let done = ((track.right - track.left) as f32 * ratio) as i32;
     if done > 0 {
-        p.fill(RECT { right: track.left + done, ..track }, 1, Some(argb(&th.accent, 255)), None);
+        p.fill(RECT { right: track.left + done, ..track }, 2, Some(argb(&th.accent, 255)), None);
     }
-    let seek = rc(cover.right, r.bottom - p.px(12), w - h, p.px(12));
+    let seek = RECT { top: r.bottom - p.px(12), bottom: r.bottom, ..track };
     p.hit(cover, HitAction::ToggleLyricsStage);
     p.hit(rc(cover.right, r.top, w - h, h - p.px(12)), HitAction::ToggleLyricsStage);
     p.hit(seek, HitAction::Slide(seek, slide::Slide::Seek(dur)));
 
+    let more = key::in_bar(p, snap, rc(cover.right, r.top, w - h, h - p.px(4)));
+    let (x, w) = (cover.right + p.px(8), w - h - p.px(16) - more);
     let (title, sub) = if pb.loading {
         (language::say("正在加载...").into_owned(), language::say(snap.status_message.as_deref().unwrap_or_default()).into_owned())
     } else if let Some(t) = &pb.current_track {
@@ -223,18 +271,24 @@ unsafe fn now(p: &mut Pane, snap: &KernelSnapshot, r: RECT) {
             (q, false) => format!("  {q}"),
             (q, true) => format!("  {q}{}", language::say("（低于请求）")),
         };
-        (t.title.clone(), format!("{artist}  {:02}:{:02} / {:02}:{:02}{quality}", pb.position_sec / 60, pb.position_sec % 60, dur / 60, dur % 60))
+        let at = format!("{artist}  {:02}:{:02}", pb.position_sec / 60, pb.position_sec % 60);
+        let long = format!("{at} / {:02}:{:02}{quality}", dur / 60, dur % 60);
+        // The length goes before the time does.
+        let fits = typography::width(p.dc, p.st.fonts[CAPTION], &long) <= w;
+        (t.title.clone(), if fits { long } else { at })
     } else {
         ("LX Music".into(), language::say("点击左侧封面展开歌词舞台").into_owned())
     };
-    let more = key::in_bar(p, snap, rc(cover.right, r.top, w - h, h - p.px(4)));
-    let (x, w) = (cover.right + p.px(8), w - h - p.px(16) - more);
-    p.plain(BOLD, rc(x, r.top + p.px(3), w, p.px(16)), &title, &th.text_primary, DT_CENTER | DT_SINGLELINE);
-    p.plain(CAPTION, rc(x, r.top + p.px(20), w, p.px(14)), &sub, &th.text_muted, DT_CENTER | DT_SINGLELINE);
+    p.plain(BOLD, rc(x, r.top + p.px(2), w, p.px(17)), &title, &th.text_primary, DT_CENTER | DT_SINGLELINE);
+    p.plain(CAPTION, rc(x, r.top + p.px(18), w, p.px(15)), &sub, &th.text_muted, DT_CENTER | DT_SINGLELINE);
 }
 
 unsafe fn put(p: &mut Pane, snap: &KernelSnapshot, id: &str, r: RECT) {
+    let _in = own::inside(&["播放栏", name(id)]);
     draw(p, snap, id, r);
+    if id.starts_with("own:") {
+        return;
+    }
     if id == "now" {
         p.st.now = r;
     }
@@ -244,7 +298,16 @@ unsafe fn put(p: &mut Pane, snap: &KernelSnapshot, id: &str, r: RECT) {
 /// Parts side by side: the first zone from the left, the last from the right, one between them in the middle of what is left.
 pub(super) unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, r: RECT, zones: &[&'static str]) {
     let gap = p.px(GAP);
-    let parts: Vec<Vec<(&str, i32)>> = zones.iter().map(|z| snap.layout.zone(z).iter().map(|id| (id.as_str(), width(p, snap, id))).filter(|(id, w)| *w > 0 || *id == "now").collect()).collect();
+    let ids: Vec<Vec<String>> = zones.iter().map(|z| {
+        let _in = own::inside(&["播放栏"]);
+        let mut all = snap.layout.zone(z).to_vec();
+        own::arrange(&mut all, |id| name(id).to_owned());
+        if *z == "right" {
+            all.extend((0..own::buttons("bar").len()).map(|i| format!("own:{i}")));
+        }
+        all
+    }).collect();
+    let parts: Vec<Vec<(&str, i32)>> = ids.iter().map(|z| z.iter().map(|id| (id.as_str(), width(p, snap, id))).filter(|(id, w)| *w > 0 || *id == "now").collect()).collect();
     let all = || parts.iter().flatten();
     let gaps: i32 = parts.iter().map(|z| (z.len() as i32 - 1).max(0) * gap).sum::<i32>() + p.px(10) * (zones.len() as i32 - 1);
     let mut free = r.right - r.left - gaps - all().map(|x| x.1).sum::<i32>();
@@ -252,7 +315,7 @@ pub(super) unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, r: RECT, zones: &[
     let least = if all().any(|x| x.0 == "now") { p.px(200) } else { 0 };
     let mut small = 0;
     if let Some((_, w)) = all().find(|x| x.0 == "queue").filter(|_| free < least) {
-        small = p.px(32);
+        small = p.px(PICTURE);
         free += w - small;
     }
     let song = free.clamp(p.px(120), p.px(410));
@@ -307,14 +370,18 @@ pub(super) unsafe fn floating(p: &mut Pane, snap: &KernelSnapshot, w: i32, h: i3
         if wide == 0 {
             continue;
         }
-        let (cw, ch) = (wide + p.px(18), p.px(if id == "now" { 54 } else { 42 }));
-        let r = rc(((w - cw).max(0) as f32 * at[0]) as i32, ((h - ch).max(0) as f32 * at[1]) as i32, cw, ch);
+        let (cw, ch) = (wide + p.px(20), p.px(if id == "now" { 54 } else { 42 }));
+        let mut r = rc(((w - cw).max(0) as f32 * at[0]) as i32, ((h - ch).max(0) as f32 * at[1]) as i32, cw, ch);
+        let window = frame::buttons();
+        if r.right > window.left && r.top < window.bottom {
+            r = rc(r.left, window.bottom, cw, ch);
+        }
         p.st.screen.holes.push(r);
         if !p.g.is_null() {
-            gp_soft_shadow(p.g, r, p.px(12) as f32, th.dark);
+            gp_soft_shadow(p.g, r, p.px(16) as f32, th.dark);
         }
         let line = p.hairline();
-        p.fill(r, 12, Some(argb(&th.bg_surface, 250)), Some(line));
+        p.fill(r, 16, Some(argb(&th.bg_surface, 250)), Some(line));
         p.hit(r, HitAction::Nothing);
         put(p, snap, id, rc(r.left + p.px(9), r.top, wide, ch));
         p.st.arrange.spot(Grip::Part(id.clone()), r);

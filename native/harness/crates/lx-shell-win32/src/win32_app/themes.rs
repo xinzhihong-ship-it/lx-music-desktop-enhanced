@@ -11,6 +11,8 @@ const HEIGHT: i32 = 104;
 /// The window without its content: the picture, covered by the background colour as far as wanted.
 #[derive(Default)]
 pub(super) struct Backdrop {
+    /// Only this colour, while a video lies behind it.
+    plain: Option<String>,
     source: String,
     picture: Option<Artwork>,
     drawn: String,
@@ -23,6 +25,13 @@ pub(super) unsafe fn prepare(st: &mut UiState, snap: &KernelSnapshot, dc: HDC, w
         st.backdrop = Default::default();
         return;
     }
+    if lx_contract::moving(&th.picture).is_some() {
+        // Laid under the finished window by `motion`.
+        let base = st.motion.base.map_or(th.bg_canvas.clone(), |v| lx_contract::mix(&format!("#{v:02X}{v:02X}{v:02X}"), &th.bg_canvas, th.dim as f32 / 100.));
+        st.backdrop = Backdrop { plain: Some(base), ..Default::default() };
+        return;
+    }
+    st.backdrop.plain = None;
     let source = format!("{}|{}", snap.appearance.active, th.picture);
     if st.backdrop.source != source {
         let raw = st.kernel.lock().unwrap().theme_picture(&snap.appearance.active);
@@ -51,6 +60,13 @@ pub(super) unsafe fn prepare(st: &mut UiState, snap: &KernelSnapshot, dc: HDC, w
 }
 /// The ground of a part of the window. `cover` is how much of the picture its colour hides.
 pub(super) unsafe fn ground(st: &UiState, dc: HDC, g: *mut GpGraphics, r: RECT, color: &str, cover: u8) {
+    if let Some(plain) = &st.backdrop.plain {
+        fill_solid(dc, r, colorref(plain));
+        if cover > 0 && !g.is_null() {
+            gp_round_rect(g, r, 0., Some(argb(color, cover)), None);
+        }
+        return;
+    }
     if st.backdrop.picture.is_none() || st.backdrop.dc.is_null() || g.is_null() {
         fill_solid(dc, r, colorref(color));
         return;
@@ -153,7 +169,7 @@ pub(super) unsafe fn rename(h: HWND) {
     }
 }
 pub(super) unsafe fn pick_picture(h: HWND) {
-    if let Some(path) = pick_single_file(h, "选择背景图片", "图片\0*.jpg;*.jpeg;*.png;*.webp\0\0", false, "") {
+    if let Some(path) = pick_single_file(h, "选择背景", "图片和视频\0*.jpg;*.jpeg;*.png;*.webp;*.gif;*.mp4;*.m4v;*.mov;*.webm\0\0", false, "") {
         tray::run(h, act(AppearanceAction::Picture { path }));
     }
 }

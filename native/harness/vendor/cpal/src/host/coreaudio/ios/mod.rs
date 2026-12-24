@@ -7,7 +7,7 @@
 //!   buffer size.
 //!
 
-use std::cell::RefCell;
+use std::sync::{Arc, Mutex, Weak};
 
 use coreaudio::audio_unit::render_callback::data;
 use coreaudio::audio_unit::{render_callback, AudioUnit, Element, Scope};
@@ -317,28 +317,47 @@ impl DeviceTrait for Device {
 
         audio_unit.start()?;
 
-        Ok(Stream::new(StreamInner {
+        let stream = Stream::new(StreamInner {
             playing: true,
             audio_unit,
-        }))
+        });
+        OUTPUTS.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&stream.inner));
+        Ok(stream)
     }
 }
 
 pub struct Stream {
-    inner: RefCell<StreamInner>,
+    inner: Arc<Mutex<StreamInner>>,
+}
+
+static OUTPUTS: Mutex<Vec<Weak<Mutex<StreamInner>>>> = Mutex::new(Vec::new());
+/// Stops every output, so that the phone can sleep while nothing is heard, or lets them go on.
+/// False when one of them does not go on.
+pub fn rest_outputs(on: bool) -> bool {
+    let mut all = OUTPUTS.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|s| s.strong_count() > 0);
+    let mut fine = true;
+    for stream in all.iter().filter_map(Weak::upgrade) {
+        let mut stream = stream.lock().unwrap_or_else(|e| e.into_inner());
+        // Another program may have stopped it, so it is asked again whatever it did last.
+        let done = if on { stream.audio_unit.stop() } else { stream.audio_unit.start() };
+        stream.playing = !on;
+        fine &= done.is_ok();
+    }
+    fine
 }
 
 impl Stream {
     fn new(inner: StreamInner) -> Self {
         Self {
-            inner: RefCell::new(inner),
+            inner: Arc::new(Mutex::new(inner)),
         }
     }
 }
 
 impl StreamTrait for Stream {
     fn play(&self) -> Result<(), PlayStreamError> {
-        let mut stream = self.inner.borrow_mut();
+        let mut stream = self.inner.lock().unwrap_or_else(|e| e.into_inner());
 
         if !stream.playing {
             if let Err(e) = stream.audio_unit.start() {
@@ -352,7 +371,7 @@ impl StreamTrait for Stream {
     }
 
     fn pause(&self) -> Result<(), PauseStreamError> {
-        let mut stream = self.inner.borrow_mut();
+        let mut stream = self.inner.lock().unwrap_or_else(|e| e.into_inner());
 
         if stream.playing {
             if let Err(e) = stream.audio_unit.stop() {

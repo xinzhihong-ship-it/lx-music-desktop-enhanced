@@ -1,7 +1,11 @@
 //! Turns a song into another audio format: WAV by itself, FLAC, ALAC, MP3 and AAC with the encoders
-//! of Windows, and WavPack or anything the decoder cannot read with `ffmpeg` when there is one.
+//! of Windows or macOS, and what they lack or the decoder cannot read with `ffmpeg` or MPV when there is one.
+#[cfg(target_os = "macos")]
+#[path = "apple.rs"]
+mod system;
 mod queue;
 mod resample;
+pub(crate) use resample::Resampler as Rates;
 pub use queue::quiet_thread as quiet;
 pub use queue::{add, list, news, recover, remove, retry, revision, stop, Task};
 
@@ -46,8 +50,15 @@ impl Format {
     pub fn usable(self) -> bool {
         match self {
             Self::Wav => true,
-            Self::Wavpack => ffmpeg().is_some(),
-            _ => cfg!(windows) || ffmpeg().is_some(),
+            _ => self.by_system() || ffmpeg().is_some() || crate::mpv::installed(),
+        }
+    }
+    /// Whether the system brings the encoder.
+    fn by_system(self) -> bool {
+        match self {
+            Self::Flac | Self::Alac | Self::Aac => cfg!(any(windows, target_os = "macos")),
+            Self::Mp3 => cfg!(windows),
+            Self::Wav | Self::Wavpack => false,
         }
     }
 }
@@ -60,7 +71,9 @@ fn ffmpeg() -> Option<&'static Path> {
             let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
             let own = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.to_owned()));
             let path = std::env::var_os("PATH").unwrap_or_default();
-            own.into_iter().chain(std::env::split_paths(&path)).filter(|p| p.is_absolute()).map(|dir| dir.join(name)).find(|p| p.is_file())
+            // A program opened from the Finder does not get the search path of the shell.
+            let usual = ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from).into_iter().filter(|_| cfg!(target_os = "macos"));
+            own.into_iter().chain(std::env::split_paths(&path)).chain(usual).filter(|p| p.is_absolute()).map(|dir| dir.join(name)).find(|p| p.is_file())
         })
         .as_deref()
 }
@@ -68,7 +81,7 @@ fn ffmpeg() -> Option<&'static Path> {
 /// Where samples go.
 enum Out {
     Wave(hound::WavWriter<BufWriter<File>>),
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     System(system::Encoder),
 }
 impl Out {
@@ -77,9 +90,9 @@ impl Out {
             let spec = hound::WavSpec { channels, sample_rate: rate, bits_per_sample: bits, sample_format: hound::SampleFormat::Int };
             return Ok(Self::Wave(hound::WavWriter::new(BufWriter::new(File::create(to)?), spec)?));
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         return Ok(Self::System(system::Encoder::open(to, format, channels, rate, bits)?));
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         Err("这个系统需要 ffmpeg 才能转换为该格式".into())
     }
     fn write(&mut self, samples: &[f32], bits: u16) -> Result<()> {
@@ -93,7 +106,7 @@ impl Out {
                 }
                 Ok(())
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             Self::System(out) => {
                 let bytes = bits as usize / 8;
                 let mut raw = Vec::with_capacity(samples.len() * bytes);
@@ -107,7 +120,7 @@ impl Out {
     fn finish(self) -> Result<()> {
         match self {
             Self::Wave(out) => Ok(out.finalize()?),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             Self::System(out) => out.finish(),
         }
     }
@@ -133,11 +146,11 @@ pub fn run(from: &Path, to: &Path, format: Format, progress: &mut dyn FnMut(u8) 
 }
 
 fn write(from: &Path, to: &Path, format: Format, progress: &mut dyn FnMut(u8) -> bool) -> Result<()> {
-    if format != Format::Wavpack && (cfg!(windows) || format == Format::Wav) {
+    if format.by_system() || format == Format::Wav {
         let file = File::open(from)?;
         match Decoder::try_from(file) {
             Ok(audio) => return encode(audio, from, to, format, progress),
-            Err(e) if ffmpeg().is_none() => return Err(format!("无法解码这个文件（{e}）").into()),
+            Err(e) if ffmpeg().is_none() && !crate::mpv::installed() => return Err(format!("无法解码这个文件（{e}）").into()),
             Err(_) => {}
         }
     }
@@ -207,7 +220,7 @@ fn encode(audio: impl Source, from: &Path, to: &Path, format: Format, progress: 
     out.finish()
 }
 /// Front, centre and surround to two channels.
-fn fold(samples: &mut Vec<f32>, channels: usize) {
+pub(crate) fn fold(samples: &mut Vec<f32>, channels: usize) {
     let mut out = Vec::with_capacity(samples.len() / channels * 2);
     for frame in samples.chunks_exact(channels) {
         let side = |first: usize| {
@@ -223,7 +236,7 @@ fn fold(samples: &mut Vec<f32>, channels: usize) {
 
 fn external(from: &Path, to: &Path, format: Format, progress: &mut dyn FnMut(u8) -> bool) -> Result<()> {
     use std::{io::Read, process::{Command, Stdio}};
-    let program = ffmpeg().ok_or("转换这个格式需要 ffmpeg，请把 ffmpeg 放到程序目录或加入 PATH")?;
+    let Some(program) = ffmpeg() else { return by_mpv(from, to, format, progress) };
     let codec: &[&str] = match format {
         Format::Flac => &["flac"],
         Format::Alac => &["alac"],
@@ -260,6 +273,66 @@ fn external(from: &Path, to: &Path, format: Format, progress: &mut dyn FnMut(u8)
     }
     let reason = reason.join().unwrap_or_default();
     Err(format!("ffmpeg：{}", reason.lines().last().unwrap_or("转换失败")).into())
+}
+
+/// MPV writes files too, and is more often there than `ffmpeg`.
+fn by_mpv(from: &Path, to: &Path, format: Format, progress: &mut dyn FnMut(u8) -> bool) -> Result<()> {
+    use std::{io::Read, process::{Command, Stdio}, time::Duration};
+    if format.by_system() {
+        // The system writes these better, so only the reading is left to MPV.
+        let wave = to.with_extension("lxpart.wav");
+        let done = by_mpv(from, &wave, Format::Wav, &mut |p| progress(p / 2)).and_then(|()| {
+            encode(Decoder::try_from(File::open(&wave)?)?, &wave, to, format, &mut |p| progress(50 + p / 2))
+        });
+        let _ = fs::remove_file(wave);
+        return done;
+    }
+    let program = crate::mpv::executable().map_err(|_| "转换这个格式需要 MPV 或 ffmpeg，可以在设置的「播放」里安装 MPV")?;
+    // One channel stays one: MPV makes it quieter when it spreads it over two.
+    let codec: &[&str] = match format {
+        Format::Flac => &["--of=flac", "--oac=flac"],
+        Format::Alac => &["--of=ipod", "--oac=alac"],
+        Format::Wav => &["--of=wav", "--oac=pcm_s24le"],
+        Format::Wavpack => &["--of=wv", "--oac=wavpack"],
+        Format::Mp3 => &["--of=mp3", "--oac=libmp3lame", "--oacopts=b=320k", "--audio-channels=mono,stereo"],
+        Format::Aac => &["--of=ipod", "--oac=aac", "--oacopts=b=192k", "--audio-channels=mono,stereo"],
+    };
+    let mut out = std::ffi::OsString::from("--o=");
+    out.push(to);
+    let mut command = Command::new(program);
+    command.args(["--no-config", "--vid=no", "--sid=no", "--load-scripts=no", "--input-terminal=no", "--msg-level=all=error", "--term-status-msg="]);
+    command.args(codec).arg(out).arg("--").arg(from);
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    crate::process::hide_window(&mut command);
+    let mut child = command.spawn()?;
+    // It complains there.
+    let mut errors = child.stdout.take().ok_or("MPV 没有输出")?;
+    let reason = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = errors.by_ref().take(64 * 1024).read_to_string(&mut text);
+        let _ = std::io::copy(&mut errors, &mut std::io::sink());
+        text
+    });
+    let seconds = lofty::read_from_path(from).map_or(0., |f| f.properties().duration().as_secs_f64());
+    // Only known for these: how large the file will be.
+    let whole = seconds * match format { Format::Mp3 => 40_000., Format::Aac => 24_000., _ => 0. };
+    let ended = loop {
+        if let Some(ended) = child.try_wait()? {
+            break ended;
+        }
+        let done = fs::metadata(to).map_or(0., |m| m.len() as f64);
+        if !progress(if whole > 0. { (done * 100. / whole).clamp(0., 99.) as u8 } else { 0 }) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("已取消".into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if ended.success() && fs::metadata(to).is_ok_and(|m| m.len() > 0) {
+        return Ok(());
+    }
+    let reason = reason.join().unwrap_or_default();
+    Err(format!("MPV：{}", reason.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("转换失败")).into())
 }
 
 fn copy_tags(from: &Path, to: &Path) -> Result<()> {
@@ -384,6 +457,25 @@ mod tests {
                 assert!(got.len() >= all.len() && got[..all.len()] == all, "{format:?} {bits}");
             }
         }
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    #[ignore = "needs MPV"]
+    fn mpv_writes_what_the_system_cannot() {
+        let dir = folder("mpv");
+        for (rate, bits, channels) in [(44100, 16, 2), (48000, 24, 2), (48000, 16, 1)] {
+            let from = dir.join(format!("{rate}-{bits}-{channels} 歌%d.wav"));
+            tone(&from, rate, bits, channels);
+            for format in [Format::Mp3, Format::Aac, Format::Flac, Format::Wavpack] {
+                let to = dir.join(format!("{rate}-{bits}-{channels}-{} 歌%d.{}", format.id(), format.ext()));
+                by_mpv(&from, &to, format, &mut |_| true).unwrap();
+                if format != Format::Wavpack {
+                    let level = strength(&to, 440.);
+                    assert!((level - 0.6).abs() < 0.03, "{format:?} {rate} {bits} {channels}: {level}");
+                }
+            }
+        }
+        assert!(by_mpv(&dir.join("missing"), &dir.join("x.mp3"), Format::Mp3, &mut |_| true).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]

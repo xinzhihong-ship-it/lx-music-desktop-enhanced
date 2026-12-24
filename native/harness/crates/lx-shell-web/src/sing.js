@@ -1,5 +1,5 @@
 // Singing along: the words with what comes next, and below them a band that runs towards a line. Every bar on it is a
-// word, as long as it is sung and as high as its note. The same figures as `sing.rs` of the Windows window.
+// word, as long as it is sung and as high as its note. The same figures as `karaoke.rs` of the windows.
 const Sing = (() => {
   const BEFORE = 2000, AFTER = 5600, PAUSE = 1800
   const unit = v => Math.min(1, Math.max(0, v))
@@ -37,17 +37,27 @@ const Sing = (() => {
     if (canvas.width !== Math.round(w * zoom) || canvas.height !== Math.round(h * zoom)) { canvas.width = Math.round(w * zoom); canvas.height = Math.round(h * zoom) }
     const c = canvas.getContext('2d'), face = getComputedStyle(canvas).fontFamily
     c.setTransform(zoom, 0, 0, zoom, 0, 0); c.clearRect(0, 0, w, h)
-    if (!all.length || w < 40 || h < 60) return { wait: 250 }
+    const ink = o.ink || '#fff', letters = o.letters || 0
     const font = (size, weight) => { c.font = `${weight} ${size}px ${face}` }
+    // Something soft behind the letters: a little on the page, more on a background nobody knows.
+    const shade = on => { c.shadowColor = o.shade || 'rgba(0,0,0,.4)'; c.shadowBlur = on ? (o.shade ? 5 : 10) * zoom : 0 }
+    if (!all.length || w < 40 || h < 60) {
+      if (o.title) {
+        font(100, 700)
+        font(Math.min(letters, w * 88 / Math.max(1, c.measureText(o.title).width)), 700)
+        c.textBaseline = 'middle'; c.textAlign = 'center'; c.fillStyle = o.accent; shade(true); c.fillText(o.title, w / 2, h / 2); shade(false)
+      }
+      return { wait: 250 }
+    }
     const now = turn(o.at), clocked = performance.now(), step = Math.min(0.1, (clocked - last) / 1000)
     last = clocked
     shown = o.still || Math.abs(now - shown) > 2 ? now : shown + (now - shown) * (1 - Math.exp(-step * 9))
     if (Math.abs(now - shown) < 0.004) shown = now
 
     // The words.
-    const band = Math.min(230, h * 0.4), hall = h - band - 14
-    const big = Math.min(58, Math.max(narrow.matches ? 25 : 30, w * 0.043), hall * 0.24) * o.scale, gap = Math.min(big * 1.75, hall * 0.27)
-    const middle = hall * 0.42
+    const band = o.band === false ? 0 : Math.min(230, h * 0.4), hall = h - (band ? band + 14 : 0)
+    const big = (letters ? Math.min(letters, hall * 0.3) : Math.min(58, Math.max(narrow.matches ? 25 : 30, w * 0.043), hall * 0.24)) * o.scale, gap = Math.min(big * 1.75, hall * 0.27)
+    const middle = hall * 0.42, least = letters ? 0.68 : 0.42
     c.textBaseline = 'middle'; c.textAlign = 'left'
     for (let i = Math.max(0, now - 2); i < Math.min(all.length, now + 5); i++) {
       const line = all[i], far = i - shown, near = 1 - unit(Math.abs(far))
@@ -60,25 +70,24 @@ const Sing = (() => {
       font(size, near > 0.5 ? 700 : 500)
       const x = (w - c.measureText(text).width) / 2, past = o.at >= line.end
       const edge = unit((hall - y) / (gap * 0.5)) * unit((y - big * 0.2) / (gap * 0.5))
-      c.globalAlpha = (0.42 + 0.58 * near) * edge * (i < now ? 0.6 : 1); c.fillStyle = '#fff'
-      if (near > 0.2) { c.shadowColor = 'rgba(0,0,0,.4)'; c.shadowBlur = 10 * zoom }
-      c.fillText(text, x, y); c.shadowBlur = 0
+      c.globalAlpha = (least + (1 - least) * near) * edge * (i < now ? 0.6 : 1); c.fillStyle = ink
+      shade(near > 0.2 || o.shade); c.fillText(text, x, y); shade(false)
       if (o.at > line.at && !(past && near < 0.3)) {
         let done = ''
         for (const word of line.words) {
           const part = unit((o.at - word.at) / Math.max(1, word.len))
           if (part >= 1) { done += word.text; continue }
-          if (part > 0) { c.save(); c.beginPath(); c.rect(0, y - size, x + c.measureText(done).width + c.measureText(word.text.trimEnd()).width * part, size * 2); c.clip(); c.fillStyle = o.accent; c.globalAlpha *= 1 / (0.42 + 0.58 * near); c.fillText(text, x, y); c.restore(); done = null }
+          if (part > 0) { c.save(); c.beginPath(); c.rect(0, y - size, x + c.measureText(done).width + c.measureText(word.text.trimEnd()).width * part, size * 2); c.clip(); c.fillStyle = o.accent; c.globalAlpha *= 1 / (least + (1 - least) * near); c.fillText(text, x, y); c.restore(); done = null }
           break
         }
-        if (done) { c.save(); c.beginPath(); c.rect(0, y - size, x + c.measureText(done).width, size * 2); c.clip(); c.fillStyle = o.accent; c.globalAlpha *= 1 / (0.42 + 0.58 * near); c.fillText(text, x, y); c.restore() }
+        if (done) { c.save(); c.beginPath(); c.rect(0, y - size, x + c.measureText(done).width, size * 2); c.clip(); c.fillStyle = o.accent; c.globalAlpha *= 1 / (least + (1 - least) * near); c.fillText(text, x, y); c.restore() }
       }
       // When the next lines start.
       if (i > now || o.at < line.at - 3000) {
-        font(Math.max(11, size * 0.3), 500); c.globalAlpha = 0.45 * edge; c.fillStyle = '#fff'; c.textAlign = 'right'
+        font(Math.max(11, size * 0.3), 500); c.globalAlpha = 0.45 * edge; c.fillStyle = ink; c.textAlign = 'right'; shade(o.shade)
         const room = c.measureText('00:00').width + 12
         if (x > room) c.fillText(clock(line.at), x - 14, y)
-        c.textAlign = 'left'
+        c.textAlign = 'left'; shade(false)
       }
       // Counting down before the voice comes in.
       const left = line.at - o.at, before = i ? all[i - 1].end : 0
@@ -86,20 +95,21 @@ const Sing = (() => {
         const r = Math.min(8, Math.max(4.5, big * 0.13)), top = y - size * 0.5 - r * 3.4
         for (let k = 0; k < 3; k++) {
           const on = unit((left - k * 1000) / 250)
-          c.globalAlpha = 0.25 + 0.75 * on; c.fillStyle = on > 0 ? o.accent : '#fff'
+          c.globalAlpha = 0.25 + 0.75 * on; c.fillStyle = on > 0 ? o.accent : ink
           c.beginPath(); c.arc(x + r + k * r * 3.4, top, r * (0.75 + 0.25 * on), 0, 7); c.fill()
         }
-        font(Math.max(13, big * 0.34), 600); c.globalAlpha = 0.9; c.fillStyle = '#fff'
-        c.fillText(say(left > 3000 ? `${Math.ceil(left / 1000)} 秒后开始唱` : `${Math.ceil(left / 1000)}`), x + r * 10.6, top)
+        font(Math.max(13, big * 0.34), 600); c.globalAlpha = 0.9; c.fillStyle = ink; shade(o.shade)
+        c.fillText(say(left > 3000 ? `${Math.ceil(left / 1000)} 秒后开始唱` : `${Math.ceil(left / 1000)}`), x + r * 10.6, top); shade(false)
       }
     }
 
     // The band.
+    if (!band) return { wait: 0 }
     const head = 22, foot = 24, top = h - band, floor = h - foot - 6, field = floor - top - head
     const scale = w / (narrow.matches ? 5200 : BEFORE + AFTER), start = w * 0.27, X = t => start + (t - o.at) * scale
     const each = field / (high - low), thick = Math.min(13, Math.max(6, each * 0.95))
     const Y = p => floor - Math.min(1, Math.max(0, (p - low) / (high - low))) * (field - thick) - thick / 2
-    c.globalAlpha = 1; c.fillStyle = 'rgba(0,0,0,.2)'; c.beginPath(); c.roundRect(0, top, w, band, 14); c.fill()
+    c.globalAlpha = 1; c.fillStyle = `rgba(0,0,0,${o.ground || .2})`; c.beginPath(); c.roundRect(0, top, w, band, 14); c.fill()
     c.save(); c.beginPath(); c.roundRect(0, top, w, band, 14); c.clip()
     c.fillStyle = '#fff'; c.globalAlpha = 0.07
     for (let i = 0; i < 5; i++) c.fillRect(0, Math.round(top + head + field * i / 4), w, 1)
@@ -190,11 +200,24 @@ const Voice = (() => {
     if (wanted) { count++; if (Math.abs(heard - wanted.pitch) <= 1) hits++ }
     trace.push({ at, pitch: heard })
   }
+  // The microphone that is chosen for recordings too, if the page is on the computer it belongs to.
+  const wanted = async () => {
+    const name = micHere() && snap.record?.settings.mic
+    if (!name) return ''
+    const all = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && !['default', 'communications'].includes(d.deviceId))
+    const own = all.find(d => d.label === name) || all.find(d => d.label.startsWith(name) || d.label && name.startsWith(d.label))
+    if (!own && all.some(d => d.label)) toast(say(`浏览器找不到「${name}」，音高先用系统的麦克风`))
+    return own?.deviceId || ''
+  }
+  const open = device => navigator.mediaDevices.getUserMedia({ audio: { deviceId: device ? { exact: device } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
   async function start(device) {
     if (!navigator.mediaDevices?.getUserMedia) return toast(say('浏览器只允许 https 或本机地址使用麦克风'))
     stop()
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: device ? { exact: device } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+      stream = await open(device)
+      // Browsers tell the names once one is open.
+      const own = device ? '' : await wanted()
+      if (own && own !== stream.getAudioTracks()[0].getSettings().deviceId) { stream.getTracks().forEach(t => t.stop()); stream = await open(own) }
     } catch (e) { return toast(say(e.name === 'NotAllowedError' ? '没有使用麦克风的权限，请在浏览器里允许' : '没有找到麦克风')) }
     context = new AudioContext()
     ear = context.createAnalyser(); ear.fftSize = 2048
@@ -209,5 +232,45 @@ const Voice = (() => {
     const all = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput'), now = stream?.getAudioTracks()[0]?.getSettings().deviceId
     menu('用哪个麦克风', all.map(d => [d.label || '麦克风', () => start(d.deviceId).then(render), d.deviceId === now]), { plain: true })
   }
-  return { start, stop, pick, pitch, trace, on: () => !!stream, score: () => count > 60 ? Math.round(hits / count * 100) : null }
+  // The same scale as `level` in lx-runtime.
+  function level() {
+    if (!ear) return null
+    const x = new Float32Array(1024)
+    ear.getFloatTimeDomainData(x)
+    return Math.max(0, Math.min(1, (20 * Math.log10(x.reduce((p, v) => Math.max(p, Math.abs(v)), 1e-5)) + 54) / 54))
+  }
+  return { start, stop, pick, level, pitch, trace, on: () => !!stream, score: () => count > 60 ? Math.round(hits / count * 100) : null }
+})()
+
+// The microphone: one choice for recordings, the pitch and finding songs, with a meter that shows whether it hears something.
+/** The page is where the player is, so both mean the same microphones. */
+const micHere = () => inApp || atHome()
+const micList = r => [['', say(r.usual_mic ? `跟随系统（${r.usual_mic}）` : '跟随系统')], ...r.mics.map(m => [m, m]), ...(r.settings.mic && !r.mics.includes(r.settings.mic) ? [[r.settings.mic, say(`${r.settings.mic}（没有连接）`)]] : [])]
+const micName = r => { const own = r.settings.mic; return (own && (!r.mics.length || r.mics.includes(own)) ? own : r.usual_mic) || say('麦克风') }
+const micSet = async mic => { await sendCmd({ cmd: 'record', action: { op: 'set', settings: { mic } } }); if (Voice.on() && micHere()) Voice.start().then(render) }
+const micItems = () => micList(snap.record).map(([id, name]) => [name, () => micSet(id), id === snap.record.settings.mic])
+const micMeter = '<i class="mic-level" data-mic-level aria-hidden="true"></i>'
+function micMenu() {
+  Mic.look()
+  menu('用哪个麦克风', [...micItems(), null, [snap.record.testing ? '停止试音' : '试音', () => sendCmd({ cmd: 'record', action: { op: 'test', on: !snap.record.testing } })]], { plain: true })
+}
+const Mic = (() => {
+  let source = null, host = null, looked = 0, shown = 0
+  /** Which microphones there are now. */
+  function look() {
+    looked = Date.now()
+    fetch('/api/command?have=' + have(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"cmd":"record","action":{"op":"devices"}}' }).catch(() => {})
+  }
+  setInterval(() => {
+    const all = document.hidden || !snap ? [] : document.querySelectorAll('[data-mic-level]')
+    const wanted = all.length && (snap.record?.on || snap.record?.testing)
+    if (wanted && !source) { source = new EventSource('/api/microphone'); source.onmessage = e => { host = JSON.parse(e.data) } }
+    if (!wanted && source) { source.close(); source = host = null }
+    if (!document.hidden && Date.now() - looked > 8000 && document.querySelector('[data-mics], .mic-pick')) look()
+    if (!all.length) return
+    const goal = Voice.level() ?? (host ?? 0) / 100
+    shown = Math.max(goal, shown - .06)
+    for (const e of all) e.style.setProperty('--level', shown.toFixed(3))
+  }, 60)
+  return { look }
 })()

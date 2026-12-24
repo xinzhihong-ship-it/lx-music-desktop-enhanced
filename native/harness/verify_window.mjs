@@ -35,8 +35,12 @@ const check = async (args, there) => {
     assert.equal((await reply('POST', { origin: 'https://example.com' })).status, 403)
   } finally {
     const gone = once(app, 'exit')
-    app.kill()
-    await gone
+    // A player in the tray is asked to close: one that is killed leaves its icon behind.
+    if (there) await once(spawn('taskkill', ['/PID', app.pid], { stdio: 'ignore' }), 'exit')
+    else app.kill()
+    const closed = await Promise.race([gone, sleep(5000, null, { ref: false })])
+    if (!closed) { app.kill(); await gone }
+    if (there) assert.ok(closed, 'closes when asked')
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 }

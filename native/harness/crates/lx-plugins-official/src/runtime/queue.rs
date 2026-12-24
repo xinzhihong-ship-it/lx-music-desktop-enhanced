@@ -15,7 +15,9 @@ impl OfficialRuntime {
             2..=4 => 1,
             mode => mode,
         };
-        if mode != self.active_mode_idx {
+        // The mode of a plugin decides for itself what comes after the first song.
+        let stays = !shuffle && self.mode_now() >= lx_runtime::player::MODES.len();
+        if !stays && mode != self.mode_now() {
             self.handle(&KernelCommand::SetPlaybackMode { index: mode }, gate)?;
         }
         self.shuffle = Default::default();

@@ -31,6 +31,9 @@ pub(super) fn hertz(hz: u16) -> String {
 
 /// Name, slider and value in one row.
 unsafe fn row(p: &mut Pane, r: RECT, name: &str, value: &str, at: f32, middle: f32, kind: Slide) {
+    if own::hidden(name) {
+        return;
+    }
     let th = p.th;
     let mid = |p: &Pane, x: i32, w: i32| rc(x, r.top, p.px(w), r.bottom - r.top);
     let label = mid(p, r.left, 72);
@@ -101,7 +104,9 @@ pub(super) unsafe fn render(p: &mut Pane, sound: &SoundDto) {
     }
 
     let card = rc(left, y, w, eq_h);
-    if eq.enabled {
+    if own::hidden("均衡器") {
+        // Neither its controls nor the card.
+    } else if eq.enabled {
         p.card(card);
         title(p, card, "均衡器", "");
         let mut buttons = vec![];
@@ -135,7 +140,9 @@ pub(super) unsafe fn render(p: &mut Pane, sound: &SoundDto) {
     y += eq_h + gap;
 
     let card = rc(left, y, w, rooms_h);
-    if rooms.enabled {
+    if own::hidden("环境混响") {
+        // Neither its controls nor the card.
+    } else if rooms.enabled {
         p.card(card);
         title(p, card, "环境混响", "");
         let mut buttons = vec![];
@@ -163,7 +170,9 @@ pub(super) unsafe fn render(p: &mut Pane, sound: &SoundDto) {
 
     let around = &sound.surround;
     let card = rc(left, y, half, pair_h);
-    if around.enabled {
+    if own::hidden("3D 环绕") {
+        // Neither its controls nor the card.
+    } else if around.enabled {
         p.card(card);
         title(p, card, "3D 环绕", "建议佩戴耳机");
         p.switch(card.right - p.px(56), card.top + p.px(16), around.on, act(SoundAction::Surround { on: Some(!around.on), distance: None, turn: None }));
@@ -176,7 +185,9 @@ pub(super) unsafe fn render(p: &mut Pane, sound: &SoundDto) {
     }
     let pitch = &sound.pitch;
     let card = if wide { rc(left + half + gap, y, half, pair_h) } else { rc(left, y + pair_h + gap, half, pair_h) };
-    if pitch.enabled {
+    if own::hidden("升降调") {
+        // Neither its controls nor the card.
+    } else if pitch.enabled {
         p.card(card);
         title(p, card, "升降调", "");
         if pitch.percent != 100 {
@@ -188,7 +199,9 @@ pub(super) unsafe fn render(p: &mut Pane, sound: &SoundDto) {
         row(p, r, "音调", &value, (pitch.percent as f32 - 50.) / 100., 0.5, Slide::Pitch);
         let r = rc(card.left + pad, card.top + p.px(88), half - pad * 2 - p.px(50), p.px(28));
         p.text(SMALL, r, "倍速播放时保持原调", &th.text_secondary, LEFT);
-        p.switch(card.right - p.px(56), r.top + p.px(3), pitch.keep, act(SoundAction::Pitch { percent: None, keep: Some(!pitch.keep) }));
+        if !own::hidden("倍速播放时保持原调") {
+            p.switch(card.right - p.px(56), r.top + p.px(3), pitch.keep, act(SoundAction::Pitch { percent: None, keep: Some(!pitch.keep) }));
+        }
     } else {
         off(p, card, "升降调", "dsp.pitch");
     }

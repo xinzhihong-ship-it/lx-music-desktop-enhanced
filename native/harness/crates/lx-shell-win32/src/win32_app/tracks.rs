@@ -88,6 +88,11 @@ pub(super) unsafe fn more(p: &mut Pane, snap: &KernelSnapshot, r: &RECT) -> &'st
         p.hit(*r, HitAction::Run(next));
         return "加载失败，点这里重试";
     }
+    // Playlists in an order of their own would jump about while they are read.
+    if p.st.search_lists && !v.order.is_empty() {
+        p.hit(*r, HitAction::Run(next));
+        return "加载更多并重新排列";
+    }
     if r.top < p.area.bottom + p.px(400) && !p.st.is_screenshot {
         let _ = p.st.kernel.lock().unwrap().execute(next);
     }
@@ -102,26 +107,21 @@ unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT,
     let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y) && pt_in(&p.area, x, y));
     let chosen = p.st.picked.has(&t.id);
     if chosen {
-        let line = argb(&th.accent, 150);
-        p.fill(r, 8, Some(argb(&th.accent_soft, 255)), Some(line));
-    } else if current {
-        p.fill(r, 8, Some(argb(&th.accent_soft, 255)), None);
-    } else if hover {
-        p.fill(r, 8, Some(argb(&th.bg_surface_hover, 150)), None);
-    } else if i % 2 == 1 {
-        let shade = if th.dark { 255 } else { 0 };
-        p.fill(r, 8, Some(argb_rgb(shade, shade, shade, 7)), None);
+        p.fill(r, 12, Some(argb(&th.accent_soft, 255)), None);
+    } else if current || hover {
+        let fill = p.tint(false);
+        p.fill(r, 12, Some(fill), None);
     }
     p.hit(r, HitAction::PlayTrack(t.id.clone()));
 
     let side = (height - p.px(12)).clamp(p.px(28), p.px(44));
     let thumb = rc(r.left + p.px(8), r.top + (height - side) / 2, side, side);
-    if !(current && t.cover.is_empty() && !p.g.is_null() && album_image(p.g, snap, thumb, p.px(6) as f32)) {
-        p.art(thumb, &t.cover, i, 6);
+    if !(current && t.cover.is_empty() && !p.g.is_null() && album_image(p.g, snap, thumb, p.px(8) as f32)) {
+        p.art(thumb, &t.cover, i, 8);
     }
     if current && snap.playback.playing && !p.g.is_null() {
         // Three bars over the cover mark the song that plays.
-        p.fill(thumb, 6, Some(argb_rgb(0, 0, 0, 120)), None);
+        p.fill(thumb, 8, Some(argb_rgb(0, 0, 0, 120)), None);
         let (w, gap) = (p.px(3), p.px(3));
         let base = thumb.bottom - side * 3 / 10;
         let mut x = thumb.left + (side - w * 3 - gap * 2) / 2;
@@ -170,9 +170,9 @@ unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT,
     } else {
         let w = language::width(p.dc, p.st.fonts[CAPTION], &t.quality) + p.px(12);
         let tag = rc(clock.left - p.px(6) - w, r.top + (height - p.px(20)) / 2, w, p.px(20));
-        if !t.quality.is_empty() {
-            let line = p.hairline();
-            p.fill(tag, 5, None, Some(line));
+        if !t.quality.is_empty() && !own::hidden(&t.quality) {
+            let fill = p.tint(false);
+            p.fill(tag, 6, Some(fill), None);
             p.text(CAPTION, tag, &t.quality, &th.text_muted, CENTER);
         }
         if t.liked {
@@ -192,10 +192,11 @@ unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT,
     let badge = language::width(p.dc, p.st.fonts[CAPTION], &t.platform_badge) + p.px(10);
     let title = typography::width(p.dc, p.st.fonts[BOLD], &t.title).min(middle - left - badge - p.px(18)).max(0);
     p.plain(BOLD, rc(left, y, title + p.px(2), line), &t.title, if current { &th.accent } else { &th.text_primary }, LEFT);
-    if !t.platform_badge.is_empty() {
+    if !t.platform_badge.is_empty() && !own::hidden(&t.platform_badge) {
         let tag = rc(left + title + p.px(8), y + p.px(2), badge, p.px(16));
-        p.fill(tag, 4, Some(argb(&th.accent_soft, 220)), None);
-        p.text(CAPTION, tag, &t.platform_badge, &th.accent, CENTER);
+        let fill = p.tint(false);
+        p.fill(tag, 5, Some(fill), None);
+        p.text(CAPTION, tag, &t.platform_badge, &th.text_muted, CENTER);
     }
     p.text(SMALL, rc(left, y + line, middle - left - p.px(12), line), &note(t), &th.text_muted, LEFT);
     p.plain(SMALL, rc(middle, r.top, right - middle - p.px(12), height), &t.album, &th.text_secondary, LEFT);

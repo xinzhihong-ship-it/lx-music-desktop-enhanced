@@ -69,6 +69,20 @@ impl Folia {
         self.link = None;
         self.stage = None;
     }
+    pub fn wanted(&self) -> Option<(bool, bool)> {
+        self.wanted
+    }
+    /// Counts once the plugin is on. Returns the name it is kept under.
+    pub fn choose(&mut self, link: bool, on: bool) -> &'static str {
+        let wanted = self.wanted.get_or_insert((true, false));
+        if link {
+            (wanted.0, self.retry) = (on, None);
+            "folia_link"
+        } else {
+            wanted.1 = on;
+            "folia_stage"
+        }
+    }
     pub fn dto(&self) -> FoliaDto {
         let (link, stage) = self.wanted.unwrap_or_default();
         let link_state = match self.link.as_ref().map(Link::state).unwrap_or_default() {

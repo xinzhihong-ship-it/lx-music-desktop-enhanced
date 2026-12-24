@@ -29,6 +29,8 @@ pub struct OptionsDto {
     pub traditional: bool,
     /// The lyrics page: `scroll` for a list, or one line at a time as `flow`, `steps` or `tilt`.
     pub lyric_view: String,
+    /// Milliseconds the lyrics move with one press.
+    pub lyric_step: u16,
     /// Rays around words of these when they are sung.
     pub lyric_sparks: bool,
     /// Lines on the lyrics page: per cent of the usual size, `left`, `center` or `right`, and lit word by word.
@@ -83,6 +85,12 @@ pub struct OptionsDto {
     pub island_place: Option<[i32; 2]>,
     /// The lyrics fill the screen after the start.
     pub start_full: bool,
+    /// Phones and cars. The big view for driving: `on`, `off`, or `auto` where the system says it is a car.
+    pub car: String,
+    /// The player starts with the device.
+    pub boot: bool,
+    /// The sung line stands where the system shows the name of the song, such as on the screen of a car.
+    pub title_lyric: bool,
     pub hot_search: bool,
     /// The search page puts the cursor into the box.
     pub focus_search: bool,
@@ -105,6 +113,7 @@ impl Default for OptionsDto {
             swap_lyrics: false,
             traditional: false,
             lyric_view: "scroll".into(),
+            lyric_step: 500,
             lyric_sparks: false,
             lyric_size: 100,
             lyric_align: "left".into(),
@@ -136,6 +145,9 @@ impl Default for OptionsDto {
             island_open: false,
             island_place: None,
             start_full: false,
+            car: "auto".into(),
+            boot: false,
+            title_lyric: false,
             hot_search: true,
             focus_search: false,
             window: None,
@@ -218,4 +230,23 @@ fn a_step_has_one_place() {
     assert_eq!(steps_with(&all[..1], 2, Some("platform")), ["script", "platform"]);
     assert_eq!(steps_with(&all[..1], 0, Some("quality")), ["quality"]);
     assert_eq!(steps_with(&all[..1], 2, None), ["script"]);
+}
+
+/// Steps the menus offer for moving the lyrics, in milliseconds. Any other can be typed.
+pub const LYRIC_STEPS: [u16; 7] = [50, 100, 200, 500, 1000, 2000, 5000];
+/// Milliseconds as seconds without zeros at the end, with a plus if wanted: `+0.5`.
+pub fn seconds(ms: i32, sign: bool) -> String {
+    let text = format!("{}", f64::from(ms) / 1000.);
+    if sign && ms > 0 { format!("+{text}") } else { text }
+}
+/// What a user typed as seconds, in milliseconds.
+pub fn typed_seconds(text: &str) -> Option<i32> {
+    let text = text.trim().trim_end_matches(['秒', 's', 'S']).trim_end().replace(['，', ','], ".").replace('－', "-");
+    text.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| (v * 1000.).round().clamp(-600_000., 600_000.) as i32)
+}
+
+#[test]
+fn seconds_are_short_and_read_back() {
+    assert_eq!([seconds(500, true), seconds(-1250, true), seconds(0, true), seconds(50, false)], ["+0.5", "-1.25", "0", "0.05"]);
+    assert_eq!([typed_seconds(" +0,25 秒"), typed_seconds("-1.5s"), typed_seconds("x"), typed_seconds("nan")], [Some(250), Some(-1500), None, None]);
 }

@@ -13,6 +13,7 @@
 | 目录 | 职责 |
 | --- | --- |
 | `apps/lx-harness` | 入口、启动参数、组装 |
+| `apps/lx-mobile` | 安卓和 iOS 应用：`src` 是给两边用的 Rust 库，`android` 是 Java 和打包脚本，`ios` 是 Swift 和 Xcode 工程 |
 | `crates/lx-contract` | 插件清单、命令、快照、界面语言（`lang.rs` 与 `assets/lang/*.tsv`）。不依赖其他 crate |
 | `crates/lx-kernel` | 插件注册、互斥分组、预设、重载、主题、脚本插件模板 |
 | `crates/lx-plugins-official` | 官方插件清单（`lib.rs`）和业务逻辑（`runtime.rs`、`runtime/*.rs`） |
@@ -49,6 +50,7 @@
 - 后台任务的进度卡片：快照的 `jobs`（`lx-contract/src/jobs.rs`，由 `runtime/mpv.rs` 的 `jobs()` 汇总），网页是 `drawJobs`，每半秒单独更新，不受输入框和下拉框的焦点影响；Windows 是 `win32_app/jobs.rs`。
 - MPV 的自动安装在 `lx-runtime/src/mpv/install.rs`：版本、大小和 SHA-256 写死在 `known()` 里，升级 MPV 时一起改（发布页 API 里有 `digest`）。状态在快照的 `mpv`，命令是 `mpv`（`install`、`stop`）。装好后由 `take_engine` 让内核换引擎；中途用户选了别的引擎就不换。测试用 `LX_MPV_PACKAGE=地址|字节数|sha256` 换来源，见 `verify_mpv_install.mjs`；`LX_ONLINE=1 node verify_mpv_real.mjs` 下载真的来试。
 - 没有 MPV 时 `playback.engine_note` 写明原因，内置引擎代替播放；每 3 秒最多找一次，找到就换过去。
+- 播放器启动的程序（MPV、播放引擎插件）要跟着播放器一起结束，崩溃时也一样：Windows 用 `process::Job`，macOS/Linux 用 `process::Guard`（一个等管道关闭的 `/bin/sh`）。新加长时间运行的子进程时两个都要接上。`verify_mpv_real.mjs`（`LX_ONLINE=1`）会强制结束播放器来检查。
 
 ### K 歌
 
@@ -72,9 +74,60 @@
 - 网页用 `snap.platform` 以 `macOS App` 开头判断有没有这两个窗口（`pages.js` 的 `hasOverlay`）。应用连到另一个播放器进程时，通过 `/api/snapshot` 取状态，没有封面和真实的频谱。
 - `verify_overlay.mjs` 只在 Mac 上跑：程序设了 `LX_OVERLAY_SHOTS` 时不开主窗口，往那个目录写 `want` 文件就把两个窗口存成图片，并写出位置、层级等。`LX_KEEP_SHOTS` 指定保留图片的目录。
 
+- 直播方式：什么时候倒数、显示前奏还是间奏由 `overlay.rs` 的 `Cue` 决定；网页 `/live` 是独立的 `live.html`，数据来自 `lx-shell-web/src/live.rs`，歌词只在换歌时发送一次。检查用 `verify_live.mjs`。
+
+### 网页的全屏
+
+- 全屏的是整个页面（`html.full`），不是 `#stage`，这样菜单、提示和播放列表也看得见。底部的 `#fullBar` 与用户自己排的播放栏无关，代码在 `pages.js` 的 `full*`，检查用 `verify_fullscreen.mjs`。
+- 无界面的 Chrome 要先 `Page.bringToFront` 和 `Emulation.setFocusEmulationEnabled`，否则全屏报 `not granted`。
+
+### 会动的背景
+
+- Windows 实测（1080p30，窗口 1200×780，发布版）：约单个核心的 22%，内存约 200 MB，主要是显卡驱动；暂停 8 秒后放掉解码器，降到约 90 MB。不用显卡时处理器和内存都更高。
+
+- 主题的 `picture` 按扩展名判断会不会动（`lx-contract` 的 `moving`）。`/api/theme-picture` 支持分段读取，`still=1` 给第一帧。
+- 网页放在单独的一层 `#motion`，`restMotion` 决定停不停。
+- Windows 在 `win32_app/motion.rs`：解码在单独的线程，视频用 Media Foundation，能用显卡就用显卡。窗口内容只在变化时画，画两次（黑底和白底），相减得到每个点透过多少背景，新的一帧只垫在下面，不重画界面。窗口越大帧率越低，界面线程最多用一个核心的十分之一。
+- 检查用 `verify_background.mjs`；真正的解码要在窗口里看。
+
+### 字体
+
+- 名称从字体文件的 `name` 表读（`lx-contract/src/fonts.rs`），系统字体的列表在 `lx-runtime/src/fonts.rs`，三个系统各一种办法。选择和导入在 `lx-kernel/src/fonts.rs`。检查用 `verify_fonts.mjs`。
+
+### 视频
+
+- `lx-runtime/src/video.rs` 的 `Film` 找到地址并转发给网页（`/api/film`），画面跟着播放器的时间走，本身没有声音。用内置引擎放 MP4 时，`SoundOnly` 把画面轨道藏起来，否则解码器会反复重来。检查用 `verify_video.mjs`。
+
 ### 播放列表
 
 `play-all`、`queue` 命令和 `/api/queue` 在 `runtime/queue.rs`。正在播放的列表（`playback_view`）与屏幕上的列表（`current_view`）是两回事。从里面移除或移动一首歌后，它变成 `playing:` 开头的独立列表，不影响原来的歌单。
+
+### 插件能改一切
+
+原则：用户的插件能换掉任何一项，内置的只是默认做法。加功能时要让它自动落在下面的机制里，`verify_ui.mjs` 会检查。
+
+- **接口总线** `lx-runtime/src/bus.rs`：内容来源都按名称提问（`bus::or(名称, 参数, 读回答, 平常做法)`），插件出错时用平常的做法。内置接口的清单在 `bus/usual.rs`。
+- **命令**：所有操作走 `KernelCommand`，插件用 `command:命令名` 接管。`scripts.rs` 里 `ALONE` 只归用户，`CLOSED` 插件不能自己发，`is_secret` 的内容不交给插件。新命令默认可以被接管。
+- **界面**：网页在 `own.js`，Windows 在 `win32_app/own.rs`。每个部件都有「页面 › 分组 › 名称」这样的地址，由画出来的文字得到，所以新部件不用登记；图标按钮要有 `aria-label` 或提示。「插件中心」不能隐藏。`--safe` 和网页的 `?safe` 不加载插件的改动。
+- **运行程序** `lx-runtime/src/program.rs`：用户同意的是「这些程序 + 这份脚本」的 SHA-256（`lx_contract::seal`，记在 `active-plugins.json`）。内核用它决定要不要问，真正运行前再核对一次。`AllowProgram` 只接受本机的请求，MCP 没有这个工具。
+- **播放引擎** `lx-runtime/src/foreign.rs` 和 `player.rs` 的 `Player::Own`：每首歌有一个 `turn`，旧歌迟到的消息不算数。
+- **外部调用**：`/api/interfaces`、`/api/call`、MCP 的 `lx_call`，插件提供的 `mcp` 接口会成为单独的工具。调用时不能锁着内核，插件可能要用它。
+
+### 录音和转换
+
+录音在 `lx-runtime/src/record.rs`，只录播放器用各系统的按进程采集。转换在 `convert/`，macOS 用系统编码器（`apple.rs`，函数在运行时查找），其他格式交给 MPV。属性代码写错时系统只返回 -66561。
+
+麦克风只有一个选择，在 `RecordSettingsDto.mic`，录音、音高（网页的 `sing.js`）和识曲都用它。麦克风列表只在界面要显示时才去取：在 macOS 上一启动就列会弹出权限询问，`verify_microphone.mjs` 守着这一点。
+
+### 手机和车机
+
+- 应用只有一层薄壳：`lx_mobile::start` 启动播放器和只在本机可见的网页（随机端口和口令），应用用 WebView 打开它。`state` 等到有变化才返回，应用据此更新锁屏卡片、悬浮歌词和常亮；`act`、`play`、`browse` 处理按键、语音和汽车屏幕上的列表。安卓经 JNI（`android.rs` ↔ `Core.java`），iOS 经 C（`ios.rs` ↔ `Core.h`）。
+- 网页那一侧在 `phone.js`。网页要应用做事：`POST /api/window?do=need-files|need-all-files|need-microphone|need-overlay|quit`。应用对网页说话：`phoneSays(事, 是否允许)`、`phoneBack()`、`phoneEdges(上, 右, 下, 左)`。
+- 应用在 User-Agent 后面加 `LXMusicApp/版本`，车机再加 `LXMusicCar`。`html` 上的 `on-phone`、`car`、`drive` 三个 class 决定样子：`car` 是横屏的车机布局，`drive` 是车机里的正在播放页。
+- 只有电脑才有的设置用 `hasDesk()` 隐藏，手机也有悬浮歌词的用 `hasOverlay()`。加设置时想一下手机上有没有意义。
+- iOS 更新应用后数据目录的路径会变，`store.rs` 的 `relocate` 启动时把歌单里的旧路径换成新的。
+- 安卓 14 起，窗口不在前面时录音要有 `microphone` 类型的前台服务，`PlayerService` 在 `state.mic` 为真时加上。
+- CarPlay 的歌单界面写在 `ios/LXMusic/Car.swift`，默认不启用：需要付费开发者账号向苹果申请 `com.apple.developer.carplay-audio`，批准后把工程的 `CODE_SIGN_ENTITLEMENTS` 设为 `CarPlay.entitlements`。没有它时「正在播放」和方向盘按键照样能用。
 
 ### 加一个功能
 
@@ -91,6 +144,8 @@
 - `PLUGINS.zh-CN.md` 编进程序，启动时写到插件目录。`verify_desk.mjs` 会把里面的每个例子装上试一遍，改格式时要同步改它。
 - `ui.html` 和 `*.js` 用 `include_str!` 编进程序，改完要重新编译。
 - `win32_app` 里有名为 `Ok` 的常量遮住标准库的，写 `Result::Ok(..)`。改变焦点的调用要放在 `STATE` 借用之外。
+- 界面样式：控件不画边框，靠很浅的底色区分。网页用变量 `--fill`（文字颜色的 8 %）、`--fill-more`、`--card`、`--glass`、`--round`；Windows 用 `kit.rs` 的 `tint`、`card`、`button`、`chip`、`select`、`segments`。选中用 `accent_soft` 底加主题色文字，只有页面里最主要的一个按钮用实心主题色。Windows 的图标在 `win32_app.rs` 的 `svg_of`，和网页同一套形状；只有图标的按钮要用 `Pane::hint` 登记作用。
+- 窗口没有标题栏。Windows 在 `frame.rs`：`WM_NCCALCSIZE` 去掉顶部、留下另外三边，三个按钮自己画在最上面那一条的右端（播放栏、快捷栏或页面顶部），空白处和按住拖动都能移动窗口；对话框和启动选择窗口也用它。Mac 在 `mac/frame.rs`：网页铺满窗口，系统的三个按钮移到侧边栏顶部，网页（`.framed`）给它们留位置，按到空白处时用 `lxWindow` 消息让窗口跟着鼠标走，全屏时加 `.whole`。
 - 界面文字直接写中文，显示时查 `assets/lang/*.tsv`（`中文<Tab>译文`，变化的部分写 `{}`，顺序不同时写 `{0}`、`{1}`）。加了新文字就在两张表里各加一行，`lx-contract` 的测试会检查空格数。歌名、歌词、评论用 `draw_plain`／`Pane::plain`，网页用 `data-raw`，它们不翻译。
 - 密码、令牌、cookie 用 `secret.rs` 加密保存，快照里只有“是否已填写”。不要写进导出文件、日志和错误信息。
 - 不能由网页或 MCP 决定启动哪个程序（`OptionsAction::from_afar`）。
@@ -119,11 +174,31 @@ for f in verify_*.mjs; do node "$f"; done
 
 ### Docker
 
-2026-12-22 在 QEMU 的 Debian 12 里装 Docker 实际构建并运行过，镜像压缩后约 42 MB。测过网页、搜索、MCP、保存、重启恢复和健康检查，空闲 CPU 约 0.25%。没有在真正的 NAS 上运行过，也没有做 ARM 镜像。那次之后加的功能没有在镜像里试过。
+2026-12-22 在 QEMU 的 Debian 12 里装 Docker 实际构建并运行过，镜像压缩后约 42 MB。测过网页、搜索、MCP、保存、重启恢复和健康检查，空闲 CPU 约 0.25%。没有在真正的 NAS 上运行过，也没有做 ARM 镜像。
 
+2026-12-24 的版本又测过一次：程序用 `cargo-zigbuild` 在 Windows 上交叉编译（只用 Docker 实际会拿到的文件），放进 `Dockerfile` 的第二阶段，用 `docker-compose` 启动。网页、手机、车机界面，浏览器播放，六个平台搜索，MCP，健康检查，重建容器后歌单还在，都正常；镜像压缩后 43 MB，空闲内存 6–15 MB。第一阶段（在镜像里编译）这次没有运行。
+
+- `.dockerignore` 排除了 `*.md`，但 `PLUGINS.zh-CN.md` 是编译进程序的，必须保留 `!PLUGINS.zh-CN.md`。
 - 依赖 `ogg_pager` 要求 Rust 1.89 以上，镜像用 1.99。
 - Docker 会用 root 建 `./data`。`docker-entrypoint.sh` 先把它交给 uid 1000，再以这个文件夹的主人身份运行程序；不要改回 `USER lx`，否则什么都保存不了，也没有提示。
 - 软件模拟下完整编译约 50 分钟。源码目录里多一个文件，编译缓存就会失效。
+
+### 安卓
+
+- 需要 NDK（用过 r30）、build-tools 36、`platforms/android-36` 和 JDK 21，不用 Gradle，也没有第三方 Java 库。最低安卓 8（API 26）。
+- 库要分两次编译，每次一种处理器，因为 `cdylib` 只在命令行指定：`cargo rustc --release -p lx-mobile --crate-type cdylib --target aarch64-linux-android`，再换成 `armv7-linux-androideabi`。`CARGO_TARGET_…_LINKER`、`CC_…`、`AR_…` 指向 NDK 里 API 26 的 clang。
+- 把两个 `liblxmobile.so` 放进 `库文件夹/arm64-v8a` 和 `库文件夹/armeabi-v7a`，再运行 `node apps/lx-mobile/android/build.mjs --libs 库文件夹`，环境变量 `ANDROID_HOME`、`JAVA_HOME` 指向工具。`LX_BUILD` 是安装时比较新旧的编号，每次发布要加大。
+- 签名用 `LX_KEYSTORE` 和 `LX_KEYSTORE_PASS`（写着密码的文件）。换了签名就不能覆盖安装，签名文件要备份，不要放进仓库。没有设置时用临时的测试签名。
+
+- `verify_android.mjs` 在模拟器里自动检查权限、播放、锁屏卡片、按键、来电、息屏、录音、悬浮歌词和重新打开。它要 `--debug` 打的包（库照样可以是正式版），会先清空这个应用的数据，只对模拟器或测试机使用。
+- 播放时每隔 0.2 秒会确认一次输出开着。AAudio 对已经开着的输出再次启动会报错，所以 `rest_outputs` 先看状态；改错了声音会每秒断一次。
+- 系统不让应用录自己的声音，所以在安卓、iOS 和 Linux 上由 `tee.rs` 把送往设备的声音直接交给录音。
+
+### iOS
+
+- Xcode 工程的 `rust.sh` 会自己安装目标平台并编译 `lx-mobile`。已经有编好的 `liblxmobile.a` 时用 `LX_IOS_LIBS` 指向它。
+- 只在模拟器里试时不需要账号：`xcodebuild -project LXMusic.xcodeproj -target LXMusic -configuration Release -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build`。
+- `verify_ios.mjs` 在模拟器里自动检查启动、播放、录音、后台播放和更新后找回歌曲，用 `LX_APP` 和 `LX_DEVICE` 指定应用和模拟器。
 
 ### macOS
 
@@ -157,8 +232,8 @@ for f in verify_*.mjs; do node "$f"; done
 - 音源查找的顺序在 `attempts.rs`：换音源、降音质、换平台，由用户排序。`Place.spare` 是同一文件的备用地址。
 - 逐行歌词里同一时间出现两三次，第二行是译文，第三行是罗马音（`synced.rs`）。
 - QQ 音乐会间歇限流（2001），程序退而显示联想结果。
-- 哔哩哔哩拒绝了开发时所用的网络，没有绕过，因此它的播放和视频只用模拟数据测过。
-- 汽水音乐（`soda.rs`，代号 `qs`）只用它公开分享页的接口，不登录、不做签名、不解密。会员歌曲那里只有 30～60 秒试听，程序按时长认出来并报错，让“换平台”接手，不要当成完整歌曲播放。歌单广场（`catalog/plaza.rs`）和歌单搜索也只用公开接口。搜索只有一页，接口的翻页参数不起作用；搜索结果里翻唱很多。它的编号超过 2^53，网页里会失真，所以榜单在这里用 1～4 编号，歌单和歌曲编号一律当文字传。
+- 哔哩哔哩拒绝了开发时所用的网络，没有绕过。在另一台 Mac 上实测过：能搜索、出声，画面在系统的网页组件（WKWebView）里能播放。不显示的 WKWebView 不加载视频，测试时窗口要真的在屏幕上。
+- 汽水音乐（`soda.rs`，代号 `qs`）播放只用它公开分享页的接口，不做签名、不解密。登录（`account/qs.rs`）用它网站的扫码登录，只带 Cookie 读自己的歌单；要求额外安全验证（2046）时如实报错，不绕过。真实账号登录后的数据格式还没有验证过。会员歌曲那里只有 30～60 秒试听，程序按时长认出来并报错，让“换平台”接手，不要当成完整歌曲播放。歌单广场（`catalog/plaza.rs`）和歌单搜索也只用公开接口。搜索只有一页，接口的翻页参数不起作用；搜索结果里翻唱很多。它的编号超过 2^53，网页里会失真，所以榜单在这里用 1～4 编号，歌单和歌曲编号一律当文字传。
 - 原版的歌单由 `original::lists_once` 在后台合并一次，偏好 `original_lists` 记下合并过的文件夹，因此在这里删掉的歌不会回来。`SongSource::List` 只为读取旧版本存下的记录而保留。
 
 ## 与原版的差别
@@ -175,7 +250,6 @@ for f in verify_*.mjs; do node "$f"; done
 还没有做：
 
 - Audirvana 引擎。原版只在 macOS 上有，要装 Audirvana 才能写和测。
-- 界面字体没有选项，只能在主题文件里写 `font_family`。
 - 桌面歌词的频谱、过长时省略、逐字的光点；原版的“自动清空搜索列表”选项。
 
 平台限制：

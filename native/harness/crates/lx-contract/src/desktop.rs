@@ -17,7 +17,8 @@ pub struct DesktopLyricDto {
     pub hover_fade: bool,
     /// Stay within the screen.
     pub inside: bool,
-    /// `single`, `double` or `translation`; `flow`, `steps` and `tilt` as on the lyrics page.
+    /// `single`, `double` or `translation`; `flow`, `steps` and `tilt` as on the lyrics page;
+    /// `live` for singing to an audience: the next line comes early and is counted in.
     pub mode: String,
     /// Fill the line word by word instead of all at once.
     pub words: bool,
@@ -33,6 +34,8 @@ pub struct DesktopLyricDto {
     pub color: String,
     pub played: String,
     pub shadow: String,
+    /// Fills the window, for programs that take a colour out of a recording. Empty for none.
+    pub backdrop: String,
     /// 10 to 100.
     pub opacity: u8,
     /// Length of the window along the text.
@@ -61,6 +64,7 @@ impl Default for DesktopLyricDto {
             color: "#FFFFFF".into(),
             played: String::new(),
             shadow: "#000000".into(),
+            backdrop: String::new(),
             opacity: 95,
             width: 760,
             place: None,

@@ -27,13 +27,13 @@ impl Desktop {
             DesktopLyricAction::Show { on } => self.open = *on,
             DesktopLyricAction::Set { settings } => {
                 let mut new: DesktopLyricDto = super::options::merged(&self.settings, settings)?;
-                if !matches!(new.mode.as_str(), "single" | "double" | "translation" | "flow" | "steps" | "tilt") {
-                    return Err("显示方式只能是 single、double、translation、flow、steps 或 tilt".into());
+                if !matches!(new.mode.as_str(), "single" | "double" | "translation" | "flow" | "steps" | "tilt" | "live") {
+                    return Err("显示方式只能是 single、double、translation、flow、steps、tilt 或 live".into());
                 }
                 if !matches!(new.align.as_str(), "left" | "center" | "right") {
                     return Err("对齐方式只能是 left、center 或 right".into());
                 }
-                if let Some(bad) = [&new.color, &new.played, &new.shadow].into_iter().find(|c| !is_color(c)) {
+                if let Some(bad) = [&new.color, &new.played, &new.shadow, &new.backdrop].into_iter().find(|c| !is_color(c)) {
                     return Err(format!("颜色「{bad}」无效，请使用 #RRGGBB"));
                 }
                 tidy(&mut new);

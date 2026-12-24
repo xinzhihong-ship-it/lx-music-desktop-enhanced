@@ -228,6 +228,9 @@ fn tx_board(id: u64) -> Result<Value> {
 
 /// Every song of a chart. Blocks.
 pub fn board_songs(source: &str, id: u64) -> Result<Vec<Song>> {
+    bus::or("chart", || json!({ "source": source, "id": bus::list_text(source, id) }), |v| Ok(bus::page_in(&v, source, 1)?.items), || board_here(source, id))
+}
+fn board_here(source: &str, id: u64) -> Result<Vec<Song>> {
     let mut songs = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut add = |rows: &Value, parse: fn(&Value) -> Option<Song>| {

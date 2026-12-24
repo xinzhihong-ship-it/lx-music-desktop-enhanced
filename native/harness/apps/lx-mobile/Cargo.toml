@@ -1,0 +1,21 @@
+[package]
+name = "lx-mobile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "lxmobile"
+# Android and iOS ask for theirs: `cargo rustc --crate-type cdylib` and `staticlib`.
+
+[dependencies]
+serde_json = { workspace = true }
+lx-contract = { workspace = true }
+lx-kernel = { workspace = true }
+lx-plugins-official = { workspace = true }
+lx-runtime = { workspace = true }
+lx-shell-web = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"

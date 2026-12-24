@@ -1,0 +1,25 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		A00000000000000000000001 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2600;}; buildConfigurationList = A00000000000000000000010; developmentRegion = "zh-Hans"; hasScannedForEncodings = 0; knownRegions = ("zh-Hans", en, Base); mainGroup = A00000000000000000000002; preferredProjectObjectVersion = 77; productRefGroup = A00000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000004);};
+		A00000000000000000000002 = {isa = PBXGroup; children = (A00000000000000000000005, A00000000000000000000003); sourceTree = "<group>";};
+		A00000000000000000000003 = {isa = PBXGroup; children = (A00000000000000000000006); name = Products; sourceTree = "<group>";};
+		A00000000000000000000005 = {isa = PBXFileSystemSynchronizedRootGroup; path = LXMusic; sourceTree = "<group>";};
+		A00000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "LX Music.app"; sourceTree = BUILT_PRODUCTS_DIR;};
+		A00000000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000020; buildPhases = (A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (A00000000000000000000005); name = LXMusic; productName = LXMusic; productReference = A00000000000000000000006; productType = "com.apple.product-type.application";};
+		A00000000000000000000007 = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); outputPaths = ("$(BUILT_PRODUCTS_DIR)/liblxmobile.a"); name = "Rust"; runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "sh \"$SRCROOT/rust.sh\"\n";};
+		A00000000000000000000008 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		A00000000000000000000009 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		A0000000000000000000000A = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		A00000000000000000000010 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000011, A00000000000000000000012); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+		A00000000000000000000011 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; ONLY_ACTIVE_ARCH = YES; SDKROOT = iphoneos; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; SWIFT_VERSION = 5.0; ENABLE_USER_SCRIPT_SANDBOXING = NO; IPHONEOS_DEPLOYMENT_TARGET = 16.0;};};
+		A00000000000000000000012 = {isa = XCBuildConfiguration; name = Release; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = iphoneos; SWIFT_COMPILATION_MODE = wholemodule; SWIFT_VERSION = 5.0; ENABLE_USER_SCRIPT_SANDBOXING = NO; IPHONEOS_DEPLOYMENT_TARGET = 16.0; VALIDATE_PRODUCT = YES;};};
+		A00000000000000000000020 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000021, A00000000000000000000022); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+		A00000000000000000000021 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {ARCHS = arm64; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = Info.plist; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); LIBRARY_SEARCH_PATHS = "$(BUILT_PRODUCTS_DIR)"; MARKETING_VERSION = 0.1.0; OTHER_LDFLAGS = ("-llxmobile", "-framework", AudioToolbox, "-framework", CoreAudio, "-framework", Security, "-framework", SystemConfiguration); PRODUCT_BUNDLE_IDENTIFIER = "lx.music.mobile"; PRODUCT_MODULE_NAME = LXMusic; PRODUCT_NAME = "LX Music"; SWIFT_OBJC_BRIDGING_HEADER = "LXMusic/Core.h"; TARGETED_DEVICE_FAMILY = "1,2";};};
+		A00000000000000000000022 = {isa = XCBuildConfiguration; name = Release; buildSettings = {ARCHS = arm64; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = Info.plist; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); LIBRARY_SEARCH_PATHS = "$(BUILT_PRODUCTS_DIR)"; MARKETING_VERSION = 0.1.0; OTHER_LDFLAGS = ("-llxmobile", "-framework", AudioToolbox, "-framework", CoreAudio, "-framework", Security, "-framework", SystemConfiguration); PRODUCT_BUNDLE_IDENTIFIER = "lx.music.mobile"; PRODUCT_MODULE_NAME = LXMusic; PRODUCT_NAME = "LX Music"; SWIFT_OBJC_BRIDGING_HEADER = "LXMusic/Core.h"; TARGETED_DEVICE_FAMILY = "1,2";};};
+	};
+	rootObject = A00000000000000000000001;
+}

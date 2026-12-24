@@ -87,7 +87,7 @@ try {
   assert.ok((await shot('single')).desk.frame[3] < h)
   await lyric({ mode: 'translation', played: '#FF8A3D' })
   await shot('translation', 'hover')
-  for (const mode of ['flow', 'steps', 'tilt']) {
+  for (const mode of ['flow', 'steps', 'tilt', 'live']) {
     await lyric({ mode })
     await shot(mode)
   }
@@ -96,6 +96,18 @@ try {
   const tall = (await shot('vertical', 'hover')).desk.frame
   assert.ok(tall[3] === 760 || tall[3] === all[3], 'runs down')
   assert.ok(tall[0] > all[0] + all[2] / 2, 'on the right')
+  for (const mode of ['flow', 'steps', 'tilt', 'live']) {
+    await lyric({ mode })
+    const [, , wide, long] = (await shot('vertical-' + mode)).desk.frame
+    assert.ok(long > wide, mode + ' runs down')
+  }
+  // The buttons stand towards the middle of the screen, so the lyrics reach its edges. Most of the window is on
+  // this screen: there may be others beside it.
+  await lyric({ mode: 'double', place: [Math.round(all[0] + all[2] - 90), Math.round(all[1] + 40)] })
+  const right = (await shot('right-edge', 'hover')).desk.frame
+  assert.equal(right[0] + right[2], all[0] + all[2])
+  await lyric({ place: [Math.round(all[0] - 40), Math.round(all[1] + 40)] })
+  assert.equal((await shot('left-edge', 'hover')).desk.frame[0], all[0])
   await lyric({ vertical: false, size: 48, width: 500, locked: true, on_top: false, fullscreen_hide: false, place: [40, -60] })
   const locked = (await shot('locked', 'hover')).desk
   assert.deepEqual([locked.through, locked.level, locked.frame.slice(0, 3)], [true, 0, [40, 0, 500]])
@@ -105,6 +117,16 @@ try {
   await cmd('desktop-lyric', { action: { op: 'reset' } })
   assert.deepEqual((await shot('reset', 'hover')).desk.frame, first.desk.frame)
 
+  // A button says what it does once the mouse has rested on it, in the language of the interface.
+  const rested = await shot('hint', 'desk 260 18')
+  assert.ok(rested.hint.visible && rested.hint.through && !rested.hint.key, 'the hint is there')
+  assert.ok(rested.hint.frame[1] + rested.hint.frame[3] <= y, 'above the buttons')
+  await cmd('activate-plugin', { plugin_id: 'language.en-us' })
+  assert.ok((await shot('hint-en', 'desk 260 18')).hint.visible)
+  // 播放 and Play are as wide as each other.
+  assert.ok(!(await readFile(join(shots, 'hint-hint.png'))).equals(await readFile(join(shots, 'hint-en-hint.png'))), 'in English now')
+  await cmd('activate-plugin', { plugin_id: 'language.zh-cn' })
+  assert.equal((await shot('no-hint', 'desk 60 110')).hint, undefined)
   // The mouse is only told to be there: buttons, moving, and pulling one end.
   await shot('press', 'desk 260 18 0 0')
   await until('the button plays', s => s.playback.playing)
@@ -116,6 +138,10 @@ try {
   assert.deepEqual((await shot('shorter', 'desk 757 100 -160 0')).desk.frame, [x + 60, y - 200, w - 160, h])
   assert.deepEqual((await shot('longer', 'desk 2 100 -40 0')).desk.frame, [x + 20, y - 200, w - 120, h])
   assert.equal((await state()).desktop_lyric.width, w - 120)
+  // Carried to the top, the buttons come below the lyrics.
+  await shot('top', `desk 100 100 0 ${-Math.round(all[3])}`)
+  assert.equal((await shot('top2', 'hover')).desk.frame[1], all[1])
+  await lyric({ place: [x + 20, y - 200] })
   await shot('lock', `desk ${(w - 120) / 2 + 90} 18 0 0`)
   assert.equal((await state()).desktop_lyric.locked, true)
   await cmd('desktop-lyric', { action: { op: 'reset' } })

@@ -242,7 +242,7 @@
 
   // Plugins of the user get the player in place of a platform.
   const now = { track: null, playing: false, position: 0, volume: 0, line: null }
-  const hearers = { track: [], state: [], line: [] }
+  const hearers = Object.create(null)
   const actions = new Map()
   const orders = new Map()
   const kept = about.store && typeof about.store === 'object' ? about.store : {}
@@ -254,21 +254,190 @@
     } catch (error) { fail(error) }
   }
   const save = () => { emit('store', { data: kept }) }
+  const works = run => { if (typeof run !== 'function') throw new TypeError('A function is required'); return run }
+  const order = (kind, data) => {
+    const key = ++last
+    emit(kind, Object.assign({ key }, data))
+    return new Promise((resolve, reject) => { orders.set(key, { resolve, reject }) })
+  }
+  // What it answers for others: every function has a name on the bus of the player.
+  const offers = new Map()
+  const provide = (name, run, when, about) => {
+    const n = ++last
+    offers.set(n, works(run))
+    emit('offer', { n, name: String(name), when: when || {}, about: about ? String(about) : '' })
+  }
+  const answer = async ({ ask, n, args }) => {
+    try {
+      const value = await offers.get(n)(args, (changed = args) => order('usual', { of: ask, args: changed === null ? {} : changed }))
+      emit('reply', value === undefined ? { of: ask, pass: true } : { of: ask, value })
+    } catch (error) { emit('reply', { of: ask, error: message(error) }) }
+  }
+  // What it shows. Functions stay here, the player gets their numbers and calls them back.
+  const hands = new Map()
+  // Numbers from the last drawing still count: somebody may be pressing just now.
+  const fresh = scope => { const before = hands.get(scope); hands.set(scope, [new Map(), before ? before[0] : new Map()]) }
+  const hand = (scope, run) => { const n = ++last; hands.get(scope)[0].set(n, run); return about.id + '#' + n }
+  const pageId = id => { id = String(id); return id.includes('/') || id.startsWith('lx:') ? id : about.id + '/' + id }
+  const text = value => value === undefined || value === null ? '' : String(value)
+  // `$value` in a command stands for what the user chose.
+  const filled = (part, value) => part === '$value' ? value : Array.isArray(part) ? part.map(p => filled(p, value)) : part && typeof part === 'object' ? Object.fromEntries(Object.entries(part).map(([k, v]) => [k, filled(v, value)])) : part
+  const deed = (scope, from, read) => {
+    const act = {}, does = from.do
+    if (typeof does === 'function') act.run = hand(scope, (value, about) => does(read ? read(value) : value, about))
+    else if (does) act.run = hand(scope, value => filled(typeof does === 'string' ? { cmd: does } : does, read ? read(value) : value))
+    if (from.page) { act.page = pageId(from.page); act.args = from.args || {} }
+    if (from.url) act.url = String(from.url)
+    return act
+  }
+  const CONTROLS = ['switch', 'choice', 'input', 'slider', 'color', 'button']
+  const control = (scope, from) => {
+    const kind = CONTROLS.find(name => from[name] !== undefined && from[name] !== null)
+    if (!kind) return null
+    const is = from[kind], out = { kind, icon: text(from.icon), unit: text(from.unit), hint: text(from.hint), off: !!from.off, value: from.value }
+    let read
+    if (kind === 'button') out.label = is === true ? text(from.name) : text(is)
+    else if (kind === 'switch') out.value = !!is
+    else if (kind === 'color') out.value = text(is)
+    else if (kind === 'input') { out.value = text(is); out.number = typeof is === 'number' || !!from.number; if (out.number) read = Number }
+    else if (kind === 'slider') { const [low, high, step] = is; Object.assign(out, { low, high, step: step || 1, value: Number(from.value ?? low) }); read = Number }
+    else {
+      const all = (Array.isArray(is) ? is : Object.entries(is)).map(o => Array.isArray(o) ? o : o && typeof o === 'object' ? [o.value, o.name] : [o, o])
+      out.options = all.map(([value, name]) => [text(value), text(name ?? value)])
+      out.value = text(from.value)
+      read = value => { const found = all.find(o => text(o[0]) === String(value)); return found ? found[0] : value }
+    }
+    out.act = deed(scope, from, read)
+    return out
+  }
+  const row = (scope, from) => {
+    const out = { kind: 'row', name: text(from.name), note: text(from.note), icon: text(from.icon), cover: text(from.cover) }
+    out.controls = (from.controls || [from]).map(c => control(scope, c)).filter(Boolean)
+    if (!out.controls.length) out.act = deed(scope, from)
+    return out
+  }
+  const block = (scope, from) => {
+    if (typeof from !== 'object') return { kind: 'text', name: String(from) }
+    const has = name => from[name] !== undefined && from[name] !== null, list = (name, run) => Array.from(from[name] || []).filter(Boolean).slice(0, 1000).map(run)
+    if (has('group')) return { kind: 'group', name: text(from.group), note: text(from.note), items: list('items', b => block(scope, b)) }
+    if (has('title')) return { kind: 'title', name: text(from.title), note: text(from.note) }
+    if (has('text')) return { kind: 'text', name: text(from.text) }
+    if (has('buttons')) return { kind: 'buttons', controls: list('buttons', b => control(scope, b.button === undefined ? Object.assign({ button: true }, b) : b)) }
+    if (has('songs')) return { kind: 'songs', name: text(from.name), songs: list('songs', s => s) }
+    if (has('tiles')) return { kind: 'tiles', items: list('tiles', t => ({ kind: 'tile', name: text(t.name), note: text(t.note), icon: text(t.icon), cover: text(t.cover), act: deed(scope, t) })) }
+    if (has('image')) return { kind: 'image', cover: text(from.image), name: text(from.name), act: deed(scope, from) }
+    if (has('progress')) return { kind: 'progress', name: text(from.name), note: text(from.note), value: Number(from.progress) || 0 }
+    if (has('html')) return { kind: 'html', name: text(from.html), value: Number(from.height) || 0, data: from.data === undefined ? null : from.data, act: deed(scope, from) }
+    if (from.rule) return { kind: 'rule' }
+    return row(scope, from)
+  }
+  const added = [], changed = []
+  let style = '', told = false, heeds = false
+  // Everything goes at once when the plugin has done what it does now.
+  const tellUi = () => {
+    if (!heeds) { heeds = true; provide('press:' + about.id, press, {}, '') }
+    if (told) return
+    told = true
+    Promise.resolve().then(() => {
+      told = false
+      fresh('ui')
+      const where = item => ({ before: text(item.before), after: text(item.after) })
+      try {
+        const entries = added.map(({ at, item }) => Object.assign(block('ui', item), { at }, where(item)))
+        const changes = changed.map(({ what, item }) => {
+          const one = control('ui', item)
+          return Object.assign({ what, hide: !!item.hide, name: item.name === undefined ? null : text(item.name), note: item.note === undefined ? null : text(item.note), controls: one ? [one] : [], act: one ? {} : deed('ui', item) }, where(item))
+        })
+        emit('ui', { entries, changes, style })
+      } catch (error) { emit('error', { message: message(error) }) }
+    })
+  }
+  const press = async ({ run, value, songs, list }) => {
+    const n = Number(run)
+    let does
+    for (const [now, before] of hands.values()) does = does || now.get(n) || before.get(n)
+    if (!does) throw new Error('这里刚刚变了，请再点一次')
+    let said = await does(value, { songs: songs || [], song: (songs || [])[0] || null, list: list || null })
+    if (said && typeof said === 'object' && said.cmd) said = await player.run(said)
+    if (said && typeof said === 'object' && said.page) return { page: pageId(said.page), args: said.args || {} }
+    return { text: typeof said === 'string' ? said : '' }
+  }
+  // Kept by a plugin that wants to change or take back what it did.
+  const item = (list, made) => {
+    list.push(made); tellUi()
+    return {
+      update(more) { Object.assign(made.item, more); tellUi() },
+      remove() { const i = list.indexOf(made); if (i >= 0) { list.splice(i, 1); tellUi() } },
+    }
+  }
+  const page = (made, parent, tabs, title) => {
+    const id = about.id + '/' + made.id
+    if (made.id === undefined || String(made.id).includes('/')) throw new Error('A page needs an id without /')
+    const children = made.pages || []
+    const beside = children.length ? children.map(p => [about.id + '/' + p.id, text(p.name || p.id)]) : tabs || []
+    const show = typeof made.show === 'function' ? made.show : children.length && typeof children[0].show === 'function' ? children[0].show : null
+    if (!show) throw new Error('A page needs a function show')
+    tellUi()
+    provide('page:' + id, async args => {
+      const scope = id + stringify(args), made_of = await show(args || {})
+      fresh(scope)
+      if (hands.size > 40) hands.delete(Array.from(hands.keys()).find(k => k !== 'ui' && k !== scope))
+      return { name: text(title || made.name || made.id), note: text(made.note), parent: parent || '', tabs: beside, every: Number(made.every) || 0, blocks: [].concat(made_of ?? []).flat().filter(b => b !== null && b !== undefined && b !== false && b !== '').map(b => block(scope, b)) }
+    }, {}, text(made.name))
+    for (const child of children) page(child, id, beside, made.name)
+  }
+  const PARTS = ['search', 'songlists', 'songlist', 'open', 'plaza', 'tags', 'chart', 'hot', 'tips', 'url', 'lyrics', 'cover', 'comments']
   const player = {
     version: '1.0.0',
     info: { id: about.id, name: about.name, version: about.version },
     now,
     on(name, run) {
-      if (!hearers[name]) throw new Error('The event is not supported: ' + name)
-      if (typeof run !== 'function') throw new TypeError('A function is required')
-      hearers[name].push(run)
+      name = String(name)
+      hearers[name] = (hearers[name] || []).concat(works(run))
       return () => { hearers[name] = hearers[name].filter(other => other !== run) }
     },
-    run(cmd) {
-      const key = ++last
-      emit('run', { key, cmd: typeof cmd === 'string' ? { cmd } : cmd })
-      return new Promise((resolve, reject) => { orders.set(key, { resolve, reject }) })
+    run: cmd => order('run', { cmd: typeof cmd === 'string' ? { cmd } : cmd }),
+    provide(name, run, options) { provide(name, run, options && options.when, options && options.about) },
+    call: (name, args) => order('call', { name: String(name), args: args === undefined ? {} : args }),
+    emit(name, data) { emit('say', { name: String(name), data: data === undefined ? null : data }) },
+    command(name, run) { provide('command:' + name, run) },
+    platform(about) {
+      const { id, name, short, links, charts, sorts } = about
+      for (const part of Object.keys(about)) if (typeof about[part] === 'function' && !PARTS.includes(part)) throw new Error('A platform has no function ' + part)
+      emit('platform', { id: String(id), name: String(name || id), short: String(short || name || id), links: links || [], charts: charts || [], sorts: sorts || [] })
+      for (const part of PARTS) if (typeof about[part] === 'function') provide(part, (args, usual) => about[part](args, usual), { source: String(id) })
     },
+    mode({ id, name, next }) {
+      const mode = about.id + '/' + id
+      works(next)
+      emit('mode', { id: mode, name: String(name || id) })
+      provide('next', next, { mode })
+    },
+    // New places and other looks.
+    page(made) {
+      page(made)
+      if (made.at !== false && made.at !== null) return item(added, { at: text(made.at || 'side'), item: { name: made.name || made.id, icon: made.icon, note: made.at && made.note, before: made.before, after: made.after, page: made.id } })
+    },
+    add: (at, made) => item(added, { at: String(at), item: Object.assign({}, made) }),
+    change: (what, made) => item(changed, { what: String(what), item: Object.assign({}, made) }),
+    // A program on this computer. The user has to allow it, and it must be in the manifest.
+    program(name, args) {
+      const n = ++last, runs = { line: [], output: [], error: [], exit: [] }
+      programs.set(n, runs)
+      emit('start', { n, name: String(name), args: (args || []).map(String) })
+      const write = data => emit('write', { n, text: String(data) })
+      return {
+        write, send: value => write(stringify(value) + '\n'),
+        on(what, run) { if (!runs[what]) throw new Error('A program has line, output, error and exit'); runs[what].push(works(run)) },
+        stop() { programs.delete(n); emit('stop', { n }) },
+      }
+    },
+    // Plays the songs in place of the engine of the player.
+    engine(does) { engine = does; works(does.load); emit('engine', {}) },
+    playing(report) { emit('playing', { report: Object.assign({ turn }, report) }) },
+    style(css) { style = String(css || ''); tellUi() },
+    refresh(id) { emit('fresh', { page: id === undefined ? '' : pageId(id) }) },
+    open(id, args) { emit('go', { page: pageId(id), args: args || {} }) },
     notice(text) { emit('notice', { text: String(text) }) },
     action(name, run) {
       if (typeof run !== 'function') throw new TypeError('A function is required')
@@ -285,15 +454,32 @@
     fetch: (url, options) => new Promise((resolve, reject) => { request(url, options, (error, response) => { error ? reject(error) : resolve(response) }) }),
     utils: lx.utils,
   }
-  const inform = ({ event, data, done, error, message: text, act }) => {
-    if (event) {
-      if (event === 'state') Object.assign(now, data)
+  const programs = new Map()
+  let engine = null, turn = 0
+  const inform = ({ event, own, data, done, error, value, message: text, act, ask, n, args, program, from, line, exit, engine: order_ }) => {
+    if (program) {
+      const runs = programs.get(program)
+      if (!runs) return
+      if (from) return runs[from].forEach(run => safely(run, line))
+      programs.delete(program)
+      runs.exit.forEach(run => safely(run, exit, error))
+    } else if (order_) {
+      const { op } = order_
+      if (op === 'load') turn = order_.turn
+      // It is about the song before.
+      else if (order_.turn !== turn) return
+      const failed = e => { console.log(message(e)); if (op === 'load') player.playing({ error: message(e) }) }
+      if (typeof engine[op] === 'function') try { Promise.resolve(engine[op](op === 'load' ? order_ : order_.value)).catch(failed) } catch (e) { failed(e) }
+    } else if (ask) answer({ ask, n, args })
+    else if (event) {
+      if (own) { /* Another plugin says something. */ }
+      else if (event === 'state') Object.assign(now, data)
       else now[event] = data
       for (const run of hearers[event] || []) safely(run, data)
     } else if (done) {
       const order = orders.get(done)
       orders.delete(done)
-      if (order) error ? order.reject(new Error(error)) : order.resolve(text)
+      if (order) error ? order.reject(new Error(error)) : order.resolve(value === undefined ? text : value)
     } else if (actions.has(act)) safely(actions.get(act))
   }
 

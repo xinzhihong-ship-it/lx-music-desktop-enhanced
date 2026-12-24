@@ -5,12 +5,21 @@ use std::path::{Path, PathBuf};
 
 const MOST: usize = 3000;
 const MUSIC: [&str; 14] = ["mp3", "flac", "wav", "m4a", "ogg", "oga", "opus", "aac", "aiff", "aif", "alac", "ape", "mp4", "wma"];
-const PICTURES: [&str; 6] = ["jpg", "jpeg", "png", "webp", "bmp", "gif"];
+const PICTURES: [&str; 9] = ["jpg", "jpeg", "png", "webp", "gif", "mp4", "m4v", "mov", "webm"];
 
 fn home() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).filter(|p| p.is_absolute())
 }
+static OFFERED: std::sync::Mutex<Vec<(String, PathBuf)>> = std::sync::Mutex::new(Vec::new());
+/// Folders with the names the user knows, instead of the usual ones. Phones say where theirs are.
+pub fn offer(all: Vec<(String, PathBuf)>) {
+    *OFFERED.lock().unwrap_or_else(|e| e.into_inner()) = all;
+}
 fn places() -> Vec<Value> {
+    let offered = OFFERED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if !offered.is_empty() {
+        return offered.into_iter().filter(|p| p.1.is_dir()).map(|(name, path)| json!({ "name": name, "path": path })).collect();
+    }
     let mut all: Vec<(String, PathBuf)> = Vec::new();
     if let Some(home) = home() {
         all.push(("个人文件夹".into(), home.clone()));

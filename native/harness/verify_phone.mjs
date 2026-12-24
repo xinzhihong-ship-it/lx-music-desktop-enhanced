@@ -1,0 +1,172 @@
+// The page on phones and in cars: which view it takes, that nothing sticks out at the usual sizes, the key that goes
+// back, what the app is asked for before it is needed, and settings that a phone has no use for.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync } from 'node:fs'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+
+const root = await mkdtemp(join(tmpdir(), 'lx-phone-')), music = join(root, 'music')
+const exe = process.env.LX_TEST_EXE || fileURLToPath(new URL('./target/release/lx-harness.exe', import.meta.url))
+await mkdir(join(root, 'plugins')); await mkdir(music)
+const wav = Buffer.alloc(44 + 44100 * 2 * 60)
+wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22)
+wav.writeUInt32LE(44100, 24); wav.writeUInt32LE(88200, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40)
+await writeFile(join(music, '一首名字特别长长长长长长长长长长长长长长长长长长长长长长的歌 - 甲.wav'), wav)
+
+const child = spawn(exe, ['--headless', '--web', '--bind', '127.0.0.1:0', '--plugins-dir', join(root, 'plugins'), music], { env: { ...process.env, LX_NATIVE_DATA_DIR: root, APPDATA: root, HOME: root, LX_NULL_AUDIO: '1' }, windowsHide: true })
+let browser
+try {
+  const [line] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(15000) })
+  const web = line.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0]
+  const chrome = [process.env.LX_CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(p => p && existsSync(p))
+  if (!chrome) { console.log('no browser here, skipped'); process.exitCode = 0 }
+  else {
+    browser = spawn(chrome, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'chrome')}`, 'about:blank'])
+    const ws = await new Promise(r => { let t = ''; browser.stderr.on('data', d => { t += d; const m = t.match(/ws:\/\/\S+/); if (m) r(m[0]) }) })
+    const tab = (await (await fetch(`http://127.0.0.1:${new URL(ws).port}/json/list`)).json()).find(t => t.type === 'page')
+    const wire = new WebSocket(tab.webSocketDebuggerUrl); await once(wire, 'open')
+    let id = 0
+    const waits = new Map(), broken = []
+    const call = (method, params = {}) => new Promise(r => { waits.set(++id, r); wire.send(JSON.stringify({ id, method, params })) })
+    wire.onmessage = e => { const m = JSON.parse(e.data); waits.get(m.id)?.(m.result || m.error); if (m.method === 'Runtime.exceptionThrown') broken.push(m.params.exceptionDetails.exception?.description) }
+    const run = async code => { const r = await call('Runtime.evaluate', { expression: `(async()=>{${code}})()`, awaitPromise: true, returnByValue: true }); assert.ok(!r.exceptionDetails, r.exceptionDetails?.exception?.description); return r.result?.value }
+    const size = (w, h) => call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: true }).then(() => sleep(250))
+    const open = async (agent, w, h, system = 'android', path = '') => {
+      await call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/130.0.0.0 ' + agent })
+      await size(w, h)
+      await call('Page.navigate', { url: web + path }); await sleep(300)
+      for (let i = 0; i < 60 && !await run('return typeof snap!=="undefined" && !!snap'); i++) await sleep(100)
+      // The player runs here; the page is told that this is a phone. What it asks the app is written down.
+      await run(`window.asked=[]; const real=window.fetch; window.fetch=(u,o)=>{ if(String(u).startsWith('/api/window?do=')){ asked.push(String(u).slice(15)); return Promise.resolve(new Response('{"ok":true}')) } return real(u,o) }
+        const old=take; take=s=>{ if(s){ s.system='${system}'; s.platform='${system === 'android' ? 'Android' : 'iOS'} App + Web' } return old(s) }; snap=null; shown=undefined`.replace('; shown=undefined', '')
+        + `; revision++; const d=await (await real('/api/snapshot')).json(); take(d); applyTheme(); render()`)
+      await sleep(200)
+    }
+    await call('Runtime.enable'); await call('Page.enable')
+    await call('Emulation.setTouchEmulationEnabled', { enabled: true }); await call('Emulation.setEmulatedMedia', { features: [{ name: 'hover', value: 'none' }] })
+    const look = () => run(`return document.documentElement.className.split(' ').filter(c=>['car','drive','on-phone'].includes(c)).sort().join()`)
+    /** Nothing may be wider than the screen, and the keys have to be where a finger finds them. */
+    const fits = async name => {
+      const r = await run(`const W=innerWidth,H=innerHeight, seen=e=>{const r=e.getBoundingClientRect(),c=getComputedStyle(e);return r.width&&r.height&&c.visibility!=='hidden'&&e.offsetParent!==null?r:null}
+        const out=[]; if(document.documentElement.scrollWidth>W+1) out.push('page '+document.documentElement.scrollWidth)
+        const play=[...document.querySelectorAll('#playBtn, .now-keys button:nth-child(3)')].map(seen).find(Boolean)
+        if(!play||play.right>W+1||play.bottom>H+1||play.left<0||play.width<40) out.push('play '+JSON.stringify(play))
+        const tabs=[...document.querySelectorAll('#tabs button')].map(seen).filter(Boolean); if(tabs.length&&(tabs.length!==5||tabs.some(t=>t.right>W+1||t.bottom>H+1||t.top<-1))) out.push('tabs')
+        const st=document.getElementById('stage'); if(st.scrollWidth>st.clientWidth+1) out.push('stage '+st.scrollWidth+'>'+st.clientWidth)
+        return out`)
+      assert.deepEqual(r, [], name)
+    }
+
+    await open('LXMusicApp/0.1.0', 390, 844)
+    await run(`await sendCmd({cmd:'play-track',track_id:snap.tracks[0].id}); return 1`)
+    const PAGES = ['home', 'charts', 'shelf', 'library', 'search', 'settings', 'lyrics', 'effects', 'downloads', 'sync', 'plugins']
+    for (const [w, h, agent, want] of [[390, 844, '', 'on-phone'], [320, 568, '', 'on-phone'], [844, 390, '', 'car,on-phone'], [667, 375, '', 'car,on-phone'], [1024, 600, ' LXMusicCar', 'car,drive,on-phone'], [800, 480, ' LXMusicCar', 'car,drive,on-phone'], [1920, 720, ' LXMusicCar', 'car,drive,on-phone'], [1180, 820, '', 'on-phone']]) {
+      await open('LXMusicApp/0.1.0' + agent, w, h)
+      assert.equal(await look(), want, `${w}×${h}`)
+      for (const page of PAGES) { await run(`setPage('${page}')`); await sleep(60); await fits(`${page} at ${w}×${h}`) }
+    }
+    console.log('views and sizes ok')
+
+    // A finger on the progress bar: at once, however it is held. Choosers open the player's own list.
+    await open('LXMusicApp/0.1.0', 390, 844)
+    await run(`page!=='lyrics'&&toggleLyricsStage(); if(!snap.playback.playing) await sendCmd({cmd:'toggle-play'})`); await sleep(400)
+    const touch = async (points, hold = 60) => {
+      const to = (type, p) => call('Input.dispatchTouchEvent', { type, touchPoints: p ? [{ x: p[0], y: p[1] }] : [] })
+      await to('touchStart', points[0]); for (const p of points.slice(1)) { await sleep(16); await to('touchMove', p) }
+      await sleep(hold); await to('touchEnd')
+    }
+    const middle = sel => run(`const r=document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]`)
+    const [x, y, w] = await run(`const r=document.querySelector('.now input').getBoundingClientRect();return [r.x,r.y+r.height/2,r.width]`)
+    for (const [what, part, points, hold] of [['a tap', .5, [[.5, 0]]], ['another', .2, [[.2, 0]]], ['one that slips', .7, [[.7, 0], [.7, 8], [.7, 16]]], ['a long one', .3, [[.3, 0]], 1400], ['drawn along', .6, [[.1, 0], [.4, 0], [.6, 0]], 1200], ['a little above', .4, [[.4, -13]]]]) {
+      await touch(points.map(([a, b]) => [x + w * a, y + b]), hold); await sleep(250)
+      const now = await run(`return (await (await fetch('/api/snapshot')).json()).playback.position_ms/1000`)
+      assert.ok(Math.abs(now - part * 60) < 3, `${what}: ${now} s instead of ${part * 60}`)
+    }
+    await touch([await middle('.now [data-path=quality]')]); await sleep(300)
+    assert.ok(await run(`return [...document.querySelectorAll('.menu button')].some(b=>b.innerText.includes('FLAC'))`), 'the list of the player')
+    await touch([await run(`const r=[...document.querySelectorAll('.menu button')].find(b=>b.innerText.includes('FLAC')).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]`)]); await sleep(300)
+    assert.deepEqual(await run(`return [snap.playback.preferred_quality,!!document.querySelector('.menu')]`), ['flac', false])
+    await touch([await middle('.lyr-icon:last-of-type')]); await sleep(300)
+    const menuText = await run(`return document.querySelector('.menu').innerText`)
+    for (const word of ['音质', '播放速度', '显示方式', '译文', '罗马音', '歌词时间', '音效']) assert.ok(menuText.includes(word), word)
+    assert.equal(await run('return phoneBack()'), true)
+    await touch([await middle('.lyr-icon')]); await sleep(200); assert.notEqual(await run('return page'), 'lyrics')
+    // A finger that moves over a chooser is scrolling.
+    await run(`settingsTab='play';setPage('settings')`); await sleep(200)
+    const [cx, cy] = await middle('[data-path=quality]')
+    await touch([[cx, cy], [cx, cy - 20], [cx, cy - 60]]); await sleep(250); assert.equal(await run(`return !!document.querySelector('.menu')`), false)
+    console.log('fingers ok')
+
+    // Turned about, the same page takes the other view and back. The setting wins over what the device says.
+    await open('LXMusicApp/0.1.0', 390, 844)
+    await size(844, 390); assert.equal(await look(), 'car,on-phone')
+    await size(390, 844); assert.equal(await look(), 'on-phone')
+    await size(1024, 600); assert.equal(await look(), 'on-phone')
+    await run(`await sendCmd(options({car:'on'}))`); assert.equal(await look(), 'car,drive,on-phone')
+    await run(`await sendCmd(options({car:'off'}))`); assert.equal(await look(), 'on-phone')
+    await run(`await sendCmd(options({car:'auto'}))`)
+    await size(390, 844)
+
+    // Going back: what is open first, then the pages, and at the beginning the app may leave.
+    const back = () => run('return phoneBack()')
+    await run(`visited.length=0; setPage('home'); setPage('shelf'); setPage('settings'); setPage('lyrics'); showQueue(true); menu('x',[['a',()=>{}]])`)
+    assert.equal(await back(), true); assert.equal(await run(`return !!document.querySelector('dialog[open]')`), false)
+    assert.equal(await back(), true); assert.equal(await run('return queueBox.open'), false)
+    for (const page of ['settings', 'shelf', 'home']) { assert.equal(await back(), true, page); assert.equal(await run('return page'), page) }
+    assert.equal(await back(), false)
+    await run('openNav(true)'); assert.equal(await back(), true); assert.equal(await back(), false)
+    // A question that is closed this way counts as no.
+    await run(`window.said='open'; ask('名字','').then(v=>{said=v})`); await sleep(100)
+    assert.equal(await back(), true); await sleep(100)
+    assert.ok(await run('return said==null||said===false'))
+    console.log('going back ok')
+
+    // The app is asked once, before the command goes out, and a no is told.
+    await run(`window.sent=null; sendCmd({cmd:'record',action:{op:'toggle'}}).then(r=>{sent=r.ok})`); await sleep(150)
+    assert.deepEqual(await run('return [asked,sent,snap.record.on]'), [['need-microphone'], null, false])
+    await run(`phoneSays('microphone',false)`); await sleep(100)
+    assert.deepEqual(await run('return [sent,snap.record.on]'), [false, false])
+    assert.match(await run(`return document.getElementById('toast').textContent`), /麦克风权限/)
+    await run(`sendCmd({cmd:'record',action:{op:'toggle'}}).then(r=>{sent=r.ok})`); await sleep(80); await run(`phoneSays('microphone',true)`); await sleep(300)
+    assert.deepEqual(await run('return [sent,snap.record.on]'), [true, true])
+    await run(`await sendCmd({cmd:'record',action:{op:'toggle'}}); asked.length=0`)
+    await run(`sendCmd({cmd:'desktop-lyric',action:{op:'show',on:true}})`); await sleep(80)
+    assert.deepEqual(await run('return asked'), ['need-overlay']); await run(`phoneSays('overlay',false);asked.length=0`)
+    // Older systems answer both questions about files at once.
+    await run(`window.may=null; phoneMay('all-files').then(v=>{may=v})`); await sleep(50); await run(`phoneSays('files',true)`); await sleep(50)
+    assert.equal(await run('return may'), true)
+    await run('phoneEdges(30,0,20,0)')
+    assert.deepEqual(await run(`const c=getComputedStyle(html0);return ['top','bottom'].map(s=>c.getPropertyValue('--safe-'+s))`), ['30px', '20px'])
+    await fits('with a hole at the top')
+    console.log('permissions and edges ok')
+
+    // Settings: nothing that only a computer has.
+    const texts = async () => { const all = []; for (const tab of ['play', 'look', 'desktop', 'download', 'link']) all.push(await run(`settingsTab='${tab}';setPage('settings');render();return document.getElementById('stage').innerText`)); return all.join('\n') }
+    let all = await texts()
+    assert.equal(await run(`return document.getElementById('sideSwitch').hidden`), true, 'no other way to open it')
+    for (const word of ['快捷键', 'MPV', 'OBS', '歌词岛', 'Stdio', '调整布局', '播放时阻止电脑睡眠', '托盘', '打开网页']) assert.ok(!all.includes(word), word)
+    for (const word of ['车机模式', '在车载屏幕上显示歌词', '开机后自动启动', '读取全部文件', '显示桌面歌词', '麦克风']) assert.ok(all.includes(word), word)
+    await open('LXMusicApp/0.1.0', 390, 844, 'ios')
+    all = await texts()
+    for (const word of ['开机后自动启动', '读取全部文件']) assert.ok(!all.includes(word), word)
+    assert.ok(all.includes('车机模式'))
+    await open('', 1300, 800, 'windows')
+    assert.equal(await run(`return html0.classList.contains('on-phone')||html0.classList.contains('car')`), false)
+    // The browser of a car that says nothing about itself.
+    await open('', 1280, 720, 'linux', '/?car')
+    assert.equal(await look(), 'car,drive'); await fits('a browser with ?car')
+    await run('sessionStorage.clear()')
+    assert.deepEqual(broken, [])
+    console.log('settings ok')
+    wire.close()
+  }
+} finally {
+  browser?.kill(); child.kill()
+  await sleep(400)
+  await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 }).catch(() => {})
+}

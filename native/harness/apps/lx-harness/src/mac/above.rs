@@ -28,7 +28,7 @@ pub struct Screen {
 }
 
 /// Four numbers that a method returns. Intel has another entry for these.
-unsafe fn four(to: Id, name: &str) -> Rect {
+pub unsafe fn four(to: Id, name: &str) -> Rect {
     let entry = if cfg!(target_arch = "x86_64") { c"objc_msgSend_stret" } else { c"objc_msgSend" };
     let call: unsafe extern "C" fn(Id, Sel) -> Rect = std::mem::transmute(libc::dlsym(libc::RTLD_DEFAULT, entry.as_ptr()));
     call(to, sel(name))
@@ -183,6 +183,7 @@ pub fn begin() {
     unsafe {
         overlay_class();
         desk::register();
+        hint::register();
         island::register();
         system::register();
         later("lxFollow:", 0.1);
@@ -196,6 +197,7 @@ pub unsafe extern "C" fn follow(_: Id, _: Sel, _: Id) {
             None => FAR.lock().unwrap_or_else(|e| e.into_inner()).take(),
         };
         if let Some((snap, when)) = seen {
+            speak(&snap.language);
             let island_on = snap.plugins.iter().any(|p| p.enabled && p.manifest.id == island::ID);
             OPEN.store(snap.playback.desktop_lyrics_open, Ordering::Relaxed);
             ISLAND.store(island_on, Ordering::Relaxed);
@@ -310,8 +312,8 @@ unsafe fn pull(w: Id, view: Id, [x, y, dx, dy]: [f64; 4]) {
 }
 
 /// For checks (`LX_OVERLAY_SHOTS` is a folder): the file `want` there holds a name, and after it `hover` if the
-/// mouse shall seem to be there, or `desk x y dx dy` (or `island`) to press and pull. Then both windows are
-/// saved under the name, with what is known of them.
+/// mouse shall seem to be there, or `desk x y` (or `island`) to rest it there, or `desk x y dx dy` to press and
+/// pull. Then the windows are saved under the name, with what is known of them.
 unsafe fn photograph() {
     static FOLDER: OnceLock<Option<PathBuf>> = OnceLock::new();
     static NEXT: Mutex<Option<(String, Instant)>> = Mutex::new(None);
@@ -326,11 +328,17 @@ unsafe fn photograph() {
             Some(&"desk") => desk::window(),
             Some(&"island") => island::window(),
             // A key as the system would tell it.
+            Some(&"press") => { if let [x, y] = at[..] { frame::press(x, y) }; None }
+            Some(&"size") => { if let [w, h] = at[..] { frame::resize(w, h) }; None }
             Some(&"key") => { system::press(words.get(2).copied().unwrap_or_default()); None }
             _ => None,
         };
-        match (on, at.as_slice().try_into()) {
-            (Some((w, view)), Ok(way)) => pull(w, view, way),
+        match (on, at.as_slice()) {
+            (Some((w, view)), [x, y, dx, dy]) => pull(w, view, [*x, *y, *dx, *dy]),
+            (Some((w, _)), [x, y]) => {
+                let r = four(w, "frame");
+                tell(Some((r.0 + x, height() - r.1 - r.3 + y)));
+            }
             _ => tell(want.contains("hover").then_some((f64::NAN, 0.))),
         }
         // Time to grow, to fade and to draw.
@@ -341,7 +349,7 @@ unsafe fn photograph() {
     }
     let (name, _) = next.take().unwrap();
     let mut known = serde_json::Map::new();
-    for (kind, found) in [("desk", desk::window()), ("island", island::window())] {
+    for (kind, found) in [("desk", desk::window()), ("island", island::window()), ("hint", hint::window())] {
         let Some((w, view)) = found else { continue };
         let all = four(view, "bounds");
         let copy = send!(view, "bitmapImageRepForCachingDisplayInRect:", Rect => all);

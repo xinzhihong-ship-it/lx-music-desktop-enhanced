@@ -28,8 +28,12 @@ pub fn sorts(source: &str) -> &'static [(&'static str, &'static str)] {
         "tx" => &[("5", "最热"), ("2", "最新")],
         "wy" => &[("hot", "最热")],
         "mg" | "qs" => &[("recommend", "推荐")],
-        _ => &[],
+        _ => bus::platform(source).map_or(&[], |p| p.sorts),
     }
+}
+/// Every platform with a square, those of plugins last.
+pub fn sources() -> Vec<&'static str> {
+    SOURCES.into_iter().chain(bus::platforms().into_iter().map(|p| p.id).filter(|id| bus::does("plaza", id))).collect()
 }
 
 const KUWO: &str = "https://wapi.kuwo.cn/api/pc/classify/playlist";
@@ -69,6 +73,12 @@ fn rows(v: &Value) -> impl Iterator<Item = &Value> {
 
 /// The categories of a platform.
 pub fn tags(source: &str) -> Result<Tags> {
+    if bus::platform(source).is_some() && !bus::does("tags", source) {
+        return Ok(Tags::default());
+    }
+    bus::or("tags", || json!({ "source": source }), |v| Ok(bus::tags_in(&v)), || tags_here(source))
+}
+fn tags_here(source: &str) -> Result<Tags> {
     let mut out = Tags::default();
     match source {
         "kw" => {
@@ -175,7 +185,7 @@ pub(crate) fn moment(v: &Value) -> u64 {
     if (946_684_800..4_102_444_800).contains(&seconds) { seconds } else { 0 }
 }
 
-/// What two platforms only say about a single playlist.
+/// What some platforms only say about a single playlist.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Detail {
     pub created: u64,
@@ -184,14 +194,19 @@ pub struct Detail {
     pub tracks: u64,
     pub author: String,
 }
-/// Whether the pages of this platform leave the dates out.
+/// Whether pages of this platform leave the dates out: those of the square, or those of a search.
 pub fn has_details(source: &str) -> bool {
-    matches!(source, "kw" | "mg")
+    matches!(source, "kw" | "mg" | "wy")
 }
 pub fn detail(source: &str, id: u64) -> Result<Detail> {
     if source == "kw" {
         let v = json_url(&format!("https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid={id}&pn=0&rn=0&encode=utf8&keyset=pl2012&identity=kuwo&newver=1"))?;
         return Ok(Detail { created: moment(&v["ctime"]), updated: moment(&v["abstime"]), plays: plays(&v["playnum"]), ..Default::default() });
+    }
+    if source == "wy" {
+        let v = json_url(&format!("{WY}/v6/playlist/detail?id={id}&n=0&s=0"))?;
+        let v = &v["playlist"];
+        return Ok(Detail { created: moment(&v["createTime"]), updated: moment(&v["updateTime"]), plays: plays(&v["playCount"]), tracks: number(&v["trackCount"]).unwrap_or(0), author: string(&v["creator"]["nickname"]) });
     }
     let v = json_url_with(&format!("https://c.musicapp.migu.cn/MIGUM3.0/resource/playlist/v2.0?playlistId={id}"), "Referer: https://m.music.migu.cn/\r\n")?;
     let v = &v["data"];
@@ -203,6 +218,11 @@ const SIZE: u64 = 36;
 pub fn lists(source: &str, sort: &str, tag: &str, page: u64) -> Result<Lists> {
     let page = page.clamp(1, 1000);
     let sort = sorts(source).iter().find(|s| s.0 == sort).or(sorts(source).first()).ok_or("不支持该歌单平台")?.0;
+    let ask = || json!({ "source": source, "sort": sort, "tag": tag, "page": page });
+    let read = |v: Value| bus::lists_in(&v, source, page, SIZE).map(|found| Lists { more: if v["more"].is_boolean() { v["more"] == true } else { found.total > page * SIZE }, items: found.items });
+    bus::or("plaza", ask, read, || lists_here(source, sort, tag, page))
+}
+fn lists_here(source: &str, sort: &str, tag: &str, page: u64) -> Result<Lists> {
     if source == "qs" {
         let (items, more) = crate::soda::lists(if tag.is_empty() { "热门歌单" } else { tag }, page)?;
         return Ok(Lists { items, more });

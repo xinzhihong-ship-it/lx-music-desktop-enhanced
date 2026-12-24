@@ -61,7 +61,7 @@ pub fn handle_mcp_request(kernel: &Arc<Mutex<Kernel>>, raw_json: &str) -> Option
         "tools/list" => json!({
             "jsonrpc": "2.0",
             "id": id,
-            "result": { "tools": tool_definitions() }
+            "result": { "tools": all_tools(kernel) }
         }),
         "resources/list" => json!({
             "jsonrpc": "2.0",
@@ -117,7 +117,7 @@ pub fn handle_mcp_request(kernel: &Arc<Mutex<Kernel>>, raw_json: &str) -> Option
                     }
                 })
             } else {
-                match dispatch_tool(kernel, name, &args) {
+                match tool(kernel, name, &args) {
                     Ok(val) => json!({
                         "jsonrpc": "2.0",
                         "id": id,
@@ -243,6 +243,7 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
                 "lyric_offset" => KernelCommand::AdjustLyricOffset {
                     delta_ms: args.get("delta_ms").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
                     reset: args.get("reset").and_then(|v| v.as_bool()).unwrap_or(false),
+                    to_ms: args.get("to_ms").and_then(|v| v.as_i64()).map(|v| v as i32),
                 },
                 "add_to_queue" => KernelCommand::AddToPlayQueue {
                     track_id: args.get("track_id").and_then(|v| v.as_str()).unwrap_or("").into(),
@@ -419,6 +420,13 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
             let snap = k.snapshot("MCP");
             Ok(json!({ "open": snap.playback.desktop_lyrics_open, "settings": snap.desktop_lyric }))
         }
+        "lx_record" => {
+            if args.get("op").and_then(|v| v.as_str()).is_some_and(|op| op != "status") {
+                let action = serde_json::from_value(args.clone()).map_err(|e| format!("参数无效: {e}"))?;
+                k.execute(KernelCommand::Record { action })?;
+            }
+            serde_json::to_value(k.snapshot("MCP").record).map_err(|e| e.to_string())
+        }
         "lx_downloads" => {
             let mut message = None;
             if args.get("op").and_then(|v| v.as_str()).is_some_and(|op| op != "status") {
@@ -463,8 +471,15 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
                 let msg = k.execute(KernelCommand::OpenChart { source: csrc, name: cname, chart_id: cid, play })?;
                 return Ok(json!({ "message": msg }));
             }
-            if args.get("more").and_then(|v| v.as_bool()) == Some(true) {
+            let order = args["order"].as_str();
+            if let Some(order) = order {
+                k.execute(KernelCommand::Search { action: lx_contract::SearchAction::Order { order: order.into() } })?;
+            }
+            let more = args["more"] == true;
+            if more {
                 k.execute(KernelCommand::Search { action: lx_contract::SearchAction::More })?;
+            }
+            if more || order.is_some() && args["query"].as_str().is_none_or(str::is_empty) {
                 let snap = k.snapshot("MCP");
                 return Ok(json!({ "songs": snap.tracks.len(), "songlists": snap.search_songlists.len(), "search": snap.search }));
             }
@@ -523,8 +538,33 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
             let group_id = args.get("group_id").and_then(|v| v.as_str()).unwrap_or("theme").to_string();
             let slug = args.get("slug").and_then(|v| v.as_str()).ok_or("缺少 slug")?.to_string();
             let name = args.get("name").and_then(|v| v.as_str()).unwrap_or(&slug).to_string();
-            let rel = k.execute(KernelCommand::CreateUserPlugin { group_id, slug, name })?;
+            let starter = args.get("starter").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+            let rel = k.execute(KernelCommand::CreateUserPlugin { group_id, slug, name, starter })?;
             Ok(json!({ "created_path": rel }))
+        }
+        "lx_fonts" => {
+            let op = args.get("op").and_then(|v| v.as_str()).unwrap_or("status");
+            let mut message = None;
+            if op == "list" {
+                let words = args.get("words").and_then(|v| v.as_str()).unwrap_or_default().to_lowercase();
+                let mut all = k.fonts()();
+                all.retain(|f| f.family.to_lowercase().contains(&words) || f.name.to_lowercase().contains(&words));
+                return Ok(json!({ "fonts": all }));
+            }
+            if op != "status" {
+                let action = serde_json::from_value(args.clone()).map_err(|e| format!("参数无效: {e}"))?;
+                message = Some(k.execute(KernelCommand::Font { action })?);
+            }
+            let snap = k.snapshot("MCP");
+            Ok(json!({ "message": message, "font": snap.theme.font, "families": snap.theme.font_family, "own": snap.appearance.fonts }))
+        }
+        "lx_plugin_categories" => {
+            let mut message = None;
+            if args.get("op").and_then(|v| v.as_str()).is_some_and(|op| op != "status") {
+                let action = serde_json::from_value(args.clone()).map_err(|e| format!("参数无效: {e}"))?;
+                message = Some(k.execute(KernelCommand::Category { action })?);
+            }
+            Ok(json!({ "message": message, "categories": k.snapshot("MCP").sidebar_groups.iter().filter(|g| g.own).collect::<Vec<_>>() }))
         }
         "lx_scripts" => {
             let mut message = None;
@@ -616,6 +656,41 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
     }
 }
 
+/// The tools of plugins: `lx.provide('mcp', …, { when: { tool: 'name' } })`.
+fn own_tools(kernel: &Arc<Mutex<Kernel>>) -> Vec<(String, String)> {
+    let fits = |n: &str| !n.is_empty() && n.len() <= 64 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    kernel.lock().unwrap().interfaces().into_iter().filter(|i| i.name == "mcp").filter_map(|i| Some((i.when.strip_prefix("tool=").filter(|n| fits(n))?.to_owned(), i.about))).collect()
+}
+fn all_tools(kernel: &Arc<Mutex<Kernel>>) -> Value {
+    let mut all = tool_definitions();
+    if let Some(all) = all.as_array_mut() {
+        for (name, about) in own_tools(kernel) {
+            if !all.iter().any(|t| t["name"] == name) {
+                all.push(json!({ "name": name, "description": about, "inputSchema": { "type": "object", "additionalProperties": true } }));
+            }
+        }
+    }
+    all
+}
+/// Nothing holds the kernel while a plugin works: it may need it.
+fn tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Result<Value, String> {
+    let ask = |name: &str, args: Value| {
+        let caller = kernel.lock().unwrap().caller();
+        caller.ok_or("运行时未就绪")?(name, args)
+    };
+    if name == "lx_call" {
+        return match args["name"].as_str() {
+            Some(name) => ask(name, args.get("args").cloned().unwrap_or_else(|| json!({}))),
+            None => Ok(json!({ "interfaces": kernel.lock().unwrap().interfaces() })),
+        };
+    }
+    if !name.starts_with("lx_") && own_tools(kernel).iter().any(|t| t.0 == name) {
+        let mut args = if args.is_object() { args.clone() } else { json!({}) };
+        args["tool"] = name.into();
+        return ask("mcp", args);
+    }
+    dispatch_tool(kernel, name, args)
+}
 fn tool_definitions() -> Value {
     json!([
         {
@@ -651,7 +726,8 @@ fn tool_definitions() -> Value {
                     "device": { "type": "string" },
                     "enabled": { "type": "boolean" },
                     "minutes": { "type": "integer" },
-                    "delta_ms": { "type": "integer" },
+                    "delta_ms": { "type": "integer", "description": "lyric_offset: move by so many milliseconds, positive is earlier" },
+                    "to_ms": { "type": "integer", "description": "lyric_offset: put them exactly there instead" },
                     "reset": { "type": "boolean" }
                 }
             }
@@ -730,13 +806,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_accounts",
-            "description": "Signed-in music platform accounts (QQ Music, NetEase, Kugou, Bilibili). open and daily load a playlist into the current list; add puts songs of the current list into a platform playlist; scan returns a login code image the user must scan. To remove a song, open the playlist and use the remove-track-from-playlist command. Ask the user before add or logout.",
+            "description": "Signed-in music platform accounts (QQ Music, NetEase, Kugou, Bilibili, and Soda Music to read only). open and daily load a playlist into the current list; add puts songs of the current list into a platform playlist; scan returns a login code image the user must scan. To remove a song, open the playlist and use the remove-track-from-playlist command. Ask the user before add or logout.",
             "inputSchema": {
                 "type": "object",
                 "required": ["op"],
                 "properties": {
                     "op": { "type": "string", "enum": ["status", "scan", "cancel", "select", "refresh", "logout", "open", "daily", "add"] },
-                    "source": { "type": "string", "enum": ["tx", "wy", "kg", "bili"] },
+                    "source": { "type": "string", "enum": ["tx", "wy", "kg", "bili", "qs"] },
                     "wechat": { "type": "boolean", "description": "scan: sign in to QQ Music with WeChat" },
                     "id": { "type": "string", "description": "Account id" },
                     "playlist": { "type": "string", "description": "Playlist id of that account" },
@@ -772,12 +848,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_song_key",
-            "description": "Musical key of the playing song. status gives the segments with their start, key and Camelot code, and the one heard now, moved by speed and pitch. whole switches between one key for all of the song (on true; segments then has just that one) and a key for every segment (on false). note sets the key of the selected segment or of the whole song (note 0-11 from C to B, minor), split starts another segment at at_ms or at the current position, select, move and remove change segments, listen analyses the song again, restore forgets what was set by hand. set turns the hand-over to Antares Auto-Tune on (hand_over) and its retune speed (retune, 0-100).",
+            "description": "Musical key of the playing song. status gives the segments with their start, key and Camelot code, and the one heard now, moved by speed and pitch. whole switches between one key for all of the song (on true; segments then has just that one) and a key for every segment (on false). note sets the key of the selected segment or of the whole song (note 0-11 from C to B, minor); it is remembered for this song. use (own true or false) switches this song between the remembered key and the one that was found, without losing either, split starts another segment at at_ms or at the current position, select, move and remove change segments, listen analyses the song again, restore forgets what was set by hand. set turns the hand-over to Antares Auto-Tune on (hand_over) and its retune speed (retune, 0-100).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "op": { "type": "string", "enum": ["status", "open", "close", "whole", "select", "note", "split", "move", "remove", "listen", "restore", "set"] },
+                    "op": { "type": "string", "enum": ["status", "open", "close", "whole", "use", "select", "note", "split", "move", "remove", "listen", "restore", "set"] },
                     "on": { "type": "boolean", "description": "whole" },
+                    "own": { "type": "boolean", "description": "use" },
                     "index": { "type": "integer" },
                     "note": { "type": "integer", "minimum": 0, "maximum": 11 },
                     "minor": { "type": "boolean" },
@@ -803,7 +880,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_video",
-            "description": "Video of the playing song, shown on the lyrics page of the desktop app. available: the song has one (Bilibili songs, local video files, links to video files). show switches between picture with sound and sound only; quality sets the best quality to use.",
+            "description": "Video of the playing song, shown on the lyrics page. available: the song has one (Bilibili songs, local video files, links to video files). show switches between picture with sound and sound only; quality sets the best quality to use.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -831,7 +908,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_options",
-            "description": "Choices about playing and the window. op=status shows them, op=set changes any: keep_position (go on where the last song was after a restart), keep_awake, stop_on_unplug, finish_song (the sleep timer lets the song end), fresh_shuffle, prepare_next, retries (0-5), scripts (custom sources asked per song, 0 for all), steps (what changes first when a song has no address: script, quality, platform), strict_quality (a file below the quality it was asked for counts as failed, so the next step is taken), swap_lyrics, traditional, show_platform, history (remembered searches), clear_search, close_to_tray, start_in (how the program opens: window, browser, or empty to ask), tray_icon (app, origin, white, black, auto), taskbar_progress, media_card, links (lxmusic:// links open this program), proxy (HTTP proxy as host:port) and proxy_on. start_full (lyrics fill the screen after the start), hot_search, focus_search, island_open (the island above the desktop stays open; turn it on with plugin lyrics.island). api_on, api_port and api_lan open the interface of the original player on a port of its own, which any web page can use. For the MPV engine: mpv_pure (no effects, no replay gain), mpv_exclusive (the output device for itself), mpv_rate (Hz, 0 for that of the file), mpv_args (list of sound and cache arguments such as --audio-buffer=0.5). animations. lyric_view (how the lyrics page plays: scroll, flow, steps, tilt, or sing, which shows the pitch of every word and when the next line starts; needs plugin lyrics.sing). op=index sets song_index, the address of a JSON list of the user's own songs (title, artist, album, relative_path or download_url, duration, quality, img, lyrics), which is then searched and played as source git; token is for a private server and never shown again.",
+            "description": "Choices about playing and the window. op=status shows them, op=set changes any: keep_position (go on where the last song was after a restart), keep_awake, stop_on_unplug, finish_song (the sleep timer lets the song end), fresh_shuffle, prepare_next, retries (0-5), scripts (custom sources asked per song, 0 for all), steps (what changes first when a song has no address: script, quality, platform), lyric_step (milliseconds the buttons move the lyrics), strict_quality (a file below the quality it was asked for counts as failed, so the next step is taken), swap_lyrics, traditional, show_platform, history (remembered searches), clear_search, close_to_tray, start_in (how the program opens: window, browser, or empty to ask), tray_icon (app, origin, white, black, auto), taskbar_progress, media_card, links (lxmusic:// links open this program), proxy (HTTP proxy as host:port) and proxy_on. start_full (lyrics fill the screen after the start), hot_search, focus_search, island_open (the island above the desktop stays open; turn it on with plugin lyrics.island). api_on, api_port and api_lan open the interface of the original player on a port of its own, which any web page can use. For the MPV engine: mpv_pure (no effects, no replay gain), mpv_exclusive (the output device for itself), mpv_rate (Hz, 0 for that of the file), mpv_args (list of sound and cache arguments such as --audio-buffer=0.5). animations. lyric_view (how the lyrics page plays: scroll, flow, steps, tilt, or sing, which shows the pitch of every word and when the next line starts; needs plugin lyrics.sing). op=index sets song_index, the address of a JSON list of the user's own songs (title, artist, album, relative_path or download_url, duration, quality, img, lyrics), which is then searched and played as source git; token is for a private server and never shown again.",
             "inputSchema": {
                 "type": "object",
                 "required": ["op"],
@@ -881,13 +958,25 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_desktop_lyrics",
-            "description": "The lyrics window above the desktop, on Windows and in the macOS app. op=status shows its settings, op=show opens or closes it, op=set changes any of them: locked (mouse passes through), mode (single, double, translation), words (word by word), vertical, align (left, center, right), font, size, gap, color, played, shadow (#RRGGBB), opacity, width, place, on_top, raise, taskbar, fullscreen_hide, pause_fade, hover_fade, inside.",
+            "description": "The lyrics window above the desktop, on Windows and in the macOS app. op=status shows its settings, op=show opens or closes it, op=set changes any of them: locked (mouse passes through), mode (single, double, translation, flow, steps, tilt, live), backdrop (#RRGGBB behind the lyrics, empty for none), words (word by word), vertical, align (left, center, right), font, size, gap, color, played, shadow (#RRGGBB), opacity, width, place, on_top, raise, taskbar, fullscreen_hide, pause_fade, hover_fade, inside. mode=live shows two rows in turn for a singer or a stream, with the next line early and a countdown before the singing starts. GET /live of the web service is the same as a transparent page for the browser source of a streaming program.",
             "inputSchema": {
                 "type": "object",
                 "required": ["op"],
                 "properties": {
                     "op": { "type": "string", "enum": ["status", "show", "set", "reset-window", "reset"] },
                     "on": { "type": "boolean" },
+                    "settings": { "type": "object", "description": "set: only the fields to change" }
+                }
+            }
+        },
+        {
+            "name": "lx_record",
+            "description": "Records the microphone, the sound of the player, or both into a file, on the computer the player runs on. op=start and op=stop (or toggle), op=status shows whether it runs, the folder and the last file, op=devices looks for microphones again (status names them as mics), op=set changes mic (the name of a microphone, empty for that of the system; used for recordings, the pitch of the voice and recognition), what (both, voice for the microphone alone, music for the player alone, split into two files), source (whose sound the music is: player, or computer for all programs), format (flac, alac, wav, wavpack, mp3, aac), folder (full path, empty for the usual one), voice and music (volume in per cent, 0-300), ahead (0-500 ms the voice moves forward). Ask the user before op=start, it opens the microphone.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["op"],
+                "properties": {
+                    "op": { "type": "string", "enum": ["status", "start", "stop", "toggle", "set", "devices", "reveal"] },
                     "settings": { "type": "object", "description": "set: only the fields to change" }
                 }
             }
@@ -982,6 +1071,7 @@ fn tool_definitions() -> Value {
                     "source": { "type": "string", "enum": ["wy", "tx", "kg", "kw", "mg", "qs", "bili", "git", "all"] },
                     "search_lists": { "type": "boolean" },
                     "more": { "type": "boolean", "description": "Add the next page to the results of the last search" },
+                    "order": { "type": "string", "enum": ["", "new", "old", "plays", "songs"], "description": "Order of the playlists that were found: by date, plays or number of songs, empty for that of the platform. Stays until changed. created and updated of search_songlists are seconds since 1970." },
                     "songlist_id": { "type": ["integer", "string"], "description": "Open a playlist using its own source and id from search_songlists. Large ids are text" },
                     "play": { "type": "boolean", "description": "Play the opened playlist or chart from its first song as soon as it is loaded" },
                     "songlist_name": { "type": "string" },
@@ -1039,14 +1129,44 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_create_plugin",
-            "description": "Create and enable a new plugin of the user. theme and layout are JSON files, source is an LX source script, every other group is a JavaScript plugin that hears the player (lx.on track/state/line), runs player commands (lx.run), offers actions, keeps data and may fetch from servers named in the manifest's permissions. The template it starts from explains the whole API: read it with lx_read_plugin_source, save a new script with lx_edit_plugin_source to script_path, then look at lx_scripts for its log and errors. Playback engines cannot be scripts.",
+            "description": "Create and enable a new plugin of the user. theme and layout are JSON files, source is an LX source script, every other group is a JavaScript plugin that hears the player (lx.on track/state/line), runs player commands (lx.run), offers actions, keeps data and may fetch from servers named in the manifest's permissions. The template it starts from explains the whole API: read it with lx_read_plugin_source, save a new script with lx_edit_plugin_source to script_path, then look at lx_scripts for its log and errors. starter picks what a script begins with: page (a page of its own), change (changes the interface), platform (a music platform), mode (a play mode), command (takes over player commands). audio-engine makes a playback engine that works through another program; it runs only after the user has allowed it in the player.",
             "inputSchema": {
                 "type": "object",
                 "required": ["group_id", "slug"],
                 "properties": {
-                    "group_id": { "type": "string", "enum": ["theme", "layout", "source", "audio-dsp", "lyrics", "library", "integration"] },
+                    "group_id": { "type": "string", "enum": ["theme", "layout", "source", "audio-engine", "audio-dsp", "lyrics", "library", "integration"] },
                     "slug": { "type": "string" },
-                    "name": { "type": "string" }
+                    "name": { "type": "string" },
+                    "starter": { "type": "string", "enum": ["", "page", "change", "platform", "mode", "command"] }
+                }
+            }
+        },
+        {
+            "name": "lx_fonts",
+            "description": "The font of the player. list names those of this computer and those that came as files, Chinese ones first. use takes a family from that list, or an empty one for the font of the theme. import makes a plugin of a .ttf, .otf or .ttc file and uses it; remove-user-plugin takes it away again. The lyrics above the desktop have a font of their own, see lx_desktop_lyrics.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "op": { "type": "string", "enum": ["status", "list", "use", "import"] },
+                    "words": { "type": "string", "description": "list: part of the name" },
+                    "family": { "type": "string", "description": "use: the family, empty for that of the theme" },
+                    "path": { "type": "string", "description": "import: a font file on this computer" }
+                }
+            }
+        },
+        {
+            "name": "lx_plugin_categories",
+            "description": "The groups the user made in the plugin centre to sort plugins. They change nothing about the plugins, which also stay in their own group.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["op"],
+                "properties": {
+                    "op": { "type": "string", "enum": ["status", "new", "rename", "remove", "put"] },
+                    "id": { "type": "string", "description": "rename, remove, put: id of the group" },
+                    "name": { "type": "string", "description": "new, rename: at most 24 characters" },
+                    "plugins": { "type": "array", "items": { "type": "string" }, "description": "new: ids of plugins to put in" },
+                    "plugin_id": { "type": "string", "description": "put: the plugin" },
+                    "on": { "type": "boolean", "description": "put: whether it is in the group" }
                 }
             }
         },
@@ -1060,6 +1180,17 @@ fn tool_definitions() -> Value {
                     "op": { "type": "string", "enum": ["status", "act"] },
                     "id": { "type": "string", "description": "act: id of the plugin" },
                     "name": { "type": "string", "description": "act: name of the action" }
+                }
+            }
+        },
+        {
+            "name": "lx_call",
+            "description": "Functions by name: those of the player (search, songlist, chart, lyrics, url, …) and those the user's plugins offer or replace. Without name it lists them with what they take and give; with name it asks one.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "args": { "description": "What the function takes, usually an object" }
                 }
             }
         },

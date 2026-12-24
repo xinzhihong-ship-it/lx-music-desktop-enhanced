@@ -61,6 +61,7 @@ struct Island {
     grab: Option<Grab>,
     seek: Option<f64>,
     pressed: Option<Spot>,
+    hover: overlay::Hover<Spot>,
     levels: [f64; 5],
     checked: Instant,
     pace: f64,
@@ -85,6 +86,7 @@ pub unsafe fn register() {
 pub unsafe fn follow(snap: &KernelSnapshot, when: Instant, on: bool) {
     if !on {
         if let Some(d) = ISLAND.with(|cell| cell.try_borrow_mut().ok().and_then(|mut d| d.take())) {
+            hint::hide(d.window);
             drop_window(d.window);
         }
         return;
@@ -121,6 +123,7 @@ pub unsafe fn follow(snap: &KernelSnapshot, when: Instant, on: bool) {
             grab: None,
             seek: None,
             pressed: None,
+            hover: Default::default(),
             levels: [0.; 5],
             checked: when,
             pace: 0.,
@@ -292,6 +295,18 @@ impl Island {
             later("lxIslandTick:", pace);
         }
         redraw(self.view);
+        self.hint();
+    }
+    /// Says what the button does once the mouse has rested on it.
+    unsafe fn hint(&mut self) {
+        let over = self.hit(self.inner(mouse())).filter(|_| self.grown.is_none() && self.grab.is_none() && self.seek.is_none());
+        let rested = self.hover.see(over, Instant::now());
+        let zero = self.inner((0., 0.));
+        let wish = self.spots().into_iter().find(|s| rested == Some(s.1)).and_then(|(p, spot)| {
+            let words = say(overlay::spot_hint(spot, self.playing, self.pinned)?);
+            Some((words, hint::Side { button: Place { x: p.x - zero.0, y: p.y - zero.1, ..p }, upright: false, before: false }))
+        });
+        hint::show(self.window, wish, &self.family);
     }
 
     unsafe fn measure(&mut self, text: &str, font: usize, line: Option<usize>) {
@@ -433,6 +448,7 @@ unsafe extern "C" fn down(view: Id, _: Sel, event: Id) {
     }
     with(|d| {
         d.pressed = d.hit(at);
+        d.hover.hush();
         match d.pressed {
             Some(Spot::Seek) if d.duration > 0 => d.seek = Some(d.ratio(at.0)),
             Some(_) => {}

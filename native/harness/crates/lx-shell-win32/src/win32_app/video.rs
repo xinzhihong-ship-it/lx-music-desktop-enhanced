@@ -124,6 +124,18 @@ pub(super) fn fit(room: RECT, width: u32, height: u32) -> RECT {
     rc(room.left + ((w - fw) / 2) as i32, room.top + ((h - fh) / 2) as i32, fw.max(1) as i32, fh.max(1) as i32)
 }
 
+/// From the bar: the picture is on the page of the lyrics.
+pub(super) unsafe fn from_bar(h: HWND) {
+    let on = STATE.with(|c| c.borrow_mut().as_mut().is_some_and(|st| {
+        let there = st.page == "lyrics";
+        let on = st.kernel.lock().unwrap().snapshot("Windows").video.on;
+        if !there {
+            st.prev_page = std::mem::replace(&mut st.page, "lyrics".into());
+        }
+        !(there && on)
+    }));
+    tray::run(h, command(VideoAction::Show { on }));
+}
 pub(super) fn command(action: VideoAction) -> KernelCommand {
     KernelCommand::Video { action }
 }

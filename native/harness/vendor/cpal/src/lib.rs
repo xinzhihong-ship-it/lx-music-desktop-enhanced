@@ -178,6 +178,10 @@ use wasm_bindgen::prelude::*;
 
 mod error;
 mod host;
+#[cfg(target_os = "android")]
+pub use host::aaudio::rest_outputs;
+#[cfg(target_os = "ios")]
+pub use host::coreaudio::rest_outputs;
 pub mod platform;
 mod samples_formats;
 pub mod traits;

@@ -2,7 +2,7 @@
 //! from the top left corner downwards, as in a flipped view.
 #![allow(non_snake_case)]
 use super::*;
-use lx_contract::{overlay, scene::{self, Cut, Measure, Scene}, Artwork};
+use lx_contract::{karaoke, overlay, scene::{self, Cut, Measure, Scene}, Artwork};
 use std::{collections::HashMap, rc::Rc};
 
 /// a b c d x y
@@ -365,6 +365,8 @@ impl Strip {
 #[derive(Default)]
 pub struct Faces {
     family: String,
+    /// For a picture that is turned afterwards.
+    upright: bool,
     fonts: Option<[Held; 2]>,
     lines: HashMap<(Cut, Rc<str>), Rc<Line>>,
     halos: HashMap<(Cut, Rc<str>, Option<Rgb>), Rc<Halo>>,
@@ -378,9 +380,9 @@ const EM: f64 = 100.;
 const SMALL: f64 = 28.;
 const ROOM: f64 = 8.;
 impl Faces {
-    pub unsafe fn choose(&mut self, family: &str) {
-        if self.fonts.is_none() || self.family != family {
-            *self = Self { family: family.into(), fonts: Some([font(family, EM, true), font(family, EM, false)]), ..Default::default() };
+    pub unsafe fn choose(&mut self, family: &str, upright: bool) {
+        if self.fonts.is_none() || self.family != family || self.upright != upright {
+            *self = Self { family: family.into(), upright, fonts: Some([font(family, EM, true), font(family, EM, false)]), ..Default::default() };
         }
     }
     unsafe fn line(&mut self, cut: Cut, words: &Rc<str>) -> Rc<Line> {
@@ -388,7 +390,15 @@ impl Faces {
             self.lines.clear();
         }
         let font = &self.fonts.as_ref().expect("a font was chosen")[usize::from(cut != Cut::Heavy)];
-        self.lines.entry((cut, words.clone())).or_insert_with(|| Rc::new(Line::new(words, font, false))).clone()
+        let make = || {
+            let mut line = Line::new(words, font, self.upright);
+            if self.upright {
+                // Their middle is where the letters of other lines stand.
+                (line.up, line.down) = (EM * 0.62, EM * 0.62);
+            }
+            Rc::new(line)
+        };
+        self.lines.entry((cut, words.clone())).or_insert_with(make).clone()
     }
     /// The light of a word in one colour, or its shadow in another.
     unsafe fn halo(&mut self, cut: Cut, words: &Rc<str>, own: Rgb, light: bool) -> Rc<Halo> {
@@ -427,6 +437,65 @@ impl Faces {
 impl Measure for Faces {
     fn width(&mut self, cut: Cut, text: &Rc<str>) -> f64 {
         unsafe { self.line(cut, text).width / EM }
+    }
+}
+
+/// Draws a song running by, in points.
+pub struct Song<'a> {
+    pub c: Id,
+    pub faces: &'a mut Faces,
+    pub shade: Rgb,
+}
+impl Measure for Song<'_> {
+    fn width(&mut self, cut: Cut, text: &Rc<str>) -> f64 {
+        self.faces.width(cut, text)
+    }
+}
+impl karaoke::Pen for Song<'_> {
+    fn shade(&mut self, cut: Cut, size: f64, x: f64, y: f64, text: &Rc<str>, alpha: f64) {
+        if alpha < 0.03 || text.is_empty() {
+            return;
+        }
+        unsafe {
+            let halo = self.faces.halo(cut, text, self.shade, false);
+            let (zoom, half) = (size / SMALL, self.faces.width(cut, text) * size / 2.);
+            let (w, h) = (halo.size.0 * zoom, halo.size.1 * zoom);
+            CGContextSaveGState(self.c);
+            CGContextSetAlpha(self.c, alpha.min(1.) * 0.75);
+            picture(self.c, &halo.image, Rect(x + half - w / 2., y - h / 2., w, h));
+            CGContextRestoreGState(self.c);
+        }
+    }
+    fn text(&mut self, cut: Cut, size: f64, x: f64, y: f64, text: &Rc<str>, own: Rgb, alpha: f64) {
+        if alpha < 0.01 || text.is_empty() {
+            return;
+        }
+        unsafe {
+            let line = self.faces.line(cut, text);
+            CGContextSaveGState(self.c);
+            CGContextTranslateCTM(self.c, x, y);
+            CGContextScaleCTM(self.c, size / EM, size / EM);
+            ink(self.c, own, alpha);
+            line.draw(self.c, 0., (line.up - line.down) / 2., false);
+            CGContextRestoreGState(self.c);
+        }
+    }
+    fn within(&mut self, [x, y, w, h]: [f64; 4], draw: impl FnOnce(&mut Self)) {
+        unsafe {
+            CGContextSaveGState(self.c);
+            CGContextClipToRect(self.c, Rect(x, y, w.max(0.), h));
+            draw(self);
+            CGContextRestoreGState(self.c);
+        }
+    }
+    fn bar(&mut self, [x, y, w, h]: [f64; 4], round: f64, own: Rgb, alpha: f64) {
+        unsafe { round_box(self.c, Rect(x, y, w, h), round, own, alpha) }
+    }
+    fn dot(&mut self, x: f64, y: f64, radius: f64, own: Rgb, alpha: f64) {
+        unsafe {
+            ink(self.c, own, alpha);
+            disc(self.c, x, y, radius);
+        }
     }
 }
 

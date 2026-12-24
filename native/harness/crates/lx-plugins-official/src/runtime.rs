@@ -5,6 +5,7 @@ mod effects;
 mod hotkeys;
 mod links;
 mod moving;
+mod config;
 mod options;
 mod shuffle;
 mod folia;
@@ -14,6 +15,7 @@ mod scripts;
 mod sing;
 mod mpv;
 mod song_key;
+mod record;
 mod plaza;
 mod queue;
 mod video;
@@ -21,7 +23,9 @@ mod recognize;
 mod desktop;
 mod download;
 mod lists;
+mod next;
 mod search;
+mod shelf;
 mod sound;
 mod sources;
 mod sync;
@@ -98,7 +102,7 @@ fn platform_plugin(source: &str) -> Result<&'static str, String> {
         "bili" => Ok("source.bilibili-public"),
         "git" => Ok("source.song-index"),
         "qs" => Ok("source.soda-public"),
-        _ => Err("未知音乐平台".into()),
+        _ => lx_runtime::bus::platform(source).map(|p| lx_runtime::bus::fixed(&p.plugin)).ok_or_else(|| "没有这个音乐平台，提供它的插件可能停用了".into()),
     }
 }
 
@@ -175,7 +179,7 @@ pub struct OfficialRuntime {
     shown_tracks: Memo<TracksKey, Shared<Track>>,
     shown_lists: Memo<PlaylistsKey, Shared<PlaylistSummary>>,
     shown_recent: Memo<(u64, bool, bool, String), Shared<Track>>,
-    shown_charts: Memo<[bool; 6], Shared<ChartItem>>,
+    shown_charts: Memo<([bool; 6], u64), Shared<ChartItem>>,
     shown_downloads: Memo<u64, (Shared<DownloadTaskDto>, String)>,
     shown_conversions: Memo<u64, Shared<lx_contract::ConversionDto>>,
     catalog_request: CatalogRequest,
@@ -186,6 +190,7 @@ pub struct OfficialRuntime {
     comments: comments::Comments,
     finder: finder::Finder,
     song_key: song_key::SongKey,
+    record: record::Recording,
     mpv: mpv::Mpv,
     sing: sing::Sing,
     scripts: scripts::Scripts,
@@ -198,6 +203,8 @@ pub struct OfficialRuntime {
     sources: sources::Sources,
     /// Short name, description, and whether it is less than asked for.
     quality_now: (String, String, bool),
+    /// An online song plays in another quality than the chosen one.
+    quality_off: bool,
     store_path: Option<PathBuf>,
     original: Option<PathBuf>,
     /// The lists of the original player on their way into the own ones.
@@ -256,7 +263,6 @@ pub struct OfficialRuntime {
     media_flags:Option<(bool,bool,bool)>,
     last_search_source: String,
     search_lists_mode: bool,
-    search_songlists: Shared<SonglistCardDto>,
 
     playing: bool,
     loading: bool,
@@ -267,6 +273,11 @@ pub struct OfficialRuntime {
     volume: u8,
     muted:bool,
     active_mode_idx: usize,
+    /// The mode of a plugin, which goes before `active_mode_idx` while the plugin runs.
+    own_mode: Option<String>,
+    plan: next::Plan,
+    /// Orders of plugins that are being carried out.
+    orders: scripts::Turns,
     speed_percent: u16,
     sound: sound::Sound,
     active_device: String,
@@ -319,6 +330,7 @@ impl OfficialRuntime {
         let mut roman=true;
                 let mut init_quality = String::from("320k");
         let mut init_mode = 1usize; // 默认列表循环
+        let mut own_mode = None;
         let mut init_speed = 100u16;
         let mut init_lx_source = String::from("auto");
         let mut init_auto_skip = true;
@@ -332,6 +344,7 @@ impl OfficialRuntime {
         let mut custom = sources::Sources::default();
         let mut sound = sound::Sound::open(None);
         let mut song_key = song_key::SongKey::open(None);
+        let mut record = record::Recording::open(None);
         let mut desktop = desktop::Desktop::open(None);
         let mut hotkeys = hotkeys::Hotkeys::open(None);
         let mut options = options::open(None);
@@ -341,18 +354,22 @@ impl OfficialRuntime {
         let mut downloads = download::Downloads::open(None);
         let mut init_video = None;
         let mut init_plaza = None;
+        let mut init_order = None;
         if let Some(ref p) = store_path {
             if let Ok(db) = Store::open(p) {
                 custom = sources::Sources::open(Some(&db));
                 init_add_first = db.adds_first();
                 init_video = db.get(video::PREF);
                 init_plaza = db.get(plaza::PREF);
+                init_order = db.get(search::ORDER);
                 translation=db.get("lyric_translation").as_deref()!=Some("false");
                 roman=db.get("lyric_roman").as_deref()!=Some("false");
                 sound = sound::Sound::open(Some(&db));
                 song_key = song_key::SongKey::open(Some(&db));
+                record = record::Recording::open(Some(&db));
                 desktop = desktop::Desktop::open(Some(&db));
                 hotkeys = hotkeys::Hotkeys::open(Some(&db));
+                config::restore_limits(&db);
                 options = options::open(Some(&db));
                 options::open_index(&mut options, &db);
                 loudness = options::Loudness::restore(&db);
@@ -365,8 +382,11 @@ impl OfficialRuntime {
                 if let Some(q) = db.get("preferred_quality") {
                     init_quality = q;
                 }
-                if let Some(m) = db.get("play_mode").and_then(|s| s.parse::<usize>().ok()) {
-                    init_mode = m.min(MODES.len() - 1);
+                if let Some(m) = db.get("play_mode") {
+                    match m.parse::<usize>() {
+                        Ok(m) => init_mode = m.min(MODES.len() - 1),
+                        Err(_) => own_mode = Some(m),
+                    }
                 }
                 if let Some(sp) = db.get("play_speed").and_then(|s| s.parse::<u16>().ok()) {
                     init_speed = sp.clamp(50, 200);
@@ -423,6 +443,7 @@ impl OfficialRuntime {
             comments: Default::default(),
             finder: Default::default(),
             song_key,
+            record,
             mpv: Default::default(),
             sing: Default::default(),
             scripts: Default::default(),
@@ -433,6 +454,7 @@ impl OfficialRuntime {
             folia: folia::Folia::default(),
             sources: custom,
             quality_now: Default::default(),
+            quality_off: false,
             store_path,
             original: lx_runtime::original::usual(),
             merging: Merging::default(),
@@ -466,12 +488,11 @@ impl OfficialRuntime {
             favorites_keys: Default::default(),
             kept: Default::default(),
             plaza: plaza::Plaza::restore(init_plaza.as_deref()),
-            search: Default::default(),
+            search: search::Search::restore(init_order.as_deref()),
             last_search_query: String::new(),
             search_history,disliked:Watched::new(disliked),rules:Watched::new(rules),artwork:None,browser:None,media_flags:None,
             last_search_source: init_search_source,
             search_lists_mode: false,
-            search_songlists: Default::default(),
             playing: false,
             loading: false,
             current_song: None,
@@ -481,6 +502,9 @@ impl OfficialRuntime {
             volume,
             muted,
             active_mode_idx: init_mode,
+            own_mode,
+            plan: Arc::default(),
+            orders: Default::default(),
             speed_percent: init_speed,
             sound,
             active_device,
@@ -679,16 +703,18 @@ impl OfficialRuntime {
         if len==0{return Ok(None);}
         let cur=self.current_idx.unwrap_or(0).min(len-1);
         // Back from a queued song means the song of the list it interrupted.
-        let back = self.shuffle.back().filter(|i| *i < len && self.active_mode_idx == 2);
-        let mut index=if self.interlude && !next {cur} else if let (false, Some(back)) = (next, back) {back} else if next || self.active_mode_idx==2 {
-            let Some(i)=self.compute_next_index(cur,len,manual) else{return Ok(None);};
+        let mode = self.mode_now();
+        let back = self.shuffle.back().filter(|i| *i < len && (mode == 2 || mode >= MODES.len()));
+        let mut index=if self.interlude && !next {cur} else if let (false, Some(back)) = (next, back) {back} else if next || mode==2 {
+            let usual=self.compute_next_index(cur,len,manual);
+            let Some(i)=self.next_by_plugin(&view,cur,manual,usual).unwrap_or(usual) else{return Ok(None);};
             i
         }else{(cur+len-1)%len};
         for _ in 0..len {
             if !self.hides(&view.song(index).map_err(|e|e.to_string())?, gate) {
                 return self.play_index(view,index,self.playback_list.clone(),gate);
             }
-            if !manual && self.active_mode_idx==0 && index+1==len{return Ok(None);}
+            if !manual && mode==0 && index+1==len{return Ok(None);}
             index=if next{(index+1)%len}else{(index+len-1)%len};
         }
         Err("当前列表的歌曲已全部屏蔽".into())
@@ -697,7 +723,7 @@ impl OfficialRuntime {
         if len == 0 {
             return None;
         }
-        match self.active_mode_idx {
+        match self.mode_now() {
             // 2 = 随机播放
             2 if len > 1 => {
                 let seed = std::time::SystemTime::now()
@@ -1077,7 +1103,7 @@ impl OfficialRuntime {
             rate: f64::from(self.speed_percent) / 100.,
             volume: self.volume,
             muted: self.muted,
-            mode: lx_runtime::folia::mode_name(self.active_mode_idx),
+            mode: lx_runtime::folia::mode_name(self.mode_now()),
             quality: self.preferred_quality.clone(),
             lyric: self.lyric_text.clone(),
         };
@@ -1127,6 +1153,13 @@ impl OfficialRuntime {
             },
         };
         self.handle(&command, gate).map(drop)
+    }
+    /// A song that began with what its platform gives to everybody goes on with what the custom sources have.
+    fn ask_sources(&mut self) {
+        let platform = self.current_song.as_ref().and_then(|s| s.info().ok()).and_then(|v| v["source"].as_str().map(str::to_owned)).unwrap_or_default();
+        if self.player_active && self.quality_off && ["wy", "qs"].contains(&platform.as_str()) && lx_runtime::lx_source::covers(&platform) {
+            let _ = self.player_tx.send(PlayerCmd::Reload);
+        }
     }
     /// The lyrics as shown here, for Folia.
     fn compose_lyric(&mut self) {
@@ -1326,7 +1359,7 @@ impl OfficialRuntime {
                     "git" => "索引",
                     "qs" => "汽水",
                     "https" => "直链",
-                    _ => "在线",
+                    _ => lx_runtime::bus::platform(src).map_or("在线", |p| p.short),
                 };
                 // Pick highest advertised quality badge if present
                 let q = if src == "qs" {
@@ -1346,7 +1379,7 @@ impl OfficialRuntime {
                     "视频".into()
                 } else if src == "qs" && v["meta"]["vip"] == true {
                     "会员歌曲".into()
-                } else if src == "git" || src == "qs" {
+                } else if src == "git" || src == "qs" || lx_runtime::bus::does("url", src) {
                     String::new()
                 } else if self.active_lx_source == "public" && src != "wy" && src != "https" {
                     "需要在设置中切换音源".into()
@@ -1468,6 +1501,9 @@ impl OfficialRuntime {
         let mut devices = player::devices().unwrap_or_default();
         devices.insert(0, DEFAULT_OUTPUT.into());
         self.audio_devices = devices.into();
+        if !lx_runtime::recognize::microphones().all.is_empty() {
+            lx_runtime::recognize::find_microphones();
+        }
         if moved.fell_back {
             self.active_device = DEFAULT_OUTPUT.into();
         }
@@ -1626,7 +1662,12 @@ impl OfficialRuntime {
             .filter(|src| platform_plugin(src).is_ok_and(|pid| gate.is_plugin_enabled(pid)))
             .filter(|src| *src != "git" || lx_runtime::song_index::ready())
             .map(str::to_owned)
+            .chain(lx_runtime::bus::platforms().iter().filter(|p| gate.is_plugin_enabled(&p.plugin)).map(|p| p.id.to_owned()))
             .collect()
+    }
+    fn added_platforms() -> Vec<lx_contract::SourcePlatformDto> {
+        let of = |p: lx_runtime::bus::Platform| lx_contract::SourcePlatformDto { id: p.id.into(), label: p.name.into(), short: p.short.into(), enabled: lx_runtime::bus::does("search", p.id) || lx_runtime::bus::does("songlists", p.id), plugin_id: p.plugin };
+        lx_runtime::bus::platforms().into_iter().map(of).collect()
     }
 
     fn begin_track_request(&mut self, title: String) -> Sender<BgResult> {
@@ -1652,17 +1693,22 @@ impl OfficialRuntime {
                 self.active_playlist_title = message.clone();
             }
             self.status_message = Some(message);
+            if quest.lists {
+                self.search.go_on();
+            }
             return;
         }
         self.search.more = more;
         self.search.quest.page = quest.page;
         if quest.lists {
-            let mut all = if first { Vec::new() } else { self.search_songlists.to_vec() };
-            all.extend(cards.into_iter().filter(|new| first || !self.search_songlists.iter().any(|old| (old.id, &old.source) == (new.id, &new.source))));
-            self.search_songlists = all.into();
             if first {
-                self.status_message = Some(format!("找到「{}」相关歌单 {} 个", quest.text, self.search_songlists.len()));
+                self.search.shelf.clear();
             }
+            self.search.shelf.add(cards);
+            if first {
+                self.status_message = Some(format!("找到「{}」相关歌单 {} 个", quest.text, self.search.shelf.len()));
+            }
+            self.search.go_on();
             return;
         }
         let id = quest.list_id();
@@ -1724,13 +1770,14 @@ impl OfficialRuntime {
         self.current_idx = Some(index);
         self.playback_list = list;
         self.interlude = false;
+        self.plan_next();
         Ok(message)
     }
     fn start_song(&mut self, view: &View, index: usize, gate: &dyn PluginGate) -> Result<Option<String>, String> {
         let song = view.song(index).map_err(|err| err.to_string())?;
         if self.hides(&song, gate) {return Err("该歌曲已被屏蔽".into());}
         let engine = gate.active_in_group("audio-engine");
-        let native = matches!(engine.as_deref(), Some("audio.rust-native" | "audio.mpv-adapter" | WEB_ENGINE));
+        let native = engine.is_some();
         if native {
             self.player_tx.send(PlayerCmd::Play(view.clone(), index, false))
                 .map_err(|_| "播放器已退出，请重新启动")?;
@@ -1790,6 +1837,21 @@ impl Default for OfficialRuntime {
 }
 
 impl CapabilityRuntime for OfficialRuntime {
+    fn caller(&self) -> Option<lx_contract::Caller> {
+        Some(std::sync::Arc::new(scripts::ask))
+    }
+    fn interfaces(&self) -> Vec<lx_contract::InterfaceDto> {
+        scripts::interfaces()
+    }
+    fn take_over(&mut self, cmd: &KernelCommand, turn: u64) -> bool {
+        self.orders.take_over(cmd, turn)
+    }
+    fn take_orders(&mut self) -> Vec<(u64, KernelCommand)> {
+        self.orders.take()
+    }
+    fn finish_order(&mut self, turn: u64, result: Result<Option<String>, String>) {
+        self.orders.finish(turn, result);
+    }
     fn poll(&mut self, gate: &dyn PluginGate) {
         if self.dav_open && !gate.is_plugin_enabled("library.webdav-remote"){
             self.dav_open=false;
@@ -1806,11 +1868,16 @@ impl CapabilityRuntime for OfficialRuntime {
         let platforms = Self::enabled_platform_sources(gate);
         if platforms != self.platforms {
             lx_runtime::transfer::set_platforms(platforms.clone());
+            lx_contract::name_platforms(lx_runtime::bus::platforms().iter().map(|p| (p.id, p.name)).collect());
             self.platforms = platforms;
         }
         if scripts != self.last_synced_scripts {
+            let more = scripts.iter().any(|s| !self.last_synced_scripts.contains(s));
             lx_runtime::lx_source::set_active_scripts(scripts.clone());
             self.last_synced_scripts = scripts;
+            if more {
+                self.ask_sources();
+            }
         }
         if let Some(news) = self.updates.poll(gate, self.store_path.as_ref()) {
             self.status_message = Some(news);
@@ -1846,7 +1913,7 @@ impl CapabilityRuntime for OfficialRuntime {
             file: self.playing_file.as_deref().filter(|_| !self.loading),
             lyrics: &self.lyrics_lines,
             offset_ms: self.lyric_offset_ms,
-            wanted: self.options.lyric_view == "sing",
+            wanted: self.options.lyric_view == "sing" || self.desktop.open && self.desktop.settings.mode == "live" || lx_contract::sing_is_watched(),
         });
         if let Some(wanted) = self.video.poll(gate, self.current_song.as_ref()) {
             let _ = self.player_tx.send(PlayerCmd::Video(wanted));
@@ -1862,11 +1929,11 @@ impl CapabilityRuntime for OfficialRuntime {
         for wish in wishes {
             match wish {
                 lx_runtime::scripts::Wish::Notice { name, text } => self.status_message = Some(format!("{name}：{text}")),
-                lx_runtime::scripts::Wish::Run { id, key, cmd } => {
-                    let result = scripts::Scripts::permitted(&cmd).and_then(|cmd| self.handle(&cmd, gate));
-                    self.scripts.answer(&id, key, result);
-                }
+                lx_runtime::scripts::Wish::Say { name, data } => self.scripts.pass_on(&name, &data),
             }
+        }
+        if let Some(text) = lx_runtime::scripts::said().pop() {
+            self.status_message = Some(text);
         }
         self.accounts.poll(gate, folder);
         if self.devices.poll(gate, self.store_path.clone()) {
@@ -1895,7 +1962,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 self.playing=false;
                 self.loading=false;
             }
-            let _=self.player_tx.send(PlayerCmd::Engine{mpv:config.0=="audio.mpv-adapter" && !missing,folia,web:config.0==WEB_ENGINE});
+            let _=self.player_tx.send(PlayerCmd::Engine{mpv:config.0=="audio.mpv-adapter" && !missing,own:Some(config.0.clone()).filter(|e|!e.is_empty() && !["audio.rust-native","audio.mpv-adapter",WEB_ENGINE].contains(&e.as_str())),folia,web:config.0==WEB_ENGINE});
             self.engine_config=Some(config);
             if missing {
                 self.status_message=Some(lx_runtime::mpv::missing());
@@ -1925,7 +1992,11 @@ impl CapabilityRuntime for OfficialRuntime {
         if let Some(settings) = self.desktop.due() {
             self.save_pref(desktop::PREF, &settings);
         }
-        self.awake.keep(self.options.keep_awake, self.playing);
+        if let Some(news) = self.record.poll(gate) {
+            self.status_message = Some(news);
+        }
+        // A recording must not end because the computer sleeps.
+        self.awake.keep(self.options.keep_awake || self.record.on(), self.playing || self.record.on());
         self.remember(false);
         self.downloads.poll(gate);
         if let Some(news) = lx_runtime::convert::news() {
@@ -1953,6 +2024,7 @@ impl CapabilityRuntime for OfficialRuntime {
                     self.playing_file = st.file.clone();
                     self.video.plays(st.video.clone(), st.video_note.clone());
                     self.quality_now = sources::playing(&st, &self.preferred_quality);
+                    self.quality_off = st.song.as_ref().is_some_and(|s| !s.is_local()) && st.place.as_ref().map_or(true, |p| p.quality != self.preferred_quality);
                     self.stalled = st.waiting;
                     self.browser = st.browser;
                     self.playing = st.playing;
@@ -2164,19 +2236,20 @@ impl CapabilityRuntime for OfficialRuntime {
 
         const BOARDS: [(&str, &str); 6] = [("wy", "source.netease-public"), ("tx", "source.qq-public"), ("kg", "source.kugou-public"),
             ("kw", "source.kuwo-public"), ("mg", "source.migu-public"), ("qs", "source.soda-public")];
-        let on = BOARDS.map(|(_, plugin)| gate.is_plugin_enabled(plugin));
+        let on = (BOARDS.map(|(_, plugin)| gate.is_plugin_enabled(plugin)), lx_runtime::bus::version());
         let charts = self.shown_charts.get(on, || {
             let all = catalog::ALL_BOARDS.iter().filter_map(|&(source, name, id)| {
-                let at = BOARDS.iter().position(|b| b.0 == source).filter(|at| on[*at])?;
+                let at = BOARDS.iter().position(|b| b.0 == source).filter(|at| on.0[*at])?;
                 Some(ChartItem { id, source: source.into(), name: name.into(), provider_plugin: BOARDS[at].1.into() })
             });
-            Arc::new(all.collect())
+            let added = lx_runtime::bus::platforms().into_iter().flat_map(|p| p.charts.into_iter().map(move |(id, name)| ChartItem { id, source: p.id.into(), name, provider_plugin: p.plugin.clone() }));
+            Arc::new(all.chain(added).collect())
         });
 
         let equalizer = gate.is_plugin_enabled(sound::EQ);
         let eq_presets = if equalizer { self.sound.curves() } else { vec![] };
 
-        let playback_modes = MODES.iter().map(|(_, label)| (*label).into()).collect();
+        let playback_modes = MODES.iter().map(|(_, label)| (*label).into()).chain(lx_runtime::bus::modes().into_iter().map(|m| m.name)).collect();
         let (downloads, downloads_dir) = self.downloads_snapshot(gate);
         let position = self.position_now();
         let sleep_timer_rem_sec = self.sleep_deadline.and_then(|dl| {
@@ -2209,7 +2282,7 @@ impl CapabilityRuntime for OfficialRuntime {
             engine_note: self.engine_config.as_ref().filter(|c| c.2).map(|_| lx_runtime::mpv::missing()).unwrap_or_default(),
             search_lists_mode: self.search_lists_mode,
             catalog_loading: self.catalog_request.0.is_some(),
-            search_songlists: self.search_songlists.clone(),
+            search_songlists: self.search.shelf.shown(),
             eq_presets,
             playback_modes,
             audio_devices: self.audio_devices.clone(),
@@ -2228,9 +2301,11 @@ impl CapabilityRuntime for OfficialRuntime {
             comments: self.comments.dto(gate),
             lyric_finder: self.finder.dto(gate),
             song_key: self.song_key.dto(gate),
+            record: self.record.dto(gate),
             mpv: mpv::dto(),
             sing: self.sing.dto(gate),
             scripts: self.scripts.dto(),
+            ui: self.scripts.ui(),
             video: self.video.dto(gate),
             sync: self.devices.dto(),
             cloud: self.devices.cloud_dto(),
@@ -2249,7 +2324,8 @@ impl CapabilityRuntime for OfficialRuntime {
             duration_sec: self.duration_sec,
             volume: self.volume,
             muted:self.muted,
-            active_mode_idx: self.active_mode_idx,
+            active_mode_idx: self.mode_now(),
+            platforms: Self::added_platforms(),
             speed_percent: self.speed_percent,
             active_eq_preset: if equalizer { self.sound.curve() } else { 0 },
             active_device: self.active_device.clone(),
@@ -2339,6 +2415,34 @@ impl CapabilityRuntime for OfficialRuntime {
             KernelCommand::Script { action } => {
                 self.scripts.act(action)?;
                 Ok(None)
+            }
+            KernelCommand::Ui { action: lx_contract::UiAction::Songs { title, songs, index } } => {
+                let songs = songs.iter().take(5000).map(|v| lx_runtime::bus::song_in(v, "").map_err(|e| e.to_string())).collect::<Result<Vec<_>, _>>()?;
+                let index = index.filter(|i| *i < songs.len());
+                let tx = self.begin_track_request(format!("正在打开「{title}」…"));
+                self.play_after = index.map(Start::At);
+                let _ = tx.send(BgResult::SongsLoaded { id: format!("page:{title}"), title: title.clone(), songs, source_plugin: String::new() });
+                Ok(None)
+            }
+            KernelCommand::Ui { action } => {
+                let list = match action {
+                    lx_contract::UiAction::Press { list, .. } if !list.is_empty() => {
+                        let name = self.playlists(gate).iter().find(|l| l.id == *list).map(|l| l.name.clone());
+                        serde_json::json!({ "id": list, "name": name })
+                    }
+                    _ => serde_json::Value::Null,
+                };
+                let songs = &self.current_songs;
+                self.scripts.ui_act(action, |id| songs.iter().find(|s| s.key() == id).cloned(), list)?;
+                Ok(None)
+            }
+            KernelCommand::Record { action } => {
+                let output = if self.active_device == DEFAULT_OUTPUT { "" } else { self.active_device.as_str() };
+                let (settings, message) = self.record.apply(action, gate, output)?;
+                if let Some(settings) = settings {
+                    self.save_pref(record::PREF, &settings);
+                }
+                Ok(message)
             }
             KernelCommand::SongKey { action } => {
                 if let Some(settings) = self.song_key.apply(action, gate, u64::from(self.duration_sec) * 1000)? {
@@ -2639,6 +2743,9 @@ impl CapabilityRuntime for OfficialRuntime {
             }
             KernelCommand::Search { action } => {
                 self.search.apply(action, &self.active_playlist_id, gate)?;
+                if matches!(action, lx_contract::SearchAction::Order { .. }) {
+                    self.save_pref(search::ORDER, self.search.shelf.order());
+                }
                 Ok(None)
             }
             // A video address works in the search box as well as in the import dialog.
@@ -2670,6 +2777,16 @@ impl CapabilityRuntime for OfficialRuntime {
                 });
                 Ok(Some(message))
             }
+            // And the address of a file with sound or a picture.
+            KernelCommand::SearchOnline { query, source, .. } if lx_runtime::transfer::is_media(query) => {
+                let song = lx_runtime::transfer::direct(query.trim()).map_err(|e| e.to_string())?;
+                self.last_search_query = query.clone();
+                self.last_search_source = source.clone();
+                self.search_lists_mode = false;
+                let tx = self.begin_track_request("正在打开链接…".into());
+                let _ = tx.send(BgResult::SongsLoaded { id: format!("link:{}", query.trim()), title: song.name.clone(), songs: vec![song], source_plugin: String::new() });
+                Ok(None)
+            }
             // So does the address of a playlist.
             KernelCommand::SearchOnline { query, source, .. } if catalog::share_platform(query).is_some() => {
                 self.last_search_query = query.clone();
@@ -2680,7 +2797,7 @@ impl CapabilityRuntime for OfficialRuntime {
             KernelCommand::ImportOnlinePlaylist { input } => {
                 // A bare number is a NetEase playlist unless the platform stands in front of it: `kw:123`.
                 let input = input.trim();
-                let named = input.split_once(':').filter(|(s, _)| ["wy", "tx", "kg", "kw", "mg", "qs"].contains(s));
+                let named = input.split_once(':').filter(|(s, _)| ["wy", "tx", "kg", "kw", "mg", "qs"].contains(s) || lx_runtime::bus::platform(s).is_some());
                 let (source, address) = match (catalog::share_platform(input), named) {
                     (Some(source), _) => (source.to_owned(), catalog::share_address(input)),
                     (None, Some((source, id))) => (source.to_owned(), id.trim().to_owned()),
@@ -2738,7 +2855,6 @@ impl CapabilityRuntime for OfficialRuntime {
                 self.last_search_source = source.clone();
                 self.search_lists_mode = *search_lists;
                 self.save_pref("search_source", source);
-                self.search_songlists = Default::default();
                 let kind = if *search_lists { "歌单" } else { "单曲" };
                 let message = format!("正在搜索{}{}「{}」…", catalog::platform_label(source), kind, q_text);
                 let quest = search::Quest { source: source.clone(), sources, text: q_text, lists: *search_lists, page: 1 };
@@ -2877,17 +2993,24 @@ impl CapabilityRuntime for OfficialRuntime {
                 Ok(news)
             }
             KernelCommand::SetPlaybackMode { index } => {
-                let idx = (*index) % MODES.len();
-                self.active_mode_idx = idx;
+                let own = lx_runtime::bus::modes();
+                let idx = (*index) % (MODES.len() + own.len());
+                let own = idx.checked_sub(MODES.len()).map(|i| own[i].clone());
+                let label = own.as_ref().map_or_else(|| MODES[idx].1.to_owned(), |m| m.name.clone());
+                self.own_mode = own.map(|m| m.id);
+                if self.own_mode.is_none() {
+                    self.active_mode_idx = idx;
+                }
                 // Shuffling begins with the song that plays.
                 self.shuffle = Default::default();
                 if let (Some(view), Some(now)) = (&self.playback_view, self.current_idx) {
                     self.shuffle.played(&self.playback_list, view.len(), now);
                 }
-                let _ = self.player_tx.send(PlayerCmd::Mode(idx));
-                self.save_pref("play_mode", &idx.to_string());
-                self.status_message = Some(format!("播放模式已切换为「{}」", MODES[idx].1));
-                Ok(Some(format!("播放模式 -> {}", MODES[idx].1)))
+                let _ = self.player_tx.send(PlayerCmd::Mode(if self.own_mode.is_some() { 1 } else { idx }));
+                self.save_pref("play_mode", self.own_mode.as_ref().unwrap_or(&idx.to_string()));
+                self.plan_next();
+                self.status_message = Some(format!("播放模式已切换为「{label}」"));
+                Ok(Some(format!("播放模式 -> {label}")))
             }
             KernelCommand::SetSpeed { speed_percent } => {
                 let sp = (*speed_percent).clamp(50, 200);
@@ -2905,7 +3028,8 @@ impl CapabilityRuntime for OfficialRuntime {
                 };
                 let changed = std::mem::replace(&mut self.preferred_quality, q.clone()) != q;
                 lx_runtime::lx_source::set_preferred_quality(&q);
-                if changed {
+                // Choosing the same again asks for a song once more that was not to be had like that.
+                if changed || self.quality_off {
                     let _ = self.player_tx.send(PlayerCmd::Reload);
                 }
                 self.save_pref("preferred_quality", &q);
@@ -2932,6 +3056,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 self.active_lx_source = norm.clone();
                 apply_lx_source_pref(&norm);
                 self.save_pref("active_lx_source", &norm);
+                self.ask_sources();
                 let label = match norm.as_str() {
                     "auto" => "自动轮询已启用落雪源".to_string(),
                     "public" => "仅使用公开免费音源".to_string(),
@@ -2995,23 +3120,16 @@ impl CapabilityRuntime for OfficialRuntime {
                 self.status_message = Some(format!("默认音频输出设备 -> {}", device));
                 Ok(Some(format!("输出设备 -> {}", device)))
             }
-            KernelCommand::AdjustLyricOffset { delta_ms, reset } => {
-                if *reset {
-                    self.lyric_offset_ms = 0;
-                } else {
-                    self.lyric_offset_ms =
-                        (self.lyric_offset_ms + *delta_ms).clamp(-15000, 15000);
-                }
+            KernelCommand::AdjustLyricOffset { delta_ms, reset, to_ms } => {
+                let to = if *reset { 0 } else { to_ms.unwrap_or(self.lyric_offset_ms.saturating_add(*delta_ms)) };
+                self.lyric_offset_ms = to.clamp(-600_000, 600_000);
                 if let Some(song) = &self.current_song {
                     self.finder.moved(song, self.lyric_offset_ms, gate)?;
                 }
                 if self.lyric_text.is_some() {
                     self.compose_lyric();
                 }
-                let msg = format!(
-                    "歌词时间轴偏移: {:+.1} 秒",
-                    self.lyric_offset_ms as f32 / 1000.0
-                );
+                let msg = format!("歌词时间轴偏移: {} 秒", lx_contract::seconds(self.lyric_offset_ms, true));
                 self.status_message = Some(msg.clone());
                 Ok(Some(msg))
             }
@@ -3270,6 +3388,19 @@ impl CapabilityRuntime for OfficialRuntime {
         }
     }
 
+    fn config(&self, plugin: &str) -> serde_json::Value {
+        self.config_of(plugin)
+    }
+    fn usual_config(&self, plugin: &str) -> serde_json::Value {
+        config::usual(plugin)
+    }
+    fn config_help(&self, plugin: &str) -> serde_json::Value {
+        config::help(plugin)
+    }
+    fn configure(&mut self, plugin: &str, changes: &serde_json::Map<String, serde_json::Value>, gate: &dyn PluginGate) -> Result<(), String> {
+        self.set_config(plugin, changes, gate)
+    }
+
     fn shutdown(&mut self) {
         if let Some(settings) = self.desktop.unsaved() {
             self.save_pref(desktop::PREF, &settings);
@@ -3278,6 +3409,7 @@ impl CapabilityRuntime for OfficialRuntime {
             self.save_pref(sound::PREF, &settings);
         }
         self.remember(true);
+        self.record.close();
         let _ = self.player_tx.send(PlayerCmd::Stop);
         self.folia.close();
         self.recognition.close();
@@ -3306,6 +3438,9 @@ impl CapabilityRuntime for OfficialRuntime {
     }
     fn picture(&self, raw: &[u8]) -> Option<Vec<u8>> {
         media::picture_file(raw)
+    }
+    fn frames(&self, raw: &[u8]) -> Option<&'static str> {
+        media::frames(raw)
     }
     fn original_dir(&self) -> String {
         self.original.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
@@ -3423,6 +3558,9 @@ impl CapabilityRuntime for OfficialRuntime {
     fn open_api(&self) -> Option<(u16, bool)> {
         self.options.api_on.then_some((self.options.api_port, self.options.api_lan))
     }
+    fn microphone(&self) -> Option<u8> {
+        lx_runtime::recognize::level().map(|v| (v * 100.) as u8)
+    }
     fn spectrum(&self) -> Option<Vec<u8>> {
         let elsewhere = self.engine_config.as_ref().is_some_and(|c| c.0 != "audio.rust-native");
         (!elsewhere).then(|| lx_runtime::sound::bars().iter().map(|v| (v * 100.) as u8).collect())
@@ -3437,11 +3575,34 @@ impl CapabilityRuntime for OfficialRuntime {
             Ok(lx_contract::SoundFile { bytes: Box::new(song.bytes), length: song.length, mime: song.mime })
         }))
     }
+    fn fonts(&self) -> Option<fn() -> Vec<lx_contract::FontDto>> {
+        Some(|| {
+            let all = lx_runtime::fonts::installed().into_iter().filter(|f| lx_contract::is_font_name(&f.family));
+            let mut all: Vec<_> = all.map(|f| {
+                let name = lx_contract::names_in(&f.names).map(|n| n.name).filter(|n| !n.is_ascii()).unwrap_or(f.name);
+                lx_contract::FontDto { family: f.family, name, chinese: f.chinese, plugin: String::new() }
+            }).collect();
+            all.sort_by_key(|f| (!f.chinese, f.name.is_ascii(), f.name.to_lowercase()));
+            all
+        })
+    }
+    fn font_file(&self, path: &Path, on: bool) {
+        lx_runtime::fonts::file(path, on);
+    }
+    fn film(&self, song: &str) -> Option<lx_contract::OpenSound> {
+        let song = self.current_song.clone().filter(|s| s.key() == song && self.video.shows())?;
+        let wanted = self.video.wanted().to_owned();
+        Some(Box::new(move || {
+            let film = lx_runtime::video::film(&song, &wanted).map_err(|e| e.to_string())?;
+            Ok(lx_contract::SoundFile { bytes: Box::new(film.bytes), length: film.length, mime: film.mime })
+        }))
+    }
 }
 
 /// Generate 2 genuine, pleasant stereo ambient-chord lossless WAV files on disk
 /// so out-of-the-box playback, seek, speed, and 3-band EQ ALWAYS work with real sound!
-fn ensure_playable_sample_tracks(store_path: Option<&Path>) -> Vec<Song> {
+/// The two songs that come with the player.
+pub fn ensure_playable_sample_tracks(store_path: Option<&Path>) -> Vec<Song> {
     let dir = store_path
         .and_then(|p| p.parent())
         .map(|d| d.join("Samples"))

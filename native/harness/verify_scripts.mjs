@@ -127,7 +127,6 @@ try {
     await until('it is back', logged(`存着 ${count}`))
     for (const group_id of ['library', 'lyrics', 'audio-dsp']) await ok(command('create-user-plugin', { group_id, slug: 'more-' + group_id, name: group_id }))
     await until('all of them run', s => s.scripts.length === 4 && s.scripts.every(x => x.state === 'running'))
-    await fails(command('create-user-plugin', { group_id: 'audio-engine', slug: 'x', name: 'x' }), /不能用脚本开发/)
     await ok(command('remove-user-plugin', { plugin_id: 'user.library.more-library' }))
     await until('one is gone', s => s.scripts.length === 3 && !s.plugins.some(p => p.manifest.id === 'user.library.more-library'))
     // The last one is not touched again: being created is enough to stay on.

@@ -1,7 +1,7 @@
 //! Twelve seconds of 16 kHz mono PCM from the speakers (WASAPI loopback) or the microphone. On macOS
 //! `tap.rs` does the listening.
 //! The device is opened only while a recognition the user started is running.
-use crate::Result;
+use crate::{record::Feed, Result};
 use rodio::cpal::{
     self,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -13,14 +13,22 @@ use std::{
 };
 
 pub const RATE: u32 = 16000;
-const SECONDS: usize = 12;
 const MIN_SECONDS: usize = 3;
-const TIMEOUT: Duration = Duration::from_secs(15);
+/// Samples of a whole recording.
+fn whole() -> usize {
+    RATE as usize * crate::limits::LISTEN.get() as usize
+}
+fn timeout() -> Duration {
+    crate::limits::LISTEN.seconds() + Duration::from_secs(3)
+}
 const QUIET: f64 = 32.;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Input {
+    /// Everything this computer plays.
     System,
+    /// Only what this player and the programs it started play.
+    Player,
     Microphone,
 }
 
@@ -39,7 +47,7 @@ impl Resampler {
             filled: 0.,
             sum: 0.,
             count: 0,
-            out: Vec::with_capacity(RATE as usize * SECONDS),
+            out: Vec::with_capacity(whole()),
         }
     }
     pub(super) fn push(&mut self, value: f64) {
@@ -58,20 +66,19 @@ impl Resampler {
     }
 }
 
-fn listen<T: SizedSample>(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    mut take: impl FnMut(&mut dyn Iterator<Item = f64>) + Send + 'static,
-    failed: mpsc::Sender<String>,
-) -> Result<cpal::Stream>
+fn listen<T: SizedSample>(device: &cpal::Device, config: &cpal::StreamConfig, mut take: impl FnMut(Instant, &[f32]) + Send + 'static, failed: mpsc::Sender<String>) -> Result<cpal::Stream>
 where
-    f64: FromSample<T>,
+    f32: FromSample<T>,
 {
-    let channels = config.channels.max(1) as usize;
+    let mut samples = Vec::new();
     Ok(device.build_input_stream(
         config,
-        move |data: &[T], _| {
-            take(&mut data.chunks_exact(channels).map(|frame| frame.iter().map(|v| f64::from_sample(*v)).sum::<f64>() / channels as f64));
+        move |data: &[T], about| {
+            samples.clear();
+            samples.extend(data.iter().map(|v| f32::from_sample(*v)));
+            // The first of them was heard a little ago.
+            let ago = about.timestamp().callback.duration_since(&about.timestamp().capture).unwrap_or_default().min(Duration::from_secs(1));
+            take(Instant::now().checked_sub(ago).unwrap_or_else(Instant::now), &samples);
         },
         move |e| {
             let _ = failed.send(e.to_string());
@@ -79,9 +86,8 @@ where
         None,
     )?)
 }
-
-/// Starts to listen. `take` gets every sample once, all channels together.
-pub(crate) fn open(device: &cpal::Device, config: &cpal::SupportedStreamConfig, take: impl FnMut(&mut dyn Iterator<Item = f64>) + Send + 'static, failed: mpsc::Sender<String>) -> Result<cpal::Stream> {
+/// Starts to listen. `take` gets the samples of all channels in turn, and when the first of them was heard.
+pub(crate) fn open_raw(device: &cpal::Device, config: &cpal::SupportedStreamConfig, take: impl FnMut(Instant, &[f32]) + Send + 'static, failed: mpsc::Sender<String>) -> Result<cpal::Stream> {
     let format = config.sample_format();
     let config = config.config();
     let stream = match format {
@@ -94,8 +100,79 @@ pub(crate) fn open(device: &cpal::Device, config: &cpal::SupportedStreamConfig, 
     stream.play()?;
     Ok(stream)
 }
+/// The same with one value for every sample, all channels together.
+pub(crate) fn open(device: &cpal::Device, config: &cpal::SupportedStreamConfig, mut take: impl FnMut(&mut dyn Iterator<Item = f64>) + Send + 'static, failed: mpsc::Sender<String>) -> Result<cpal::Stream> {
+    let channels = config.channels().max(1) as usize;
+    open_raw(device, config, move |_, samples| take(&mut samples.chunks_exact(channels).map(|f| f.iter().map(|v| f64::from(*v)).sum::<f64>() / channels as f64)), failed)
+}
+/// The microphone the user chose, for everything that listens: recordings, the pitch of the voice and finding songs.
+/// Empty for that of the system.
+static CHOSEN: Mutex<String> = Mutex::new(String::new());
+pub fn choose_microphone(name: &str) {
+    *hold(&CHOSEN) = name.into();
+}
+#[cfg(target_os = "macos")]
+pub(crate) fn chosen() -> String {
+    hold(&CHOSEN).clone()
+}
+/// Names of all microphones, and which one the system uses.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Microphones {
+    pub all: Vec<String>,
+    pub usual: String,
+}
+static FOUND: Mutex<Option<Microphones>> = Mutex::new(None);
+/// What the last search found.
+pub fn microphones() -> Microphones {
+    hold(&FOUND).clone().unwrap_or_default()
+}
+/// The first time somebody wants to see them. Not at the start: it takes a moment, and a program that looks at
+/// microphones before anybody asked it to makes people wonder.
+pub fn want_microphones() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(find_microphones);
+}
+/// Asking the system takes a moment, so nobody waits for it.
+pub fn find_microphones() {
+    let _ = std::thread::Builder::new().name("lx-microphones".into()).spawn(|| {
+        let now = if test() {
+            Microphones { all: vec!["Test microphone".into(), "Second microphone".into()], usual: "Test microphone".into() }
+        } else {
+            let host = cpal::default_host();
+            let mut all: Vec<String> = host.input_devices().map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default();
+            all.dedup();
+            Microphones { all, usual: host.default_input_device().and_then(|d| d.name().ok()).unwrap_or_default() }
+        };
+        let new = Some(now);
+        let mut old = hold(&FOUND);
+        if *old != new {
+            *old = new;
+            drop(old);
+            crate::pulse::wake();
+        }
+    });
+}
+/// How loud the microphone is right now, 0 to 1 as a meter shows it. `None` while none is open.
+pub fn level() -> Option<f32> {
+    let (peak, when) = (*hold(&LEVEL))?;
+    let since = when.elapsed().as_secs_f32();
+    // It falls as fast as a needle would.
+    (since < 1.).then(|| ((20. * peak.max(1e-5).log10() + 54.) / 54. - since * 1.5).clamp(0., 1.))
+}
+static LEVEL: Mutex<Option<(f32, Instant)>> = Mutex::new(None);
+pub(crate) fn heard(samples: &[f32]) {
+    let peak = samples.iter().fold(0f32, |p, v| p.max(v.abs()));
+    let mut now = hold(&LEVEL);
+    // The highest of the last moment, or pieces of a few milliseconds would make it tremble.
+    if now.is_none_or(|(old, when)| peak >= old || when.elapsed() > Duration::from_millis(70)) {
+        *now = Some((peak, Instant::now()));
+    }
+}
 pub(crate) fn microphone() -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
-    let device = cpal::default_host().default_input_device().ok_or("未找到麦克风")?;
+    let (host, chosen) = (cpal::default_host(), hold(&CHOSEN).clone());
+    let own = if chosen.is_empty() { None } else { host.input_devices().ok().and_then(|mut all| all.find(|d| d.name().is_ok_and(|n| n == chosen))) };
+    // One that is not plugged in must not keep the user from singing.
+    let device = own.or_else(|| host.default_input_device()).ok_or("未找到麦克风")?;
     let config = device.default_input_config().map_err(|e| format!("无法使用麦克风，请检查系统的麦克风权限（{e}）"))?;
     Ok((device, config))
 }
@@ -122,20 +199,154 @@ fn begin(input: Input, _: &str, failed: mpsc::Sender<String>) -> Result<(super::
         }
         Said::Sound(more) => {
             if let Ok(mut s) = filled.lock() {
-                let room = (RATE as usize * SECONDS).saturating_sub(s.sound.out.len());
+                let room = whole().saturating_sub(s.sound.out.len());
                 s.sound.out.extend(more.into_iter().take(room));
             }
         }
     })?;
     Ok((helper, sink))
 }
+// ---- For whole recordings: every channel as it is. ----
+
+/// Fills `feed` until the result is dropped. Problems go to `failed`. The system may ask the user first; the feed
+/// has a rate once that is over.
+#[cfg(target_os = "macos")]
+pub(crate) fn stream(input: Input, _: &str, feed: Arc<Mutex<Feed>>, failed: mpsc::Sender<String>) -> Result<Stream> {
+    use super::tap::{self, Raw};
+    if test() {
+        return Ok(Stream::new(Tone::start(input, feed)));
+    }
+    Ok(Stream::new(tap::start_raw(input, move |said| match said {
+        Raw::Failed(e) => {
+            let _ = failed.send(e);
+        }
+        Raw::Ready(rate, channels) => hold(&feed).ready(rate, channels),
+        Raw::Sound(at, samples) => {
+            if input == Input::Microphone {
+                heard(&samples);
+            }
+            hold(&feed).push(at, &samples);
+        }
+    })?))
+}
 #[cfg(not(target_os = "macos"))]
-fn begin(input: Input, output: &str, failed: mpsc::Sender<String>) -> Result<(cpal::Stream, Arc<Mutex<Take>>)> {
+pub(crate) fn stream(input: Input, output: &str, feed: Arc<Mutex<Feed>>, failed: mpsc::Sender<String>) -> Result<Stream> {
+    if test() {
+        return Ok(Stream::new(Tone::start(input, feed)));
+    }
+    #[cfg(not(windows))]
+    if input == Input::Player || input == Input::System && cfg!(any(target_os = "android", target_os = "ios")) {
+        return Ok(Stream::new(crate::tee::Tap::start(feed)));
+    }
+    let (device, config) = source(input, output)?;
+    #[cfg(windows)]
+    if input == Input::Player {
+        if let Ok(own) = super::own::start(std::process::id(), config.sample_rate().0, feed.clone(), failed.clone()) {
+            return Ok(Stream::new(own));
+        }
+    }
+    hold(&feed).ready(config.sample_rate().0, config.channels().into());
+    let voice = input == Input::Microphone;
+    let all = open_raw(&device, &config, move |at, samples| {
+        if voice {
+            heard(samples);
+        }
+        hold(&feed).push(at, samples);
+    }, failed)?;
+    Ok(Stream { apart: input != Input::Player, ..Stream::new(all) })
+}
+/// The microphone open for its `level` alone. Closes when it is dropped.
+pub struct Ear {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    error: Arc<Mutex<String>>,
+}
+impl Ear {
+    pub fn open() -> Self {
+        let ear = Self { stop: Default::default(), error: Default::default() };
+        let (stop, error) = (ear.stop.clone(), ear.error.clone());
+        std::thread::spawn(move || {
+            let (tx, failed) = mpsc::channel();
+            let trouble = match stream(Input::Microphone, "", Arc::new(Mutex::new(Feed::new(Duration::ZERO))), tx) {
+                Ok(_open) => loop {
+                    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        return;
+                    }
+                    if let Ok(e) = failed.recv_timeout(Duration::from_millis(100)) {
+                        break e;
+                    }
+                },
+                Err(e) => e.to_string(),
+            };
+            *hold(&error) = trouble;
+            crate::pulse::wake();
+        });
+        ear
+    }
+    pub fn error(&self) -> Option<String> {
+        Some(hold(&self.error).clone()).filter(|e| !e.is_empty())
+    }
+}
+impl Drop for Ear {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+/// Ends when it is dropped.
+pub(crate) struct Stream {
+    _open: Box<dyn std::any::Any>,
+    /// False where the sound of the player could not be told from that of the others.
+    pub apart: bool,
+}
+impl Stream {
+    fn new(open: impl std::any::Any) -> Self {
+        Self { _open: Box::new(open), apart: true }
+    }
+}
+fn hold<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+/// Checks neither open the microphone of whoever runs them nor listen to the computer.
+fn test() -> bool {
+    std::env::var_os("LX_NULL_AUDIO").is_some()
+}
+/// Two tones instead: 440 Hz for what plays, 330 Hz for the voice.
+struct Tone(Arc<std::sync::atomic::AtomicBool>);
+impl Tone {
+    fn start(input: Input, feed: Arc<Mutex<Feed>>) -> Self {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = stop.clone();
+        let (rate, channels, tone) = if input != Input::Microphone { (48000u32, 2, 440.) } else { (44100, 1, 330.) };
+        hold(&feed).ready(rate, channels);
+        std::thread::spawn(move || {
+            let (start, mut frames) = (Instant::now(), 0u64);
+            while !stopped.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(10));
+                let to = (start.elapsed().as_secs_f64() * f64::from(rate)) as u64;
+                let sound: Vec<f32> = (frames..to).flat_map(|i| vec![((i as f64 / f64::from(rate) * tone * std::f64::consts::TAU).sin() * 0.3) as f32; channels]).collect();
+                if input == Input::Microphone {
+                    heard(&sound);
+                }
+                hold(&feed).push(start + Duration::from_secs_f64(frames as f64 / f64::from(rate)), &sound);
+                frames = to;
+            }
+        });
+        Self(stop)
+    }
+}
+impl Drop for Tone {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The device to listen to and how. That of the speakers gives what they play.
+#[cfg(not(target_os = "macos"))]
+fn source(input: Input, output: &str) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
     let host = cpal::default_host();
-    let (device, config) = match input {
-        Input::System => {
+    Ok(match input {
+        Input::System | Input::Player => {
             if !cfg!(windows) {
-                return Err("此系统还不能识别电脑声音，请改用麦克风".into());
+                return Err("此系统还不能听电脑的声音，请改用麦克风".into());
             }
             let device = if output.is_empty() {
                 None
@@ -149,12 +360,16 @@ fn begin(input: Input, output: &str, failed: mpsc::Sender<String>) -> Result<(cp
             (device, config)
         }
         Input::Microphone => microphone()?,
-    };
+    })
+}
+#[cfg(not(target_os = "macos"))]
+fn begin(input: Input, output: &str, failed: mpsc::Sender<String>) -> Result<(cpal::Stream, Arc<Mutex<Take>>)> {
+    let (device, config) = source(input, output)?;
     let sink = Arc::new(Mutex::new(Take::new(f64::from(config.sample_rate().0), true)));
     let filled = sink.clone();
     let take = move |samples: &mut dyn Iterator<Item = f64>| {
         let Ok(mut sink) = filled.lock() else { return };
-        if sink.sound.out.len() < RATE as usize * SECONDS {
+        if sink.sound.out.len() < whole() {
             samples.for_each(|v| sink.sound.push(v));
         }
     };
@@ -184,7 +399,7 @@ pub fn record(
     // Until the user has answered the question of the system.
     const QUESTION: Duration = Duration::from_secs(120);
     let started = Instant::now();
-    let target = RATE as usize * SECONDS;
+    let target = whole();
     let pcm = loop {
         if cancelled() {
             return Ok(None);
@@ -193,7 +408,7 @@ pub fn record(
         let mut state = sink.lock().map_err(|_| "录音已中断")?;
         let n = state.sound.out.len();
         progress((n as f32 / target as f32).min(1.));
-        if n >= target || state.since.map_or(started.elapsed() > QUESTION, |at| at.elapsed() > TIMEOUT) || error.is_some() {
+        if n >= target || state.since.map_or(started.elapsed() > QUESTION, |at| at.elapsed() > timeout()) || error.is_some() {
             if let Some(e) = error.filter(|_| n < RATE as usize * MIN_SECONDS) {
                 return Err(if cfg!(target_os = "macos") { e } else { format!("录音设备已断开（{e}）") }.into());
             }
@@ -203,7 +418,7 @@ pub fn record(
     drop(recording);
     if pcm.len() < RATE as usize * MIN_SECONDS || !audible(&pcm) {
         return Err(match input {
-            Input::System => "没有听到声音，请先播放歌曲再识别",
+            Input::System | Input::Player => "没有听到声音，请先播放歌曲再识别",
             Input::Microphone => "麦克风没有收到声音，请靠近音源后重试",
         }
         .into());
@@ -211,6 +426,16 @@ pub fn record(
     Ok(Some(pcm))
 }
 
+#[test]
+fn the_meter_rises_and_falls() {
+    heard(&[0.5, -1.]);
+    assert!(level().unwrap() > 0.9);
+    heard(&[0.001]);
+    assert!(level().unwrap() > 0.9, "it does not tremble");
+    std::thread::sleep(Duration::from_millis(80));
+    heard(&[0.001]);
+    assert!(level().unwrap() < 0.01);
+}
 #[test]
 fn resamples_common_rates_without_drift() {
     for rate in [8000, 16000, 44100, 48000, 96000] {

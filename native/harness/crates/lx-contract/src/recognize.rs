@@ -31,6 +31,9 @@ pub struct RecognitionDto {
     /// idle, listening, identifying, matched, uncertain, not-found or failed
     pub stage: String,
     pub progress: f32,
+    /// How long it listens.
+    #[serde(default)]
+    pub seconds: u8,
     pub message: String,
     pub result: Option<RecognizedDto>,
     pub alternatives: Vec<RecognizedDto>,

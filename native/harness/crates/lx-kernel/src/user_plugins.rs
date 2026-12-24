@@ -39,7 +39,7 @@ pub fn ensure_starter_user_plugins(plugins_dir: &Path) -> Result<(), String> {
             "description": "保存在 plugins/themes/aurora-studio.plugin.json，修改色值保存即可热重载生效。",
             "provides": ["ui.theme"],
             "permissions": [{ "kind": "pure" }],
-            "platforms": ["windows", "macos", "linux", "web", "docker"],
+            "platforms": ["windows", "macos", "linux", "web", "docker", "android", "ios"],
             "editable": true,
             "config": {
                 "dark": true,
@@ -76,7 +76,7 @@ pub fn ensure_starter_user_plugins(plugins_dir: &Path) -> Result<(), String> {
             "description": "极简纸感浅色主题，编辑 plugins/themes/paper-ink.plugin.json 可自由改配色和圆角。",
             "provides": ["ui.theme"],
             "permissions": [{ "kind": "pure" }],
-            "platforms": ["windows", "macos", "linux", "web", "docker"],
+            "platforms": ["windows", "macos", "linux", "web", "docker", "android", "ios"],
             "editable": true,
             "config": {
                 "dark": false,
@@ -113,7 +113,7 @@ pub fn ensure_starter_user_plugins(plugins_dir: &Path) -> Result<(), String> {
             "description": "更宽的插件目录侧栏和紧凑歌单行高，可直接修改数值即时调整界面骨架。",
             "provides": ["ui.layout"],
             "permissions": [{ "kind": "pure" }],
-            "platforms": ["windows", "macos", "linux", "web"],
+            "platforms": ["windows", "macos", "linux", "web", "android", "ios"],
             "editable": true,
             "config": {
                 "sidebar_width": 276,
@@ -132,7 +132,8 @@ pub fn ensure_starter_user_plugins(plugins_dir: &Path) -> Result<(), String> {
 }
 
 /// Scan `plugins/` recursively for `*.plugin.json` manifests.
-pub fn scan_user_plugins(plugins_dir: &Path) -> (Vec<PluginManifest>, Vec<String>) {
+/// Those that cannot be read come with the reason.
+pub fn scan_user_plugins(plugins_dir: &Path) -> (Vec<PluginManifest>, Vec<(String, String)>) {
     let mut found = Vec::new();
     let mut warnings = Vec::new();
     walk_dir(plugins_dir, plugins_dir, &mut found, &mut warnings);
@@ -144,13 +145,14 @@ fn walk_dir(
     root: &Path,
     dir: &Path,
     found: &mut Vec<PluginManifest>,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<(String, String)>,
 ) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
+        let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
         if path.is_dir() {
             walk_dir(root, &path, found, warnings);
         } else if path
@@ -163,18 +165,13 @@ fn walk_dir(
                     // An example of older versions that did nothing.
                     Ok(m) if m.id == "user.source.lx-custom-demo" && m.config["script_file"].is_null() => {}
                     Ok(mut manifest) => {
-                        let rel = path
-                            .strip_prefix(root)
-                            .unwrap_or(&path)
-                            .to_string_lossy()
-                            .replace('\\', "/");
                         manifest.editable = true;
                         manifest.source_path = Some(rel);
                         found.push(manifest);
                     }
-                    Err(e) => warnings.push(format!("解析失败 {}: {}", path.display(), e)),
+                    Err(e) => warnings.push((rel, crate::config::explain(&e))),
                 },
-                Err(e) => warnings.push(format!("读取失败 {}: {}", path.display(), e)),
+                Err(e) => warnings.push((rel, format!("无法读取：{e}"))),
             }
         }
     }
@@ -198,7 +195,7 @@ pub fn write_user_plugin_file(
     }
     if rel_path.ends_with(".plugin.json") {
         let _: PluginManifest =
-            serde_json::from_str(content).map_err(|e| format!("插件清单 JSON 校验失败: {}", e))?;
+            serde_json::from_str(content).map_err(|e| crate::config::explain(&e))?;
     }
     let full = plugins_dir.join(rel_path);
     if let Some(parent) = full.parent() {
@@ -214,6 +211,7 @@ pub fn scaffold_user_plugin(
     group_id: &str,
     slug: &str,
     name: &str,
+    starter: &str,
 ) -> Result<(String, String), String> {
     let clean_slug: String = slug
         .chars()
@@ -279,7 +277,20 @@ pub fn scaffold_user_plugin(
             vec!["ui.language".into()],
             serde_json::json!({ "base": "en-us", "strings": { "主页": "Home", "已选 {} 首": "{} songs selected" } }),
         ),
-        PluginGroup::AudioEngine => return Err("播放引擎不能用脚本开发，请在 Rust 代码里实现，见 README".into()),
+        PluginGroup::Font => (
+            "fonts",
+            PluginRuntime::DeclarativeFile,
+            vec![Permission::Pure],
+            vec!["ui.font".into()],
+            serde_json::json!({ "font_family": "LXGW WenKai, 霞鹜文楷" }),
+        ),
+        PluginGroup::AudioEngine => (
+            "scripts",
+            PluginRuntime::SandboxedScript,
+            vec![Permission::Programs(vec!["mpv".into()])],
+            vec!["audio.decode.all".into()],
+            serde_json::json!({ "script_file": format!("scripts/{clean_slug}.js") }),
+        ),
         // Everything else is a script that hears the player and may ask it for things.
         _ => (
             "scripts",
@@ -303,7 +314,7 @@ pub fn scaffold_user_plugin(
         group,
         runtime,
         author: "User".into(),
-        description: if folder == "languages" { "写在 strings 里的译文优先，其余沿用 base 指定的语言。".into() } else { format!("用户新建插件，保存于 plugins/{}", rel_path) },
+        description: if folder == "languages" { "写在 strings 里的译文优先，其余沿用 base 指定的语言。".into() } else if folder == "fonts" { "font_family 是字体名称，可以写几个，用逗号分开。".into() } else { format!("用户新建插件，保存于 plugins/{}", rel_path) },
         provides,
         requires: vec![],
         permissions: perms,
@@ -313,6 +324,8 @@ pub fn scaffold_user_plugin(
             "linux".into(),
             "web".into(),
             "docker".into(),
+            "android".into(),
+            "ios".into(),
         ],
         editable: true,
         source_path: Some(rel_path.clone()),
@@ -321,7 +334,21 @@ pub fn scaffold_user_plugin(
 
     if let Some(script) = manifest.config["script_file"].as_str() {
         if !plugins_dir.join(script).exists() {
-            let code = if manifest.group == PluginGroup::Source { include_str!("source-template.js") } else { include_str!("script-template.js") }.replace("{{NAME}}", &manifest.name.replace("*/", ""));
+            let code = match (&manifest.group, starter) {
+                (PluginGroup::Source, _) => include_str!("source-template.js"),
+                (PluginGroup::AudioEngine, _) => include_str!("engine-template.js"),
+                (_, "") => include_str!("script-template.js"),
+                (_, "page") => include_str!("starters/page.js"),
+                (_, "change") => include_str!("starters/change.js"),
+                (_, "platform") => include_str!("starters/platform.js"),
+                (_, "mode") => include_str!("starters/mode.js"),
+                (_, "command") => include_str!("starters/command.js"),
+                _ => return Err(format!("没有「{starter}」这种开头")),
+            };
+            // The name also stands in quotes there.
+            let title = serde_json::to_string(&manifest.name).unwrap_or_default();
+            let title = title[1..title.len() - 1].replace('\'', "\\'");
+            let code = code.replace("{{NAME}}", &manifest.name.replace("*/", "")).replace("{{TITLE}}", &title).replace("{{SLUG}}", &clean_slug);
             write_user_plugin_file(plugins_dir, script, &code)?;
         }
     }

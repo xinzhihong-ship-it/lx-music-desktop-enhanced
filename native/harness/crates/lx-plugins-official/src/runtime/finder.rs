@@ -187,7 +187,7 @@ impl Finder {
             }
             LyricFinderAction::Search { text, source } => {
                 let song = song()?;
-                if !matches!(source.as_str(), "" | "all") && !find::PLATFORMS.contains(&source.as_str()) {
+                if !matches!(source.as_str(), "" | "all") && !find::platforms().contains(&source.as_str()) {
                     return Err("没有这个平台".into());
                 }
                 let mut state = lock(&self.state);

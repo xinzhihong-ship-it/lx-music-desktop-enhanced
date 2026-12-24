@@ -1,16 +1,11 @@
 //! The playlist square: one platform at a time, page after page.
-use super::{platform_plugin, songlist_cards};
+use super::{platform_plugin, shelf::{self, PAGES}, songlist_cards};
 use lx_contract::{memo::Shared, platform_name, PlazaAction, PlazaDto, PlazaGroupDto, PlazaTagDto, PluginGate, SonglistCardDto};
-use lx_runtime::catalog::plaza::{self, SOURCES};
+use lx_runtime::catalog::plaza::{self, sources};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub(super) const PREF: &str = "plaza";
-
-/// Orders of the playlists that are here, whatever the platform offers.
-const ORDERS: [(&str, &str); 5] = [("", "平台顺序"), ("new", "日期从新到旧"), ("old", "日期从旧到新"), ("plays", "播放量从高到低"), ("songs", "歌曲从多到少")];
-/// Pages that are put in order together.
-const PAGES: u64 = 5;
 
 #[derive(Clone, Default)]
 struct Tags {
@@ -30,8 +25,6 @@ struct State {
     /// In the order chosen here.
     shown: Shared<SonglistCardDto>,
     order: String,
-    /// Kept while the program runs, by platform and identifier.
-    details: HashMap<(String, u64), plaza::Detail>,
     page: u64,
     /// Pages are loaded one after another up to this one.
     goal: u64,
@@ -62,26 +55,7 @@ impl State {
         self.error.clear();
     }
     fn arrange(&mut self) {
-        let mut all = self.lists.clone();
-        for list in &mut all {
-            let Some(d) = self.details.get(&(list.source.clone(), list.id)) else { continue };
-            (list.created, list.updated) = (d.created, d.updated);
-            list.play_count = list.play_count.max(d.plays);
-            list.track_count = list.track_count.max(d.tracks);
-            if list.author.is_empty() {
-                list.author.clone_from(&d.author);
-            }
-        }
-        let day = |l: &SonglistCardDto| l.updated.max(l.created);
-        // What the platform does not say comes last.
-        match self.order.as_str() {
-            "new" => all.sort_by_key(|l| std::cmp::Reverse(day(l))),
-            "old" => all.sort_by_key(|l| if day(l) == 0 { u64::MAX } else { day(l) }),
-            "plays" => all.sort_by_key(|l| std::cmp::Reverse(l.play_count)),
-            "songs" => all.sort_by_key(|l| std::cmp::Reverse(l.track_count)),
-            _ => {}
-        }
-        self.shown = all.into();
+        self.shown = shelf::arrange(&self.lists, &self.order);
     }
     fn find(&self, wanted: &str) -> Option<PlazaTagDto> {
         let tags = self.tags.get(&self.source)?;
@@ -90,41 +64,16 @@ impl State {
     }
 }
 
-/// Asks for the dates that the pages of some platforms leave out, a few at a time.
+/// Asks for the dates that the pages of some platforms leave out.
 fn look_up(shared: &Arc<Mutex<State>>, state: &State) {
-    let source = state.source.clone();
-    if !plaza::has_details(&source) {
-        return;
-    }
-    let ids: Vec<u64> = state.lists.iter().map(|l| l.id).filter(|id| !state.details.contains_key(&(source.clone(), *id))).collect();
-    let round = state.round;
-    let queue = Arc::new(Mutex::new(ids));
-    for _ in 0..6 {
-        let (queue, shared, source) = (queue.clone(), shared.clone(), source.clone());
-        std::thread::spawn(move || {
-            let mut found = Vec::new();
-            loop {
-                let next = queue.lock().unwrap_or_else(|e| e.into_inner()).pop();
-                if let Some(d) = next.and_then(|id| Some((id, plaza::detail(&source, id).ok()?))) {
-                    found.push(d);
-                }
-                // Not after every answer, the page would never rest.
-                if next.is_none() || found.len() >= 6 {
-                    let mut state = lock(&shared);
-                    let current = state.round == round;
-                    let news = !found.is_empty();
-                    state.details.extend(found.drain(..).map(|(id, d)| ((source.clone(), id), d)));
-                    if current && news {
-                        state.arrange();
-                        lx_runtime::pulse::wake();
-                    }
-                    if next.is_none() || !current {
-                        return;
-                    }
-                }
-            }
-        });
-    }
+    let (shared, round) = (shared.clone(), state.round);
+    shelf::look_up(&state.lists, move |some| {
+        let mut state = lock(&shared);
+        if state.round == round && some {
+            state.arrange();
+        }
+        state.round == round
+    });
 }
 
 impl Plaza {
@@ -132,10 +81,11 @@ impl Plaza {
     pub fn restore(saved: Option<&str>) -> Self {
         let mut state = State::default();
         if let Some([source, sort, id, name]) = saved.map(|s| s.splitn(4, ',').collect::<Vec<_>>()).as_deref() {
-            if SOURCES.contains(source) {
+            // Those of plugins are not there yet at the start.
+            if !source.is_empty() {
                 let (sort, order) = sort.split_once(';').unwrap_or((sort, ""));
                 (state.source, state.sort) = (source.to_string(), sort.to_string());
-                state.order = ORDERS.iter().find(|o| o.0 == order).map_or("", |o| o.0).into();
+                state.order = shelf::order(order).unwrap_or("").into();
                 state.tag = PlazaTagDto { id: id.to_string(), name: name.to_string() };
             }
         }
@@ -205,7 +155,10 @@ impl Plaza {
                         Self::next(&shared, &mut state);
                     }
                 }
-                Err(e) => state.error = e.to_string(),
+                Err(e) => {
+                    state.error = e.to_string();
+                    look_up(&shared, &state);
+                }
             }
             drop(state);
             lx_runtime::pulse::wake();
@@ -218,9 +171,9 @@ impl Plaza {
             PlazaAction::Open { source, sort, order, tag } => {
                 let current = Some(state.source.clone()).filter(|s| enabled(gate, s));
                 let wanted = match source {
-                    Some(s) if SOURCES.contains(&s.as_str()) => s.clone(),
+                    Some(s) if sources().contains(&s.as_str()) => s.clone(),
                     Some(_) => return Err("该平台没有歌单广场".into()),
-                    None => current.or_else(|| SOURCES.iter().find(|s| enabled(gate, s)).map(|s| s.to_string())).ok_or("请先在插件中心启用一个音乐平台")?,
+                    None => current.or_else(|| sources().iter().find(|s| enabled(gate, s)).map(|s| s.to_string())).ok_or("请先在插件中心启用一个音乐平台")?,
                 };
                 if !enabled(gate, &wanted) {
                     return Err(format!("{}插件已停用，请在插件中心启用", platform_name(&wanted)));
@@ -255,7 +208,7 @@ impl Plaza {
                 }
                 let ordered = match order {
                     Some(o) => {
-                        let new = ORDERS.iter().find(|x| x.0 == o || x.1 == o).ok_or("没有这种排序")?.0;
+                        let new = shelf::order(o)?;
                         std::mem::replace(&mut state.order, new.into()) != new
                     }
                     None => false,
@@ -300,11 +253,11 @@ impl Plaza {
         // The square of a platform that was switched off is empty.
         let on = enabled(gate, &state.source);
         PlazaDto {
-            sources: SOURCES.iter().filter(|s| enabled(gate, s)).map(|s| PlazaTagDto { id: s.to_string(), name: platform_name(s).into() }).collect(),
+            sources: sources().iter().filter(|s| enabled(gate, s)).map(|s| PlazaTagDto { id: s.to_string(), name: platform_name(s).into() }).collect(),
             source: if on { state.source.clone() } else { String::new() },
             sorts: plaza::sorts(&state.source).iter().filter(|_| on).map(|s| PlazaTagDto { id: s.0.into(), name: s.1.into() }).collect(),
             sort: state.sort.clone(),
-            orders: ORDERS.iter().filter(|_| on).map(|o| PlazaTagDto { id: o.0.into(), name: o.1.into() }).collect(),
+            orders: if on { shelf::orders() } else { Vec::new() },
             order: state.order.clone(),
             tag: state.tag.clone(),
             hot: if on { tags.hot } else { Default::default() },

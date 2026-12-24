@@ -17,6 +17,14 @@ impl Default for Halves {
     }
 }
 const PICTURE_LIMIT: u64 = 40 * 1024 * 1024;
+const FILM_LIMIT: u64 = 300 * 1024 * 1024;
+
+/// Whether a file begins like the videos that can stand behind the window.
+fn is_film(path: &str) -> std::io::Result<bool> {
+    let mut head = [0; 12];
+    std::io::Read::read_exact(&mut std::fs::File::open(path)?, &mut head)?;
+    Ok(head[4..8] == *b"ftyp" || head[..4] == [0x1A, 0x45, 0xDF, 0xA3])
+}
 
 impl Kernel {
     fn theme(&self, id: &str) -> Option<&PluginRecord> {
@@ -29,7 +37,7 @@ impl Kernel {
         self.theme(id).filter(|r| !self.builtin_ids.contains(id) && r.manifest.source_path.is_some())
     }
     pub fn active_theme(&self) -> ThemeTokens {
-        self.theme(&self.active_theme_id()).and_then(|r| theme_of(&r.manifest.config)).unwrap_or_default()
+        self.dressed(self.theme(&self.active_theme_id()).and_then(|r| theme_of(&r.manifest.config)).unwrap_or_default())
     }
     pub(crate) fn appearance(&self) -> AppearanceDto {
         let of = |id: &str| self.theme(id).and_then(|r| theme_of(&r.manifest.config)).unwrap_or_default();
@@ -52,8 +60,9 @@ impl Kernel {
         themes.sort_by_key(|t| place(&t.id));
         AppearanceDto {
             follow: self.halves.follow,
-            light_theme: of(&self.halves.light),
-            dark_theme: of(&self.halves.dark),
+            light_theme: self.dressed(of(&self.halves.light)),
+            dark_theme: self.dressed(of(&self.halves.dark)),
+            fonts: self.own_fonts(),
             light: self.halves.light.clone(),
             dark: self.halves.dark.clone(),
             themes: Arc::new(themes),
@@ -92,6 +101,16 @@ impl Kernel {
             None if security::is_safe_plugin_relpath(&picture) => std::fs::read(self.plugins_dir.join(picture)).ok(),
             None => None,
         }
+    }
+    /// The file of a background that moves.
+    pub fn theme_film(&self, id: &str) -> Option<(std::path::PathBuf, &'static str)> {
+        let picture = self.theme(id)?.manifest.config["picture"].as_str()?;
+        let mime = lx_contract::moving(picture)?.1;
+        security::is_safe_plugin_relpath(picture).then(|| (self.plugins_dir.join(picture), mime))
+    }
+    /// The first frame of a background that moves, as a file.
+    pub fn theme_still(&self, id: &str) -> Option<Vec<u8>> {
+        self.runtime.as_ref()?.picture(&self.theme_picture(id)?)
     }
     fn write_theme(&mut self, id: &str, change: impl FnOnce(&mut PluginManifest) -> Result<(), String>) -> Result<(), String> {
         let mut manifest = self.own_theme(id).ok_or("官方主题不能直接修改，请先新建一个主题")?.manifest.clone();
@@ -135,7 +154,7 @@ impl Kernel {
                 let config = simple(&self.active_theme(), self.theme(&active).map_or(&Value::Null, |r| &r.manifest.config));
                 let n = (1..).find(|n| !self.records.contains_key(&format!("user.theme.my-{n}"))).unwrap_or(1);
                 let name = Some(name.trim()).filter(|n| !n.is_empty()).map_or_else(|| format!("我的主题 {n}"), |n| n.chars().take(24).collect());
-                let (id, _) = user_plugins::scaffold_user_plugin(&self.plugins_dir, "theme", &format!("my-{n}"), &name)?;
+                let (id, _) = user_plugins::scaffold_user_plugin(&self.plugins_dir, "theme", &format!("my-{n}"), &name, "")?;
                 self.reload_user_plugins();
                 self.write_theme(&id, |m| {
                     m.config = config;
@@ -183,16 +202,34 @@ impl Kernel {
                 let picture = if path.trim().is_empty() {
                     None
                 } else {
-                    let size = std::fs::metadata(&path).map_err(|e| format!("无法读取图片: {e}"))?.len();
-                    if size > PICTURE_LIMIT {
-                        return Err("图片不能超过 40 MB".into());
-                    }
-                    let raw = std::fs::read(&path).map_err(|e| format!("无法读取图片: {e}"))?;
-                    let raw = self.runtime.as_ref().ok_or("无法处理图片")?.picture(&raw).ok_or("无法打开这张图片，请使用 JPG、PNG 或 WebP")?;
+                    let trouble = |e: std::io::Error| format!("无法读取这个文件: {e}");
+                    let size = std::fs::metadata(&path).map_err(trouble)?.len();
+                    let film = lx_contract::moving(&path).filter(|m| m.1.starts_with("video/")).map(|m| m.0);
+                    let (raw, ending) = if let Some(ending) = film {
+                        if size > FILM_LIMIT {
+                            return Err("视频不能超过 300 MB".into());
+                        }
+                        if !is_film(&path).map_err(trouble)? {
+                            return Err("无法打开这个视频，请使用 MP4、WebM 或 MOV".into());
+                        }
+                        (None, ending)
+                    } else {
+                        if size > PICTURE_LIMIT {
+                            return Err("图片不能超过 40 MB".into());
+                        }
+                        let raw = std::fs::read(&path).map_err(trouble)?;
+                        let runtime = self.runtime.as_ref().ok_or("无法处理图片")?;
+                        let still = runtime.picture(&raw).ok_or("无法打开这张图片，请使用 JPG、PNG、WebP 或 GIF")?;
+                        // Frames stay as they are.
+                        runtime.frames(&raw).map_or((Some(still), "jpg"), |ending| (Some(raw), ending))
+                    };
                     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                    let rel = format!("themes/pictures/{}-{stamp}.jpg", active.rsplit('.').next().unwrap_or("theme"));
+                    let rel = format!("themes/pictures/{}-{stamp}.{ending}", active.rsplit('.').next().unwrap_or("theme"));
                     let full = self.plugins_dir.join(&rel);
-                    std::fs::create_dir_all(full.parent().unwrap_or(&self.plugins_dir)).and_then(|()| std::fs::write(&full, raw)).map_err(|e| format!("无法保存图片: {e}"))?;
+                    std::fs::create_dir_all(full.parent().unwrap_or(&self.plugins_dir)).and_then(|()| match raw {
+                        Some(raw) => std::fs::write(&full, raw),
+                        None => std::fs::copy(&path, &full).map(drop),
+                    }).map_err(|e| format!("无法保存背景: {e}"))?;
                     Some(rel)
                 };
                 let old = self.records.get(&active).and_then(|r| r.manifest.config["picture"].as_str()).map(str::to_owned);

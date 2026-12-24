@@ -28,6 +28,12 @@ pub struct SongKeyDto {
     /// One key for all of the song: `segments` is that one.
     #[serde(default)]
     pub whole: bool,
+    /// The user chose a key for this song, kept for every time it plays.
+    #[serde(default)]
+    pub own: bool,
+    /// What was found counts all the same.
+    #[serde(default)]
+    pub auto: bool,
     pub segments: Vec<KeySegmentDto>,
     /// The segment that is edited.
     pub selected: usize,
@@ -68,6 +74,8 @@ pub enum SongKeyAction {
     /// One key for all of the song, or a key for every segment. Counts for other songs too, except those
     /// that were changed by hand.
     Whole { on: bool },
+    /// The key the user chose for this song, or the one that was found. The choice is kept either way.
+    Use { own: bool },
     /// Which segment the next changes are about.
     Select { index: usize },
     /// The key of the selected segment.
@@ -80,7 +88,7 @@ pub enum SongKeyAction {
     /// Where the selected segment starts.
     Move { at_ms: u64 },
     Remove { index: usize },
-    /// Listens to the song again.
+    /// Listens to the song again. What the user chose stays, see `Use`.
     Listen,
     /// Forgets what the user set.
     Restore,

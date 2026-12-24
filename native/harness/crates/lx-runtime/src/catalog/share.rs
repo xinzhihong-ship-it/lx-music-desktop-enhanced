@@ -34,7 +34,9 @@ pub fn address(text: &str) -> String {
 pub fn platform(text: &str) -> Option<&'static str> {
     let link = address(text);
     let host = link.split_once("://")?.1.split(['/', '?', '#', ':']).next()?.to_ascii_lowercase();
-    HOSTS.iter().find(|(_, all)| all.iter().any(|h| host == *h || host.ends_with(&format!(".{h}")))).map(|h| h.0)
+    let within = |h: &str| host == h || host.ends_with(&format!(".{h}"));
+    let known = HOSTS.iter().find(|(_, all)| all.iter().any(|h| within(h))).map(|h| h.0);
+    known.or_else(|| bus::platforms().iter().find(|p| p.links.iter().any(|h| within(h))).map(|p| p.id))
 }
 
 /// The run of accepted characters after the first `mark` that is followed by one.
@@ -55,6 +57,15 @@ fn listed(source: &str, link: &str) -> Option<u64> {
 
 /// Blocks. `text` is an address, a shared text, an id of a search result or a Kugou code.
 pub fn open(source: &str, text: &str) -> Result<Shared> {
+    if bus::platform(source).is_some() {
+        // A number is a playlist of a search, everything else is up to the plugin.
+        if let Ok(id) = text.trim().parse() {
+            return songlists::read(source, id);
+        }
+    }
+    bus::or("open", || json!({ "source": source, "text": address(text) }), |v| bus::shared_in(&v, source), || open_here(source, text))
+}
+fn open_here(source: &str, text: &str) -> Result<Shared> {
     let mut link = address(text);
     if source == "kg" {
         return crate::account::shared_kugou(&link);

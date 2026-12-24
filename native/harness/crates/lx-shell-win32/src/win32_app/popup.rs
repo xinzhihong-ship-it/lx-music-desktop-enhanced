@@ -46,7 +46,7 @@ impl Row {
 fn icons() -> impl Iterator<Item = (&'static str, &'static str)> {
     lx_contract::MENU_ICONS.lines().filter_map(|l| l.split_once('\t'))
 }
-fn icon(text: &str) -> Option<&'static str> {
+pub(super) fn icon(text: &str) -> Option<&'static str> {
     icons().find(|(names, _)| names.split(',').any(|n| text.starts_with(n))).map(|i| i.1)
 }
 /// The picture beside the name of a list.
@@ -344,7 +344,7 @@ impl Menu {
         let size = (w + 2 * edge, h + 2 * edge);
         let Some(surface) = desk::Surface::new(size.0, size.1) else { return };
         let body = rc(edge, edge, w, h);
-        let radius = self.px(11) as f32;
+        let radius = self.px(14) as f32;
         let left = edge + self.left(&pane.rows);
         let marks = pane.rows.iter().any(|r| r.mark.is_some());
         let shade = |a: u8| shade(th.dark, a);
@@ -384,7 +384,7 @@ impl Menu {
                         _ => {
                             if pane.over == Some(i) || pane.open == Some(i) {
                                 let fill = if row.risky { argb(RED, 34) } else { shade(if th.dark { 30 } else { 20 }) };
-                                gp_round_rect(g, r, self.px(7) as f32, Some(fill), None);
+                                gp_round_rect(g, r, self.px(9) as f32, Some(fill), None);
                             }
                             let color = argb(if row.risky { RED } else { &th.text_secondary }, 255);
                             let mut x = (r.left + self.px(10)) as f32;

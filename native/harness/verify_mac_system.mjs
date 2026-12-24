@@ -62,10 +62,10 @@ const system = async (step = '') => {
   assert.fail(`no answer to ${step}`)
 }
 const awake = async () => (await run('pgrep', ['-P', String(app.pid), 'caffeinate']).catch(() => ({ stdout: '' }))).stdout.trim() !== ''
-const failed = []
+const failed = [], SKIP = Symbol('skip')
 const part = async (what, test) => {
   if (process.env.LX_ONLY && process.env.LX_ONLY !== what) return
-  try { await test(); console.log('ok', what) } catch (e) { failed.push(what); console.log('FAILED', what, e.message, String(e.stack).match(/verify_mac_system.mjs:\d+/)?.[0]) }
+  try { if (await test() !== SKIP) console.log('ok', what) } catch (e) { failed.push(what); console.log('FAILED', what, e.message, String(e.stack).match(/verify_mac_system.mjs:\d+/)?.[0]) }
 }
 
 try {
@@ -160,7 +160,34 @@ try {
       await cmd('vst3', { action: { op: 'remove', id: s.effects.slots[0].id } })
     }
   })
+  await part('no title bar', async () => {
+    await fetch(`${base}/api/window?do=`, { method: 'POST' })
+    await sleep(3000)
+    const { top } = await system()
+    // The page fills the window, and gets what is pressed at its top. The buttons of macOS lie on it.
+    assert.deepEqual(top.page.slice(2), top.size)
+    assert.deepEqual([...new Set(top.hits)], ['LXMusicPage'], JSON.stringify(top))
+    assert.equal(top.lights.length, 3)
+    for (const [i, [x, y]] of top.lights.entries()) assert.ok(Math.abs(y - 23) <= 2 && x > 20 + 14 * i && x < 32 + 26 * i, JSON.stringify(top.lights))
+    assert.ok(top.on_lights.every(n => n !== 'LXMusicPage'), JSON.stringify(top.on_lights))
+    // An empty place moves the window, a button there does what it does.
+    await system('press 150 40')
+    assert.equal((await system()).top.taken, top.taken + 1)
+    const before = (await state()).playback.playing
+    const places = [[302, 28], [302, 12]]
+    for (const [i, at] of places.entries()) {
+      await system('press ' + at.join(' '))
+      await until(`the play button at ${at}`, s => s.playback.playing === (i % 2 === 0 ? !before : before), 4)
+    }
+    assert.equal((await system()).top.taken, top.taken + 1)
+    // Another size: they stay where they are.
+    await system('size 900 640')
+    const small = (await system()).top
+    assert.deepEqual([small.size, small.lights], [[900, 640], top.lights])
+  })
   await part('full screen', async () => {
+    // macOS gives no program the whole screen while the screen is locked.
+    if ((await run('ioreg', ['-n', 'Root', '-d1', '-a'])).stdout.match(/CGSSessionScreenIsLocked<\/key>\s*<true/)) { console.log('NOT CHECKED full screen: the screen is locked'); return SKIP }
     // Next time over the whole screen, with the lyrics.
     await options({ start_full: true })
     await stop()

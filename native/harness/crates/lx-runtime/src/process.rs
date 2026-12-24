@@ -1,8 +1,6 @@
 //! Child process helpers shared by the MPV and VST3 adapters.
 use crate::Result;
-#[cfg(windows)]
-use std::process::Child;
-use std::process::Command;
+use std::process::{Child, Command};
 
 /// Kills the helper when the player exits, including abnormal exits.
 #[cfg(windows)]
@@ -40,6 +38,61 @@ impl Drop for Job {
         unsafe {
             windows_sys::Win32::Foundation::CloseHandle(self.0 as _);
         }
+    }
+}
+
+/// The same elsewhere: a shell waits for a pipe that closes when the player is gone, however that
+/// happened. Without it a crash would leave a song playing that nothing can stop.
+#[cfg(unix)]
+pub(crate) struct Guard(Option<Child>);
+#[cfg(unix)]
+impl Guard {
+    /// `folder` holds the address of the helper and goes away with it.
+    pub fn watch(child: &Child, folder: Option<&std::path::Path>) -> Self {
+        use std::process::Stdio;
+        // By then the number may belong to another program, which began at another time.
+        const WAIT: &str = r#"trap '' HUP INT TERM
+began=$(ps -o lstart= -p "$1" 2>/dev/null)
+read -r _
+[ "$began" = "$(ps -o lstart= -p "$1" 2>/dev/null)" ] && kill -9 "$1" 2>/dev/null
+[ -n "$2" ] && rm -f "$2/ipc" && rmdir "$2""#;
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", WAIT, "lx-guard"]).arg(child.id().to_string()).arg(folder.unwrap_or(std::path::Path::new("")));
+        // Where there is no shell, playing matters more.
+        Self(shell.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok())
+    }
+}
+#[cfg(unix)]
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if let Some(mut shell) = self.0.take() {
+            // Before its pipe closes.
+            let _ = shell.kill();
+            let _ = shell.wait();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn helpers_end_with_the_player() {
+    use std::time::{Duration, Instant};
+    let folder = std::env::temp_dir().join(format!("lx-guard-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("ipc"), "").unwrap();
+    let mut helper = Command::new("sleep").arg("60").spawn().unwrap();
+    drop(Guard::watch(&helper, Some(&folder)));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(helper.try_wait().unwrap().is_none() && folder.exists(), "an ordinary end leaves it to the player");
+    let mut guard = Guard::watch(&helper, Some(&folder));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(helper.try_wait().unwrap().is_none());
+    // What the system does when the player crashes.
+    drop(guard.0.as_mut().unwrap().stdin.take());
+    let end = Instant::now() + Duration::from_secs(10);
+    while helper.try_wait().unwrap().is_none() || folder.exists() {
+        assert!(Instant::now() < end, "left behind");
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 

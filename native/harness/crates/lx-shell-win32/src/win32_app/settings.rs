@@ -2,10 +2,10 @@
 use super::kit::*;
 use super::slide::Slide;
 use super::*;
+use lx_contract::{FontAction, FontDto};
 use serde_json::json;
 
-const ROW: i32 = 46;
-const NOTED: i32 = 60;
+use own::{NOTED, ROW};
 /// Width of the box with a shortcut.
 const KEY: i32 = 168;
 
@@ -15,6 +15,8 @@ enum Control {
     List(String, ActivePopover),
     Choice(Vec<(String, bool, HitAction)>),
     Buttons(Vec<(String, HitAction)>),
+    /// The same, with the level of the microphone before them.
+    Mic(Vec<(String, HitAction)>, bool),
     /// Position, where the filled part begins, shown value.
     Slide(f32, f32, String, Slide),
     /// Shortcuts of an action in the window and everywhere.
@@ -23,6 +25,10 @@ enum Control {
     Color(&'static str, String),
     /// Themes to choose from, the one in use, and those for light and dark.
     Themes(Arc<Vec<lx_contract::ThemeCardDto>>, String, Option<(String, String)>, i32),
+    /// Another control from a plugin, and what it sets.
+    Other(lx_contract::ui::ControlDto, own::Goal),
+    /// A whole line of a plugin.
+    Block(Box<lx_contract::ui::BlockDto>),
     Nothing,
 }
 struct Line {
@@ -41,6 +47,7 @@ impl Line {
     fn height(&self) -> i32 {
         match self.control {
             Control::Themes(.., height) => height,
+            Control::Block(ref b) => own::row_height(b),
             _ if self.note.is_empty() => ROW,
             _ => NOTED,
         }
@@ -69,12 +76,15 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     p.segments(x, head.top + p.px(2), &tabs);
     let groups = match p.st.settings_tab {
         "look" => look(snap, p.width() * 96 / p.st.dpi),
-        "desktop" => desktop(snap),
+        "desktop" => desktop(snap, p.st.web_url.as_deref()),
         "download" => download(snap),
         "keys" => shortcuts(snap),
         "link" => link(snap, p.st.web_url.as_deref()),
         _ => play(snap),
     };
+    let tab = TABS.iter().find(|t| t.0 == p.st.settings_tab).map_or("", |t| t.1);
+    let _in = own::inside(&[tab]);
+    let groups = with_plugins(tab, groups, snap);
     let folia = p.st.settings_tab == "link";
     let total: i32 = groups.iter().map(|g| 30 + 16 + g.lines.iter().map(Line::height).sum::<i32>()).sum();
     let mut y = p.scroll(p.px(total + if folia { folia::height(&snap.folia) } else { 0 } + 16));
@@ -82,6 +92,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
         let th = p.th;
         let r = rc(p.area.left, y, p.width(), p.px(24));
         p.text(SMALL, r, group.title, &th.text_secondary, LEFT);
+        let _in = own::inside(&[group.title]);
         if matches!(group.lines[0].control, Control::Keys(..)) {
             for (i, name) in ["窗口内", "所有程序"].into_iter().enumerate() {
                 let column = rc(r.right - p.px(16 + KEY * (2 - i as i32) + 8 * (1 - i as i32)), y, p.px(KEY), p.px(24));
@@ -115,40 +126,121 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     p.end_scroll();
 }
 
+/// The settings as the plugins of the user want them.
+fn with_plugins(tab: &str, mut groups: Vec<Group>, snap: &KernelSnapshot) -> Vec<Group> {
+    use lx_contract::ui::BlockDto;
+    own::arrange(&mut groups, |g| g.title.into());
+    for g in &mut groups {
+        let _in = own::inside(&[g.title]);
+        own::arrange(&mut g.lines, |l| l.name.clone());
+        for l in &mut g.lines {
+            let Some(said) = own::said(&l.name) else { continue };
+            if let Some(note) = said.note {
+                l.note = note;
+            }
+            if let Some(mut c) = said.control {
+                let (goal, now) = if c.act.is_empty() { setter(&l.control, snap).unwrap_or_default() } else { (own::Goal::Act(c.act.clone()), json!(null)) };
+                if c.act.is_empty() && !(c.kind == "button" && !c.value.is_null()) {
+                    c.value = now;
+                }
+                l.control = Control::Other(c, goal);
+            } else if !said.act.is_empty() {
+                let act = own::later(own::Do::Act(own::Goal::Act(said.act), json!(null)));
+                match &mut l.control {
+                    Control::Switch(_, old) => *old = act,
+                    Control::Buttons(all) => all.iter_mut().for_each(|b| b.1 = act.clone()),
+                    Control::Choice(all) => all.iter_mut().for_each(|b| b.2 = act.clone()),
+                    other => *other = button("打开", act),
+                }
+            }
+        }
+    }
+    let names: Vec<_> = groups.iter().map(|g| (g.title.to_owned(), g.lines.iter().map(|l| l.name.clone()).collect())).collect();
+    let row = |b: BlockDto| line(b.name.clone(), Control::Block(Box::new(b)));
+    let mut shift = std::collections::HashMap::<usize, Vec<usize>>::new();
+    for (at, block) in own::settings(tab, &names) {
+        match at {
+            Some((g, at)) => {
+                // Those before it have moved it on.
+                let moved = shift.entry(g).or_default();
+                let real = at + moved.iter().filter(|m| **m <= at).count();
+                moved.push(at);
+                let lines = &mut groups[g].lines;
+                lines.insert(real.min(lines.len()), row(block));
+            }
+            None if block.kind == "group" => groups.push(Group { title: own::keep(&block.name), lines: block.items.into_iter().map(row).collect() }),
+            None => groups.push(Group { title: "", lines: vec![row(block)] }),
+        }
+    }
+    groups.retain(|g| !g.lines.is_empty());
+    groups
+}
+/// How the control of a line sets what it is for, and what that is now.
+fn setter(control: &Control, snap: &KernelSnapshot) -> Option<(own::Goal, serde_json::Value)> {
+    let now = &snap.playback;
+    match control {
+        Control::Switch(on, action) => own::setter(&[(*on, action.clone())]),
+        Control::Choice(all) => own::setter(&all.iter().map(|c| (c.1, c.2.clone())).collect::<Vec<_>>()),
+        Control::Slide(_, _, value, kind) => {
+            let (goal, _) = own::setter(&[0., 1.].map(|at| (false, run(kind.command(at)))))?;
+            let number: String = value.chars().take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '.').collect();
+            Some((goal, json!(number.parse::<f64>().unwrap_or(0.) as i64)))
+        }
+        Control::List(_, popover) => {
+            let (a, b, value) = match popover {
+                ActivePopover::SettingsQuality => (HitAction::SetPreferredQuality("a".into()), HitAction::SetPreferredQuality("b".into()), json!(now.preferred_quality)),
+                ActivePopover::SettingsSpeed => (HitAction::SetSpeed(1), HitAction::SetSpeed(2), json!(now.speed_percent)),
+                ActivePopover::SettingsMode => (HitAction::SetPlaybackMode(0), HitAction::SetPlaybackMode(1), json!(now.active_mode_idx)),
+                _ => return None,
+            };
+            Some((own::setter(&[(false, a), (false, b)])?.0, value))
+        }
+        Control::Buttons(all) => Some((own::Goal::Same(Box::new(all.first()?.1.clone())), json!(null))),
+        _ => None,
+    }
+}
+
 unsafe fn draw(p: &mut Pane, r: RECT, line: Line) {
     let th = p.th;
     let (left, right, mid) = (r.left + p.px(16), r.right - p.px(16), (r.top + r.bottom) / 2);
     let mut edge = right;
     match line.control {
         Control::Nothing => {}
+        Control::Block(b) => return own::row(p, r, &b),
+        Control::Other(c, goal) => edge = own::control(p, right, mid, &c, &goal),
         Control::Themes(themes, active, halves, _) => return themes::tiles(p, r, &themes, &active, halves),
         Control::Switch(on, action) => {
             edge = right - p.px(38);
             p.switch(edge, mid - p.px(11), on, action);
         }
         Control::List(value, popover) => {
-            let w = (language::width(p.dc, p.st.fonts[SMALL], &value) + p.px(40)).clamp(p.px(120), p.px(300));
+            let w = (language::width(p.dc, p.st.fonts[SMALL], &value) + p.px(50)).clamp(p.px(110), p.px(300));
             edge = right - w;
             let b = rc(edge, mid - p.px(14), w, p.px(28));
             let open = p.st.popover == popover;
-            let border = if open { argb(&th.accent, 200) } else { p.hairline() };
-            p.fill(b, 7, Some(argb(&th.bg_surface_hover, 150)), Some(border));
-            let text = RECT { left: b.left + p.px(12), right: b.right - p.px(24), ..b };
-            p.text(SMALL, text, &value, &th.text_primary, LEFT);
-            let mark = RECT { left: b.right - p.px(24), right: b.right - p.px(8), ..b };
-            p.text(CAPTION, mark, "▾", &th.text_muted, CENTER);
+            let value = language::say(&value).into_owned();
+            p.select(b, &value, open, &th.text_primary);
             p.hit(b, HitAction::OpenDropdown(popover, b));
         }
         Control::Choice(items) => {
             edge = right - p.segments_width(&items);
             p.segments(edge, mid - p.px(15), &items);
         }
-        Control::Buttons(items) => {
+        Control::Buttons(_) | Control::Mic(..) => {
+            let (items, meter) = match line.control {
+                Control::Mic(items, on) => (items, on),
+                Control::Buttons(items) => (items, false),
+                _ => return,
+            };
             for (label, action) in items.into_iter().rev() {
                 let w = p.chip_width(&label);
                 edge -= w;
                 p.button(rc(edge, mid - p.px(14), w, p.px(28)), &label, Tone::Plain, Some(action));
                 edge -= p.px(8);
+            }
+            if meter {
+                edge -= p.px(84);
+                p.meter(rc(edge, mid - p.px(3), p.px(76), p.px(6)));
             }
         }
         Control::Slide(at, from, value, kind) => {
@@ -164,8 +256,8 @@ unsafe fn draw(p: &mut Pane, r: RECT, line: Line) {
                 edge -= p.px(KEY);
                 let b = rc(edge, mid - p.px(14), p.px(KEY), p.px(28));
                 let waits = hotkeys::recording(scope, &keys.action);
-                let border = if waits { argb(&th.accent, 220) } else { p.hairline() };
-                p.fill(b, 7, Some(argb(if waits { &th.accent } else { &th.bg_surface_hover }, if waits { 28 } else { 130 })), Some(border));
+                let fill = if waits { argb(&th.accent_soft, 255) } else { p.tint(p.over(&b)) };
+                p.fill(b, 99, Some(fill), waits.then_some(argb(&th.accent, 220)));
                 let label = match key.as_str() {
                     _ if waits => "请按下按键…".into(),
                     "" => "未设置".into(),
@@ -326,9 +418,9 @@ fn theme_editor(snap: &KernelSnapshot) -> Option<Group> {
     if now.picture {
         picture.push(("移除".into(), run(themes::act(Picture { path: String::new() }))));
     }
-    lines.push(line("背景图片", Control::Buttons(picture)));
+    lines.push(line("背景", Control::Buttons(picture)).note(if now.picture && motion::trouble() { "Windows 放不了这个视频，请换成 H.264 编码的 MP4" } else { "可以用图片、GIF 动图和视频。视频没有声音，看不见时自动暂停；关闭「动画」后停住不动" }));
     if now.picture {
-        lines.push(line("图片遮盖", slide(th.dim.into(), Slide::ThemeDim)).note("越高文字越清楚"));
+        lines.push(line("背景遮盖", slide(th.dim.into(), Slide::ThemeDim)).note("越高文字越清楚"));
     }
     lines.push(line("删除这个主题", button("删除…", HitAction::Later(PostAction::ThemeRemove))));
     Some(Group { title: "编辑主题", lines })
@@ -357,6 +449,7 @@ fn look(snap: &KernelSnapshot, width: i32) -> Vec<Group> {
     groups.extend([
         Group { title: "文字", lines: vec![
             line("界面语言", Control::Choice(snap.plugins.iter().filter(|p| p.manifest.group.id() == "language").map(|p| (p.manifest.name.clone(), p.active, run(KernelCommand::ActivatePlugin { plugin_id: p.manifest.id.clone() }))).collect())),
+            line("字体", button(&font_shown(snap), HitAction::Later(PostAction::PlayerFont))).note("可以选已安装的任意字体，也可以导入字体文件，导入的字体是插件"),
             line("字号", Control::Choice(sizes.into())),
         ] },
         Group { title: "歌词", lines: vec![
@@ -365,6 +458,7 @@ fn look(snap: &KernelSnapshot, width: i32) -> Vec<Group> {
             flag("火花", "lyric_sparks", snap.options.lyric_sparks).note("每个字唱出时向四周散开，滚动时不显示"),
             line("对齐", choose("lyric_align", &snap.options.lyric_align, &[("left", "靠左"), ("center", "居中"), ("right", "靠右")])),
             flag("逐字点亮", "lyric_words", snap.options.lyric_words).note("关闭后整行一起点亮"),
+            line("歌词时间每次移动", button(&format!("{} 秒", lx_contract::seconds(snap.options.lyric_step.into(), false)), HitAction::Later(PostAction::LyricSteps))).note("歌词页调整时间的菜单每按一次，歌词提前或延后多少"),
             flag("显示繁体字", "traditional", snap.options.traditional),
             flag("罗马音放在译文上方", "swap_lyrics", snap.options.swap_lyrics),
             line("频谱", Control::Switch(plugin(snap, bars::ID), HitAction::TogglePlugin(bars::ID.into()))).note("在歌词页随音乐起伏"),
@@ -384,6 +478,10 @@ fn look(snap: &KernelSnapshot, width: i32) -> Vec<Group> {
     groups
 }
 
+fn font_shown(snap: &KernelSnapshot) -> String {
+    let font = &snap.theme.font;
+    snap.appearance.fonts.iter().find(|f| f.family == *font).map_or(if font.is_empty() { "跟随主题" } else { font }, |f| &f.name).into()
+}
 fn island(snap: &KernelSnapshot) -> Group {
     let on = plugin(snap, island::ID);
     let mut lines = vec![line("显示歌词岛", Control::Switch(on, HitAction::TogglePlugin(island::ID.into()))).note("屏幕顶部的黑色胶囊，鼠标停留时展开成迷你播放器")];
@@ -396,7 +494,7 @@ fn island(snap: &KernelSnapshot) -> Group {
     Group { title: "歌词岛", lines }
 }
 
-fn desktop(snap: &KernelSnapshot) -> Vec<Group> {
+fn desktop(snap: &KernelSnapshot, web: Option<&str>) -> Vec<Group> {
     let id = "lyrics.desktop-overlay";
     if !plugin(snap, id) {
         return vec![island(snap), Group { title: "桌面歌词", lines: vec![line("桌面歌词插件已停用", button("启用插件", HitAction::TogglePlugin(id.into())))] }];
@@ -432,6 +530,18 @@ fn desktop(snap: &KernelSnapshot) -> Vec<Group> {
             ],
         },
         Group {
+            title: "直播",
+            lines: vec![
+                line("背景", Control::Choice(lx_contract::overlay::BACKDROPS.iter().map(|(hex, name)| (name.to_string(), d.backdrop.eq_ignore_ascii_case(hex), set("backdrop", json!(hex)))).chain([("自定义…".to_string(), lx_contract::overlay::BACKDROPS.iter().all(|b| !d.backdrop.eq_ignore_ascii_case(b.0)), HitAction::Later(PostAction::LyricColor("backdrop")))]).collect()))
+                    .note("录屏软件抠像时选一种纯色。显示方式选「直播」时和歌词页的 K 歌一样，窗口可以被录屏软件找到"),
+                line("OBS 浏览器源", match web {
+                    Some(web) => button("复制地址", HitAction::Later(PostAction::CopyText(format!("{}/live", web.trim_end_matches('/'))))),
+                    None => button("网页服务没有运行", HitAction::SwitchPage("settings".into())),
+                }).note("在 OBS 里添加「浏览器」来源并填入地址，背景透明，不用显示歌词窗口。字体、字号和颜色跟随上面的设置"),
+            ],
+        },
+        record(snap),
+        Group {
             title: "窗口",
             lines: vec![
                 flag("锁定歌词", "locked", d.locked).note("鼠标穿透。把鼠标移到歌词上，点出现的锁即可解锁"),
@@ -449,6 +559,92 @@ fn desktop(snap: &KernelSnapshot) -> Vec<Group> {
             ],
         },
     ]
+}
+
+/// Recording the voice and the music, which a button of the live lyrics starts as well.
+fn record(snap: &KernelSnapshot) -> Group {
+    use lx_contract::RecordAction;
+    let (r, id) = (&snap.record, "lyrics.recorder");
+    if !r.enabled {
+        return Group { title: "录音", lines: vec![line("录音插件已停用", button("启用插件", HitAction::TogglePlugin(id.into())))] };
+    }
+    lx_runtime::recognize::want_microphones();
+    let s = &r.settings;
+    let act = |action| run(KernelCommand::Record { action });
+    let mut place = vec![("更改…".to_string(), HitAction::Later(PostAction::RecordPlace)), ("打开".to_string(), act(RecordAction::Reveal))];
+    if !s.folder.is_empty() {
+        place.push(("恢复默认".into(), run(record_set(json!({ "folder": "" })))));
+    }
+    let slide = |now: u16, high: u16, unit: &str, kind| Control::Slide(now as f32 / high as f32, 0., format!("{now}{unit}"), kind);
+    let format = snap.transfers.formats.iter().find(|f| f.id == s.format).map_or(s.format.as_str(), |f| &f.name);
+    let mut lines = vec![
+        line("录音", button(if r.on { "停止录音" } else { "开始录音" }, act(RecordAction::Toggle))).note(match (r.time(), r.error.as_str()) {
+            (Some(time), _) => format!("正在录音 {time}"),
+            (None, "") => "录下麦克风的人声、播放器的声音，或者两者都录。直播歌词和 K 歌里也有录音按钮".into(),
+            (None, e) => e.into(),
+        }),
+        line("录什么", Control::Choice(lx_contract::RECORDS.iter().map(|(id, name)| (name.to_string(), s.what == *id, run(record_set(json!({ "what": id }))))).collect())),
+        line("麦克风", Control::Mic(
+            vec![
+                (format!("{} ▾", if r.microphone().is_empty() { "跟随系统" } else { r.microphone() }), HitAction::Later(PostAction::MicMenu)),
+                if r.testing { ("停止".into(), act(RecordAction::Test { on: false })) } else { ("试音".into(), act(RecordAction::Test { on: true })) },
+            ],
+            r.testing || r.on,
+        )).note(if r.testing { "对着麦克风说话，绿条会跟着动" } else { "录音、K 歌的音高和听歌识曲都用这一个" }),
+        line("音乐来自", Control::Choice(lx_contract::RECORD_SOURCES.iter().map(|(id, name)| (name.to_string(), s.source == *id, run(record_set(json!({ "source": id }))))).collect())).note("只有播放器时，其他程序的声音不会录进去。在浏览器网页里发声时要选电脑的全部声音"),
+        line("格式", button(format, HitAction::Later(PostAction::RecordFormat))).note("FLAC、ALAC 和 WAV 是无损的，MP3 和 AAC 文件更小"),
+        line("保存位置", Control::Buttons(place)).note(&r.folder),
+    ];
+    if s.what == "voice" {
+        lines.remove(3);
+    }
+    if s.what != "music" {
+        lines.push(line("人声音量", slide(s.voice, 300, "%", Slide::RecordVoice)));
+    }
+    if s.what != "voice" {
+        lines.push(line("音乐音量", slide(s.music, 300, "%", Slide::RecordMusic)));
+        if s.what != "music" {
+            lines.push(line("人声提前", slide(s.ahead, 500, " 毫秒", Slide::RecordAhead)).note("录出来人声比伴奏慢时调大，用蓝牙耳机时常常需要"));
+        }
+    }
+    Group { title: "录音", lines }
+}
+pub(super) fn record_set(settings: serde_json::Value) -> KernelCommand {
+    KernelCommand::Record { action: lx_contract::RecordAction::Set { settings } }
+}
+fn mic_items(r: &lx_contract::RecordDto) -> Vec<tray::Item> {
+    r.microphones(&|text| language::say(text).into_owned()).into_iter().map(|(id, name)| tray::Item::Mark(name, r.settings.mic == id, HitAction::Run(record_set(json!({ "mic": id }))))).collect()
+}
+/// The microphone for recordings and for the pitch.
+pub(super) unsafe fn mic_menu(h: HWND) {
+    let Some(snap) = transfers::snapshot() else { return };
+    lx_runtime::recognize::find_microphones();
+    let (mut items, on) = (mic_items(&snap.record), snap.record.testing);
+    items.extend([tray::Item::Line, tray::Item::Do(if on { "停止试音" } else { "试音" }.into(), HitAction::Run(KernelCommand::Record { action: lx_contract::RecordAction::Test { on: !on } }))]);
+    tray::choose(h, items);
+}
+/// What to record, right beside the button that does it.
+pub(super) unsafe fn record_menu(h: HWND) {
+    use tray::Item;
+    let Some(snap) = transfers::snapshot() else { return };
+    let s = &snap.record.settings;
+    let mark = |key: &str, now: &str, id: &str, name: &str| Item::Mark(name.into(), now == id, HitAction::Run(record_set(json!({ key: id }))));
+    let mut items: Vec<Item> = lx_contract::RECORDS.iter().map(|(id, name)| mark("what", &s.what, id, name)).collect();
+    items.extend([Item::Line, Item::Sub("格式".into(), snap.transfers.formats.iter().filter(|f| f.usable || f.id == s.format).map(|f| mark("format", &s.format, &f.id, &f.name)).collect())]);
+    if s.what != "music" {
+        lx_runtime::recognize::find_microphones();
+        items.push(Item::Sub("麦克风".into(), mic_items(&snap.record)));
+    }
+    if s.what != "voice" {
+        items.push(Item::Sub("音乐来自".into(), lx_contract::RECORD_SOURCES.iter().map(|(id, name)| mark("source", &s.source, id, name)).collect()));
+    }
+    items.push(Item::Do("打开录音所在位置".into(), HitAction::Run(KernelCommand::Record { action: lx_contract::RecordAction::Reveal })));
+    tray::choose(h, items);
+}
+pub(super) unsafe fn record_place(h: HWND) {
+    if let Some(folder) = kit::pick_folder(h, "选择录音的保存位置") {
+        tray::run(h, record_set(json!({ "folder": folder })));
+    }
 }
 
 fn shortcuts(snap: &KernelSnapshot) -> Vec<Group> {
@@ -760,6 +956,7 @@ pub(super) unsafe fn color(h: HWND, key: &'static str) {
     let old = match key {
         "played" => d.played,
         "shadow" => d.shadow,
+        "backdrop" => d.backdrop,
         _ => d.color,
     };
     if let Some(hex) = desk::pick_color(h, &old) {
@@ -767,35 +964,33 @@ pub(super) unsafe fn color(h: HWND, key: &'static str) {
     }
 }
 
-/// Fonts that are installed and have Chinese characters.
-unsafe fn fonts() -> Vec<String> {
-    unsafe extern "system" fn found(font: *const LOGFONTW, _: *const TEXTMETRICW, _: u32, list: LPARAM) -> i32 {
-        let name = String::from_utf16_lossy(&(*font).lfFaceName);
-        let name = name.trim_end_matches('\0').split('\0').next().unwrap_or_default().to_string();
-        let list = &mut *(list as *mut Vec<String>);
-        // Names with @ are the same fonts turned for vertical text.
-        if !name.starts_with('@') && !list.contains(&name) {
-            list.push(name);
-        }
-        1
+/// All fonts of this computer: those that came as files, those with Chinese characters, then the others.
+pub(super) unsafe fn font(h: HWND, lyric: bool) {
+    let Some((list, now)) = tray::kernel().map(|k| {
+        let mut k = k.lock().unwrap();
+        let snap = k.snapshot("Win32");
+        (k.fonts(), if lyric { snap.desktop_lyric.font.clone() } else { snap.theme.font.clone() })
+    }) else { return };
+    let choose = |family: &str| if lyric { desk::set(json!({ "font": family })) } else { KernelCommand::Font { action: FontAction::Use { family: family.into() } } };
+    let row = |f: &FontDto| tray::Item::Mark(f.name.clone(), f.family == now, HitAction::Run(choose(&f.family)));
+    let (own, system): (Vec<_>, Vec<_>) = list().into_iter().partition(|f| !f.plugin.is_empty());
+    let (chinese, other): (Vec<_>, Vec<_>) = system.into_iter().partition(|f| f.chinese);
+    let mut items = vec![tray::Item::Mark("跟随主题".into(), now.is_empty(), HitAction::Run(choose(""))), tray::Item::Do("导入字体文件…".into(), HitAction::Later(PostAction::FontFile(lyric)))];
+    if !own.is_empty() {
+        items.push(tray::Item::Line);
+        items.extend(own.iter().map(row));
     }
-    let mut list: Vec<String> = Vec::new();
-    let dc = GetDC(null_mut());
-    let ask = LOGFONTW { lfCharSet: GB2312_CHARSET, ..std::mem::zeroed() };
-    EnumFontFamiliesExW(dc, &ask, Some(found), &mut list as *mut _ as LPARAM, 0);
-    ReleaseDC(null_mut(), dc);
-    list.sort_by_key(|n| (n.is_ascii(), n.clone()));
-    list.truncate(60);
-    list
+    items.push(tray::Item::Line);
+    items.extend(chinese.iter().map(row));
+    items.push(tray::Item::Sub("西文和其他字体".into(), other.iter().map(row).collect()));
+    tray::choose(h, items);
 }
-pub(super) unsafe fn font(h: HWND) {
-    let now = tray::kernel().map(|k| k.lock().unwrap().snapshot("Win32").desktop_lyric.font.clone()).unwrap_or_default();
-    let mut names = vec![String::new()];
-    names.extend(fonts());
-    let labels: Vec<String> = names.iter().map(|n| format!("{}{}", if *n == now { "✓  " } else { "     " }, if n.is_empty() { "跟随主题" } else { n })).collect();
-    let i = tray::menu(h, &labels);
-    if i > 0 {
-        let name = &names[i - 1];
-        tray::run(h, desk::set(json!({ "font": name })));
+pub(super) unsafe fn font_file(h: HWND, lyric: bool) {
+    let Some(path) = pick_file_named(h, "导入字体文件", "字体文件 (*.ttf;*.otf;*.ttc)\0*.ttf;*.otf;*.ttc\0\0", false, "ttf", "") else { return };
+    let own = || tray::kernel().map(|k| k.lock().unwrap().snapshot("Win32").appearance.fonts.clone()).unwrap_or_default();
+    let before = own();
+    tray::run(h, KernelCommand::Font { action: FontAction::Import { path, apply: !lyric } });
+    if let Some(new) = own().iter().find(|f| lyric && !before.contains(f)) {
+        tray::run(h, desk::set(json!({ "font": new.family })));
     }
 }

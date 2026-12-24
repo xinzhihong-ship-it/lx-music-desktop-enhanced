@@ -37,6 +37,16 @@ impl Devices {
         let now = self.sync.as_ref().map_or(0, Sync::generation);
         std::mem::replace(&mut self.seen, now) != now
     }
+    pub fn port(&self) -> Option<u16> {
+        self.sync.as_ref().filter(|_| self.parts.0).map(Sync::port)
+    }
+    pub fn set_port(&self, port: u16) -> Result<(), String> {
+        let sync = self.sync.as_ref().filter(|_| self.parts.0).ok_or("请先启用「设备同步」插件，再改端口")?;
+        sync.set_port(port).map_err(|e| e.to_string())
+    }
+    pub fn auto(&self) -> Option<bool> {
+        Some(self.sync.as_ref()?.cloud.as_ref()?.view().auto)
+    }
     pub fn close(&mut self) {
         self.sync = None;
     }

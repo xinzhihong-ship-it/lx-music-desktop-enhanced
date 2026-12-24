@@ -40,6 +40,8 @@ macro_rules! send {
 mod above;
 mod desk;
 mod draw;
+mod frame;
+mod hint;
 mod island;
 mod system;
 
@@ -159,7 +161,8 @@ pub fn run(args: &[String]) {
             }
         };
         let state = ask(&url, "GET", "/api/snapshot", "").unwrap_or_default();
-        let _ = APP.set(App { url, kernel, words: Mutex::new(words(&state)) });
+        let language = serde_json::from_value(state["language"].clone()).unwrap_or_default();
+        let _ = APP.set(App { url, kernel, words: Mutex::new(words(&language)) });
         #[cfg(unix)]
         if let Some(kernel) = app().kernel.clone() {
             signals::on_end(move || shut_down(&kernel));
@@ -211,8 +214,7 @@ pub fn run(args: &[String]) {
     }
 }
 /// The language of the interface and the words the user gave it.
-fn words(state: &serde_json::Value) -> (String, Vec<(String, String)>) {
-    let dto: lx_contract::LanguageDto = serde_json::from_value(state["language"].clone()).unwrap_or_default();
+fn words(dto: &lx_contract::LanguageDto) -> (String, Vec<(String, String)>) {
     let base = match dto.base.as_str() {
         "" | "auto" => unsafe {
             let all = send!(class("NSLocale"), "preferredLanguages");
@@ -220,7 +222,23 @@ fn words(state: &serde_json::Value) -> (String, Vec<(String, String)>) {
         },
         other => other.to_owned(),
     };
-    (base, dto.strings)
+    (base, dto.strings.clone())
+}
+/// Another language was chosen: the menus and the windows above the desktop speak it at once.
+unsafe fn speak(dto: &std::sync::Arc<lx_contract::LanguageDto>) {
+    static LAST: Mutex<Option<std::sync::Arc<lx_contract::LanguageDto>>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_ref() == Some(dto) {
+        return;
+    }
+    *last = Some(dto.clone());
+    let (new, app) = (words(dto), app());
+    let mut now = app.words.lock().unwrap_or_else(|e| e.into_inner());
+    if *now != new {
+        *now = new;
+        drop(now);
+        menus(send!(class("NSApplication"), "sharedApplication"));
+    }
 }
 /// The player that runs already, or a new one, with the address of its page.
 fn player(bind: &str) -> std::result::Result<(String, Option<Arc<Mutex<Kernel>>>), String> {
@@ -277,10 +295,12 @@ unsafe fn outside(url: Id) {
 }
 unsafe fn open_window() {
     let frame = Rect(0., 0., 1220., 780.);
-    // Title bar, close, minimise and resize.
-    let w = send!(send!(class("NSWindow"), "alloc"), "initWithContentRect:styleMask:backing:defer:", Rect => frame, usize => 15, usize => 2, bool => false);
+    // Title bar, close, minimise and resize; the page lies below all of them.
+    let w = send!(send!(class("NSWindow"), "alloc"), "initWithContentRect:styleMask:backing:defer:", Rect => frame, usize => 15 | 1 << 15, usize => 2, bool => false);
     send!(w, "setReleasedWhenClosed:", bool => false);
     send!(w, "setTitle:", Id => text("LX Music"));
+    send!(w, "setTitlebarAppearsTransparent:", bool => true; ());
+    send!(w, "setTitleVisibility:", isize => 1; ());
     send!(w, "setMinSize:", Size => Size(360., 420.));
     send!(w, "setTabbingMode:", isize => 2);
     send!(w, "setDelegate:", Id => HELPER);
@@ -296,13 +316,15 @@ unsafe fn open_window() {
     if knows(choices, "setElementFullscreenEnabled:") {
         send!(choices, "setElementFullscreenEnabled:", bool => true; ());
     }
-    let page = send!(send!(class("WKWebView"), "alloc"), "initWithFrame:configuration:", Rect => frame, Id => config);
+    send!(send!(config, "userContentController"), "addScriptMessageHandler:name:", Id => HELPER, Id => text("lxWindow"); ());
+    let page = send!(send!(frame::page_class(), "alloc"), "initWithFrame:configuration:", Rect => frame, Id => config);
     send!(page, "setUIDelegate:", Id => HELPER);
     send!(page, "setNavigationDelegate:", Id => HELPER);
     send!(page, "setAllowsMagnification:", bool => false);
     send!(w, "setContentView:", Id => page);
     send!(page, "loadRequest:", Id => send!(class("NSURLRequest"), "requestWithURL:", Id => link(&app().url)));
     (WINDOW, PAGE) = (w, page);
+    frame::lights();
 }
 
 /// One entry: name, what it does, its key. An empty name is a rule.
@@ -356,11 +378,16 @@ type Method = (&'static str, *const c_void, &'static str);
 /// The object that AppKit and WebKit ask.
 unsafe fn helper() -> Id {
     let made = objc_allocateClassPair(class("NSObject"), c"LXMusicHelper".as_ptr(), 0);
-    let methods: [Method; 37] = [
+    let methods: [Method; 42] = [
         ("applicationShouldHandleReopen:hasVisibleWindows:", reopen as *const c_void, "B@:@B"),
         ("applicationWillTerminate:", ending as *const c_void, "v@:@"),
         ("applicationDockMenu:", dock as *const c_void, "@@:@"),
         ("windowShouldClose:", closing as *const c_void, "B@:@"),
+        ("windowDidResize:", frame::resized as *const c_void, "v@:@"),
+        ("windowWillEnterFullScreen:", frame::fills as *const c_void, "v@:@"),
+        ("windowDidExitFullScreen:", frame::stands as *const c_void, "v@:@"),
+        ("windowDidFailToEnterFullScreen:", frame::stands as *const c_void, "v@:@"),
+        ("userContentController:didReceiveScriptMessage:", frame::said as *const c_void, "v@:@@"),
         ("lxPlay:", play as *const c_void, "v@:@"),
         ("lxPrevious:", previous as *const c_void, "v@:@"),
         ("lxNext:", next as *const c_void, "v@:@"),
@@ -398,7 +425,7 @@ unsafe fn helper() -> Id {
     for (name, code, types) in methods {
         class_addMethod(made, sel(name), code, CString::new(types).unwrap().as_ptr());
     }
-    for name in [c"NSApplicationDelegate", c"NSWindowDelegate", c"WKUIDelegate", c"WKNavigationDelegate", c"WKDownloadDelegate"] {
+    for name in [c"NSApplicationDelegate", c"NSWindowDelegate", c"WKUIDelegate", c"WKNavigationDelegate", c"WKDownloadDelegate", c"WKScriptMessageHandler"] {
         let protocol = objc_getProtocol(name.as_ptr());
         if !protocol.is_null() {
             class_addProtocol(made, protocol);
@@ -490,6 +517,7 @@ unsafe fn on_window(action: &str) -> bool {
     true
 }
 unsafe extern "C" fn arrived(_: Id, _: Sel, page: Id, _: Id) {
+    frame::tell(frame::whole());
     if let Some(script) = (*std::ptr::addr_of_mut!(THEN)).take() {
         send!(page, "evaluateJavaScript:completionHandler:", Id => text(&script), Id => NIL);
     }

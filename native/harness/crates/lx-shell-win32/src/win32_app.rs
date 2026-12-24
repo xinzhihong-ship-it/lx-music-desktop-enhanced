@@ -1,5 +1,6 @@
 mod arrange;
 mod canvas;
+mod motion;
 mod parts;
 mod queue;
 mod typography;
@@ -20,6 +21,8 @@ mod home;
 mod hub;
 mod kit;
 mod desk;
+mod hint;
+mod frame;
 mod jobs;
 mod settings;
 mod slide;
@@ -45,6 +48,7 @@ mod plaza;
 mod search;
 mod tracks;
 mod transfers;
+mod own;
 use crate::Win32LaunchOptions;
 use lx_contract::{
     parse_hex_rgb, KernelCommand, KernelSnapshot, PluginRuntime, SecurityLevel,
@@ -199,6 +203,8 @@ enum HitAction {
 
 #[derive(Clone)]
 enum PostAction {
+    /// Something of a plugin of the user.
+    Own(Box<own::Do>),
     LayoutPresets,
     SaveLayout,
     PartMenu(arrange::Grip),
@@ -209,7 +215,7 @@ enum PostAction {
     FindPlugin,
     SleepTime,
     RecordKey(lx_contract::HotkeyScope, String),
-    AddAccount,
+    AddCookie,
     SyncPort,
     CloudForm,
     CloudMenu,
@@ -227,6 +233,8 @@ enum PostAction {
     /// A field of the desktop lyrics.
     LyricColor(&'static str),
     LyricFont,
+    PlayerFont,
+    FontFile(bool),
     OpenInEditor(PathBuf),
     OpenFolder(PathBuf),
     OpenUrl(String),
@@ -235,8 +243,16 @@ enum PostAction {
     AddMusic,
     PluginMenu(String),
     PlazaMenu,
+    SearchMenu,
     PluginLog(String),
+    AllowProgram(String),
     NewPlugin(String),
+    /// With what a script begins.
+    NewPluginFrom(String, String),
+    NewCategory(Option<String>),
+    CategoryMenu(String),
+    RenameCategory(String),
+    PickPlugins(String),
     SourceMenu(String),
     /// One script, or all that are enabled.
     SourceTest(Option<String>),
@@ -246,6 +262,10 @@ enum PostAction {
     PickLocalAudio,
     DownloadMenu,
     DownloadPlace,
+    RecordPlace,
+    RecordFormat,
+    RecordMenu,
+    MicMenu,
     DownloadName,
     Proxy,
     SongIndex,
@@ -283,12 +303,18 @@ enum PostAction {
     FilterList,
     ExportLrc,
     StageMenu,
+    LyricTime,
+    LyricStep,
+    LyricSteps,
+    LyricImport,
+    LyricCopy,
     StageStyle,
     LyricWords,
     SingVoice,
     LyricFile,
     TrackMenu,
     VideoMenu,
+    Film,
     FullScreen,
     ExportBackup,
     ImportBackup,
@@ -301,6 +327,10 @@ struct HitBox {
 }
 
 struct UiState {
+    /// Buttons that are only a picture, and what they do in words.
+    hints: Vec<(RECT, String)>,
+    /// The one the mouse rests on.
+    hinted: Option<RECT>,
     kernel: Arc<Mutex<Kernel>>,
     page: String,
     prev_page: String,
@@ -337,6 +367,8 @@ struct UiState {
     /// Put the cursor into the search box.
     focus_search: bool,
     bars: bars::Bars,
+    /// Where the level of the microphone is shown, and when it was drawn.
+    meters: (Vec<RECT>, std::time::Instant),
     /// The only part that moves while the song plays on, up to this position.
     live: Option<(RECT, u64)>,
     /// How long that part stays as it is, in milliseconds, and when it was drawn.
@@ -361,6 +393,12 @@ struct UiState {
     arrange: arrange::Arrange,
     queue: queue::Queue,
     plugin_query: String,
+    /// The groups in the plugin centre: how far moved, and where they are.
+    hub_side: i32,
+    hub_region: RECT,
+    hub_cards: Vec<(RECT, String)>,
+    /// Plugins are being put into the group of the user that is shown.
+    hub_pick: bool,
     /// The line shown by the desktop lyrics.
     canvas: canvas::Canvas,
     /// What was drawn last, to draw again only when something changed.
@@ -385,6 +423,7 @@ struct UiState {
     edit_fg_color: COLORREF,
     last_dark: Option<bool>,
     backdrop: themes::Backdrop,
+    motion: motion::Motion,
     hover_pt: Option<(i32, i32)>,
 }
 
@@ -406,6 +445,17 @@ fn colorref(hex: &str) -> COLORREF {
 fn argb(hex: &str, alpha: u8) -> u32 {
     let (r, g, b) = parse_hex_rgb(hex);
     ((alpha as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+}
+
+/// The first colour with a part of the second in it.
+fn mix(a: &str, b: &str, part: f32) -> String {
+    let (a, b) = (parse_hex_rgb(a), parse_hex_rgb(b));
+    let of = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * part).round() as u8;
+    format!("#{:02X}{:02X}{:02X}", of(a.0, b.0), of(a.1, b.1), of(a.2, b.2))
+}
+/// Where something is typed: no line around it, a little darker or lighter than what is behind.
+fn field_color(th: &lx_contract::ThemeTokens) -> String {
+    mix(&th.bg_sidebar, &th.text_primary, 0.07)
 }
 
 fn argb_rgb(r: u8, g: u8, b: u8, a: u8) -> u32 {
@@ -452,7 +502,7 @@ unsafe fn create_fonts(dpi:i32,body:u32,family:&str)->[HFONT;7]{
     typography::clear();
     let n=body.clamp(15,18) as i32;
     let family=if family.trim().is_empty(){"Microsoft YaHei UI"}else{family};
-    [(n,400),((n-2).min(15),400),(n,400),(26,700),(13,400),(19,700),(25,700)]
+    [(n,400),((n-2).min(15),400),(n,400),(28,700),(13,400),(19,700),(25,700)]
         .map(|(height,weight)|make_font(dpi,height,weight,family))
 }
 
@@ -739,6 +789,19 @@ enum AppleIcon {
     Pause,
     Loud,
     Mute,
+    /// How the list goes on, in the order of the player.
+    Order,
+    Loop,
+    Shuffle,
+    One,
+    Last,
+    /// Lyrics on the desktop.
+    Words,
+    Speaker,
+    Parts,
+    Plus,
+    Down,
+    Up,
 }
 
 fn nav_icon_for(id: &str) -> AppleIcon {
@@ -765,199 +828,49 @@ unsafe fn draw_apple_icon(
     kind: AppleIcon,
     color: u32,
 ) {
-    let mut pen: *mut GpPen = null_mut();
-    if GdipCreatePen1(color, 1.5, UnitPixel, &mut pen) != 0 || pen.is_null() {
-        return;
-    }
-    let full = matches!(kind, AppleIcon::HeartFull);
-    let r = sz * 0.5;
+    popup::draw_svg(g, svg_of(kind), cx - sz * 0.65, cy - sz * 0.65, sz * 1.3, color);
+}
+/// The same pictures as on the web page, 24 wide.
+fn svg_of(kind: AppleIcon) -> &'static str {
     match kind {
-        AppleIcon::Home => {
-            let pts = [
-                PointF { X: cx - r, Y: cy - r * 0.05 },
-                PointF { X: cx, Y: cy - r * 0.92 },
-                PointF { X: cx + r, Y: cy - r * 0.05 },
-            ];
-            GdipDrawLines(g, pen, pts.as_ptr(), 3);
-            let body = [
-                PointF { X: cx - r * 0.68, Y: cy - r * 0.1 },
-                PointF { X: cx - r * 0.68, Y: cy + r * 0.85 },
-                PointF { X: cx + r * 0.68, Y: cy + r * 0.85 },
-                PointF { X: cx + r * 0.68, Y: cy - r * 0.1 },
-            ];
-            GdipDrawLines(g, pen, body.as_ptr(), 4);
-        }
-        AppleIcon::Browse => {
-            let b = r * 0.72;
-            let g2 = r * 0.16;
-            GdipDrawRectangle(g, pen, cx - b - g2 * 0.5, cy - b - g2 * 0.5, b, b);
-            GdipDrawRectangle(g, pen, cx + g2 * 0.5, cy - b - g2 * 0.5, b, b);
-            GdipDrawRectangle(g, pen, cx - b - g2 * 0.5, cy + g2 * 0.5, b, b);
-            GdipDrawRectangle(g, pen, cx + g2 * 0.5, cy + g2 * 0.5, b, b);
-        }
-        AppleIcon::Square => {
-            GdipDrawEllipse(g, pen, cx - r * 0.88, cy - r * 0.88, r * 1.76, r * 1.76);
-            gp_circle(g, cx, cy, r * 0.28, color);
-        }
-        AppleIcon::Songs => {
-            GdipDrawLine(g, pen, cx - r * 0.18, cy - r * 0.76, cx + r * 0.76, cy - r * 0.95);
-            GdipDrawLine(g, pen, cx - r * 0.18, cy - r * 0.76, cx - r * 0.18, cy + r * 0.56);
-            GdipDrawLine(g, pen, cx + r * 0.76, cy - r * 0.95, cx + r * 0.76, cy + r * 0.36);
-            GdipDrawEllipse(g, pen, cx - r * 0.70, cy + r * 0.26, r * 0.52, r * 0.44);
-            GdipDrawEllipse(g, pen, cx + r * 0.24, cy + r * 0.08, r * 0.52, r * 0.44);
-        }
-        AppleIcon::Lyrics => {
-            let rbox = rc(
-                (cx - r * 0.85) as i32,
-                (cy - r * 0.72) as i32,
-                (r * 1.7) as i32,
-                (r * 1.32) as i32,
-            );
-            gp_round_rect(g, rbox, 3.0, None, Some(color));
-            GdipDrawLine(g, pen, cx - r * 0.42, cy - r * 0.2, cx + r * 0.42, cy - r * 0.2);
-            GdipDrawLine(g, pen, cx - r * 0.42, cy + r * 0.16, cx + r * 0.22, cy + r * 0.16);
-        }
-        AppleIcon::Downloads => {
-            GdipDrawLine(g, pen, cx, cy - r * 0.82, cx, cy + r * 0.38);
-            GdipDrawLine(g, pen, cx - r * 0.45, cy, cx, cy + r * 0.45);
-            GdipDrawLine(g, pen, cx + r * 0.45, cy, cx, cy + r * 0.45);
-            GdipDrawLine(g, pen, cx - r * 0.75, cy + r * 0.78, cx + r * 0.75, cy + r * 0.78);
-        }
-        AppleIcon::Plugins => {
-            let b = r * 0.72;
-            let g2 = r * 0.16;
-            GdipDrawRectangle(g, pen, cx - b - g2 * 0.5, cy - b - g2 * 0.5, b, b);
-            GdipDrawRectangle(g, pen, cx + g2 * 0.5, cy - b - g2 * 0.5, b, b);
-            GdipDrawRectangle(g, pen, cx - b - g2 * 0.5, cy + g2 * 0.5, b, b);
-            gp_circle(g, cx + g2 * 0.5 + b * 0.5, cy + g2 * 0.5 + b * 0.5, b * 0.40, color);
-        }
-        AppleIcon::Settings => {
-            GdipDrawEllipse(g, pen, cx - r * 0.40, cy - r * 0.40, r * 0.80, r * 0.80);
-            GdipDrawEllipse(g, pen, cx - r * 0.84, cy - r * 0.84, r * 1.68, r * 1.68);
-        }
-        AppleIcon::Globe => {
-            GdipDrawEllipse(g, pen, cx - r * 0.84, cy - r * 0.84, r * 1.68, r * 1.68);
-            GdipDrawEllipse(g, pen, cx - r * 0.36, cy - r * 0.84, r * 0.72, r * 1.68);
-            GdipDrawLine(g, pen, cx - r * 0.84, cy, cx + r * 0.84, cy);
-        }
-        AppleIcon::Clock => {
-            GdipDrawEllipse(g, pen, cx - r * 0.86, cy - r * 0.86, r * 1.72, r * 1.72);
-            GdipDrawLine(g, pen, cx, cy - r * 0.48, cx, cy + r * 0.04);
-            GdipDrawLine(g, pen, cx, cy + r * 0.04, cx + r * 0.36, cy + r * 0.26);
-        }
-        AppleIcon::Phones => {
-            GdipDrawArc(g, pen, cx - r * 0.8, cy - r * 0.86, r * 1.6, r * 1.6, 180., 180.);
-            for x in [cx - r * 0.92, cx + r * 0.5] {
-                GdipDrawLine(g, pen, x + r * 0.12, cy - r * 0.06, x + r * 0.12, cy + r * 0.2);
-                GdipDrawRectangle(g, pen, x, cy + r * 0.14, r * 0.42, r * 0.68);
-            }
-        }
-        AppleIcon::Search => {
-            GdipDrawEllipse(g, pen, cx - r * 0.78, cy - r * 0.78, r * 1.16, r * 1.16);
-            GdipDrawLine(g, pen, cx + r * 0.22, cy + r * 0.22, cx + r * 0.82, cy + r * 0.82);
-        }
-        AppleIcon::Heart | AppleIcon::HeartFull => {
-            let mut path: *mut GpPath = null_mut();
-            if GdipCreatePath(FillModeAlternate, &mut path) == 0 && !path.is_null() {
-                GdipAddPathBezier(
-                    path,
-                    cx,
-                    cy + r * 0.80,
-                    cx - r * 1.10,
-                    cy + r * 0.08,
-                    cx - r * 0.84,
-                    cy - r * 0.92,
-                    cx,
-                    cy - r * 0.26,
-                );
-                GdipAddPathBezier(
-                    path,
-                    cx,
-                    cy - r * 0.26,
-                    cx + r * 0.84,
-                    cy - r * 0.92,
-                    cx + r * 1.10,
-                    cy + r * 0.08,
-                    cx,
-                    cy + r * 0.80,
-                );
-                let mut brush: *mut GpSolidFill = null_mut();
-                if full && GdipCreateSolidFill(color, &mut brush) == 0 && !brush.is_null() {
-                    GdipFillPath(g, brush as *mut GpBrush, path);
-                    GdipDeleteBrush(brush as *mut GpBrush);
-                }
-                GdipDrawPath(g, pen, path);
-                GdipDeletePath(path);
-            }
-        }
-        AppleIcon::Wave => {
-            for (i, h) in [0.35, 0.8, 0.5, 0.95, 0.4].into_iter().enumerate() {
-                let x = cx + (i as f32 - 2.) * r * 0.42;
-                GdipDrawLine(g, pen, x, cy - r * h, x, cy + r * h);
-            }
-        }
-        AppleIcon::Person => {
-            GdipDrawEllipse(g, pen, cx - r * 0.38, cy - r * 0.85, r * 0.76, r * 0.76);
-            GdipDrawArc(g, pen, cx - r * 0.8, cy + r * 0.1, r * 1.6, r * 1.5, 180., 180.);
-        }
-        AppleIcon::Sync => {
-            let (a, b) = (r * 0.8, r * 0.36);
-            GdipDrawArc(g, pen, cx - a, cy - a, a * 2., a * 2., 200., 130.);
-            GdipDrawArc(g, pen, cx - a, cy - a, a * 2., a * 2., 20., 130.);
-            let (x, y) = (cx + a * 0.866, cy - a * 0.5);
-            GdipDrawLine(g, pen, x, y, x - b, y);
-            GdipDrawLine(g, pen, x, y, x, y - b);
-            let (x, y) = (cx - a * 0.866, cy + a * 0.5);
-            GdipDrawLine(g, pen, x, y, x + b, y);
-            GdipDrawLine(g, pen, x, y, x, y + b);
-        }
-        AppleIcon::Queue => {
-            GdipDrawLine(g, pen, cx - r * 0.9, cy - r * 0.62, cx + r * 0.9, cy - r * 0.62);
-            GdipDrawLine(g, pen, cx - r * 0.9, cy, cx + r * 0.1, cy);
-            GdipDrawLine(g, pen, cx - r * 0.9, cy + r * 0.62, cx + r * 0.1, cy + r * 0.62);
-            GdipDrawLine(g, pen, cx + r * 0.62, cy - r * 0.02, cx + r * 0.62, cy + r * 0.86);
-            GdipDrawLine(g, pen, cx + r * 0.18, cy + r * 0.42, cx + r * 1.06, cy + r * 0.42);
-        }
-        AppleIcon::Remove => {
-            let a = r * 0.62;
-            GdipDrawLine(g, pen, cx - a, cy - a, cx + a, cy + a);
-            GdipDrawLine(g, pen, cx - a, cy + a, cx + a, cy - a);
-        }
-        AppleIcon::Folder => {
-            let pts = [(-0.9, 0.7), (-0.9, -0.65), (-0.25, -0.65), (0., -0.35), (0.9, -0.35), (0.9, 0.7), (-0.9, 0.7)].map(|(x, y)| PointF { X: cx + r * x, Y: cy + r * y });
-            GdipDrawLines(g, pen, pts.as_ptr(), pts.len() as i32);
-        }
-        AppleIcon::Start => draw_transport_icon(g, cx, cy, sz, 0, color),
-        AppleIcon::Loud | AppleIcon::Mute => {
-            let at = |(x, y): (f32, f32)| PointF { X: cx + r * x, Y: cy + r * y };
-            let pts = [(-0.95, -0.32), (-0.55, -0.32), (0., -0.8), (0., 0.8), (-0.55, 0.32), (-0.95, 0.32), (-0.95, -0.32)].map(at);
-            GdipDrawLines(g, pen, pts.as_ptr(), pts.len() as i32);
-            if matches!(kind, AppleIcon::Mute) {
-                GdipDrawLine(g, pen, cx + r * 0.36, cy - r * 0.32, cx + r, cy + r * 0.32);
-                GdipDrawLine(g, pen, cx + r * 0.36, cy + r * 0.32, cx + r, cy - r * 0.32);
-            } else {
-                GdipDrawArc(g, pen, cx - r * 0.2, cy - r * 0.45, r * 0.7, r * 0.9, -60., 120.);
-                GdipDrawArc(g, pen, cx - r * 0.2, cy - r * 0.8, r * 1.2, r * 1.6, -60., 120.);
-            }
-        }
-        AppleIcon::Pause => {
-            for x in [-0.36, 0.36] {
-                GdipDrawLine(g, pen, cx + r * x, cy - r * 0.7, cx + r * x, cy + r * 0.7);
-            }
-        }
-        AppleIcon::More => {
-            for x in [-0.72, 0., 0.72] {
-                gp_circle(g, cx + r * x, cy, r * 0.2, color);
-            }
-        }
-        AppleIcon::Sliders => {
-            GdipDrawLine(g, pen, cx - r * 0.8, cy - r * 0.45, cx + r * 0.8, cy - r * 0.45);
-            GdipDrawLine(g, pen, cx - r * 0.8, cy + r * 0.45, cx + r * 0.8, cy + r * 0.45);
-            gp_circle(g, cx - r * 0.25, cy - r * 0.45, r * 0.24, color);
-            gp_circle(g, cx + r * 0.30, cy + r * 0.45, r * 0.24, color);
-        }
+        AppleIcon::Home => r#"<path d="M3 11.5 12 4l9 7.5M5.5 10v9.5h13V10"/>"#,
+        AppleIcon::Browse => r#"<path d="M5 20v-7M12 20V4M19 20v-11"/>"#,
+        AppleIcon::Square => r#"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>"#,
+        AppleIcon::Songs => r#"<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>"#,
+        AppleIcon::Lyrics => r#"<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h10M7 14h6"/>"#,
+        AppleIcon::Downloads => r#"<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>"#,
+        AppleIcon::Plugins => r#"<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/><path d="M17 4v7M13.5 7.5h7"/>"#,
+        AppleIcon::Settings => r#"<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8.5"/>"#,
+        AppleIcon::Globe => r#"<circle cx="12" cy="12" r="8.5"/><path d="M3.500 12h17M12 3.500c5 5 5 12 0 17M12 3.500c-5 5-5 12 0 17"/>"#,
+        AppleIcon::Clock => r#"<circle cx="12" cy="12" r="8.5"/><path d="M12 7.500V12l3 2"/>"#,
+        AppleIcon::Phones => r#"<path d="M4 15v-2.500a8 8 0 0 1 16 0V15"/><rect x="3.500" y="13.500" width="4" height="6.500" rx="1.800"/><rect x="16.500" y="13.500" width="4" height="6.500" rx="1.800"/>"#,
+        AppleIcon::Search => r#"<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.500 4.500"/>"#,
+        AppleIcon::Heart => r#"<path d="M12 20S4 14.700 4 9.200A4.200 4.200 0 0 1 12 7.300a4.200 4.200 0 0 1 8 1.900C20 14.700 12 20 12 20Z"/>"#,
+        AppleIcon::HeartFull => r#"<path d="M12 20S4 14.700 4 9.200A4.200 4.200 0 0 1 12 7.300a4.200 4.200 0 0 1 8 1.900C20 14.700 12 20 12 20Z" fill="currentColor"/>"#,
+        AppleIcon::Sliders => r#"<path d="M4 8h2.500M11.500 8H20M4 16h8.500M17.500 16H20"/><circle cx="9" cy="8" r="2.2"/><circle cx="15" cy="16" r="2.2"/>"#,
+        AppleIcon::Wave => r#"<path d="M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4"/>"#,
+        AppleIcon::Person => r#"<circle cx="12" cy="8" r="4"/><path d="M4 20.5c1-4.2 4-6 8-6s7 1.8 8 6"/>"#,
+        AppleIcon::Sync => r#"<path d="M4.500 10a8 8 0 0 1 14.500-2.500M19.500 14A8 8 0 0 1 5 16.500M19 3.500v4h-4M5 20.500v-4h4"/>"#,
+        AppleIcon::Queue => r#"<path d="M4 6.500h16M4 12h9M4 17.500h9M18 12v8M14 16h8"/>"#,
+        AppleIcon::Remove => r#"<path d="M6.500 6.500l11 11M17.500 6.500l-11 11"/>"#,
+        AppleIcon::More => r#"<circle cx="5.500" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="18.500" cy="12" r="1" fill="currentColor"/>"#,
+        AppleIcon::Folder => r#"<path d="M4 7a2 2 0 0 1 2-2h3.500l2 2.500H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>"#,
+        AppleIcon::Start => r#"<path d="M8 5.500v13l10.500-6.500z" fill="currentColor"/>"#,
+        AppleIcon::Pause => r#"<path d="M9 6v12M15 6v12"/>"#,
+        AppleIcon::Loud => r#"<path d="M4 9.500v5h3.500l4.500 4v-13l-4.500 4zM15.500 9.300a4 4 0 0 1 0 5.400M18 6.800a7.500 7.500 0 0 1 0 10.400"/>"#,
+        AppleIcon::Mute => r#"<path d="M4 9.500v5h3.500l4.500 4v-13l-4.500 4zM16 10l4.500 4M20.500 10 16 14"/>"#,
+        AppleIcon::Order => r#"<path d="M4 7h16M4 12h16M4 17h10M17 14.500l3 2.500-3 2.500"/>"#,
+        AppleIcon::Loop => r#"<path d="M4.500 11V9.500A3.500 3.500 0 0 1 8 6h11M16.500 3 19.500 6l-3 3M19.500 13v1.500A3.500 3.500 0 0 1 16 18H5M7.500 21l-3-3 3-3"/>"#,
+        AppleIcon::Shuffle => r#"<path d="M3.500 7H6c5.500 0 6.500 10 12 10h2M3.500 17H6c1.900 0 3.200-1.200 4.200-2.700M13.800 9.700C14.800 8.200 16.100 7 18 7h2M17.500 4 20.500 7l-3 3M17.500 14l3 3-3 3"/>"#,
+        AppleIcon::One => r#"<path d="M4.500 11V9.500A3.500 3.500 0 0 1 8 6h11M16.500 3 19.500 6l-3 3M19.500 13v1.500A3.500 3.500 0 0 1 16 18H5M7.500 21l-3-3 3-3M11 10.500l1.500-1v5"/>"#,
+        AppleIcon::Last => r#"<path d="M4 7h16M4 12h9M4 17h9"/><rect x="16" y="13" width="5" height="5" rx="1.2"/>"#,
+        AppleIcon::Words => r#"<rect x="3.500" y="5" width="17" height="12" rx="3"/><path d="M7 9.500h6M7 13h10M9 20.500h6"/>"#,
+        AppleIcon::Speaker => r#"<rect x="6" y="3.500" width="12" height="17" rx="3"/><circle cx="12" cy="14.500" r="3"/><circle cx="12" cy="7.700" r=".6" fill="currentColor"/>"#,
+        AppleIcon::Parts => r#"<rect x="4" y="4.500" width="16" height="15" rx="3.5"/><path d="M9.500 4.500v15M9.500 10.500H20"/>"#,
+        AppleIcon::Plus => r#"<path d="M12 5v14M5 12h14"/>"#,
+        AppleIcon::Down => r#"<path d="m7 10 5 5 5-5"/>"#,
+        AppleIcon::Up => r#"<path d="m7 14 5-5 5 5"/>"#,
     }
-    GdipDeletePen(pen);
 }
 
 unsafe fn draw_transport_icon(
@@ -1010,7 +923,9 @@ unsafe fn draw_transport_icon(
 }
 
 unsafe fn draw_text(dc: HDC, font: HFONT, r: RECT, text: &str, color: COLORREF, flags: u32) {
-    draw_plain(dc, font, r, &language::say(text), color, flags);
+    if own::drawn(&r, text) {
+        draw_plain(dc, font, r, &language::say(text), color, flags);
+    }
 }
 /// Text that is the same in every language.
 unsafe fn draw_plain(dc: HDC, font: HFONT, mut r: RECT, text: &str, color: COLORREF, flags: u32) {
@@ -1061,7 +976,7 @@ unsafe fn sync_titlebar_and_edit_colors(
         PostMessageW(hwnd, WM_NCACTIVATE, active, 0);
         st.last_dark = Some(dark);
     }
-    let bg_col = colorref(&th.bg_surface);
+    let bg_col = colorref(&field_color(th));
     let fg_col = colorref(&th.text_primary);
     if st.edit_bg_color != bg_col || st.edit_bg_brush.is_null() {
         if !st.edit_bg_brush.is_null() {
@@ -1079,26 +994,28 @@ unsafe fn sync_titlebar_and_edit_colors(
     }
 }
 
-unsafe fn position_search_edit(st: &UiState, side_x: i32, sidebar_w: i32) {
+const SEARCH_BOX: &str = "歌曲、歌手、链接";
+unsafe fn position_search_edit(st: &UiState, side_x: i32, sidebar_w: i32, top: i32) {
     if st.search_hwnd.is_null() {
         return;
     }
     let dpi = st.dpi;
-    let x = side_x + s(32, dpi);
-    let y = s(19, dpi);
-    let w = (sidebar_w - s(86, dpi)).max(s(60, dpi));
+    let x = side_x + s(25, dpi);
+    let _in = own::inside(&["侧栏", "侧边栏"]);
+    let y = if own::hidden(SEARCH_BOX) { -s(100, dpi) } else { top + s(19, dpi) };
+    let w = (sidebar_w - s(72, dpi)).max(s(60, dpi));
     let h = s(20, dpi);
     MoveWindow(st.search_hwnd, x, y, w, h, 1);
 }
 
 const QUALITY_OPTIONS: &[(&str, &str, &str)] = &[
-    ("128k", "128K ▾", "128K · 标准音质"),
-    ("320k", "320K ▾", "320K · 高品音质"),
-    ("flac", "FLAC ▾", "FLAC · 无损音质"),
-    ("hires", "Hi-Res ▾", "Hi-Res · 高解析 24Bit"),
-    ("atmos", "臻品 ▾", "臻品音质"),
-    ("atmos_plus", "臻品2.0 ▾", "臻品音质 2.0"),
-    ("master", "母带 ▾", "臻品母带"),
+    ("128k", "128K", "128K · 标准音质"),
+    ("320k", "320K", "320K · 高品音质"),
+    ("flac", "FLAC", "FLAC · 无损音质"),
+    ("hires", "Hi-Res", "Hi-Res · 高解析 24Bit"),
+    ("atmos", "臻品", "臻品音质"),
+    ("atmos_plus", "臻品2.0", "臻品音质 2.0"),
+    ("master", "母带", "臻品母带"),
 ];
 
 fn quality_short_label(q: &str) -> &'static str {
@@ -1107,7 +1024,7 @@ fn quality_short_label(q: &str) -> &'static str {
         .iter()
         .find(|(k, _, _)| *k == norm)
         .map(|(_, short, _)| *short)
-        .unwrap_or("320K ▾")
+        .unwrap_or("320K")
 }
 
 fn quality_full_label(q: &str) -> &'static str {
@@ -1133,15 +1050,16 @@ fn active_lx_source_display(snap: &KernelSnapshot) -> String {
     }
 }
 
-fn mode_short_label(idx: usize) -> &'static str {
-    match idx {
-        0 => "顺序播放 ▾",
-        1 => "列表循环 ▾",
-        2 => "随机播放 ▾",
-        3 => "单曲循环 ▾",
-        4 => "播完停止 ▾",
-        _ => "列表循环 ▾",
-    }
+/// Whether a plugin that is off has to be allowed to run programs before it begins.
+fn asks(snap: &KernelSnapshot, id: &str) -> bool {
+    snap.plugins.iter().any(|r| r.manifest.id == id && !r.asks.is_empty() && !r.active && !r.enabled)
+}
+fn mode_label(snap: &KernelSnapshot) -> &str {
+    snap.playback_modes.get(snap.playback.active_mode_idx).map_or("播放模式", String::as_str)
+}
+/// The pictures of the usual ways the list goes on. Those of plugins have the first.
+fn mode_icon(index: usize) -> AppleIcon {
+    [AppleIcon::Order, AppleIcon::Loop, AppleIcon::Shuffle, AppleIcon::One, AppleIcon::Last].get(index).copied().unwrap_or(AppleIcon::Order)
 }
 
 // === Main Frame Renderer (Supports Top/Bottom Transport, Left/Right Custom Sidebar, 5 Platforms, Cover->Lyrics) ===
@@ -1153,18 +1071,22 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         .unwrap()
         .snapshot("Windows Native · Apple & LX Full Plugins");
     arrange::begin(st, &mut snap, (width, height));
+    st.hints.clear();
+    own::begin(st, &snap);
     let dpi = st.dpi;
     let th = &snap.theme;
     let lay = &snap.layout;
     let dark = th.dark;
-    if st.font_size!=lay.font_size || st.font_family!=lay.font_family{
+    let family = if th.font.is_empty() { &lay.font_family } else { &th.font };
+    if st.font_size!=lay.font_size || st.font_family!=*family{
         st.font_size=lay.font_size;
-        st.font_family=lay.font_family.clone();
+        st.font_family=family.clone();
         update_fonts(st);
     }
     sync_titlebar_and_edit_colors(hwnd, st, th);
 
     st.hits.clear();
+    st.meters.0.clear();
     st.screen.area = None;
     st.screen.holes.clear();
     let full = st.screen.full.is_some();
@@ -1193,8 +1115,27 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     let side_h = if transport_bottom { height - transport_h } else { height };
     let main_x = if sidebar_right || full { 0 } else { sidebar_w };
     let main_w = if full { width } else { (width - sidebar_w).max(320) };
+    let show_subbar = lay.show_audio_bar
+        && matches!(
+            st.page.as_str(),
+            "home" | "shelf" | "search" | "library" | "charts" | "songlist"
+        );
+    let subbar_h = if show_subbar { s(38, dpi) } else { 0 };
+    // The buttons of the window lie in the bar on top. Without one there, the page begins a little lower.
+    let bar_h = if !transport_bottom { transport_h } else if show_subbar { subbar_h } else { s(frame::STRIP, dpi) };
+    let lead = if transport_bottom && !show_subbar && !full && !sidebar_right { s(24, dpi) } else { 0 };
+    let side_top = if sidebar_right && !full { s(30, dpi) } else { 0 };
+    let field = rc(side_x + s(12, dpi), side_top + s(13, dpi), sidebar_w - s(24, dpi), s(32, dpi));
+    if full {
+        frame::none();
+    } else {
+        let bar = if sidebar_right { s(38, dpi) } else { bar_h };
+        frame::place(width, bar, rc(main_x, 0, main_w, bar_h), rc(side_x, 0, sidebar_w, side_top + s(56, dpi)), field, lead, dpi);
+    }
+    // Beside the bar at the right end, where they are in the same row.
+    let beside = if full || sidebar_right { 0 } else { frame::room(dpi) - s(6, dpi) };
 
-    position_search_edit(st, side_x, sidebar_w);
+    position_search_edit(st, side_x, sidebar_w, side_top);
 
     // === 1. Freely Definable Sidebar (Left or Right, Reorderable/Toggleable Menu Items) ===
     themes::ground(st, dc, g, rc(side_x, 0, sidebar_w, side_h), &th.bg_sidebar, 150);
@@ -1203,26 +1144,24 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         gp_round_rect(g, rc(div_x, 0, 1, side_h), 0.0, Some(hairline), None);
     }
 
-    let search_r = rc(side_x + s(12, dpi), s(13, dpi), sidebar_w - s(24, dpi), s(32, dpi));
-    if !g.is_null() {
-        gp_round_rect(g, search_r, s(8, dpi) as f32, Some(argb(&th.bg_surface, 255)), Some(hairline));
-        draw_apple_icon(
-            g,
-            (search_r.left + s(12, dpi)) as f32,
-            (search_r.top + s(16, dpi)) as f32,
-            s(11, dpi) as f32,
-            AppleIcon::Search,
-            argb(&th.text_muted, 230),
-        );
+    let search_place = own::inside(&["侧栏", "侧边栏"]);
+    let no_search = own::hidden(SEARCH_BOX);
+    if !no_search {
+        let search_r = field;
+        if !g.is_null() {
+            gp_round_rect(g, search_r, s(16, dpi) as f32, Some(argb(&field_color(th), 255)), None);
+        }
+        let go_btn = rc(search_r.right - s(32, dpi), search_r.top, s(32, dpi), s(32, dpi));
+        // Seen by plugins under the name it always had.
+        if own::drawn(&go_btn, "搜") && !g.is_null() {
+            let over = st.hover_pt.is_some_and(|(x, y)| pt_in(&go_btn, x, y));
+            draw_apple_icon(g, (go_btn.left + s(15, dpi)) as f32, (go_btn.top + s(16, dpi)) as f32, s(12, dpi) as f32, AppleIcon::Search, argb(if over { &th.accent } else { &th.text_secondary }, 255));
+        }
+        st.hits.push(HitBox { rect: go_btn, action: HitAction::TriggerSearch });
     }
-    let go_btn = rc(search_r.right - s(40, dpi), search_r.top + s(4, dpi), s(36, dpi), s(24, dpi));
-    if !g.is_null() {
-        gp_round_rect(g, go_btn, s(6, dpi) as f32, Some(argb(&th.accent, 255)), None);
-    }
-    draw_text(dc, st.fonts[4], go_btn, "搜", colorref(&th.accent_text), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    st.hits.push(HitBox { rect: go_btn, action: HitAction::TriggerSearch });
+    drop(search_place);
 
-    let mut ny = s(if st.arrange.on { 76 } else { 56 }, dpi);
+    let mut ny = side_top + s(if st.arrange.on { 76 } else { 56 }, dpi);
     draw_text(
         dc,
         st.fonts[4],
@@ -1234,44 +1173,53 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     ny += s(18, dpi);
 
     let arranging = st.arrange.on;
-    for item in lay.sidebar_items.iter().filter(|i| i.visible || arranging) {
-        let ir = rc(side_x + s(10, dpi), ny, sidebar_w - s(20, dpi), s(30, dpi));
+    let items = lay.sidebar_items.iter().filter(|i| i.visible || arranging).map(|item| own::Nav {
+        id: item.id.clone(),
+        label: item.label.clone(),
+        badge: String::new(),
+        visible: item.visible,
+        icon: own::Picture::Usual(nav_icon_for(&item.id)),
         // The library is all lists; one that has an entry below is shown there.
-        let act = match item.id.as_str() {
+        on: match item.id.as_str() {
             "library" => st.page == "shelf" || st.page == "library" && !(lay.show_sidebar_playlists && snap.playlists.iter().any(|l| l.id == snap.active_playlist_id)),
             id => st.page == id,
-        };
-        if !g.is_null() && act {
-            gp_round_rect(g, ir, s(8, dpi) as f32, Some(sidebar_sel), None);
+        },
+        action: HitAction::SwitchPage(if item.id == "library" { "shelf".into() } else { item.id.clone() }),
+    }).collect();
+    let aside = own::inside(&["侧栏", "侧边栏"]);
+    for item in own::nav("side", items, &st.page) {
+        let ir = rc(side_x + s(10, dpi), ny, sidebar_w - s(20, dpi), s(30, dpi));
+        if !g.is_null() && item.on {
+            gp_round_rect(g, ir, s(10, dpi) as f32, Some(sidebar_sel), None);
         }
-        if !g.is_null() {
-            draw_apple_icon(
-                g,
-                (ir.left + s(16, dpi)) as f32,
-                (ir.top + s(15, dpi)) as f32,
-                s(13, dpi) as f32,
-                nav_icon_for(&item.id),
-                argb(&th.accent, if item.visible { 255 } else { 90 }),
-            );
-        }
+        item.icon.draw(dc, g, st.fonts[4], ir.left + s(16, dpi), ir.top + s(15, dpi), s(13, dpi), argb(&th.accent, if item.visible { 255 } else { 90 }));
         draw_text(
             dc,
-            if act { st.fonts[2] } else { st.fonts[0] },
+            if item.on { st.fonts[2] } else { st.fonts[0] },
             rc(ir.left + s(34, dpi), ir.top, ir.right - ir.left - s(42, dpi), s(30, dpi)),
             &item.label,
             colorref(if item.visible { &th.text_primary } else { &th.text_muted }),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
-        st.arrange.spot(arrange::Grip::Nav(item.id.clone()), ir);
-        st.hits.push(HitBox {
-            rect: ir,
-            action: HitAction::SwitchPage(if item.id == "library" { "shelf".into() } else { item.id.clone() }),
-        });
+        if !item.id.is_empty() {
+            st.arrange.spot(arrange::Grip::Nav(item.id.clone()), ir);
+        }
+        st.hits.push(HitBox { rect: ir, action: item.action });
         ny += s(32, dpi);
     }
 
     st.list_region=RECT::default();
-    let foot = side_h - s(if st.web_url.is_some() { 116 } else { 82 }, dpi);
+    let enabled_plugins = snap.plugins.iter().filter(|p| p.enabled).count();
+    let below = |id: &str, label: &str, icon, badge: String, action| own::Nav { id: id.into(), label: label.into(), badge, visible: true, icon: own::Picture::Usual(icon), on: st.page == id, action };
+    let mut bottom_nav = vec![
+        below("plugins", "插件中心", AppleIcon::Plugins, enabled_plugins.to_string(), HitAction::SwitchPage("plugins".into())),
+        below("settings", "设置", AppleIcon::Settings, String::new(), HitAction::SwitchPage("settings".into())),
+    ];
+    if let Some(url) = &st.web_url {
+        bottom_nav.push(below("", "打开网页", AppleIcon::Globe, String::new(), HitAction::OpenWebUrl(url.clone())));
+    }
+    let bottom_nav = own::nav("foot", bottom_nav, &st.page);
+    let foot = side_h - s(14 + 34 * bottom_nav.len() as i32, dpi);
     let parts_h = parts::side_height(st, &snap);
     let bottom_util_y = foot - parts_h;
     parts::side(&mut kit::Pane::new(dc, g, st, &snap, rc(side_x, 0, sidebar_w, side_h)), &snap, rc(side_x + s(12, dpi), bottom_util_y - s(8, dpi), sidebar_w - s(24, dpi), parts_h));
@@ -1285,25 +1233,29 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
             colorref(&th.text_muted),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
-        let new_pl_r = rc(side_x + sidebar_w - s(56, dpi), ny - s(1, dpi), s(44, dpi), s(19, dpi));
-        if !g.is_null() {
-            gp_round_rect(g, new_pl_r, s(5, dpi) as f32, Some(argb(&th.accent_soft, 255)), None);
+        let new_pl_r = rc(side_x + sidebar_w - s(40, dpi), ny - s(4, dpi), s(24, dpi), s(24, dpi));
+        if own::drawn(&new_pl_r, "+新建") && !g.is_null() {
+            if st.hover_pt.is_some_and(|(x, y)| pt_in(&new_pl_r, x, y)) {
+                gp_round_rect(g, new_pl_r, s(12, dpi) as f32, Some(sidebar_sel), None);
+            }
+            draw_apple_icon(g, (new_pl_r.left + s(12, dpi)) as f32, (new_pl_r.top + s(12, dpi)) as f32, s(11, dpi) as f32, AppleIcon::Plus, argb(&th.text_secondary, 255));
+            st.hints.push((new_pl_r, "新建歌单".into()));
         }
-        draw_text(dc, st.fonts[4], new_pl_r, "+新建", colorref(&th.accent), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         st.hits.push(HitBox { rect: new_pl_r, action: HitAction::CreateQuickPlaylist });
         ny += s(21, dpi);
 
+        let lists = snap.playlists.iter().filter(|l| !own::hidden(&l.name)).collect::<Vec<_>>();
         let visible=((bottom_util_y-s(7,dpi)-ny)/s(29,dpi)).max(0) as usize;
-        st.list_offset=st.list_offset.min(snap.playlists.len().saturating_sub(visible));
+        st.list_offset=st.list_offset.min(lists.len().saturating_sub(visible));
         st.list_region=rc(side_x,ny,sidebar_w,bottom_util_y-ny);
-        for (idx, pl) in snap.playlists.iter().enumerate().skip(st.list_offset) {
+        for (idx, pl) in lists.into_iter().enumerate().skip(st.list_offset) {
             if ny + s(28, dpi) > bottom_util_y - s(8, dpi) {
                 break;
             }
             let ir = rc(side_x + s(10, dpi), ny, sidebar_w - s(20, dpi), s(27, dpi));
             let act = st.page == "library" && snap.active_playlist_id == pl.id;
             if !g.is_null() && act {
-                gp_round_rect(g, ir, s(7, dpi) as f32, Some(sidebar_sel), None);
+                gp_round_rect(g, ir, s(9, dpi) as f32, Some(sidebar_sel), None);
             }
             if !g.is_null() && pl.id == "native:favorites" {
                 draw_apple_icon(g, (ir.left + s(18, dpi)) as f32, (ir.top + s(13, dpi)) as f32, s(14, dpi) as f32, AppleIcon::HeartFull, argb(&th.accent, 255));
@@ -1362,60 +1314,42 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
             None,
         );
     }
-    let enabled_plugins = snap.plugins.iter().filter(|p| p.enabled).count();
-    let mut bottom_nav = vec![
-        ("plugins", "插件中心", AppleIcon::Plugins, Some(format!("{}", enabled_plugins))),
-        ("settings", "设置", AppleIcon::Settings, None),
-    ];
-    if st.web_url.is_some() {
-        bottom_nav.push(("", "打开网页", AppleIcon::Globe, None));
-    }
-    for (i, (pid, lbl, ic, badge)) in bottom_nav.iter().enumerate() {
+    for (i, item) in bottom_nav.into_iter().enumerate() {
         let ir = rc(
             side_x + s(10, dpi),
             foot + i as i32 * s(34, dpi),
             sidebar_w - s(20, dpi),
             s(30, dpi),
         );
-        let act = st.page == *pid;
-        if !g.is_null() && act {
-            gp_round_rect(g, ir, s(8, dpi) as f32, Some(sidebar_sel), None);
+        if !g.is_null() && item.on {
+            gp_round_rect(g, ir, s(10, dpi) as f32, Some(sidebar_sel), None);
         }
-        if !g.is_null() {
-            let col = if act { argb(&th.accent, 255) } else { argb(&th.text_secondary, 220) };
-            draw_apple_icon(g, (ir.left + s(16, dpi)) as f32, (ir.top + s(15, dpi)) as f32, s(13, dpi) as f32, *ic, col);
-        }
+        let col = if item.on { argb(&th.accent, 255) } else { argb(&th.text_secondary, 220) };
+        item.icon.draw(dc, g, st.fonts[4], ir.left + s(16, dpi), ir.top + s(15, dpi), s(13, dpi), col);
         draw_text(
             dc,
-            if act { st.fonts[2] } else { st.fonts[0] },
+            if item.on { st.fonts[2] } else { st.fonts[0] },
             rc(ir.left + s(34, dpi), ir.top, ir.right - ir.left - s(66, dpi), s(30, dpi)),
-            lbl,
-            colorref(if act { &th.accent } else { &th.text_primary }),
+            &item.label,
+            colorref(if item.on { &th.accent } else { &th.text_primary }),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
-        if let Some(ref b) = badge {
-            draw_text(
-                dc,
-                st.fonts[4],
-                rc(ir.right - s(34, dpi), ir.top, s(26, dpi), s(30, dpi)),
-                b,
-                colorref(&th.text_muted),
-                DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
-            );
-        }
-        st.hits.push(HitBox {
-            rect: ir,
-            action: match &st.web_url {
-                Some(url) if pid.is_empty() => HitAction::OpenWebUrl(url.clone()),
-                _ => HitAction::SwitchPage((*pid).into()),
-            },
-        });
+        draw_text(
+            dc,
+            st.fonts[4],
+            rc(ir.right - s(34, dpi), ir.top, s(26, dpi), s(30, dpi)),
+            &item.badge,
+            colorref(&th.text_muted),
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+        );
+        st.hits.push(HitBox { rect: ir, action: item.action });
     }
+    drop(aside);
 
     if arranging {
         // Beside the search box, which keeps its place.
-        let grip = rc(side_x + s(12, dpi), s(50, dpi), sidebar_w - s(24, dpi), s(20, dpi));
-        gp_round_rect(g, grip, s(6, dpi) as f32, Some(argb(&th.bg_surface, 255)), Some(hairline));
+        let grip = rc(side_x + s(12, dpi), side_top + s(50, dpi), sidebar_w - s(24, dpi), s(20, dpi));
+        gp_round_rect(g, grip, s(10, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
         draw_text(dc, st.fonts[4], grip, "⠿ 拖动侧边栏", colorref(&th.text_secondary), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         st.arrange.spot(arrange::Grip::Side, grip);
         let edge = rc(if sidebar_right { side_x } else { side_x + sidebar_w - s(6, dpi) }, 0, s(6, dpi), side_h);
@@ -1436,7 +1370,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         gp_round_rect(g, rc(tb_x, border_y, tb_w, 1), 0.0, Some(hairline), None);
     }
 
-    let mut inner = rc(tb_x + s(14, dpi), tb_y, tb_w - s(28, dpi), transport_h);
+    let mut inner = rc(tb_x + s(14, dpi), tb_y, tb_w - s(28, dpi) - if transport_bottom { 0 } else { beside }, transport_h);
     if arranging {
         let grip = rc(tb_x + s(6, dpi), tb_y + s(10, dpi), s(20, dpi), transport_h - s(20, dpi));
         draw_text(dc, st.fonts[0], grip, "⠿", colorref(&th.text_muted), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -1446,27 +1380,17 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     parts::row(&mut kit::Pane::new(dc, g, st, &snap, inner), &snap, inner, &["left", "center", "right"]);
 
     // === 2.5 Main-Screen EQ & Sleep Timer / Play Queue Quick Bar ===
-    let show_subbar = lay.show_audio_bar
-        && matches!(
-            st.page.as_str(),
-            "home" | "shelf" | "search" | "library" | "charts" | "songlist"
-        );
-    let subbar_h = if show_subbar { s(38, dpi) } else { 0 };
     let stage_y0 = if transport_bottom { 0 } else { transport_h };
 
     if show_subbar {
         let aby = stage_y0;
         themes::ground(st, dc, g, rc(main_x, aby, main_w, subbar_h), &th.bg_canvas, 0);
-        if !g.is_null() {
-            gp_round_rect(g, rc(main_x, aby + subbar_h - 1, main_w, 1), 0.0, Some(hairline), None);
-        }
-
-        let inner = rc(main_x + s(24, dpi), aby, main_w - s(48, dpi), subbar_h);
+        let inner = rc(main_x + s(24, dpi), aby, main_w - s(48, dpi) - if transport_bottom { (beside - s(10, dpi)).max(0) } else { 0 }, subbar_h);
         parts::row(&mut kit::Pane::new(dc, g, st, &snap, inner), &snap, inner, &["quick-left", "quick-right"]);
     }
 
     // === 3. Main Content Stage ===
-    let stage_top = stage_y0 + subbar_h;
+    let stage_top = stage_y0 + subbar_h + lead;
     let stage_bottom_limit = if transport_bottom { height - transport_h } else { height };
     let max_y = stage_bottom_limit - s(10, dpi);
     let pad = s(24, dpi);
@@ -1488,31 +1412,38 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     }
     st.still = !snap.options.animations;
 
+    let place = own::on_page(&st.page.clone());
+    let mut room = rc(cx, cy, cw, max_y - cy);
+    own::strip(dc, g, st, &snap, &mut room);
     match st.page.as_str() {
-        "home" => home::render(kit::Pane::new(dc, g, st, &snap, rc(cx, cy, cw, max_y - cy)), &snap),
-        "search" => search::render(kit::Pane::new(dc, g, st, &snap, rc(cx, cy, cw, max_y - cy)), &snap),
-        "songlist" => plaza::render(kit::Pane::new(dc, g, st, &snap, rc(cx, cy, cw, max_y - cy)), &snap),
-        "charts" => home::charts(kit::Pane::new(dc, g, st, &snap, rc(cx, cy, cw, max_y - cy)), &snap),
-        "shelf" => lists::shelf(kit::Pane::new(dc, g, st, &snap, rc(cx, cy, cw, max_y - cy)), &snap),
-        "library" => lists::render(kit::Pane::new(dc, g, st, &snap, rc(cx, cy, cw, max_y - cy)), &snap),
-        "lyrics" => stage::render(kit::Pane::new(dc, g, st, &snap, rc(main_x, stage_top, main_w, stage_bottom_limit - stage_top)), &snap),
-        "downloads" => transfers::render(kit::Pane::new(dc, g, st, &snap, rc(cx, cy, cw, max_y - cy)), &snap),
-        "sync" => sync::render(kit::Pane::new(dc, g, st, &snap, rc(cx, cy, cw, max_y - cy)), &snap),
-        "accounts" => accounts::render(kit::Pane::new(dc, g, st, &snap, rc(cx, cy, cw, max_y - cy)), &snap),
-        "recognize" => recognize::render(kit::Pane::new(dc, g, st, &snap, rc(cx, cy, cw, max_y - cy)), &snap),
-        "sources" => sources::render(kit::Pane::new(dc, g, st, &snap, rc(cx, cy, cw, max_y - cy)), &snap),
-        "effects" => effects::render(kit::Pane::new(dc, g, st, &snap, rc(cx, cy, cw, max_y - cy)), &snap),
+        "home" => home::render(kit::Pane::new(dc, g, st, &snap, room), &snap),
+        "search" => search::render(kit::Pane::new(dc, g, st, &snap, room), &snap),
+        "songlist" => plaza::render(kit::Pane::new(dc, g, st, &snap, room), &snap),
+        "charts" => home::charts(kit::Pane::new(dc, g, st, &snap, room), &snap),
+        "shelf" => lists::shelf(kit::Pane::new(dc, g, st, &snap, room), &snap),
+        "library" => lists::render(kit::Pane::new(dc, g, st, &snap, room), &snap),
+        "lyrics" => stage::render(kit::Pane::new(dc, g, st, &snap, rc(main_x, stage_top - lead, main_w, stage_bottom_limit - stage_top + lead)), &snap),
+        "downloads" => transfers::render(kit::Pane::new(dc, g, st, &snap, room), &snap),
+        "sync" => sync::render(kit::Pane::new(dc, g, st, &snap, room), &snap),
+        "accounts" => accounts::render(kit::Pane::new(dc, g, st, &snap, room), &snap),
+        "recognize" => recognize::render(kit::Pane::new(dc, g, st, &snap, room), &snap),
+        "sources" => sources::render(kit::Pane::new(dc, g, st, &snap, room), &snap),
+        "effects" => effects::render(kit::Pane::new(dc, g, st, &snap, room), &snap),
         "plugins" => hub::render(kit::Pane::new(dc, g, st, &snap, rc(main_x, stage_top, main_w, max_y - stage_top)), &snap),
-        "settings" => settings::render(kit::Pane::new(dc, g, st, &snap, rc(cx, cy, cw, max_y - cy)), &snap),
-        _ => home::render(kit::Pane::new(dc, g, st, &snap, rc(cx, cy, cw, max_y - cy)), &snap),
+        page if page.starts_with("own:") => own::render(kit::Pane::new(dc, g, st, &snap, room), &snap),
+        "settings" => settings::render(kit::Pane::new(dc, g, st, &snap, room), &snap),
+        _ => home::render(kit::Pane::new(dc, g, st, &snap, room), &snap),
     }
+    drop(place);
 
     if st.places.1.len() > 200 {
         st.places.1.clear();
     }
     st.places.1.insert(st.places.0.clone(), st.scroll_y);
 
-    let stage_r = rc(main_x, stage_y0, main_w, stage_bottom_limit - stage_y0);
+    // What lies over the page stays below the buttons of the window.
+    let over_top = if transport_bottom && !full && !sidebar_right { bar_h } else { stage_y0 };
+    let stage_r = rc(main_x, over_top, main_w, stage_bottom_limit - over_top);
     if !full {
         if st.queue.open {
             queue::render(kit::Pane::new(dc, g, st, &snap, stage_r), &snap, stage_r);
@@ -1571,6 +1502,9 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         rim_card,
         hairline,
     );
+    own::finish(&mut st.hits);
+    let light = st.page == "lyrics" && transport_bottom && !sidebar_right;
+    frame::draw(hwnd, g, if light { "#FFFFFF" } else { &th.text_primary }, dpi);
     if st.screen.place() {
         // The place of the picture was left out of this drawing.
         InvalidateRect(hwnd, null(), 0);
@@ -1633,11 +1567,11 @@ unsafe fn render_dropdown_menu(
 
     st.screen.holes.push(pr);
     if !g.is_null() {
-        gp_soft_shadow(g, pr, s(12, dpi) as f32, dark);
+        gp_soft_shadow(g, pr, s(14, dpi) as f32, dark);
         gp_round_rect(
             g,
             pr,
-            s(12, dpi) as f32,
+            s(14, dpi) as f32,
             Some(argb(&th.bg_surface, 253)),
             Some(rim_card),
         );
@@ -1661,7 +1595,7 @@ unsafe fn render_dropdown_menu(
         let ir = rc(pr.left + s(5, dpi), cy, pw - s(10, dpi), item_h);
         if !g.is_null() {
             if st.hover_pt.is_some_and(|(x, y)| pt_in(&ir, x, y)) {
-                gp_round_rect(g, ir, s(7, dpi) as f32, Some(popup::shade(dark, if dark { 30 } else { 20 })), None);
+                gp_round_rect(g, ir, s(8, dpi) as f32, Some(popup::shade(dark, if dark { 30 } else { 20 })), None);
             }
             if *act {
                 popup::check(g, (ir.left + s(8, dpi)) as f32, (ir.top + ir.bottom) as f32 / 2., s(16, dpi) as f32, argb(&th.accent, 255));
@@ -2052,17 +1986,17 @@ unsafe fn render_popovers(
                 gp_round_rect(
                     g,
                     inp_r,
-                    s(8, dpi) as f32,
-                    Some(argb(&th.bg_canvas, 255)),
-                    Some(argb(&th.accent, 180)),
+                    s(12, dpi) as f32,
+                    Some(argb(&field_color(th), 255)),
+                    None,
                 );
             }
             if !st.url_hwnd.is_null() {
                 MoveWindow(
                     st.url_hwnd,
-                    inp_r.left + s(10, dpi),
+                    inp_r.left + s(12, dpi),
                     inp_r.top + s(8, dpi),
-                    (inp_r.right - inp_r.left) - s(20, dpi),
+                    (inp_r.right - inp_r.left) - s(24, dpi),
                     s(20, dpi),
                     1,
                 );
@@ -2084,10 +2018,10 @@ unsafe fn render_popovers(
             let ok_r = rc(mx + mw - s(110, dpi), my + mh - s(48, dpi), s(88, dpi), s(30, dpi));
 
             if !g.is_null() {
-                gp_round_rect(g, paste_r, s(8, dpi) as f32, Some(argb(&th.bg_canvas, 255)), Some(hairline));
-                gp_round_rect(g, local_r, s(8, dpi) as f32, Some(argb(&th.bg_canvas, 255)), Some(hairline));
-                gp_round_rect(g, cancel_r, s(8, dpi) as f32, Some(argb(&th.bg_canvas, 255)), Some(hairline));
-                gp_round_rect(g, ok_r, s(8, dpi) as f32, Some(argb(&th.accent, 255)), None);
+                gp_round_rect(g, paste_r, s(15, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
+                gp_round_rect(g, local_r, s(15, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
+                gp_round_rect(g, cancel_r, s(15, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
+                gp_round_rect(g, ok_r, s(15, dpi) as f32, Some(argb(&th.accent, 255)), None);
             }
             draw_text(dc, st.fonts[4], paste_r, "粘贴", colorref(&th.text_primary), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             draw_text(dc, st.fonts[4], local_r, "选择文件…", colorref(&th.text_secondary), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -2179,9 +2113,9 @@ unsafe fn render_popovers(
                 );
                 let br = rc(pr.right - s(114, dpi), ry + s(1, dpi), s(100, dpi), s(23, dpi));
                 if !g.is_null() {
-                    gp_round_rect(g, br, s(6, dpi) as f32, Some(argb(&th.accent_soft, 255)), None);
+                    gp_round_rect(g, br, s(12, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
                 }
-                draw_text(dc, st.fonts[4], br, val, colorref(&th.accent), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                draw_text(dc, st.fonts[4], br, val, colorref(&th.text_primary), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 st.hits.push(HitBox { rect: br, action: act });
                 ry += s(29, dpi);
             }
@@ -2211,7 +2145,7 @@ unsafe fn render_popovers(
                 );
                 let up_r = rc(pr.right - s(94, dpi), ry + s(1, dpi), s(26, dpi), s(22, dpi));
                 if !g.is_null() {
-                    gp_round_rect(g, up_r, s(5, dpi) as f32, Some(argb(&th.bg_canvas, 255)), Some(hairline));
+                    gp_round_rect(g, up_r, s(11, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
                 }
                 draw_text(dc, st.fonts[4], up_r, "↑", colorref(&th.text_secondary), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 st.hits.push(HitBox {
@@ -2224,9 +2158,9 @@ unsafe fn render_popovers(
                     gp_round_rect(
                         g,
                         vis_r,
-                        s(5, dpi) as f32,
-                        Some(if item.visible { argb(&th.accent, 255) } else { argb(&th.bg_canvas, 255) }),
-                        if item.visible { None } else { Some(hairline) },
+                        s(11, dpi) as f32,
+                        Some(if item.visible { argb(&th.accent_soft, 255) } else { argb(&th.text_primary, 20) }),
+                        None,
                     );
                 }
                 draw_text(
@@ -2234,7 +2168,7 @@ unsafe fn render_popovers(
                     st.fonts[4],
                     vis_r,
                     if item.visible { "显示" } else { "隐藏" },
-                    colorref(if item.visible { &th.accent_text } else { &th.text_muted }),
+                    colorref(if item.visible { &th.accent } else { &th.text_muted }),
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                 );
                 st.hits.push(HitBox {
@@ -2246,7 +2180,7 @@ unsafe fn render_popovers(
 
             let edit_lay = rc(pr.left + s(14, dpi), pr.bottom - s(33, dpi), pw - s(28, dpi), s(24, dpi));
             if !g.is_null() {
-                gp_round_rect(g, edit_lay, s(7, dpi) as f32, Some(argb(&th.accent, 255)), None);
+                gp_round_rect(g, edit_lay, s(12, dpi) as f32, Some(argb(&th.accent, 255)), None);
             }
             draw_text(
                 dc,
@@ -2339,9 +2273,10 @@ unsafe fn save_window_bmp(hwnd: HWND, path: &Path) -> Result<(), String> {
 /// Spawn an external editor or shell dialog OUTSIDE any `STATE` RefCell borrow.
 fn run_post_action(hwnd: HWND, action: PostAction) {
     match action {
+        PostAction::Own(what) => unsafe { own::run(hwnd, *what) },
         PostAction::RecordKey(scope, action) => unsafe { hotkeys::record(hwnd, scope, action) },
         PostAction::SleepTime => unsafe { settings::sleep_time(hwnd) },
-        PostAction::AddAccount => unsafe { accounts::add(hwnd) },
+        PostAction::AddCookie => unsafe { accounts::add_cookie(hwnd) },
         PostAction::SyncPort => unsafe { sync::port(hwnd) },
         PostAction::SyncConnect(code_only) => unsafe { sync::connect(hwnd, code_only) },
         PostAction::EditDislikes => unsafe { sync::dislikes(hwnd) },
@@ -2362,7 +2297,9 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::SaveSound(room) => unsafe { sound::save(hwnd, room) },
         PostAction::SoundMenu(room) => unsafe { sound::menu(hwnd, room) },
         PostAction::LyricColor(key) => unsafe { settings::color(hwnd, key) },
-        PostAction::LyricFont => unsafe { settings::font(hwnd) },
+        PostAction::LyricFont => unsafe { settings::font(hwnd, true) },
+        PostAction::PlayerFont => unsafe { settings::font(hwnd, false) },
+        PostAction::FontFile(lyric) => unsafe { settings::font_file(hwnd, lyric) },
         PostAction::CloudForm => unsafe { sync::cloud(hwnd) },
         PostAction::CloudMenu => unsafe { sync::cloud_menu(hwnd) },
         PostAction::DavFolder => unsafe {
@@ -2387,8 +2324,16 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::AddMusic => unsafe { home::add_menu(hwnd) },
         PostAction::PluginMenu(id) => unsafe { hub::menu(hwnd, &id) },
         PostAction::PlazaMenu => unsafe { plaza::menu(hwnd) },
+        PostAction::SearchMenu => unsafe { search::menu(hwnd) },
+        PostAction::AllowProgram(id) => unsafe { hub::allow(hwnd, &id) },
         PostAction::PluginLog(id) => unsafe { hub::log(hwnd, &id) },
-        PostAction::NewPlugin(group) => unsafe { hub::create(hwnd, &group) },
+        PostAction::NewPlugin(group) if lx_contract::has_starters(&group) => unsafe { hub::starters(hwnd, &group) },
+        PostAction::NewPlugin(group) => unsafe { hub::create(hwnd, &group, "") },
+        PostAction::NewPluginFrom(group, starter) => unsafe { hub::create(hwnd, &group, &starter) },
+        PostAction::NewCategory(plugin) => unsafe { hub::new_category(hwnd, plugin) },
+        PostAction::CategoryMenu(id) => unsafe { hub::category_menu(hwnd, &id) },
+        PostAction::RenameCategory(id) => unsafe { hub::rename_category(hwnd, id) },
+        PostAction::PickPlugins(id) => unsafe { hub::picking(hwnd, &id) },
         PostAction::PluginGuide => unsafe { hub::guide(hwnd) },
         PostAction::FindPlugin => unsafe { hub::find(hwnd) },
         PostAction::LayoutPresets => unsafe { arrange::presets(hwnd) },
@@ -2396,6 +2341,11 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::PartMenu(grip) => unsafe { arrange::menu(hwnd, grip) },
         PostAction::RenameNav(id) => unsafe { arrange::rename(hwnd, &id) },
         PostAction::StageMenu => unsafe { stage::menu(hwnd) },
+        PostAction::LyricTime => unsafe { stage::type_time(hwnd) },
+        PostAction::LyricStep => unsafe { stage::type_step(hwnd) },
+        PostAction::LyricSteps => unsafe { stage::step_menu(hwnd) },
+        PostAction::LyricImport => unsafe { finder::import(hwnd) },
+        PostAction::LyricCopy => unsafe { stage::copy(hwnd) },
         PostAction::StageStyle => unsafe { stage::styles(hwnd) },
         PostAction::SingVoice => {
             STATE.with(|c| c.borrow_mut().as_mut().map(sing::voice));
@@ -2408,6 +2358,7 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
                 tray::track_menu(hwnd, x, y);
             }
         },
+        PostAction::Film => unsafe { video::from_bar(hwnd) },
         PostAction::VideoMenu => unsafe { video::menu(hwnd) },
         PostAction::FullScreen => unsafe { video::toggle_full(hwnd) },
         PostAction::SourceMenu(id) => unsafe { sources::menu(hwnd, &id) },
@@ -2458,6 +2409,10 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::PickSongs(ids) => unsafe { picked::pick(hwnd, ids) },
         PostAction::Picked(op) => unsafe { picked::act(hwnd, op) },
         PostAction::DownloadMenu => unsafe { transfers::page_menu(hwnd) },
+        PostAction::RecordPlace => unsafe { settings::record_place(hwnd) },
+        PostAction::RecordMenu => unsafe { settings::record_menu(hwnd) },
+        PostAction::MicMenu => unsafe { settings::mic_menu(hwnd) },
+        PostAction::RecordFormat => unsafe { transfers::pick_record_format(hwnd) },
         PostAction::DownloadPlace => unsafe { transfers::pick_place(hwnd) },
         PostAction::ThemeName => unsafe { themes::rename(hwnd) },
         PostAction::ThemePicture => unsafe { themes::pick_picture(hwnd) },
@@ -2713,6 +2668,32 @@ unsafe extern "system" fn wndproc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_NCCALCSIZE => frame::size(hwnd, wparam, lparam),
+        WM_NCHITTEST => frame::hit(hwnd, lparam),
+        WM_NCMOUSEMOVE => {
+            frame::moved(hwnd, wparam as u32);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        frame::LEFT => {
+            frame::moved(hwnd, 0);
+            0
+        }
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if frame::pressed(hwnd, wparam as u32, false) => 0,
+        WM_NCLBUTTONUP if frame::pressed(hwnd, wparam as u32, true) => 0,
+        WM_NCRBUTTONUP if wparam as u32 == HTCAPTION => {
+            frame::menu(hwnd);
+            0
+        }
+        motion::EVENT => {
+            STATE.with(|cell| {
+                if let std::result::Result::Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(st) = guard.as_mut() {
+                        motion::next(hwnd, st);
+                    }
+                }
+            });
+            0
+        }
         system::EVENT => {system::event(hwnd,wparam,lparam);0}
         _ if system::renewed(msg) => 0,
         // 0x1800: a button of the taskbar preview.
@@ -2760,6 +2741,13 @@ unsafe extern "system" fn wndproc(
                 tray::look(hwnd);
             }
             video::settle(hwnd);
+            STATE.with(|cell| {
+                if let std::result::Result::Ok(mut st) = cell.try_borrow_mut() {
+                    if let Some(st) = st.as_mut() {
+                        hint::rest(hwnd, st);
+                    }
+                }
+            });
             let edit = STATE.with(|cell| {
                 let mut cell = cell.try_borrow_mut().ok()?;
                 let st = cell.as_mut()?;
@@ -2832,6 +2820,7 @@ unsafe extern "system" fn wndproc(
             })
         }
         WM_LBUTTONDOWN => {
+            hint::hide(hwnd);
             hotkeys::stop(hwnd);
             effects::stop(hwnd);
             let x = (lparam & 0xFFFF) as i16 as i32;
@@ -2841,6 +2830,7 @@ unsafe extern "system" fn wndproc(
                 InvalidateRect(hwnd, null(), 0);
                 return 0;
             }
+            frame::grab(x, y);
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_CAPTURECHANGED => {
@@ -2853,6 +2843,10 @@ unsafe extern "system" fn wndproc(
         WM_MOUSEMOVE => {
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            if frame::pull(hwnd, wparam & 1 != 0, x, y) {
+                return 0;
+            }
+            frame::moved(hwnd, 0);
             STATE.with(|cell| {
                 if let std::result::Result::Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(st) = guard.as_mut() {
@@ -2941,6 +2935,18 @@ unsafe extern "system" fn wndproc(
                         let live = st.live.take().is_some() && st.canvas.holds(w, h);
                         st.live_rest = 33;
                         st.still_until = None;
+                        if motion::on(st) {
+                            motion::paint(hdc, w, h, ps.rcPaint, st, |mem, st| {
+                                let part = SaveDC(mem);
+                                IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
+                                bars::begin(st);
+                                render_frame(hwnd, mem, w, h, st);
+                                bars::end(st);
+                                RestoreDC(mem, part);
+                            });
+                            canvas::pace(hwnd, st);
+                            return;
+                        }
                         let mem = st.canvas.get(hdc, w, h);
                         let part = SaveDC(mem);
                         IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
@@ -3046,6 +3052,7 @@ unsafe extern "system" fn wndproc(
                                     st.page = "plugins".into();
                                     st.plugin_group = g;
                                     st.plugin_query.clear();
+                                    st.hub_pick = false;
                                     st.scroll_y = 0;
                                     st.popover = ActivePopover::None;
                                 }
@@ -3149,7 +3156,9 @@ unsafe extern "system" fn wndproc(
                                 }
                                 HitAction::ActivatePlugin(pid) => {
                                     let mut kernel = st.kernel.lock().unwrap();
-                                    if pid != lx_contract::MPV_ENGINE || kernel.snapshot("").mpv.found {
+                                    if asks(&kernel.snapshot(""), &pid) {
+                                        post = Some(PostAction::AllowProgram(pid));
+                                    } else if pid != lx_contract::MPV_ENGINE || kernel.snapshot("").mpv.found {
                                         let _ = kernel.execute(KernelCommand::ActivatePlugin { plugin_id: pid });
                                     } else {
                                         post = Some(PostAction::InstallMpv);
@@ -3160,7 +3169,12 @@ unsafe extern "system" fn wndproc(
                                     }
                                 }
                                 HitAction::TogglePlugin(pid) => {
-                                    let _ = st.kernel.lock().unwrap().execute(KernelCommand::TogglePlugin { plugin_id: pid });
+                                    let mut kernel = st.kernel.lock().unwrap();
+                                    if asks(&kernel.snapshot(""), &pid) {
+                                        post = Some(PostAction::AllowProgram(pid));
+                                    } else {
+                                        let _ = kernel.execute(KernelCommand::TogglePlugin { plugin_id: pid });
+                                    }
                                 }
                                 HitAction::EditAnyPlugin(pid) => {
                                     if let std::result::Result::Ok(full) =
@@ -3386,6 +3400,7 @@ unsafe extern "system" fn wndproc(
                         ScreenToClient(hwnd,&mut pt);
                         if st.popover==ActivePopover::Key{st.key_scroll=(st.key_scroll-delta/2).max(0);return;}
                         if st.queue.wheel(pt.x,pt.y,delta/2){return;}
+                        if st.page=="plugins" && pt_in(&st.hub_region,pt.x,pt.y){st.hub_side=(st.hub_side-delta/2).max(0);return;}
                         if pt_in(&st.list_region,pt.x,pt.y){
                             st.list_offset=st.list_offset.saturating_add_signed((-delta/40) as isize);
                             return;
@@ -3405,7 +3420,7 @@ unsafe extern "system" fn wndproc(
         WM_GETMINMAXINFO => {
             let info = &mut *(lparam as *mut MINMAXINFO);
             let dpi = GetDpiForWindow(hwnd).max(96) as i32;
-            info.ptMinTrackSize.x = s(970,dpi).min(GetSystemMetrics(SM_CXSCREEN));
+            info.ptMinTrackSize.x = s(1060,dpi).min(GetSystemMetrics(SM_CXSCREEN));
             info.ptMinTrackSize.y = s(600,dpi).min(GetSystemMetrics(SM_CYSCREEN)-48);
             0
         }
@@ -3590,6 +3605,7 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
         if hwnd.is_null() {
             return Err("创建主窗口失败".into());
         }
+        frame::begin(hwnd);
         DragAcceptFiles(hwnd, 1);
         if opts.screenshot_path.is_none() {
             instance::mark(hwnd);
@@ -3687,7 +3703,11 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
                 edit_fg_color: 0,
                 last_dark: None,
                 backdrop: Default::default(),
+                motion: Default::default(),
                 hover_pt: None,
+                hints: Vec::new(),
+                hinted: None,
+                meters: (vec![], std::time::Instant::now()),
                 live: None,
                 live_rest: 33,
                 live_at: std::time::Instant::now(),
@@ -3705,6 +3725,10 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
                 arrange: Default::default(),
                 queue: Default::default(),
                 plugin_query: String::new(),
+                hub_side: 0,
+                hub_region: rc(0, 0, 0, 0),
+                hub_cards: Vec::new(),
+                hub_pick: false,
                 canvas: Default::default(),
                 look: None,
                 drawn_ms: 0,
@@ -3739,6 +3763,11 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
             video::toggle_full(hwnd);
         }
         UpdateWindow(hwnd);
+        if hidden {
+            // `taskkill` asks the first window of a program to close. GDI+ has a hidden one too, made by a thread
+            // of its own, at times later than this one.
+            SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
         if opts.browser {
             tray::in_browser(hwnd);
         }

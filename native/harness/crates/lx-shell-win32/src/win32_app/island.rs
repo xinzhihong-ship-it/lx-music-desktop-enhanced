@@ -67,6 +67,7 @@ struct Island {
     grab: Option<Grab>,
     seek: Option<f32>,
     spots: Vec<(RECT, Spot)>,
+    hover: overlay::Hover<Spot>,
     levels: [f32; 5],
     covered: bool,
     checked: Instant,
@@ -124,6 +125,7 @@ pub(super) unsafe fn close() {
         d.fonts.iter().for_each(|f| {
             DeleteObject(*f as HGDIOBJ);
         });
+        hint::hide(d.hwnd);
         DestroyWindow(d.hwnd);
     }
 }
@@ -167,6 +169,7 @@ unsafe fn create(main: HWND, st: &UiState) {
         grab: None,
         seek: None,
         spots: vec![],
+        hover: Default::default(),
         levels: [0.; 5],
         covered: false,
         checked: Instant::now(),
@@ -250,6 +253,7 @@ impl Island {
             }
         }
         if self.covered {
+            hint::hide(self.hwnd);
             return self.rate(1000);
         }
 
@@ -296,6 +300,18 @@ impl Island {
         let fading = !self.playing && self.levels.iter().any(|l| *l > 0.);
         self.rate(if moving { 16 } else if self.playing || fading || near != self.large { 45 } else if near { 100 } else { 1000 });
         self.draw();
+        self.hint();
+    }
+    /// Says what the button does once the mouse has rested on it.
+    unsafe fn hint(&mut self) {
+        let over = self.over().filter(|_| self.large && self.grown.is_none() && self.grab.is_none() && self.seek.is_none());
+        let rested = self.hover.see(over, Instant::now());
+        let inner = self.inner(POINT { x: 0, y: 0 });
+        let wish = self.spots.iter().find(|s| rested == Some(s.1)).and_then(|(b, spot)| {
+            let words = language::say(overlay::spot_hint(*spot, self.playing, self.pinned)?).into_owned();
+            Some((words, hint::Side { button: [b.left - inner.0, b.top - inner.1, b.right - inner.0, b.bottom - inner.1], upright: false, before: false }))
+        });
+        hint::show(self.hwnd, wish, &self.face, self.dpi);
     }
 
     unsafe fn measure(&mut self, dc: HDC, text: &str, font: usize, line: Option<usize>) {
@@ -533,6 +549,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         WM_LBUTTONDOWN => {
             with(|d| {
+                d.hover.hush();
                 match d.hit(x, y) {
                     Some(Spot::Seek) if d.duration > 0 => {
                         d.seek = Some(d.ratio(x));

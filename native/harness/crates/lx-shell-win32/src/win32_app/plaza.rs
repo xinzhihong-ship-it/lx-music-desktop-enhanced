@@ -66,7 +66,7 @@ pub(super) unsafe fn menu(h: HWND) {
     tray::choose(h, v.orders.iter().map(item).collect());
 }
 /// The day a playlist was changed, or else made.
-fn day(list: &lx_contract::SonglistCardDto) -> String {
+pub(super) fn day(list: &lx_contract::SonglistCardDto) -> String {
     match list.updated.max(list.created) {
         0 => String::new(),
         t => format!("{} {}", talk::date(t * 1000), if list.updated >= list.created { "更新" } else { "创建" }),
@@ -111,7 +111,7 @@ unsafe fn categories(p: &mut Pane, v: &PlazaDto) {
     p.end_scroll();
 }
 
-fn count(n: u64) -> String {
+pub(super) fn count(n: u64) -> String {
     match n {
         0..=9999 => n.to_string(),
         10_000..=99_999_999 => format!("{:.1}万", n as f64 / 1e4).replace(".0万", "万"),

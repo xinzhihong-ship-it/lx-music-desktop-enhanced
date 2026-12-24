@@ -106,6 +106,13 @@ fn list(v: &Value) -> impl Iterator<Item = &Value> {
 /// `hot` for the best ones, newest first otherwise. `page` starts at 1, `token` is `next` of the
 /// page before.
 pub fn page(song: &Song, hot: bool, page: u64, token: &str) -> Result<Page> {
+    let ask = || {
+        let song = crate::bus::song_out(song);
+        json!({ "source": song["source"], "song": song, "hot": hot, "page": page, "token": token })
+    };
+    crate::bus::or("comments", ask, |v| crate::bus::comments_in(&v), || page_here(song, hot, page, token))
+}
+fn page_here(song: &Song, hot: bool, page: u64, token: &str) -> Result<Page> {
     let v = song.info()?;
     match v["source"].as_str() {
         Some("wy") => netease(&v, hot, page, token),
@@ -118,7 +125,7 @@ pub fn page(song: &Song, hot: bool, page: u64, token: &str) -> Result<Page> {
     }
 }
 pub fn available(song: &Song) -> bool {
-    song.info().is_ok_and(|v| ["wy", "tx", "kg", "kw", "mg", "qs"].iter().any(|s| v["source"] == *s))
+    song.info().is_ok_and(|v| ["wy", "tx", "kg", "kw", "mg", "qs"].iter().any(|s| v["source"] == *s) || v["source"].as_str().is_some_and(|s| crate::bus::does("comments", s)))
 }
 fn finish(list: Vec<Comment>, total: Option<u64>, page: u64, token: String) -> Page {
     let total = total.unwrap_or(list.len() as u64);

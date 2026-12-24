@@ -19,6 +19,10 @@ pub(super) fn shifted(at: usize, from: usize, to: usize) -> usize {
     }
 }
 impl Shuffle {
+    /// Places of the list that played, in order.
+    pub fn past(&self) -> &[usize] {
+        &self.past
+    }
     /// A song of a list begins.
     pub fn played(&mut self, list: &str, len: usize, index: usize) {
         self.planned = None;

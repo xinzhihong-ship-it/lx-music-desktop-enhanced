@@ -10,7 +10,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MEMORY: usize = 192 * 1024 * 1024;
 /// Script frames may use this much of the thread's stack, which is `STACK`.
 const FRAMES: usize = 2 * 1024 * 1024;
 pub(crate) const STACK: usize = 6 * 1024 * 1024;
@@ -114,7 +113,7 @@ impl Host {
                 nothing()
             }
             5 => {
-                if self.events.len() < 200 {
+                if self.events.len() < 2000 {
                     self.events.push_back(serde_json::from_str(text)?);
                 }
                 nothing()
@@ -218,7 +217,7 @@ impl Engine {
         let about = about.to_string();
         let mut error = String::new();
         let js = unsafe {
-            lx_js_new(host_call, host_stop, (&mut *host as *mut Host).cast(), MEMORY, FRAMES, PRELUDE.as_ptr().cast(), PRELUDE.len() - 1,
+            lx_js_new(host_call, host_stop, (&mut *host as *mut Host).cast(), (crate::limits::SCRIPT_MB.get() as usize) << 20, FRAMES, PRELUDE.as_ptr().cast(), PRELUDE.len() - 1,
                 about.as_ptr().cast(), about.len(), keep_text, (&mut error as *mut String).cast())
         };
         if js.is_null() {

@@ -20,8 +20,8 @@
 |---|---|---|
 | For | Everyday use, install and go | A lighter, better-looking, customizable player, if you don't mind trying new things |
 | Built with | Electron and Vue 3, on top of the original code | A rewrite in Rust, without Chromium |
-| Runs as | Desktop app | Native Windows window, macOS app, web page, NAS / Docker |
-| Packages | Windows, macOS, Linux | Windows x64 and macOS (Apple silicon); build the rest yourself |
+| Runs as | Desktop app | Native Windows window, macOS app, Android phones and car screens, iPhone, web page, NAS / Docker |
+| Packages | Windows, macOS, Linux | Windows x64, macOS (Apple silicon), Android and a Docker image (x64); iOS needs your own signature; build the rest yourself |
 | Automatic updates | Yes | No, check Releases |
 | Code | Repository root | [`native/harness`](native/harness) |
 
@@ -36,6 +36,7 @@ A player rewritten from scratch in Rust, with features ported one by one from th
 - **Redesigned interface**: 19 themes; drag parts of the player bar, sidebar and home page anywhere and save the result as a preset. Simplified Chinese, Traditional Chinese and English.
 - **Sing-along mode**: word-by-word highlighting, countdowns and pitch bars, a microphone pitch check, key changes and a search for backing tracks.
 - **One player, opened anywhere**: the app window and the web page show the same lists and playback state, and it works in a phone's browser too.
+- **Phones and cars**: the Android and iOS apps run the whole player on the device; Android car screens get large text and buttons.
 - **AI control**: a built-in MCP server lets an AI assistant search, play, manage lists, change the look and write plugins.
 - Desktop lyrics, the lyrics island, song recognition, VST3 chains, MPV, device sync, WebDAV and the Folia link are there as well.
 
@@ -99,7 +100,7 @@ Get the installer for your system from [Releases](https://github.com/xinzhihong-
 - **macOS**: `.dmg`
 - **Linux**: `.deb` / `.rpm` / `.AppImage` / `.pacman`
 
-Installing over an existing copy keeps your settings and lists. Releases marked Pre-release are test builds; those named 原生版 (native) are the Rust edition described above, with files starting with `LX-Music-native`.
+Installing over an existing copy keeps your settings and lists. Releases marked Pre-release are test builds; those named 原生版 (native) are the Rust edition described above, with files starting with `LX-Music-native` or `LX-Music-0.1.0`.
 
 ### Supported systems
 

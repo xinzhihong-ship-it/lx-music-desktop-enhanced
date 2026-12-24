@@ -20,6 +20,9 @@ fn about(f: &LyricFoundDto) -> String {
 }
 
 unsafe fn pill(p: &mut Pane, x: i32, y: i32, label: &str, on: bool, shade: &dyn Fn(f32) -> String, action: HitAction) -> i32 {
+    if own::hidden(label) {
+        return x;
+    }
     let w = language::width(p.dc, p.st.fonts[CAPTION], label) + p.px(24);
     let r = rc(x, y, w, p.px(26));
     let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
