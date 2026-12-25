@@ -7,6 +7,7 @@ pub mod user_plugins;
 mod categories;
 mod config;
 mod fonts;
+mod market;
 mod reveal;
 mod themes;
 pub use reveal::show as show_file;
@@ -123,6 +124,9 @@ pub struct Kernel {
     settled: bool,
     /// Chosen plugins whose files are gone or cannot be read, in groups that need one.
     gone: BTreeMap<PluginGroup, String>,
+    market: market::Market,
+    /// Files that came with a plugin besides those it names.
+    packages: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Default, serde::Deserialize, serde::Serialize)]
@@ -140,6 +144,8 @@ struct PluginChoices {
     agreed: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     allowed: BTreeMap<String, String>,
+    #[serde(default)]
+    packages: BTreeMap<String, Vec<String>>,
 }
 
 /// The copy of an official plugin the user edits holds its settings and texts. What the plugin can do
@@ -170,6 +176,7 @@ impl Kernel {
         *self.categories = choices.categories;
         self.agreed = choices.agreed;
         self.allowed = choices.allowed;
+        self.packages = choices.packages;
         self.ask_for_programs();
         let preset = if self.presets.iter().any(|p|p.id==choices.preset) {
             choices.preset
@@ -191,7 +198,7 @@ impl Kernel {
     }
     fn write_choices(&mut self) {
         let Some(preset)=self.presets.iter().find(|p|p.id==self.active_preset) else {return};
-        let mut choices = PluginChoices { preset:self.active_preset.clone(), themes:self.halves.clone(), font:self.system_font.clone(), categories:self.categories.to_vec(), agreed:self.agreed.clone(), allowed:self.allowed.clone(), ..Default::default() };
+        let mut choices = PluginChoices { preset:self.active_preset.clone(), themes:self.halves.clone(), font:self.system_font.clone(), categories:self.categories.to_vec(), agreed:self.agreed.clone(), allowed:self.allowed.clone(), packages:self.packages.clone(), ..Default::default() };
         for (id,record) in self.records.iter() {
             if matches!(record.security, SecurityLevel::Blocked(_)) {continue;}
             let exclusive=record.manifest.group.is_exclusive();
@@ -238,6 +245,8 @@ impl Kernel {
             problems: BTreeMap::new(),
             settled: false,
             gone: BTreeMap::new(),
+            market: Default::default(),
+            packages: BTreeMap::new(),
         };
         kernel.log("微内核启动 · lx-kernel v0.3 (无特权全插件 + MCP 协同)");
         kernel
@@ -347,6 +356,7 @@ impl Kernel {
             self.activate_plugin(&id);
             self.save_choices();
         }
+        self.poll_market();
     }
 
     pub fn is_fresh(&self) -> bool {
@@ -967,10 +977,10 @@ impl Kernel {
                 }
                 let rec = self.records.get(&plugin_id).ok_or("插件不存在")?;
                 let name = rec.manifest.name.clone();
-                let files = [rec.manifest.source_path.as_deref(), rec.manifest.config["script_file"].as_str(), rec.manifest.config["font_file"].as_str()];
+                let files = [rec.manifest.source_path.clone(), rec.manifest.config["script_file"].as_str().map(String::from), rec.manifest.config["font_file"].as_str().map(String::from)];
                 self.hide_font(&plugin_id);
-                for rel in files.into_iter().flatten() {
-                    user_plugins::remove_user_plugin_file(&self.plugins_dir, rel)?;
+                for rel in files.into_iter().flatten().chain(self.forget_package(&plugin_id)) {
+                    user_plugins::remove_user_plugin_file(&self.plugins_dir, &rel)?;
                 }
                 self.reload_user_plugins();
                 self.save_choices();
@@ -980,6 +990,7 @@ impl Kernel {
                 Ok(message)
             }
             KernelCommand::Font { action } => self.change_font(action),
+            KernelCommand::Market { action } => self.change_market(action),
             KernelCommand::Category { action } => self.change_categories(action),
             KernelCommand::AllowProgram { plugin_id, allow } => self.allow_program(&plugin_id, allow),
             KernelCommand::RevealPlugin { plugin_id } => self.reveal_plugin(&plugin_id),
@@ -1326,6 +1337,7 @@ impl Kernel {
             enabled: any_plat,
         });
 
+        let market = self.market_dto(&proj.options.market);
         KernelSnapshot {
             app_name: "LX Music".into(),
             version: env!("CARGO_PKG_VERSION").into(),
@@ -1378,6 +1390,7 @@ impl Kernel {
             original_dir: self.runtime.as_ref().map(|rt| rt.original_dir()).unwrap_or_default(),
             song_key: proj.song_key,
             mpv: proj.mpv,
+            market,
             jobs: proj.jobs,
             sing: proj.sing,
             record: proj.record,

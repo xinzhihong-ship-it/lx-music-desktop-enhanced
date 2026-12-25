@@ -45,7 +45,7 @@ const disabled = (name, id) =>
 
 // Covers of songs and playlists; `i` picks the colours shown without one.
 const coverStyle = (url, i) => {
-  const picture = /^https?:\/\//.test(url || '') ? `center/cover url("${html(encodeURI(url.replace(/^http:/, 'https:')))}"), ` : ''
+  const picture = /^https?:\/\//.test(url || '') ? `center/cover url("${html(encodeURI(url.replace(/^http:/, 'https:')).replace(/%25([0-9A-Fa-f]{2})/g, '%$1'))}"), ` : ''
   return `background:${picture}${GRADS[i % GRADS.length]}`.replaceAll('"', '&quot;')
 }
 
@@ -206,6 +206,7 @@ function pluginMenu(id) {
   if (!rec.asks.length && rec.manifest.permissions.some(p => p.kind === 'programs')) items.push(['不再允许运行程序', () => sendCmd({ cmd: 'allow-program', plugin_id: id, allow: false })])
   const own = snap.sidebar_groups.filter(g => g.own)
   items.push(['放进分类', [...own.map(g => { const on = g.plugins.includes(id); return [g.label, () => categoryCmd('put', { id: g.id, plugin_id: id, on: !on }), on, FOLDER] }), null, ['新建分类…', () => newCategory(id)]], undefined, FOLDER], null)
+  if (canPack(rec)) items.push(['打包成文件', () => savePlugin(id)], ['提交到插件市场…', () => marketSubmit(id)])
   if (rec.manifest.config?.script_file) items.push(['编辑清单', () => editPluginById(id, true)])
   if (rec.is_overridden || rec.built_in && rec.problem) items.push(['恢复默认', async () => { if (await sure(`把「${rec.manifest.name}」恢复成默认？名称、说明和它的设置都会还原。`)) sendCmd({ cmd: 'reset-plugin-override', plugin_id: id }) }])
   else if (!rec.built_in) items.push(['删除插件', async () => { if (await sure(`删除「${rec.manifest.name}」？文件会移到插件目录的 .removed 文件夹。`)) sendCmd({ cmd: 'remove-user-plugin', plugin_id: id }) }])
@@ -238,8 +239,8 @@ let hubText = '', hubGuide = ''
 const findPlugin = text => {
   keepInner(false)
   hubText = text; hubGuide = ''
-  document.querySelector('.hub-main').innerHTML = hubHtml(snap, snap.sidebar_groups.find(g => g.id === pluginGroup) || snap.sidebar_groups[0])
-  document.querySelectorAll('.hub-nav .nav-item').forEach(n => n.classList.toggle('active', (!text || hubPick) && n.dataset.group === pluginGroup))
+  document.querySelector('.hub-main').innerHTML = pluginGroup === 'market' ? marketPage(snap) : hubHtml(snap, snap.sidebar_groups.find(g => g.id === pluginGroup) || snap.sidebar_groups[0])
+  document.querySelectorAll('.hub-nav .nav-item').forEach(n => n.classList.toggle('active', (!text || hubPick || pluginGroup === 'market') && n.dataset.group === pluginGroup))
   document.getElementById('stage').lastPage = null
   keepInner(true)
 }
@@ -640,7 +641,7 @@ const fullModes = () => menu('播放模式', snap.playback_modes.map((m, i) => [
 function fullDraw() {
   if (document.fullscreenElement && page !== 'lyrics') return void document.exitFullscreen().catch(() => {})
   const bar = fullBar()
-  bar.hidden = !full.on
+  if (bar.hidden === full.on) bar.hidden = !full.on
   if (!full.on) return
   const p = snap.playback, t = p.current_track, s = snap, off = p.muted || !p.volume
   const key = (name, icon, act, cls = '') => `<button class="full-key ${cls}" title="${name}" aria-label="${name}" onclick="${act}">${icon}</button>`

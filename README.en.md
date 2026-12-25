@@ -32,7 +32,7 @@ Both can be installed side by side and keep their data apart. On first launch th
 A player rewritten from scratch in Rust, with features ported one by one from the original:
 
 - **Light**: about 25 MB with no browser engine inside; about 31 MB of memory measured on macOS when running only as a service.
-- **Plugins all the way down**: playback engines, platforms, lyrics, effects, themes, layouts and languages can each be turned off, edited or replaced. The [plugin guide](native/harness/PLUGINS.zh-CN.md) (Chinese) has examples ready to use.
+- **Plugins all the way down**: playback engines, platforms, lyrics, effects, themes, layouts and languages can each be turned off, edited or replaced. The [plugin guide](native/harness/PLUGINS.zh-CN.md) (Chinese) has examples ready to use, and plugins made by others install with one click from the [plugin market](https://github.com/xinzhihong-ship-it/lx-music-plugins) inside the player.
 - **Redesigned interface**: 19 themes; drag parts of the player bar, sidebar and home page anywhere and save the result as a preset. Simplified Chinese, Traditional Chinese and English.
 - **Sing-along mode**: word-by-word highlighting, countdowns and pitch bars, a microphone pitch check, key changes and a search for backing tracks.
 - **One player, opened anywhere**: the app window and the web page show the same lists and playback state, and it works in a phone's browser too.

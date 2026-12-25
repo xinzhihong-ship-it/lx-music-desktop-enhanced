@@ -383,7 +383,7 @@ lx.provide('lyrics', async ({ source, song }, usual) => {
 | `lyrics` | 歌词 | `{ source, song }` | `{ lyric, translation, roman, words }` |
 | `cover` | 封面地址 | `{ source, song }` | 网址 |
 | `comments` | 评论的一页 | `{ source, song, hot, page, token }` | `{ list, total, next }` |
-| `next` | 接下来播放哪一首 | `{ mode, index, count, manual, songs, played }` | 第几首，从 0 开始；null 为停止 |
+| `next` | 接下来播放哪一首 | `{ mode, index, count, manual, failed, songs, played }`，`failed` 表示这一首没能播放 | 第几首，从 0 开始；null 为停止 |
 | `command:命令名` | 执行任何一条播放器命令 | 命令本身 | 提示文字，可以没有 |
 | `mcp` | 让 AI 助手调用的工具 | 工具的参数 | 任何内容 |
 | `menu` | 歌曲右键菜单里的一项 | `{ songs }` | 提示文字，可以没有 |
@@ -469,7 +469,34 @@ lx.playing({ ended: true })                  // 放完了，播放器接着放�
 
 ## 分享和安装
 
-把插件的文件发给别人，对方放进自己的 `plugins` 目录下相同的位置，再到插件中心启用。音源脚本只需要 `.js` 文件，从「设置 → 音源管理」导入。
+在插件中心，这个插件的「更多」菜单里选「打包成文件」，会得到一个 `.lxplugin` 文件。对方打开「插件中心 → 插件市场 → 导入」，选这个文件或者粘贴它的网址就能装上，手机和车机也一样。安装前会列出要访问的网站、要运行的程序和要用的特殊操作，同意以后才装。
+
+`.lxplugin` 就是 zip，里面的文件按 `plugins` 目录的位置放：
+
+```text
+scripts/my-plugin.plugin.json
+scripts/my-plugin.js
+```
+
+- 一个包可以有几个插件，最多 64 MB、400 个文件。只能放自己的插件，不能替换内置的插件。
+- 只有清单、没有别的文件的插件（主题、布局、语言），直接导入那个 `.plugin.json` 也可以。
+- 音源脚本只需要 `.js` 文件，从「设置 → 音源管理」导入。
+
+### 放到插件市场
+
+「更多」菜单里选「提交到插件市场…」：会做好插件包，并打开 GitHub 的上传页面。把文件拖进去，提交 Pull request，自动检查通过、维护者看过以后，大家就能在「插件市场」里一键安装。更新时把 `version` 改大，再提交一次。
+
+清单里可以多写一段给市场看的内容，都可以不写：
+
+```json
+{
+  "market": { "license": "MIT", "homepage": "https://…", "news": "这一版改了什么", "player": "0.1.0" }
+}
+```
+
+`player` 是能用它的最旧的播放器版本。官方市场不收音源、绕过付费或破解加密的插件。
+
+也可以自己开一个市场：任何能用 https 打开的 `index.json` 都行，在「插件市场 → 更多 → 更换市场地址…」里填它的网址。
 
 不要安装来路不明的音源：它们可以访问网络，会知道你在听什么。
 

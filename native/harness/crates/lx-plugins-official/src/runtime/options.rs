@@ -46,6 +46,9 @@ pub(super) fn change(all: &mut OptionsDto, action: &OptionsAction) -> Result<Opt
             }
             lx_runtime::net::tidy_proxy(&new.proxy).map_err(|e| e.to_string())?;
             lx_runtime::mpv::check_args(&new.mpv_args)?;
+            if !new.market.trim().is_empty() && new.market != all.market {
+                lx_runtime::market::check(new.market.trim()).map_err(|e| e.to_string())?;
+            }
             if new.mpv_path != all.mpv_path {
                 lx_runtime::mpv::check_path(&new.mpv_path)?;
             }
@@ -77,6 +80,7 @@ pub(super) fn change(all: &mut OptionsDto, action: &OptionsAction) -> Result<Opt
 }
 fn tidy(all: &mut OptionsDto) {
     all.proxy = lx_runtime::net::tidy_proxy(&all.proxy).unwrap_or_default();
+    all.market = all.market.trim().to_owned();
     all.mpv_args = lx_runtime::mpv::check_args(&all.mpv_args).unwrap_or_default();
     all.mpv_rate = if all.mpv_rate == 0 { 0 } else { all.mpv_rate.clamp(8000, 768_000) };
     all.retries = all.retries.min(5);

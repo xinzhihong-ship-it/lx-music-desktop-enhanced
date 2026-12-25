@@ -130,8 +130,9 @@ impl Language {
         for shape in &self.shapes {
             let Some(gaps) = shape.gaps(text) else { continue };
             let gaps: Vec<(String, bool)> = gaps.iter().map(|g| self.find(g, depth + 1).map_or_else(|| (g.to_string(), !g.chars().any(chinese)), |t| (t, true))).collect();
-            // Two characters are too few to tell a text by, unless numbers stand around them.
-            if shape.weight > 2 || gaps.iter().all(|g| g.1) {
+            // Two characters are too few to tell a text by, unless numbers or a name in 「」 stand around them.
+            let named = |i: usize| shape.weight == 2 && shape.parts[i].ends_with('「') && shape.parts[i + 1].starts_with('」') && !gaps[i].0.contains('」');
+            if shape.weight > 2 || gaps.iter().enumerate().all(|(i, g)| g.1 || named(i)) {
                 return Some(fill(&shape.to, &gaps.into_iter().map(|g| g.0).collect::<Vec<_>>()));
             }
         }
@@ -162,6 +163,8 @@ fn texts_are_found_with_what_changes_in_them() {
     assert_eq!(say("主页").as_deref(), Some("Start"));
     assert_eq!(say("还有 3 天，设置").as_deref(), Some("Settings for 3 days"));
     assert_eq!(say("已新建歌单「我的歌」").as_deref(), Some("Created \"我的歌\""));
+    assert_eq!(say("更新「短剧集」？").as_deref(), Some("Update “短剧集”?"));
+    assert_eq!(say("更新短剧集？"), None);
     assert_eq!(say("内置原生 · v1").as_deref(), Some("Built in · v1"));
     assert_eq!(say("✓  滚动").as_deref(), Some("✓  Scroll"));
     assert_eq!(say("12 首").as_deref(), Some("12 songs"));

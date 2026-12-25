@@ -185,6 +185,7 @@ static DEVICES: [Field; 1] = [field("port", Number(1024, 65535), Own, "其他设
 static CLOUD: [Field; 1] = [field("auto", Switch, Own, "自动同步歌单。地址和密码在设置的「连接与备份」里填写，不会写进这个文件")];
 static LINK: [Field; 1] = [field("on", Switch, Own, "让 Folia 连接")];
 static STAGE: [Field; 1] = [field("on", Switch, Own, "向 Folia 的歌词舞台推送")];
+static MARKET: [Field; 1] = [field("market", Text, O, "插件市场的地址，一个 index.json 的网址。空的时候用默认的市场")];
 static LINKS: [Field; 1] = [field("links", Switch, O, "用这个播放器打开 lxmusic:// 链接")];
 static CAR: [Field; 3] = [
     field("car", One(&["auto", "on", "off"]), O, "开车时用的大字界面。auto 由系统判断是不是车机"),
@@ -229,6 +230,7 @@ fn fields(plugin: &str) -> Vec<&'static Field> {
         "integration.folia-link" => &LINK,
         "integration.folia-stage" => &STAGE,
         "integration.links" => &LINKS,
+        "integration.plugin-market" => &MARKET,
         "integration.tray-hotkeys" => &TRAY,
         _ => &[],
     };

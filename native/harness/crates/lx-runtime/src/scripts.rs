@@ -67,8 +67,8 @@ const ALONE: [&str; 13] = [
 ];
 /// A plugin may do these in its own way when the user gives them, but not give them: they read and write files,
 /// start programs or let others in.
-const CLOSED: [&str; 14] = [
-    "export-source", "account", "sync", "cloud", "folia", "mpv", "vst3", "sources", "import-lx-source-script", "import-lx-source-online", "export-backup", "import-backup", "moving",
+const CLOSED: [&str; 15] = [
+    "export-source", "market", "account", "sync", "cloud", "folia", "mpv", "vst3", "sources", "import-lx-source-script", "import-lx-source-online", "export-backup", "import-backup", "moving",
     "import-local-paths",
 ];
 pub fn may_take(command: &str) -> bool {

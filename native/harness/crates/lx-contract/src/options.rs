@@ -62,6 +62,8 @@ pub struct OptionsDto {
     /// A list of the user's own songs on a server, and whether there is a token for it. Only `Index` changes them.
     pub song_index: String,
     pub song_index_token: bool,
+    /// The address of another market of plugins, empty for the usual one.
+    pub market: String,
     /// Pages glide and fade.
     pub animations: bool,
     /// The MPV to use instead of the one beside this program. Names a program that is started, so only
@@ -133,6 +135,7 @@ impl Default for OptionsDto {
             proxy: String::new(),
             song_index: String::new(),
             song_index_token: false,
+            market: String::new(),
             animations: true,
             mpv_path: String::new(),
             mpv_args: vec![],

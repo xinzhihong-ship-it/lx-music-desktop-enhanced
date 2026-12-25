@@ -33,6 +33,7 @@ fn plugins_answer_for_the_player() {
         lx.command('next-track', async (cmd, usual) => { await usual(); return '换了一首' })
         lx.provide('统计.本周', ({ days }) => ({ days, songs: 3 }), { about: '听了几首' })
         lx.on('喂', text => console.log('听到', text))
+        console.log('半个字', '😀'.slice(0, 1) + '|\\ud83d|😀')
     "#);
     let second = write("b", r#"
         lx.provide('search', async (ask, usual) => {
@@ -52,6 +53,7 @@ fn plugins_answer_for_the_player() {
     let log = |id: &str, text: &str| host.status().get(id).is_some_and(|s| s.log.iter().any(|l| l.contains(text)));
     until("both answer", || takes("tips", &json!({})) && platform("demo").is_some() && modes().iter().any(|m| m.name == "倒着放"));
 
+    until("half a character", || log("user.bus.a", "半个字 \u{fffd}|\\ud83d|😀"));
     // b comes after a, but only a knows the platform: its answer counts first.
     let page = crate::catalog::find("demo", "晴天", 1).unwrap();
     assert_eq!((page.total, page.items.len()), (41, 1));

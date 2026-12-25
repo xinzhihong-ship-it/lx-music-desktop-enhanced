@@ -2987,3 +2987,106 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 界面有一处没有显示出来：	Part of the page could not be shown: 
 这个页面没有显示出来	This page could not be shown
 其他页面不受影响。把下面的内容拍下来反馈，就能找到原因。	Other pages still work. Take a picture of the text below and report it, and the cause can be found.
+这个操作没有完成：	This did not finish: 
+插件市场	Plugin market
+插件市场已停用，请在插件中心启用	The plugin market is off. Turn it on in Plugins
+插件市场已停用	The plugin market is off
+可以更新的插件	Plugins with an update
+正在下载…	Downloading…
+正在下载插件…	Downloading the plugin…
+正在读取插件市场…	Loading the plugin market…
+插件市场还没有开放，或者暂时连不上	The plugin market isn't open yet, or can't be reached right now
+连不上这个插件市场	Can't reach this plugin market
+这个市场里还没有插件	This market has no plugins yet
+安装前会写明插件访问哪些网站、要不要运行程序。插件运行在播放器的沙盒里，接触不到文件和系统	Before you install a plugin you see which websites it uses and whether it runs programs. Plugins run in a sandbox without access to files or the system
+播放器版本太旧	Needs a newer player
+已安装	Installed
+安装	Install
+重新安装	Install again
+卸载…	Remove…
+详情	Details
+查看详情	Details
+查看详情…	Details…
+打开主页	Open the homepage
+查看并安装…	Review and install…
+版本	Version
+作者	Author
+许可证	Licence
+更新日期	Updated
+更新内容	What's new
+访问的网站	Websites it uses
+不联网	None
+运行程序	Programs it runs
+需要播放器	Needs player
+额外的权限	Extra permissions
+来自	From
+新增	new
+导入插件	Import a plugin
+从文件…	From a file…
+从网址…	From a link…
+插件包的网址	Link to the plugin package
+从网址导入插件	Import a plugin from a link
+下载后会先写明它能做什么，确认以后才安装。	After the download you see what it can do. Nothing is installed until you agree.
+选择插件包	Choose a plugin package
+保存插件包	Save the plugin package
+保存插件包…	Save the package…
+下载插件包	Download the package
+提交我的插件…	Submit my plugin…
+提交哪个插件	Which plugin?
+提交到插件市场	Submit to the plugin market
+提交到插件市场…	Submit to the plugin market…
+打包成文件	Save as a file
+打包成文件…	Save as a file…
+更换市场地址…	Use another market…
+更换插件市场	Use another plugin market
+换回默认的市场	Back to the usual market
+市场地址	Market address
+市场地址，一个 index.json 的网址。留空用默认的市场	Address of the market's index.json. Leave it empty for the usual market
+一个 index.json 的网址，留空用默认的市场。	The address of an index.json. Leave it empty for the usual market.
+已换回默认的插件市场	Back to the usual plugin market
+已更换插件市场	The plugin market was changed
+安装「{}」？	Install “{}”?
+更新「{}」？	Update “{}”?
+安装这 {} 个插件？	Install these {} plugins?
+内容与市场登记的一致。	The contents match what the market lists.
+内容与市场登记的一致。 装好后在插件中心选用。	The contents match what the market lists. Choose it in Plugins afterwards.
+这个插件不是从市场来的，没有人审核过。只安装你信任的来源。	This plugin isn't from the market and nobody has reviewed it. Only install from sources you trust.
+这个插件不是从市场来的，没有人审核过。只安装你信任的来源。 装好后在插件中心选用。	This plugin isn't from the market and nobody has reviewed it. Only install from sources you trust. Choose it in Plugins afterwards.
+程序能读写你的文件，也能上网。装好后还要你再允许一次才会运行。	Programs can read and change your files and go online. They only run after you allow it once more.
+已安装「{}」	“{}” installed
+已更新「{}」	“{}” updated
+已安装「{}」，在插件中心选用后生效	“{}” installed. Choose it in Plugins to use it
+已打包「{}」	“{}” was packed
+插件没有安装：{}	The plugin was not installed: {}
+还没有可以提交的插件	No plugin to submit yet
+先在插件中心新建一个插件，或者导入一个。	Make a plugin in Plugins first, or import one.
+把「{}」提交到插件市场	Submit “{}” to the plugin market
+点「下载插件包」，得到一个 .lxplugin 文件	Choose “Download the package” to get a .lxplugin file
+在打开的 GitHub 页面登录，把文件拖进去，填一句说明，点 Propose changes	Sign in on the GitHub page that opens, drop the file there, add a short note and choose Propose changes
+自动检查通过、有人看过之后就会上架	It is listed after an automatic check and a review
+这个市场没有开放提交，可以把文件直接发给别人，用「导入」安装	This market takes no submissions. You can send the file to others, who install it with Import
+插件包里是脚本和清单，不含你的设置和账号。脚本里如果写了密钥，请先删掉。	The package has the script and its manifest, not your settings or accounts. Remove any keys written in the script first.
+先保存插件包，得到一个 .lxplugin 文件	Save the package as a .lxplugin file
+文件太大或无法读取	The file is too large or can't be read
+没有等待安装的插件	No plugin is waiting to be installed
+市场里没有这个插件，请刷新	The market doesn't have this plugin. Refresh the list
+「{}」需要播放器 {} 或更新的版本	“{}” needs player {} or newer
+市场没有登记这个插件的校验值，不能安装	The market lists no checksum for this plugin, so it can't be installed
+下载的文件与市场登记的不一致，没有安装	The download doesn't match what the market lists. Nothing was installed
+包里的插件与市场登记的不一致	The plugin in the package isn't the one the market lists
+包里没有插件，缺少 .plugin.json 文件	There is no plugin in the package: it has no .plugin.json file
+「{}」与内置插件同名，不能从包里安装	“{}” has the name of a built-in plugin and can't be installed
+「{}」没有通过安全检查：{}	“{}” did not pass the safety check: {}
+「{}」不是脚本或配置，不能从包里安装	“{}” is neither a script nor a settings file and can't be installed
+「{}」缺少文件 {}	“{}” lacks the file {}
+包里的 {} 会覆盖插件「{}」的文件	{} in the package would replace a file of the plugin “{}”
+这不是插件包，插件包是 .lxplugin 或 .zip 文件	This isn't a plugin package. Packages are .lxplugin or .zip files
+这个地址是网页，不是插件包	This address is a web page, not a plugin package
+这个地址不是插件市场的列表	This address isn't the list of a plugin market
+这个市场需要更新的播放器	This market needs a newer player
+这个插件还要用到 {}，请选择打包好的 .lxplugin 文件	This plugin also needs {}. Choose the packed .lxplugin file
+插件地址要以 https:// 开头	Plugin addresses start with https://
+请输入以 https:// 开头的地址	Enter an address that starts with https://
+内置插件不用打包，每个播放器都有	Built-in plugins need no package. Every player has them
+音源脚本请在「音源」页导出	Export source scripts on the Sources page
+浏览、安装和更新别人做的插件。安装前会写明插件访问哪些网站、要不要运行程序。只在打开市场时联网，可以换成自己的市场地址。	Browse, install and update plugins made by others. Before installing you see which websites a plugin uses and whether it runs programs. It only goes online when you open the market, and you can use a market of your own.

@@ -110,6 +110,7 @@
 - **命令**：所有操作走 `KernelCommand`，插件用 `command:命令名` 接管。`scripts.rs` 里 `ALONE` 只归用户，`CLOSED` 插件不能自己发，`is_secret` 的内容不交给插件。新命令默认可以被接管。
 - **界面**：网页在 `own.js`，Windows 在 `win32_app/own.rs`。每个部件都有「页面 › 分组 › 名称」这样的地址，由画出来的文字得到，所以新部件不用登记；图标按钮要有 `aria-label` 或提示。「插件中心」不能隐藏。`--safe` 和网页的 `?safe` 不加载插件的改动。
 - **运行程序** `lx-runtime/src/program.rs`：用户同意的是「这些程序 + 这份脚本」的 SHA-256（`lx_contract::seal`，记在 `active-plugins.json`）。内核用它决定要不要问，真正运行前再核对一次。`AllowProgram` 只接受本机的请求，MCP 没有这个工具。
+- **插件市场** `lx-contract/src/market.rs`（格式）、`lx-kernel/src/market.rs`（所有检查和安装）、`lx-runtime/src/market.rs`（下载和 zip）、网页 `market.js`、Windows `win32_app/market.rs`。先下载到内存，`waiting` 里写明内容，`confirm` 才写文件；先放进 `.incoming`，全部成功才换上，旧文件留在 `.removed`。脚本插件不能用这个命令。每个包装了哪些文件记在 `active-plugins.json` 的 `packages`。市场是单独的仓库，里面的 `tools/market.py` 做检查和列表。测试是 `verify_market.mjs`。
 - **播放引擎** `lx-runtime/src/foreign.rs` 和 `player.rs` 的 `Player::Own`：每首歌有一个 `turn`，旧歌迟到的消息不算数。
 - **外部调用**：`/api/interfaces`、`/api/call`、MCP 的 `lx_call`，插件提供的 `mcp` 接口会成为单独的工具。调用时不能锁着内核，插件可能要用它。
 
@@ -123,6 +124,8 @@
 
 - **旧网页组件**：Chrome 58–104 的浏览器和 WebView（按 User-Agent 判断）拿到的是 `crates/lx-shell-web/src/old.html.gz`，由 `crates/lx-shell-web/old/make.mjs` 从现在的网页自动转换：postcss 改样式（`gap`、`:has`、`inset`、`color-mix`、`min()` 等），esbuild 把脚本降到 `chrome58`，`old.js` 补上缺少的接口。**改过 `ui.html` 或任何网页脚本以后要重新运行它**，忘了时单元测试 `old_browsers_have_a_page_of_their_own` 会失败。用真正的 Chromium 61 对比过车机、手机和桌面三种版式。
 - **旧网页组件的登录凭证**：72 版以前 `fetch` 默认不带 cookie，应用里和设了访问令牌的网页会全部得到 401；`old/old.js` 替它补上 `credentials: 'same-origin'`。80 版左右以前，因为页面声明了 `no-referrer`，发命令时的 `Origin` 是 `null`，会被当成别的网站拒绝（403）；同一处给发往自己的请求加上 `referrerPolicy: 'origin'`。在旧浏览器里测试时要设 `LX_WEB_TOKEN`，中间也不能有改写 `Origin` 的代理，否则测不出来。
+- **长列表**：`ui.html` 的 `trackRowsHtml` 超过 `LONG`（120）行时只放一个 `.rows-long`，`fillRows` 按滚动位置画出看得见的行和前后各 `AROUND` 行，其余用内边距撑开。每一行必须一样高。`.rows-long` 要保留 `overflow-anchor: none`，否则 61 版的 WebView 一滚动就跳回顶部。每秒的刷新只能改真正变了的地方，用 `setHtml`、`setText`、`setClass`；`verify_long.mjs` 会检查静止 3 秒内页面一处都不变。
+- **旧浏览器缺的接口**：加了新的浏览器接口以后，要确认 `old/old.js` 有没有补上。2026-12 漏过 `Blob.text()`，结果旧车机导入不了音源。
 - **真实点按**：`verify_taps.mjs` 在安卓模拟器里用手指点按打开每个页面、设置分类、下拉框、播放列表和歌词，分平板、车机、车机大字三种界面。发安卓包前在安卓 8.1（自带 WebView 61）和新系统上各跑一遍。
 - 应用只有一层薄壳：`lx_mobile::start` 启动播放器和只在本机可见的网页（随机端口和口令），应用用 WebView 打开它。`state` 等到有变化才返回，应用据此更新锁屏卡片、悬浮歌词和常亮；`act`、`play`、`browse` 处理按键、语音和汽车屏幕上的列表。安卓经 JNI（`android.rs` ↔ `Core.java`），iOS 经 C（`ios.rs` ↔ `Core.h`）。
 - 网页那一侧在 `phone.js`。网页要应用做事：`POST /api/window?do=need-files|need-all-files|need-microphone|need-overlay|quit`。应用对网页说话：`phoneSays(事, 是否允许)`、`phoneBack()`、`phoneEdges(上, 右, 下, 左)`。

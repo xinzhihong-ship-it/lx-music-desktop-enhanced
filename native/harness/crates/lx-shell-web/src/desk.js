@@ -165,7 +165,7 @@ function aim(d, x, y) {
   const shell = document.getElementById('shellRoot'), side = document.querySelector('.sidebar').getBoundingClientRect()
   if (d.kind === 'side-edge') {
     const width = Math.round(Math.max(180, Math.min(320, snap.layout.sidebar_position === 'right' ? innerWidth - x : x)))
-    document.documentElement.style.setProperty('--sidebar-w', width + 'px')
+    themeNow = ''; document.documentElement.style.setProperty('--sidebar-w', width + 'px')
     d.target = { sidebar_width: width }
     return
   }
@@ -221,7 +221,7 @@ function letGo(keep) {
     return
   }
   const t = d.target
-  if (!keep || !t) { putBack(d); applyTheme(); render() }
+  if (!keep || !t) { putBack(d); themeNow = ''; applyTheme(); render() }
   else if (d.kind === 'nav') navMove(d.id, (all, i) => { const [it] = all.splice(i, 1); all.splice(t.place, 0, it) })
   else if (t.zone) deskMove(d.id, t.zone, t)
   else deskSet(t)
@@ -376,7 +376,11 @@ const drawMode = i => {
   at.shown = icon; at.innerHTML = icon; at.parentElement.classList.toggle('on', i === 2 || i === 3)
 }
 /** Sliders show how far they are. */
-const paintRange = r => { r.classList.add('drawn'); r.style.setProperty('--at', (r.value - r.min) / ((r.max || 100) - r.min || 1) * 100 + '%') }
+const paintRange = r => {
+  const at = (r.value - r.min) / ((r.max || 100) - r.min || 1) * 100 + '%'
+  if (r.classList.contains('drawn') && r.style.getPropertyValue('--at') === at) return
+  r.classList.add('drawn'); r.style.setProperty('--at', at)
+}
 const paintRanges = () => document.querySelectorAll('.vol-range, .s-row input[type=range], .fx-row input[type=range], .key-pop input[type=range]').forEach(paintRange)
 document.addEventListener('input', e => { if (e.target.classList?.contains('drawn')) paintRange(e.target) })
 // The whole list at once.

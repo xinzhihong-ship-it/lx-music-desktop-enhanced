@@ -9,6 +9,8 @@ const WORKERS: usize = 4;
 /// Requests older than this many newer ones have scrolled away.
 const QUEUE: usize = 48;
 const RETRY: Duration = Duration::from_secs(60);
+/// A server that did not answer is asked again, after the pictures that wait.
+const TRIES: u8 = 3;
 
 type Key = (String, u32);
 enum Entry {
@@ -19,7 +21,7 @@ enum Entry {
 #[derive(Default)]
 struct Store {
     entries: HashMap<Key, Entry>,
-    queue: Vec<Key>,
+    queue: Vec<(Key, u8)>,
     workers: usize,
     clock: u64,
     bytes: usize,
@@ -51,9 +53,9 @@ pub(super) fn get(source: &str, side: i32) -> Option<Arc<Artwork>> {
         _ => {}
     }
     store.entries.insert(key.clone(), Entry::Waiting);
-    store.queue.push(key);
+    store.queue.push((key, 1));
     if store.queue.len() > QUEUE {
-        let old = store.queue.remove(0);
+        let old = store.queue.remove(0).0;
         store.entries.remove(&old);
     }
     if store.workers < WORKERS {
@@ -67,14 +69,17 @@ pub(super) fn get(source: &str, side: i32) -> Option<Arc<Artwork>> {
 
 fn work() {
     loop {
-        let key = {
+        let (key, tries) = {
             let mut store = STORE.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(key) = store.queue.pop() else {
+            let Some(next) = store.queue.pop() else {
                 store.workers -= 1;
                 return;
             };
-            key
+            next
         };
+        if tries > 1 {
+            std::thread::sleep(Duration::from_millis(400));
+        }
         let art = std::panic::catch_unwind(|| load(&key.0, key.1)).ok().flatten();
         let mut store = STORE.lock().unwrap_or_else(|e| e.into_inner());
         store.clock += 1;
@@ -84,6 +89,10 @@ fn work() {
                 store.bytes += art.bgra.len();
                 store.arrived += 1;
                 Entry::Ready(Arc::new(art), clock)
+            }
+            None if tries < TRIES && key.0.starts_with("https:") && store.queue.len() < QUEUE => {
+                store.queue.insert(0, (key, tries + 1));
+                continue;
             }
             None => Entry::Missing(Instant::now()),
         };

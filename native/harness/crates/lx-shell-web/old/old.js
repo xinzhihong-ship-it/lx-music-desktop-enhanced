@@ -15,6 +15,11 @@
   add(String.prototype, 'matchAll', function* (what) { const r = new RegExp(what.source, what.flags); for (let m; (m = r.exec(this));) { yield m; if (!m[0]) r.lastIndex++ } })
   add(Promise.prototype, 'finally', function (f) { return this.then(v => Promise.resolve(f()).then(() => v), e => Promise.resolve(f()).then(() => { throw e })) })
   add(Promise, 'allSettled', list => Promise.all([...list].map(p => Promise.resolve(p).then(value => ({ status: 'fulfilled', value }), reason => ({ status: 'rejected', reason })))))
+  // Before Chrome 61 only the window could be told where to scroll to.
+  add(Element.prototype, 'scrollTo', function (to, y) { const at = typeof to === 'object' ? to : { left: to, top: y }; if (at.left !== undefined) this.scrollLeft = at.left; if (at.top !== undefined) this.scrollTop = at.top })
+  // Files that were chosen, such as a source.
+  for (const [name, how] of [['text', 'readAsText'], ['arrayBuffer', 'readAsArrayBuffer']]) add(Blob.prototype, name, function () { return new Promise((done, no) => { const r = new FileReader(); r.onload = () => done(r.result); r.onerror = () => no(r.error); r[how](this) }) })
+  for (const [name, is] of [['ariaLabel', 'aria-label'], ['role', 'role']]) if (!(name in Element.prototype)) Object.defineProperty(Element.prototype, name, { get() { return this.getAttribute(is) }, set(v) { v === null ? this.removeAttribute(is) : this.setAttribute(is, v) }, configurable: true })
   add(window, 'queueMicrotask', f => { Promise.resolve().then(f) })
   add(window, 'globalThis', window)
   // What the page asks its own server. Before Chrome 72 it did not say who it was, and an app or a page behind a
@@ -159,5 +164,5 @@
   }
   const soon = () => { due = due || setTimeout(look, 60) }
   addEventListener('resize', soon)
-  document.addEventListener('DOMContentLoaded', () => { new MutationObserver(soon).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] }); look() })
+  document.addEventListener('DOMContentLoaded', () => { new MutationObserver(all => { if (!all.every(m => m.type === 'childList' && !m.target.firstElementChild && [...m.addedNodes, ...m.removedNodes].every(n => n.nodeType === 3))) soon() }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] }); look() })
 }

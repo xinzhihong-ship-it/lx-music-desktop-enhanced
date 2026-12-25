@@ -19,7 +19,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-const PAGES: &str = concat!(include_str!("lang.js"), include_str!("stage.js"), include_str!("sing.js"), include_str!("desk.js"), include_str!("pages.js"), "const EFFECT_KINDS = `", include_str!("../../lx-contract/assets/effect-kinds.tsv"), "`\n", include_str!("fuzzy.js"), "const MENU_TABLE = `", include_str!("../../lx-contract/assets/menu-icons.tsv"), "`\nconst STARTERS = `", include_str!("../../lx-contract/assets/starters.tsv"), "`\n", include_str!("menu.js"), include_str!("own.js"), include_str!("phone.js"));
+const PAGES: &str = concat!(include_str!("lang.js"), include_str!("stage.js"), include_str!("sing.js"), include_str!("desk.js"), include_str!("pages.js"), "const EFFECT_KINDS = `", include_str!("../../lx-contract/assets/effect-kinds.tsv"), "`\n", include_str!("fuzzy.js"), "const MENU_TABLE = `", include_str!("../../lx-contract/assets/menu-icons.tsv"), "`\nconst STARTERS = `", include_str!("../../lx-contract/assets/starters.tsv"), "`\n", include_str!("menu.js"), include_str!("market.js"), include_str!("own.js"), include_str!("phone.js"));
 const ICON: &[u8] = include_bytes!("../../../assets/icons/app.png");
 const TOUCH: &[u8] = include_bytes!("../../../assets/icons/full.png");
 /// Browsers keep the icon of an address for weeks, whatever the answer says. A new icon has a new address.
@@ -192,7 +192,7 @@ fn handle_client(
         return open_api::serve(&mut stream,kernel,platform_label,path,query,None);
     }
 
-    if method == "POST" && ["/api/import-list", "/api/upload-lx-source", "/api/upload-font", "/api/command"].contains(&path) && content_length > body.len() {
+    if method == "POST" && ["/api/import-list", "/api/upload-lx-source", "/api/upload-font", "/api/upload-plugin", "/api/command"].contains(&path) && content_length > body.len() {
         // Playlists of a whole library are large, and so are some scripts.
         let most = if path == "/api/upload-font" { 120 } else { 64 };
         if content_length > most * 1024 * 1024 {
@@ -473,6 +473,24 @@ fn handle_client(
             drop(guard);
             let _ = std::fs::remove_file(&path);
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &outcome(done, snap, &extract_query_param(query, "have").unwrap_or_default()))
+        }
+        ("POST", "/api/upload-plugin") => {
+            let name = extract_query_param(query, "name").unwrap_or_default();
+            let mut guard = kernel.lock().unwrap();
+            let done = guard.take_package(&body, &name);
+            let snap = guard.snapshot(platform_label);
+            drop(guard);
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &outcome(done, snap, &extract_query_param(query, "have").unwrap_or_default()))
+        }
+        ("GET", "/api/plugin-package") => {
+            let id = extract_query_param(query, "id").unwrap_or_default();
+            let guard = kernel.lock().unwrap();
+            let (made, name) = (guard.package_of(&id), guard.package_name(&id));
+            drop(guard);
+            match made {
+                Ok((_, data)) => write_response(&mut stream, "200 OK", &format!("application/octet-stream\r\nContent-Disposition: attachment; filename=\"{name}\""), &data),
+                Err(e) => write_response(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", e.as_bytes()),
+            }
         }
         ("GET" | "HEAD", "/api/film") => {
             let song = extract_query_param(query, "song").unwrap_or_default();

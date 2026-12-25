@@ -27,8 +27,10 @@ const code = version.slice(1).reduce((n, part) => n * 100 + Number(part), 0) * 1
 const ABIS = { 'arm64-v8a': ['aarch64-linux-android', 'aarch64-linux-android'], 'armeabi-v7a': ['armv7-linux-androideabi', 'armv7a-linux-androideabi'], x86_64: ['x86_64-linux-android', 'x86_64-linux-android'] }
 const abis = (given('--abi') || 'arm64-v8a,armeabi-v7a').split(',')
 const work = join(root, 'target/android'), out = resolve(given('--out') || join(work, `LX-Music-${name}-android.apk`))
-rmSync(join(work, 'stage'), { recursive: true, force: true })
-const stage = join(work, 'stage'), classes = join(stage, 'classes'), pack = join(stage, 'pack')
+// On a network drive a folder that was just removed cannot be made again at once: LX_STAGE is a place on this computer.
+const STAGE = process.env.LX_STAGE || join(work, 'stage')
+rmSync(STAGE, { recursive: true, force: true })
+const stage = STAGE, classes = join(stage, 'classes'), pack = join(stage, 'pack')
 for (const folder of [classes, pack, dirname(out)]) mkdirSync(folder, { recursive: true })
 
 for (const abi of abis) {

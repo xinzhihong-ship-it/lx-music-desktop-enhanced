@@ -19,6 +19,7 @@ mod lists;
 mod picked;
 mod home;
 mod hub;
+mod market;
 mod kit;
 mod desk;
 mod hint;
@@ -213,6 +214,7 @@ enum PostAction {
     /// How to write plugins.
     PluginGuide,
     FindPlugin,
+    Market(market::Do),
     SleepTime,
     RecordKey(lx_contract::HotkeyScope, String),
     AddCookie,
@@ -2336,6 +2338,7 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::PickPlugins(id) => unsafe { hub::picking(hwnd, &id) },
         PostAction::PluginGuide => unsafe { hub::guide(hwnd) },
         PostAction::FindPlugin => unsafe { hub::find(hwnd) },
+        PostAction::Market(what) => unsafe { market::act(hwnd, what) },
         PostAction::LayoutPresets => unsafe { arrange::presets(hwnd) },
         PostAction::SaveLayout => unsafe { arrange::save(hwnd) },
         PostAction::PartMenu(grip) => unsafe { arrange::menu(hwnd, grip) },
@@ -2741,6 +2744,7 @@ unsafe extern "system" fn wndproc(
                 tray::look(hwnd);
             }
             video::settle(hwnd);
+            market::settle(hwnd);
             STATE.with(|cell| {
                 if let std::result::Result::Ok(mut st) = cell.try_borrow_mut() {
                     if let Some(st) = st.as_mut() {

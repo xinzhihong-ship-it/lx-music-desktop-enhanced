@@ -31,7 +31,8 @@ const findWords = (text, depth) => {
     const gaps = gapsOf(shape, text)
     if (!gaps) continue
     const said = gaps.map(g => findWords(g, depth + 1))
-    if (shape.weight > 2 || said.every((s, i) => s !== null || !CHINESE.test(gaps[i]))) {
+    const named = i => shape.weight === 2 && shape.parts[i].endsWith('「') && shape.parts[i + 1].startsWith('」') && !gaps[i].includes('」')
+    if (shape.weight > 2 || said.every((s, i) => s !== null || !CHINESE.test(gaps[i]) || named(i))) {
       let next = 0
       return shape.to.replace(/\{(\d?)\}/g, (_, n) => { const i = n === '' ? next : +n; next++; return said[i] ?? gaps[i] ?? '' })
     }
