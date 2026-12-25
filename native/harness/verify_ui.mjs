@@ -195,7 +195,7 @@ try {
       let n = 1
       lx.page({ id: 'web', name: '网页', at: '左下角', show: () => ({ html: '<p id=a></p><script>lx.on(d=>lx.send("got "+d))</' + 'script>', data: n, do: v => { console.log(v); if (n < 2) { n++; lx.refresh() } } }) })`)
     const heard = text => until(text, s => s.scripts.find(x => x.id === ID).log.includes(text))
-    await run(`await load(); setPage('settings'); settingsTab = 'look'; render(); const row = [...document.querySelectorAll('.s-row')].find(r => r.textContent.includes('歌词页字号')), pick = row.querySelector('[data-own] select'); pick.value = '140'; pick.dispatchEvent(new Event('change', { bubbles: true }))`)
+    await run(`await load(); setPage('settings'); settingsTab = 'look'; render(); let pick; for (let i = 0; i < 50 && !pick; i++) { pick = [...document.querySelectorAll('.s-row')].find(r => r.textContent.includes('歌词页字号'))?.querySelector('[data-own] select'); if (!pick) { await new Promise(done => setTimeout(done, 100)); await load(); render() } } pick.value = '140'; pick.dispatchEvent(new Event('change', { bubbles: true }))`)
     await until('the new control sets the old thing', s => s.options.lyric_size === 140)
     await run(`setPage('settings'); settingsTab = 'play'; render(); const row = [...document.querySelectorAll('[data-own-entry]')].find(r => r.textContent.includes('插件的开关')); if (row.closest('.s-card').previousElementSibling.textContent.trim() !== '播放') throw Error('in the wrong group'); row.querySelector('input').click()`)
     await heard('switch false')

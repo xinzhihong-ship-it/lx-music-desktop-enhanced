@@ -24,7 +24,7 @@ impl OfficialRuntime {
     fn next_args(&self, view: &View, cur: usize, manual: bool, usual: Option<usize>) -> Value {
         let songs = if view.len() > MANY { Vec::new() } else { view.all_songs().unwrap_or_default() };
         let songs: Vec<Value> = songs.iter().map(|s| json!({ "id": s.key(), "name": s.name, "singer": s.artist, "album": s.album, "duration": parse_duration_sec(&s.length) })).collect();
-        json!({ "mode": self.mode_id(), "index": cur, "count": view.len(), "manual": manual, "songs": songs, "played": self.shuffle.past(), "usual": usual })
+        json!({ "mode": self.mode_id(), "index": cur, "count": view.len(), "manual": manual, "failed": manual && self.failed, "songs": songs, "played": self.shuffle.past(), "usual": usual })
     }
     fn read_next(said: Option<Result<Value, String>>, len: usize) -> Option<Option<usize>> {
         match said?.ok()? {

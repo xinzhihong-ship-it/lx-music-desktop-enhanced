@@ -59,6 +59,7 @@ pub(super) fn state(mut snap: KernelSnapshot, have: &str) -> Vec<u8> {
     each! {
         "plugins" plugins;
         "presets" presets;
+        "market.items" market.items;
         "playlists" playlists;
         "sidebar_groups" sidebar_groups;
         "tracks" tracks;

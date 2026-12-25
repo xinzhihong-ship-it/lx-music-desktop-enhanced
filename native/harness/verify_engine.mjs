@@ -127,7 +127,7 @@ try {
     for (const [name, why] of [['没有这个', /没有「没有这个」/], ['command:toggle-play', /\/api\/command/]]) { const r = await post('/api/call', { name }); assert.ok(!r.ok); assert.match(r.error, why) }
     const mcp = async (method, params) => (await post('/mcp', { jsonrpc: '2.0', id: 1, method, params })).result
     const tools = (await mcp('tools/list')).tools
-    assert.equal(tools.length, 42); assert.equal(tools.at(-1).name, 'weather_song')
+    assert.equal(tools.length, 43); assert.equal(tools.at(-1).name, 'weather_song')
     const said = await mcp('tools/call', { name: 'weather_song', arguments: { city: '杭州' } })
     assert.deepEqual(JSON.parse(said.content[0].text), { city: '杭州', mood: 'calm' })
     assert.equal((await state()).playback.volume, 33, 'the tool could give a command')

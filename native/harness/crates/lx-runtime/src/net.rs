@@ -74,7 +74,7 @@ pub(crate) fn proxy_for(host: &str) -> Option<String> {
     let proxy = PROXY.read().unwrap_or_else(|e| e.into_inner()).clone();
     (!proxy.is_empty() && !near(host)).then_some(proxy)
 }
-fn near(host: &str) -> bool {
+pub(crate) fn near(host: &str) -> bool {
     match host.parse::<std::net::Ipv4Addr>() {
         Ok(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified(),
         Err(_) => !host.contains('.') || host.ends_with(".local") || host.ends_with(".lan"),

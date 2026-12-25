@@ -14,6 +14,7 @@ mod finder;
 mod scripts;
 mod sing;
 mod mpv;
+mod market;
 mod song_key;
 mod record;
 mod plaza;
@@ -284,6 +285,8 @@ pub struct OfficialRuntime {
     preferred_quality: String,
     active_lx_source: String,
     auto_skip_on_error: bool,
+    /// The song could not be played and the next one is being chosen because of that.
+    failed: bool,
     startup_auto_play: bool,
     error_skip_streak: usize,
     sleep_deadline: Option<Instant>,
@@ -511,6 +514,7 @@ impl OfficialRuntime {
             preferred_quality: init_quality,
             active_lx_source: init_lx_source,
             auto_skip_on_error: init_auto_skip,
+            failed: false,
             startup_auto_play: init_startup_play,
             error_skip_streak: 0,
             sleep_deadline: None,
@@ -2115,9 +2119,12 @@ impl CapabilityRuntime for OfficialRuntime {
                         && self.error_skip_streak < len.saturating_sub(1).min(3)
                     {
                         self.error_skip_streak += 1;
+                        let was = self.current_idx;
+                        self.failed = true;
                         let _ = self.handle(&KernelCommand::NextTrack, gate);
-                        self.status_message =
-                            Some(format!("{}（已按设置自动切至下一首）", base_msg));
+                        self.failed = false;
+                        // A plugin may have chosen to stay.
+                        self.status_message = Some(if self.current_idx == was { base_msg } else { format!("{base_msg}（已按设置自动切至下一首）") });
                     } else {
                         self.status_message = Some(base_msg);
                     }
@@ -3420,6 +3427,21 @@ impl CapabilityRuntime for OfficialRuntime {
         self.effects.close();
     }
 
+    fn market_fetch(&mut self, want: lx_contract::MarketWant) -> Result<(), String> {
+        market::start(want)
+    }
+    fn market_give_up(&mut self) {
+        market::give_up();
+    }
+    fn market_arrived(&mut self) -> Vec<lx_contract::MarketArrival> {
+        market::arrived()
+    }
+    fn unpack(&self, raw: &[u8]) -> Result<Vec<lx_contract::PackageFile>, String> {
+        market::unpack(raw).map_err(|e| e.to_string())
+    }
+    fn pack(&self, files: &[lx_contract::PackageFile]) -> Result<Vec<u8>, String> {
+        market::pack(files).map_err(|e| e.to_string())
+    }
     fn take_engine(&mut self) -> Option<String> {
         self.mpv.take_engine()
     }

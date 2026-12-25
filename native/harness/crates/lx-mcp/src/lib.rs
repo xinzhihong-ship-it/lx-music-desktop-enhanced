@@ -382,6 +382,18 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
             let action = serde_json::from_value(args.clone()).map_err(|e| format!("参数无效: {e}"))?;
             Ok(json!({ "message": k.execute(KernelCommand::Moving { action })?, "original_dir": k.snapshot("MCP").original_dir }))
         }
+        "lx_market" => {
+            let mut message = None;
+            let op = args.get("op").and_then(|v| v.as_str()).unwrap_or("status");
+            if op == "confirm" && args.get("user_agreed").and_then(|v| v.as_bool()) != Some(true) {
+                return Err("安装前请把 waiting 里的插件、网站和权限告诉用户，得到同意后再带上 user_agreed=true".into());
+            }
+            if op != "status" {
+                let action = serde_json::from_value(args.clone()).map_err(|e| format!("参数无效: {e}"))?;
+                message = Some(k.execute(KernelCommand::Market { action })?);
+            }
+            Ok(json!({ "message": message, "market": k.snapshot("MCP").market }))
+        }
         "lx_options" => {
             if args.get("op").and_then(|v| v.as_str()).is_some_and(|op| op != "status") {
                 let action: lx_contract::OptionsAction = serde_json::from_value(args.clone()).map_err(|e| format!("参数无效: {e}"))?;
@@ -998,6 +1010,22 @@ fn tool_definitions() -> Value {
                     "folder": { "type": "string", "description": "convert: where to, beside the source when empty" },
                     "format": { "type": "string", "enum": ["flac", "alac", "wav", "wavpack", "mp3", "aac"] },
                     "delete_source": { "type": "boolean", "description": "convert: delete the source when it worked" }
+                }
+            }
+        },
+        {
+            "name": "lx_market",
+            "description": "The plugin market. status shows what is offered (items; installed and update tell what is here), what is being fetched (busy) and what waits for a yes (waiting). refresh reads the market again. install fetches a plugin of the market by id, import takes a .lxplugin package or a single plugin file from an https address or an absolute path; both run in the background and install nothing: ask status until waiting is there. Then tell the user the name, author, hosts, new_hosts, commands and programs of every plugin in waiting, and only after they agree send confirm with user_agreed=true; cancel throws it away. pack writes a plugin that is here as a package to hand in. address changes the market, empty for the usual one. Plugins are removed with the plugin tools.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "op": { "type": "string", "enum": ["status", "refresh", "install", "import", "confirm", "cancel", "pack", "address"] },
+                    "id": { "type": "string", "description": "install: id of the plugin" },
+                    "url": { "type": "string", "description": "import, address: an https address" },
+                    "path": { "type": "string", "description": "import: absolute path of a file" },
+                    "user_agreed": { "type": "boolean", "description": "confirm: the user has seen what waits and said yes" },
+                    "plugin_id": { "type": "string", "description": "pack: id of the plugin" },
+                    "target_path": { "type": "string", "description": "pack: absolute path of the new .lxplugin file" }
                 }
             }
         },

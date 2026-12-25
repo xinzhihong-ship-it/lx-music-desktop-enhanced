@@ -258,10 +258,8 @@ fn remote_cover(url: &str, thumb: bool) -> Option<std::sync::Arc<image::RgbaImag
                 "?param=768y768"
             })
         }
-    } else if ![".kuwo.cn", ".gtimg.cn", ".kugou.com", ".migu.cn", ".hdslb.com", ".qlogo.cn", ".qpic.cn", ".music.126.net", ".kwcdn.kuwo.cn", ".kgimg.com", ".douyinpic.com"]
-        .iter()
-        .any(|suffix| host.ends_with(suffix))
-    {
+    } else if net::near(&host) {
+        // Songs of plugins may have pictures anywhere, but nothing is asked in the network of the user.
         return None;
     } else if thumb {
         // Ask for a small version where the server can make one.

@@ -113,11 +113,25 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     p.text(HEADING, rc(all.left + p.px(20), all.top + p.px(18), p.px(SIDE - 30), p.px(26)), "插件中心", &th.text_primary, LEFT);
     // The groups the user makes may be more than fit: this side is moved by the wheel on its own.
     let side = rc(all.left, all.top + p.px(52), p.px(SIDE) - 1, all.bottom - all.top - p.px(52));
-    let content = p.px(35) * (snap.sidebar_groups.len() as i32 + 3) + p.px(20);
+    let content = p.px(35) * (snap.sidebar_groups.len() as i32 + 4) + p.px(20);
     p.st.hub_side = p.st.hub_side.clamp(0, (content - (side.bottom - side.top)).max(0));
     p.st.hub_region = side;
     let whole = std::mem::replace(&mut p.area, side);
     let mut y = p.clip_to(side) + p.px(4) - p.st.hub_side;
+    {
+        let r = rc(all.left + p.px(10), y, p.px(SIDE - 20), p.px(32));
+        let on = p.st.plugin_group == market::GROUP;
+        if on || p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
+            let fill = if on { argb(&th.accent_soft, 255) } else { p.tint(false) };
+            p.fill(r, 10, Some(fill), None);
+        }
+        p.text(if on { BOLD } else { BODY }, rc(r.left + p.px(12), y, p.px(SIDE - 76), p.px(32)), "插件市场", if on { &th.accent } else { &th.text_secondary }, LEFT);
+        if snap.market.updates > 0 {
+            p.text(CAPTION, rc(r.right - p.px(48), y, p.px(38), p.px(32)), &snap.market.updates.to_string(), &th.accent, RIGHT);
+        }
+        p.hit(r, market::later(market::Do::Open));
+        y += p.px(35);
+    }
     for group in snap.sidebar_groups.iter() {
         let r = rc(all.left + p.px(10), y, p.px(SIDE - 20), p.px(32));
         let on = p.st.plugin_group == group.id && p.st.plugin_query.is_empty();
@@ -155,6 +169,9 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     let own = info.filter(|g| g.own);
     let picking = own.filter(|_| p.st.hub_pick);
     p.area = RECT { left: all.left + p.px(SIDE + 22), top: all.top + p.px(14), right: all.right - p.px(22), bottom: all.bottom };
+    if group == market::GROUP {
+        return market::render(p, snap, &query);
+    }
     let (left, top, right) = (p.area.left, p.area.top, p.area.right);
     let mut x = right;
     let mut buttons = vec![("刷新", Tone::Plain, HitAction::ReloadPlugins), ("打开目录", Tone::Plain, HitAction::OpenPluginsFolder)];
@@ -363,6 +380,10 @@ pub(super) unsafe fn menu(h: HWND, id: &str) {
     into.push(Do("新建分类…".into(), HitAction::Later(PostAction::NewCategory(Some(id.into())))));
     items.push(Sub("放进分类".into(), into));
     items.push(Line);
+    if market::can_pack(rec) {
+        items.push(Do("打包成文件…".into(), market::later(market::Do::Pack(id.into()))));
+        items.push(Do("提交到插件市场…".into(), market::later(market::Do::HandIn(id.into()))));
+    }
     if let Some(rel) = rec.manifest.source_path.as_ref().filter(|_| rec.manifest.config["script_file"].is_string()) {
         items.push(Do("编辑清单…".into(), HitAction::Later(PostAction::OpenInEditor(Path::new(&snap.plugins_dir).join(rel)))));
     }

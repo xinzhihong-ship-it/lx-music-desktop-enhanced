@@ -88,6 +88,7 @@ macro_rules! lists {
 }
 lists! {
     plugins,
+    market.items,
     presets,
     playlists,
     sidebar_groups,

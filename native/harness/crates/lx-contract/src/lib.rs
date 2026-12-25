@@ -27,6 +27,7 @@ mod lyric_finder;
 mod sing;
 pub mod jobs;
 mod mpv;
+mod market;
 mod song_key;
 mod record;
 mod search;
@@ -79,6 +80,7 @@ pub use lyric_finder::*;
 pub use sing::*;
 pub use jobs::JobDto;
 pub use mpv::*;
+pub use market::*;
 pub use song_key::*;
 pub use record::*;
 mod scripts;
@@ -830,6 +832,8 @@ pub struct KernelSnapshot {
     #[serde(default)]
     pub mpv: MpvDto,
     #[serde(default)]
+    pub market: MarketDto,
+    #[serde(default)]
     pub jobs: Vec<JobDto>,
     #[serde(default)]
     pub sing: SingDto,
@@ -865,6 +869,7 @@ pub enum KernelCommand {
     SongKey { action: SongKeyAction },
     Record { action: RecordAction },
     Mpv { action: MpvAction },
+    Market { action: MarketAction },
     Script { action: ScriptAction },
     Ui { action: UiAction },
     Video { action: VideoAction },
@@ -1189,6 +1194,23 @@ pub trait CapabilityRuntime: Send {
     /// Downloaded custom sources that the plugin host should install, once.
     fn take_sources(&mut self) -> Vec<FetchedSource> {
         Vec::new()
+    }
+    /// Fetches in the background what the market needs.
+    fn market_fetch(&mut self, _want: MarketWant) -> Result<(), String> {
+        Err("这里不能下载插件".into())
+    }
+    /// The package on its way is not wanted any more.
+    fn market_give_up(&mut self) {}
+    /// What came of it, each once.
+    fn market_arrived(&mut self) -> Vec<MarketArrival> {
+        Vec::new()
+    }
+    /// The files in a package, or the file of a single plugin.
+    fn unpack(&self, _raw: &[u8]) -> Result<Vec<PackageFile>, String> {
+        Err("这里不能打开插件包".into())
+    }
+    fn pack(&self, _files: &[PackageFile]) -> Result<Vec<u8>, String> {
+        Err("这里不能打包插件".into())
     }
     /// An engine that is ready now and was waited for, once.
     fn take_engine(&mut self) -> Option<String> {

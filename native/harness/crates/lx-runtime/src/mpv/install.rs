@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -329,66 +329,19 @@ fn unpack(from: &Path, to: &Path) -> Result<()> {
     }
     go_on()
 }
-fn unzip(mut from: impl Read + Seek, to: &Path) -> Result<()> {
-    const BAD: &str = "压缩包已损坏";
-    let two = |b: &[u8], at: usize| u16::from_le_bytes([b[at], b[at + 1]]) as usize;
-    let four = |b: &[u8], at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as u64;
-    let length = from.seek(SeekFrom::End(0))?;
-    // The end record, behind which there may be a comment.
-    let mut tail = vec![0; length.min(22 + 65535) as usize];
-    from.seek(SeekFrom::End(-(tail.len() as i64)))?;
-    from.read_exact(&mut tail)?;
-    let end = (0..tail.len().saturating_sub(21)).rev().find(|&at| tail[at..].starts_with(b"PK\x05\x06")).ok_or(BAD)?;
-    let (count, size, start) = (two(&tail, end + 10), four(&tail, end + 12), four(&tail, end + 16));
-    if start + size > length {
-        return Err(BAD.into());
-    }
-    let mut list = vec![0; size as usize];
-    from.seek(SeekFrom::Start(start))?;
-    from.read_exact(&mut list)?;
-    let (mut at, mut all) = (0, 0u64);
-    for _ in 0..count {
-        let entry = list.get(at..at + 46).filter(|e| e.starts_with(b"PK\x01\x02")).ok_or(BAD)?;
-        let (way, packed, full, place) = (two(entry, 10), four(entry, 20), four(entry, 24), four(entry, 42));
-        let (name, extra, note) = (two(entry, 28), two(entry, 30), two(entry, 32));
-        let name = std::str::from_utf8(list.get(at + 46..at + 46 + name).ok_or(BAD)?)?;
-        at += 46 + name.len() + extra + note;
-        let path = Path::new(name);
-        if name.contains(['\\', ':', '\0']) || !path.components().all(|c| matches!(c, Component::Normal(_))) {
-            return Err(BAD.into());
-        }
-        let path = to.join(path);
-        if name.ends_with('/') {
+fn unzip(from: impl Read + Seek, to: &Path) -> Result<()> {
+    crate::zip::each(from, MOST, &mut |name, folder, content, _| {
+        let path = to.join(name);
+        if folder {
             fs::create_dir_all(path)?;
-            continue;
+            return Ok(());
         }
-        all += full;
-        if all > MOST {
-            return Err("内容过大".into());
-        }
-        let mut head = [0; 30];
-        from.seek(SeekFrom::Start(place))?;
-        from.read_exact(&mut head)?;
-        if !head.starts_with(b"PK\x03\x04") {
-            return Err(BAD.into());
-        }
-        from.seek(SeekFrom::Current((two(&head, 26) + two(&head, 28)) as i64))?;
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let packed = (&mut from).take(packed);
-        let mut content: Box<dyn Read + '_> = match way {
-            0 => Box::new(packed),
-            8 => Box::new(flate2::read::DeflateDecoder::new(packed)),
-            _ => return Err("不支持这种压缩方式".into()),
-        };
-        // One byte more than announced shows that there is more.
-        if io::copy(&mut (&mut content).take(full + 1), &mut File::create(path)?)? != full {
-            return Err(BAD.into());
-        }
-        go_on()?;
-    }
-    Ok(())
+        io::copy(content, &mut File::create(path)?)?;
+        go_on()
+    })
 }
 
 /// It starts here and says who it is. A system too old for it, or one that forbids it, shows now.

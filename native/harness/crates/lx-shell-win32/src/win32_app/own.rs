@@ -539,6 +539,10 @@ fn look(st: &mut UiState, now: bool) {
             return None;
         }
         o.looked = Some(Instant::now());
+        // The window may have started on this page.
+        if o.args.is_null() {
+            o.args = json!({});
+        }
         Some(o.args.clone())
     });
     if let Some(args) = args {

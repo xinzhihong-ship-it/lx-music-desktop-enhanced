@@ -56,6 +56,8 @@ mod tee;
 pub mod voice;
 pub mod soda;
 pub mod song_index;
+pub mod market;
+mod zip;
 pub mod store;
 pub mod sync;
 pub mod synced;

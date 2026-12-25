@@ -699,6 +699,22 @@ impl PluginBundle for OfficialPresetBundle {
 
             // === 8. 下载、MCP与接入同步 (Real Downloader + MCP + Backup + Folia!) ===
             PluginManifest {
+                id: lx_contract::MARKET.into(),
+                name: "插件市场".into(),
+                version: "1.0.0".into(),
+                group: PluginGroup::Integration,
+                runtime: PluginRuntime::NativeBuiltin,
+                author: "LX Official".into(),
+                description: "浏览、安装和更新别人做的插件。安装前会写明插件访问哪些网站、要不要运行程序。只在打开市场时联网，可以换成自己的市场地址。".into(),
+                provides: vec!["plugins.market".into()],
+                requires: vec![],
+                permissions: vec![Permission::NetDomains(vec!["raw.githubusercontent.com".into(), "cdn.jsdelivr.net".into()])],
+                platforms: all_platforms.clone(),
+                editable: true,
+                source_path: None,
+                config: json!({}),
+            },
+            PluginManifest {
                 id:"integration.open-api".into(),
                 name:"本机 OpenAPI".into(),
                 group:PluginGroup::Integration,

@@ -4,7 +4,12 @@
   'use strict'
   const about = JSON.parse(aboutText)
   const OP = { timer: 1, clear: 2, request: 3, abort: 4, emit: 5, random: 6, md5: 7, aes: 8, rsa: 9, inflate: 10, deflate: 11, decode: 12, encode: 13 }
-  const { parse, stringify } = JSON
+  const { parse } = JSON
+  // Half of a character, as of a picture sign cut in two, is written as an escape that the player cannot read.
+  const stringify = value => {
+    const text = JSON.stringify(value)
+    return text && text.includes('\\ud') ? text.replace(/\\\\|\\ud[89a-f][0-9a-f]{2}/g, found => found.length > 2 ? '\ufffd' : found) : text
+  }
   const emit = (kind, data) => { host(OP.emit, stringify(Object.assign({ kind }, data))) }
   const message = error => String((error && error.message) || error || 'failed')
   const global = globalThis
