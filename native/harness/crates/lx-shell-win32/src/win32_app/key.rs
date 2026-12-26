@@ -22,8 +22,7 @@ pub(super) unsafe fn label(p: &mut Pane, snap: &KernelSnapshot, r: RECT, shade: 
     let text = match d.at(snap.playback.position_ms) {
         Some(i) => d.segments[i].name.clone(),
         None if d.busy => "识别调性…".into(),
-        None if d.open || !d.error.is_empty() => "调性".into(),
-        None => return 0,
+        None => "歌曲调性".into(),
     };
     let w = language::width(p.dc, p.st.fonts[CAPTION], &text) + p.px(20);
     let r = RECT { left: r.right - w, ..r };
@@ -114,13 +113,13 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, loo
     p.hit(shut, if look.card.is_some() { HitAction::ClosePopover } else { set(Action::Close) });
 
     p.area.top = view.top + p.px(42);
-    let mut y = p.scroll(p.px(560) + d.segments.len() as i32 / 4 * p.px(34));
+    let mut y = p.scroll(p.px(584) + d.segments.len() as i32 / 4 * p.px(34));
     let at = snap.playback.position_ms;
     let now = d.at(at);
     let (name, about) = match now.map(|i| &d.segments[i]) {
         Some(s) => {
             let origin = match d.origin.as_str() {
-                "user" => "自己设置".into(),
+                "user" => "手动设置".into(),
                 "library" => "来自内置曲库".into(),
                 _ => format!("自动识别 · 可信度 {}%", s.sure),
             };
@@ -129,21 +128,25 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, loo
         }
         None if d.busy => ("正在识别…".into(), "整首歌听完只要几秒".into()),
         None if !d.error.is_empty() => ("没有结果".into(), d.error.clone()),
-        None => ("等待歌曲缓冲完".into(), "也可以直接在下面选择".into()),
+        None => ("等待歌曲缓冲完".into(), "不等识别也可以在下面手动设置".into()),
     };
     p.text(TITLE, rc(view.left, y, width, p.px(40)), &name, &strong, LEFT);
     p.text(CAPTION, rc(view.left, y + p.px(42), width, p.px(22)), &about, &soft, LEFT);
     y += p.px(78);
 
+    let hand = d.own && !d.auto;
+    let which = [("自动识别", false), ("手动设置", true)].map(|(name, own)| (name.into(), own == hand, set(Action::Use { own })));
+    y = chips(p, view, y, look, which.into()) + p.px(8);
+    let kept = match (hand, d.own) {
+        (true, _) if d.hand_over => "已记住，以后播放这首歌都用你设置的调，Auto-Tune 也用它",
+        (true, _) => "已记住，以后播放这首歌都用你设置的调",
+        (_, true) => "这首歌现在用自动识别的结果，你设置的调还留着",
+        _ => "改过的调会记住，以后播放这首歌都用它",
+    };
+    p.text(CAPTION, rc(view.left, y, width, p.px(22)), kept, &soft, LEFT);
+    y += p.px(34);
     let modes = [("整首统一", true), ("分段设置", false)].map(|(name, on)| (name.into(), d.whole == on, set(Action::Whole { on })));
-    y = chips(p, view, y, look, modes.into()) + p.px(if d.whole { 8 } else { 20 });
-    if d.own {
-        let which = [("我设置的", true), ("自动识别", false)].map(|(name, own)| (name.into(), own != d.auto, set(Action::Use { own })));
-        y = chips(p, view, y - p.px(if d.whole { 0 } else { 12 }), look, which.into()) + p.px(8);
-    }
-    let kept = if !d.own { "改过的调会记住，以后播放这首歌都用它" } else if d.auto { "这首歌现在用自动识别的结果，你设置的调还留着" } else { "已记住，以后播放这首歌都用你设置的调" };
-    p.text(CAPTION, rc(view.left, y - p.px(if d.whole || d.own { 0 } else { 12 }), width, p.px(22)), kept, &soft, LEFT);
-    y += p.px(if d.whole { 22 } else { 32 });
+    y = chips(p, view, y, look, modes.into()) + p.px(if d.whole { 8 } else { 14 });
     if d.whole {
         p.text(CAPTION, rc(view.left, y, width, p.px(22)), "整首歌用同一个调，Auto-Tune 中途不会换调", &soft, LEFT);
         y += p.px(38);
@@ -168,6 +171,8 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, loo
         y = chips(p, view, y - p.px(10), look, all) + p.px(20);
     }
 
+    p.text(CAPTION, rc(view.left, y, width, p.px(20)), if hand { "我的调：点一个音名，再选大调或小调" } else { "改成手动：点一个音名，再选大调或小调" }, &strong, LEFT);
+    y += p.px(26);
     // The notes of the recording, six in a row, then major and minor.
     let (note, minor) = picked.map_or((None, false), |s| (Some(s.note), s.minor));
     let (gap, high) = (p.px(8), p.px(32));
@@ -183,7 +188,10 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, loo
         chip(p, r, name, note.is_some() && minor == (i == 1), look, set(Action::Note { note: note.unwrap_or(0), minor: i == 1 }));
     }
     y += high + p.px(16);
-    let mut all = vec![("重新识别".into(), false, set(Action::Listen))];
+    let mut all = Vec::new();
+    if !hand {
+        all.push(("重新识别".into(), false, set(Action::Listen)));
+    }
     if d.own {
         all.push(("删除我设置的".into(), false, set(Action::Restore)));
     }
@@ -203,6 +211,18 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, loo
     }
     p.end_scroll();
     p.area = outer;
+}
+
+/// Opens it from anywhere, on the page of the lyrics.
+pub(super) unsafe fn open(h: HWND) {
+    STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() {
+        if st.page != "lyrics" {
+            st.prev_page = std::mem::replace(&mut st.page, "lyrics".into());
+        }
+        st.scroll_y = 0;
+    });
+    tray::run(h, command(Action::Open));
+    InvalidateRect(h, null(), 0);
 }
 
 /// The panel as a card at the button in the bar.

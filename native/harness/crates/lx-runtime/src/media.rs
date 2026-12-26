@@ -1,5 +1,5 @@
 pub use crate::synced::{Line, Word};
-use crate::{bridge::Bridge, catalog, library::Song, net, store::{self, Store}, synced, Result};
+use crate::{bridge::Bridge, catalog, covers, library::Song, net, store::{self, Store}, synced, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use lofty::{config::ParseOptions, prelude::*, probe::Probe};
 use rodio::{Decoder, Source};
@@ -267,6 +267,9 @@ fn remote_cover(url: &str, thumb: bool) -> Option<std::sync::Arc<image::RgbaImag
             url.push_str("@240w_240h_1c.jpg");
         }
         url = url.replace("R500x500M000", "R150x150M000").replace("~c5_500x500", "~c5_240x240").replace("{size}", "150");
+        if host.ends_with(".kuwo.cn") {
+            url = url.replace("/albumcover/500/", "/albumcover/150/");
+        }
     }
     cover(&net::bytes(&url, if thumb { 1024 * 1024 } else { 12 * 1024 * 1024 }).ok()?)
 }
@@ -343,49 +346,27 @@ pub(crate) fn cover_address(v: &serde_json::Value) -> Option<String> {
     if let Some(url) = crate::bus::cover(v) {
         return Some(url);
     }
-    let m = &v["meta"];
-    if let Some(known) = m["picUrl"].as_str().filter(|s| s.starts_with("http")) {
-        return Some(if crate::song_index::owns(known) { known.into() } else { net::secure(&known.replace("{size}", "480")) });
+    let known = covers::of(v);
+    if covers::is_wanted(&known) {
+        return covers::find(&[known]).pop().filter(|url| !url.is_empty());
     }
-    let id = catalog::number(&m["songId"]).filter(|n| *n > 0);
-    let found = match v["source"].as_str()? {
-        "kw" => {
-            let url = format!("https://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic&pictype=500&size=500&rid={}", id?);
-            String::from_utf8(net::bytes(&url, 4096).ok()?).ok()?.trim().to_owned()
-        }
-        "kg" => {
-            let body = serde_json::json!({"appid":1001,"area_code":"1","behavior":"play","clientver":"9020","need_hash_offset":1,"relate":1,
-                "resource":[{"album_audio_id":id.unwrap_or_default(),"album_id":m["albumId"],"hash":m["hash"],"id":0,"name":"","type":"audio"}],
-                "token":"","userid":0,"vip":1});
-            let head = "KG-RC: 1\r\nKG-THash: expand_search_manager.cpp:852736169:451\r\nUser-Agent: KuGou2012-9020-ExpandSearchManager\r\nContent-Type: application/json\r\n";
-            let raw = net::catalog_fetch("https://media.store.kugou.com/v1/get_res_privilege", "POST", head, body.to_string().as_bytes(), 1024 * 1024).ok()?;
-            let answer: serde_json::Value = serde_json::from_slice(&raw).ok()?;
-            let info = &answer["data"][0]["info"];
-            let size = info["imgsize"][0].to_string();
-            info["image"].as_str()?.replace("{size}", if size == "null" { "480" } else { &size })
-        }
-        "mg" => {
-            let head = "Referer: https://music.migu.cn/v3/music/player/audio?from=migu\r\n";
-            let answer = catalog::json_url_with(&format!("https://music.migu.cn/v3/api/music/audioPlayer/getSongPic?songId={}", m["songId"].as_str()?), head).ok()?;
-            let link = ["largePic", "mediumPic", "smallPic"].iter().find_map(|k| answer[*k].as_str().filter(|s| !s.is_empty()))?;
-            if link.starts_with("//") { format!("https:{link}") } else { link.to_owned() }
-        }
-        _ => return None,
-    };
-    found.starts_with("http").then(|| net::secure(&found))
+    let own = crate::song_index::owns(&known);
+    (!known.is_empty()).then(|| if own { known } else { net::secure(&known.replace("{size}", "480")) })
 }
 fn local_cover(path: &Path) -> Option<std::sync::Arc<image::RgbaImage>> {
     beside(path)
     .iter()
     .find_map(|p| cover(&bytes(p, 12 * 1024 * 1024)?))
 }
-/// A small square picture for lists. `source` is an address or `file:` and the path of a song.
+/// A small square picture for lists. `source` is an address, one of `covers`, or `file:` and the path of a song.
 pub fn small_picture(source: &str, side: u32) -> Option<image::RgbaImage> {
     let image = if let Some(path) = source.strip_prefix("file:") {
         let path = Path::new(path);
         local_cover(path).or_else(|| {
             lofty::read_from_path(path).ok()?.tags().iter().find_map(|t| cover(t.pictures().first()?.data()))
         })?
+    } else if covers::is_wanted(source) {
+        remote_cover(&covers::find(&[source.to_owned()]).pop().filter(|url| !url.is_empty())?, true)?
     } else {
         remote_cover(source, true)?
     };
@@ -410,8 +391,7 @@ pub fn thumbnail(song: &Song) -> Option<std::sync::Arc<image::RgbaImage>> {
                 .find_map(|t| cover(t.pictures().first()?.data()))
         })?
     } else {
-        let v = song.info().ok()?;
-        remote_cover(v["meta"]["picUrl"].as_str()?, true)?
+        remote_cover(&cover_address(&song.info().ok()?)?, true)?
     };
     if image.width() <= 96 {
         Some(image)

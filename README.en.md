@@ -22,7 +22,7 @@
 | Built with | Electron and Vue 3, on top of the original code | A rewrite in Rust, without Chromium |
 | Runs as | Desktop app | Native Windows window, macOS app, Android phones and car screens, iPhone, web page, NAS / Docker |
 | Packages | Windows, macOS, Linux | Windows x64, macOS (Apple silicon), Android and a Docker image (x64); iOS needs your own signature; build the rest yourself |
-| Automatic updates | Yes | No, check Releases |
+| Automatic updates | Yes | Windows, macOS and Android (from preview 5 on) |
 | Code | Repository root | [`native/harness`](native/harness) |
 
 Both can be installed side by side and keep their data apart. On first launch the native edition merges in the lists already on this computer without changing the original data.
@@ -40,7 +40,9 @@ A player rewritten from scratch in Rust, with features ported one by one from th
 - **AI control**: a built-in MCP server lets an AI assistant search, play, manage lists, change the look and write plugins.
 - Desktop lyrics, the lyrics island, song recognition, VST3 chains, MPV, device sync, WebDAV and the Folia link are there as well.
 
-Not there yet: the Audirvana engine and automatic updates. This is a preview and parts of it have not been tested thoroughly; see the [change log](native/harness/CHANGELOG.md). Installing, using and building it is covered in the [native edition's guide](native/harness/README.md) (both in Chinese).
+> **The native edition is still in development and has quite a few bugs. [Suggestions and bug reports](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/issues) are welcome.**
+
+Not there yet: the Audirvana engine. Parts of it have not been tested thoroughly; see the [change log](native/harness/CHANGELOG.md). Installing, using and building it is covered in the [native edition's guide](native/harness/README.md) (both in Chinese).
 
 > Everything from "What the enhanced edition adds" to "Building from source" below describes the Electron edition, 3.4.0.
 

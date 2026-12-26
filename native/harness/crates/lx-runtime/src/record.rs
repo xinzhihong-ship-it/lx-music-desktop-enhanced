@@ -8,7 +8,7 @@ use crate::{
 };
 use std::{
     fs::File,
-    io::BufWriter,
+    io::{BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -130,15 +130,15 @@ pub(crate) struct Feed {
     frames: u64,
     queue: Vec<f32>,
     peak: f32,
-    /// Channels that have ever carried sound: a microphone often is on only one of two.
-    used: Vec<bool>,
+    /// How loud each channel was at most: a microphone often is on only one of two.
+    peaks: Vec<f32>,
 }
 impl Feed {
     pub fn new(ahead: Duration) -> Self {
-        Self { rate: 0, channels: 0, start: None, ahead: ahead.as_secs_f64(), end: 0., frames: 0, queue: vec![], peak: 0., used: vec![] }
+        Self { rate: 0, channels: 0, start: None, ahead: ahead.as_secs_f64(), end: 0., frames: 0, queue: vec![], peak: 0., peaks: vec![] }
     }
     pub fn ready(&mut self, rate: u32, channels: usize) {
-        (self.rate, self.channels, self.used) = (rate, channels.max(1), vec![false; channels.max(1)]);
+        (self.rate, self.channels, self.peaks) = (rate, channels.max(1), vec![0.; channels.max(1)]);
     }
     #[cfg(test)]
     pub fn begin(&mut self, at: Instant) {
@@ -148,6 +148,13 @@ impl Feed {
     #[cfg(test)]
     pub fn heard(&self) -> (f32, f64) {
         (self.peak, self.frames as f64 / f64::from(self.rate.max(1)))
+    }
+    /// The channels for the left and the right. One that is empty beside the others does not count, so that a voice
+    /// on one input is heard on both sides.
+    fn sides(&self) -> [usize; 2] {
+        let mut on = (0..self.channels).filter(|c| self.peak < 0.001 || self.peaks[*c] > self.peak * 0.02);
+        let left = on.next().unwrap_or(0);
+        [left, on.next().unwrap_or(left)]
     }
     fn since(&self, at: Instant) -> Option<f64> {
         let start = self.start?;
@@ -174,10 +181,9 @@ impl Feed {
             self.silence(at - self.end);
         }
         for frame in samples.chunks_exact(self.channels) {
-            for (v, used) in frame.iter().zip(&mut self.used) {
-                let level = v.abs();
-                *used |= level > 0.001;
-                self.peak = self.peak.max(level);
+            for (v, peak) in frame.iter().zip(&mut self.peaks) {
+                *peak = peak.max(v.abs());
+                self.peak = self.peak.max(*peak);
             }
         }
         self.queue.extend_from_slice(samples);
@@ -224,7 +230,8 @@ impl Feed {
         true
     }
 }
-/// Everything that came as two channels. A voice stands in the middle.
+/// Everything that came as two channels, each as it was. No channels are mixed: two microphones side by side would
+/// take tones from each other.
 fn stereo(feed: &mut Feed, voice: bool) -> Vec<f32> {
     let mut raw = std::mem::take(&mut feed.queue);
     match (voice, feed.channels) {
@@ -234,42 +241,9 @@ fn stereo(feed: &mut Feed, voice: bool) -> Vec<f32> {
             raw
         }
         (_, n) => {
-            let used: Vec<bool> = if feed.used.contains(&true) { feed.used.clone() } else { vec![true; n] };
-            let count = used.iter().filter(|u| **u).count() as f32;
-            raw.chunks_exact(n).flat_map(|f| { let v = f.iter().zip(&used).filter(|(_, u)| **u).map(|(v, _)| v).sum::<f32>() / count; [v, v] }).collect()
+            let [left, right] = feed.sides();
+            raw.chunks_exact(n).flat_map(|f| [f[left], f[right]]).collect()
         }
-    }
-}
-
-/// Keeps two sounds together below the top without a crack. Every block goes over from the loudness that is right
-/// for its beginning to that for its end, and the next block is known by then.
-struct Limiter {
-    gain: f32,
-    waiting: Vec<f32>,
-    need: f32,
-}
-const BLOCK: usize = 256 * 2;
-impl Limiter {
-    fn new() -> Self {
-        Self { gain: 1., waiting: vec![], need: 1. }
-    }
-    fn run(&mut self, input: &[f32], end: bool, out: &mut Vec<f32>) {
-        self.waiting.extend_from_slice(input);
-        let need = |block: &[f32]| 0.985 / block.iter().fold(0.985f32, |a, v| a.max(v.abs()));
-        let mut at = 0;
-        while self.waiting.len() - at >= BLOCK * 2 || end && at < self.waiting.len() {
-            let here = at..(at + BLOCK).min(self.waiting.len());
-            let next = here.end..(here.end + BLOCK).min(self.waiting.len());
-            self.need = need(&self.waiting[here.clone()]);
-            let to = self.need.min(need(&self.waiting[next])).min(self.gain + 0.02);
-            // The very first block has nobody before it to make room.
-            let from = self.gain.min(self.need);
-            let frames = here.len() as f32 / 2.;
-            out.extend(self.waiting[here.clone()].iter().enumerate().map(|(i, v)| v * (from + (to - from) * (i / 2) as f32 / frames)));
-            self.gain = to;
-            at = here.end;
-        }
-        self.waiting.drain(..at);
     }
 }
 
@@ -281,6 +255,7 @@ struct Tape {
     name: String,
     rate: u32,
     frames: u64,
+    peak: f32,
     kept: Instant,
     files: Vec<PathBuf>,
 }
@@ -288,7 +263,7 @@ struct Tape {
 const LONGEST: u64 = 650_000_000;
 impl Tape {
     fn new(folder: &Path, name: String, rate: u32) -> Result<Self> {
-        let mut tape = Self { out: None, folder: folder.into(), name, rate, frames: 0, kept: Instant::now(), files: vec![] };
+        let mut tape = Self { out: None, folder: folder.into(), name, rate, frames: 0, peak: 0., kept: Instant::now(), files: vec![] };
         tape.next()?;
         Ok(tape)
     }
@@ -319,6 +294,7 @@ impl Tape {
         }
         let out = self.out.as_mut().ok_or("录音文件已关闭")?;
         for v in samples {
+            self.peak = self.peak.max(v.abs());
             out.write_sample((f64::from(*v) * FULL).round().clamp(-FULL, FULL - 1.) as i32).map_err(|e| format!("录音写不进文件：{e}"))?;
         }
         self.frames += samples.len() as u64 / 2;
@@ -334,19 +310,28 @@ impl Tape {
     }
 }
 
-/// Voice and music on their way into the files.
+/// Voice and music on their way into the files. Nothing is done to the sound: each alone stays as the device gave
+/// it, and both together are their sum.
 struct Desk {
     what: What,
     levels: [f32; 2],
+    /// Everything is written this much quieter where the file could be too small for it. In the end the whole
+    /// recording gets as loud as it may be, evenly from the first to the last second.
+    scale: f32,
     /// For the voice when its device has another rate than that of the music.
     turn: Option<Rates>,
     voice: Vec<f32>,
     music: Vec<f32>,
-    limiters: [Limiter; 2],
 }
 impl Desk {
     fn new(what: What, levels: [f32; 2]) -> Self {
-        Self { what, levels, turn: None, voice: vec![], music: vec![], limiters: [Limiter::new(), Limiter::new()] }
+        let most = match what {
+            What::Both => levels[0] + levels[1],
+            What::Voice => levels[0],
+            What::Music => levels[1],
+            What::Split => levels[0].max(levels[1]),
+        };
+        Self { what, levels, scale: 1. / most.max(1.), turn: None, voice: vec![], music: vec![] }
     }
     /// Takes what has come and gives what is ready: one list for every file.
     fn mix(&mut self, voice: Option<&mut Feed>, music: Option<&mut Feed>, end: bool) -> Vec<Vec<f32>> {
@@ -356,19 +341,20 @@ impl Desk {
             }
             all
         };
+        let [loud_voice, loud_music] = self.levels.map(|l| l * self.scale);
         let both = voice.is_some() && music.is_some();
         let mut rate = 0;
         let mut goal = 0.;
         if let Some(feed) = music {
             (rate, goal) = (feed.rate, feed.over());
-            self.music.extend(louder(stereo(feed, false), self.levels[1]));
+            self.music.extend(louder(stereo(feed, false), loud_music));
         }
         if let Some(feed) = voice {
             let off = feed.over() - goal;
             // The music waits until there is enough of the voice to move.
             let wait = both && off.abs() > DRIFT && !feed.shift(off) && !end;
             let from = feed.rate;
-            let sound = if wait { vec![] } else { louder(stereo(feed, true), self.levels[0]) };
+            let sound = if wait { vec![] } else { louder(stereo(feed, true), loud_voice) };
             if both && from != rate && from > 0 && rate > 0 {
                 self.turn.get_or_insert_with(|| Rates::new(from, rate, 2)).push(&sound, end, &mut self.voice);
             } else {
@@ -382,26 +368,42 @@ impl Desk {
             let n = self.voice.len().min(self.music.len()) / 2 * 2;
             let (voice, music): (Vec<f32>, Vec<f32>) = (self.voice.drain(..n).collect(), self.music.drain(..n).collect());
             if self.what == What::Split {
-                return vec![self.top(0, voice, end), self.top(1, music, end)];
+                return vec![voice, music];
             }
-            let sum: Vec<f32> = voice.iter().zip(&music).map(|(a, b)| a + b).collect();
-            let mut out = Vec::with_capacity(sum.len());
-            self.limiters[0].run(&sum, end, &mut out);
-            return vec![out];
+            return vec![voice.iter().zip(&music).map(|(a, b)| a + b).collect()];
         }
-        let i = usize::from(self.what == What::Music);
-        let one = std::mem::take(if i == 0 { &mut self.voice } else { &mut self.music });
-        vec![self.top(i, one, end)]
+        vec![std::mem::take(if self.what == What::Music { &mut self.music } else { &mut self.voice })]
     }
-    /// One sound alone only needs help when the user made it louder. Otherwise not a bit changes.
-    fn top(&mut self, i: usize, all: Vec<f32>, end: bool) -> Vec<f32> {
-        if self.levels[i] <= 1. {
-            return all;
+}
+
+/// Makes everything in a finished recording louder by the same factor.
+fn raise(path: &Path, by: f32) -> Result<()> {
+    let from = {
+        let mut wav = hound::WavReader::open(path)?;
+        let (all, spec) = (u64::from(wav.len()) * 3, wav.spec());
+        if spec.bits_per_sample != 24 {
+            return Err("录音文件不对".into());
         }
-        let mut out = Vec::with_capacity(all.len());
-        self.limiters[i].run(&all, end, &mut out);
-        out
+        wav.seek(0)?;
+        (wav.into_inner().stream_position()?, all)
+    };
+    let mut file = File::options().read(true).write(true).open(path)?;
+    let (mut at, end) = (from.0, from.0 + from.1);
+    let mut part = vec![0u8; 3 << 18];
+    while at < end {
+        let n = part.len().min((end - at) as usize);
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut part[..n])?;
+        for v in part[..n].chunks_exact_mut(3) {
+            let now = i32::from_le_bytes([0, v[0], v[1], v[2]]) >> 8;
+            let new = (f64::from(now) * f64::from(by)).round().clamp(-8388608., 8388607.) as i32;
+            v.copy_from_slice(&new.to_le_bytes()[..3]);
+        }
+        file.seek(SeekFrom::Start(at))?;
+        file.write_all(&part[..n])?;
+        at += n as u64;
     }
+    Ok(())
 }
 
 fn now_ms() -> u64 {
@@ -446,6 +448,7 @@ fn work(settings: &Settings, stop: &AtomicBool, state: &Mutex<State>) -> Result<
     crate::pulse::wake();
 
     let mut desk = Desk::new(settings.what, [settings.voice, settings.music]);
+    let scale = desk.scale;
     let mut turn = |end: bool, tapes: &mut [Tape]| {
         let (mut v, mut m) = (voice.as_deref().map(hold), music.as_deref().map(hold));
         let ready = desk.mix(v.as_deref_mut(), m.as_deref_mut(), end);
@@ -472,13 +475,24 @@ fn work(settings: &Settings, stop: &AtomicBool, state: &Mutex<State>) -> Result<
     drop(open);
     feeds.iter().for_each(|(f, _)| hold(f).idle(until, 0., 0.));
     let result = result.and(turn(true, &mut tapes));
-    let closed = tapes.iter_mut().try_for_each(Tape::close);
+    let closed = tapes.iter_mut().try_for_each(Tape::close).and_then(|()| {
+        for tape in &tapes {
+            let by = (0.999 / tape.peak.max(1e-9)).min(1. / scale);
+            if by > 1.0001 {
+                tape.files.iter().try_for_each(|f| raise(f, by))?;
+            }
+        }
+        Ok(())
+    });
     let quiet = |f: &Option<Arc<Mutex<Feed>>>| f.as_deref().is_some_and(|f| hold(f).peak < 0.0005);
+    // A headset that is in a call sends no more than this.
+    let thin = |f: &Option<Arc<Mutex<Feed>>>| f.as_deref().is_some_and(|f| hold(f).rate <= 24000);
     let mut note = match (quiet(&voice), quiet(&music)) {
         (true, true) => "，但是没有录到声音，请检查麦克风和播放设备",
         (true, _) => "，但是麦克风没有声音，请检查系统里选的麦克风",
         (_, true) if settings.everything => "，但是没有录到电脑的声音，录的时候要在这台电脑上播放歌曲",
         (_, true) => "，但是没有录到播放器的声音。声音从网页发出时，请把「音乐来自」改成电脑的全部声音",
+        _ if thin(&voice) => "，但是麦克风只给了通话音质，多半是蓝牙耳机的麦克风，换成有线耳机或自带的麦克风会清楚很多",
         _ if mixed => "，这个系统不能单独录播放器的声音，其他程序的声音也录进去了",
         _ => "",
     }
@@ -552,6 +566,22 @@ mod tests {
     }
 
     #[test]
+    fn a_microphone_with_two_sides_keeps_them() {
+        let start = Instant::now();
+        let sides = |sound: Vec<f32>| {
+            let mut f = feed(48000, 2, start);
+            f.push(start, &sound);
+            Desk::new(What::Voice, [1., 1.]).mix(Some(&mut f), None, true).remove(0)
+        };
+        let (a, b) = (wave(48000, 1, 0., 0.5, 330., 0.5), wave(48000, 1, 0., 0.5, 210., 0.3));
+        let both: Vec<f32> = a.iter().zip(&b).flat_map(|(a, b)| [*a, *b]).collect();
+        assert_eq!(sides(both.clone()), both);
+        // Only one of two is plugged in; the other hums a little.
+        let one: Vec<f32> = a.iter().zip(&b).flat_map(|(a, b)| [b * 0.005, *a]).collect();
+        assert_eq!(sides(one), a.iter().flat_map(|a| [*a, *a]).collect::<Vec<_>>());
+    }
+
+    #[test]
     fn voice_and_music_stay_together_on_clocks_that_differ() {
         let start = Instant::now();
         // The microphone is on one of two channels, has another rate, and counts a thousandth too fast.
@@ -596,19 +626,32 @@ mod tests {
     }
 
     #[test]
-    fn two_loud_sounds_do_not_crack() {
-        let mut limiter = Limiter::new();
-        let mut sound = wave(48000, 2, 0., 0.3, 300., 0.5);
-        sound.extend(wave(48000, 2, 0., 0.5, 300., 1.8));
-        sound.extend(wave(48000, 2, 0., 1.2, 300., 0.5));
-        let mut out = vec![];
-        sound.chunks(700).for_each(|part| limiter.run(part, false, &mut out));
-        limiter.run(&[], true, &mut out);
-        assert_eq!(out.len(), sound.len());
-        assert!(out.iter().all(|v| v.abs() <= 1.), "{}", out.iter().fold(0f32, |a, v| a.max(v.abs())));
-        // What was quiet enough is itself again.
-        assert_eq!(out[..20000], sound[..20000]);
-        assert_eq!(out[out.len() - 20000..], sound[sound.len() - 20000..]);
+    fn two_loud_sounds_are_only_added() {
+        let start = Instant::now();
+        let folder = std::env::temp_dir().join(format!("lx-record-sum-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for (one, two) in [(0.3, 0.4), (0.9, 0.8)] {
+            let (mut voice, mut music) = (feed(48000, 1, start), feed(48000, 2, start));
+            let (a, b) = (wave(48000, 1, 0., 1., 330., one), wave(48000, 2, 0., 1., 440., two));
+            let mut desk = Desk::new(What::Both, [1., 1.]);
+            let mut tape = Tape::new(&folder, format!("{one}"), 48000).unwrap();
+            for i in 0..100 {
+                voice.push(at(start, i as f64 * 0.01), &a[i * 480..(i + 1) * 480]);
+                music.push(at(start, i as f64 * 0.01), &b[i * 960..(i + 1) * 960]);
+                tape.write(&desk.mix(Some(&mut voice), Some(&mut music), i == 99)[0]).unwrap();
+            }
+            tape.close().unwrap();
+            let by = (0.999 / tape.peak).min(1. / desk.scale);
+            raise(&tape.files[0], by).unwrap();
+            let sound: Vec<f32> = hound::WavReader::open(&tape.files[0]).unwrap().samples::<i32>().map(|v| v.unwrap() as f32 / 8388608.).collect();
+            let sum: Vec<f32> = b.iter().enumerate().map(|(i, m)| m + a[i / 2]).collect();
+            let top = sum.iter().fold(0f32, |a, v| a.max(v.abs()));
+            // Quiet enough: not changed at all. Otherwise all of it is quieter by the same.
+            let all = if top < 0.999 { 1. } else { 0.999 / top };
+            assert_eq!(sound.len(), sum.len());
+            assert!(sound.iter().zip(&sum).all(|(o, s)| (o - s * all).abs() < 1e-6), "{one}");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

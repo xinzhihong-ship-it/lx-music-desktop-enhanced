@@ -39,13 +39,38 @@ fn state(rec: &PluginRecord, script: Option<&ScriptDto>) -> (String, bool) {
     (if right.is_empty() { kind.into() } else { format!("{kind} · {right}") }, false)
 }
 
-unsafe fn card(p: &mut Pane, snap: &KernelSnapshot, rec: &PluginRecord, r: RECT, exclusive: bool) {
+/// A word in the corner of a card. Returns how wide it is.
+pub(super) unsafe fn badge(p: &mut Pane, r: RECT, label: &str, bright: bool) -> i32 {
+    let th = p.th;
+    let side = p.chip_width(label) - p.px(8);
+    let tag = rc(r.right - p.px(12) - side, r.top + p.px(12), side, p.px(20));
+    let fill = if bright { argb(&th.accent_soft, 255) } else { p.tint(false) };
+    p.fill(tag, 99, Some(fill), None);
+    p.text(CAPTION, tag, label, if bright { &th.accent } else { &th.text_secondary }, CENTER);
+    side
+}
+/// What switches a plugin on or off.
+pub(super) fn use_button(snap: &KernelSnapshot, rec: &PluginRecord) -> (&'static str, Tone, Option<HitAction>) {
+    let m = &rec.manifest;
+    let on = rec.active || rec.enabled;
+    let exclusive = snap.sidebar_groups.iter().any(|g| g.id == m.group.id() && g.exclusive);
+    let (label, action) = if on && !rec.asks.is_empty() {
+        ("允许…", HitAction::Later(PostAction::AllowProgram(m.id.clone())))
+    } else if exclusive {
+        (if rec.active { "使用中" } else { "使用" }, HitAction::ActivatePlugin(m.id.clone()))
+    } else {
+        (if on { "已启用" } else { "启用" }, HitAction::TogglePlugin(m.id.clone()))
+    };
+    (label, if on { Tone::Primary } else { Tone::Plain }, Some(action))
+}
+
+/// `here`: says that it is installed, among others that are not.
+pub(super) unsafe fn card(p: &mut Pane, snap: &KernelSnapshot, rec: &PluginRecord, r: RECT, exclusive: bool, here: bool) {
     if !p.visible(&r) {
         return;
     }
     let th = p.th;
     let m = &rec.manifest;
-    let on = rec.active || rec.enabled;
     p.card(r);
     if rec.active && exclusive {
         let line = argb(&th.accent, 200);
@@ -58,32 +83,24 @@ unsafe fn card(p: &mut Pane, snap: &KernelSnapshot, rec: &PluginRecord, r: RECT,
         _ if rec.built_in => "",
         _ => "自定义",
     };
-    let side = if badge.is_empty() { 0 } else { p.chip_width(badge) - p.px(8) };
-    p.text(BOLD, rc(x, r.top + p.px(11), w - side - p.px(6), p.px(22)), &m.name, &th.text_primary, LEFT);
-    if side > 0 {
-        let tag = rc(r.right - p.px(12) - side, r.top + p.px(12), side, p.px(20));
-        let fill = p.tint(false);
-        p.fill(tag, 99, Some(fill), None);
-        p.text(CAPTION, tag, badge, &th.text_secondary, CENTER);
+    let mut side = if here { self::badge(p, r, "已安装", true) + p.px(6) } else { 0 };
+    if !badge.is_empty() {
+        side += self::badge(p, RECT { right: r.right - side, ..r }, badge, false);
     }
+    p.text(BOLD, rc(x, r.top + p.px(11), w - side - p.px(6), p.px(22)), &m.name, &th.text_primary, LEFT);
     // An engine that cannot play says why in place of its description, which has room for it.
     let why = Some(&snap.playback.engine_note).filter(|why| rec.active && m.group == lx_contract::PluginGroup::AudioEngine && !why.is_empty());
     let (about, colour) = why.map_or((&m.description, &th.text_secondary), |why| (why, &th.accent));
     p.text(SMALL, rc(x, r.top + p.px(36), w, p.px(42)), about, colour, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
     let script = snap.scripts.iter().find(|s| s.id == m.id);
     let (note, bad) = if rec.problem.is_empty() && m.id == lx_contract::MPV_ENGINE && !snap.mpv.note.is_empty() { (snap.mpv.note.clone(), snap.mpv.failed) } else { state(rec, script) };
+    let note = if here && !bad && !m.author.is_empty() { format!("{}{}  ·  {}", language::say("作者："), m.author, language::say(&note)) } else { note };
     p.text(CAPTION, rc(x, r.top + p.px(82), w, p.px(18)), &note, if bad { &th.accent } else { &th.text_muted }, LEFT);
 
     let row = |p: &Pane, x: i32, w: i32| rc(x, r.bottom - p.px(38), w, p.px(26));
-    let (label, action) = if on && !rec.asks.is_empty() {
-        ("允许…", HitAction::Later(PostAction::AllowProgram(m.id.clone())))
-    } else if exclusive {
-        (if rec.active { "使用中" } else { "使用" }, HitAction::ActivatePlugin(m.id.clone()))
-    } else {
-        (if on { "已启用" } else { "启用" }, HitAction::TogglePlugin(m.id.clone()))
-    };
+    let (label, tone, action) = use_button(snap, rec);
     let first = row(p, x, p.px(74));
-    p.button(first, label, if on { Tone::Primary } else { Tone::Plain }, Some(action));
+    p.button(first, label, tone, action);
     let edit = row(p, first.right + p.px(8), p.px(74));
     p.button(edit, if script.is_some() || m.config["script_file"].is_string() { "编辑脚本" } else { "编辑" }, Tone::Plain, Some(HitAction::EditAnyPlugin(m.id.clone())));
     let mut left = edit.right + p.px(8);
@@ -102,6 +119,25 @@ unsafe fn card(p: &mut Pane, snap: &KernelSnapshot, rec: &PluginRecord, r: RECT,
         let more = rc(r.right - p.px(42), r.bottom - p.px(39), p.px(30), p.px(28));
         p.icon(more, AppleIcon::More, false, HitAction::Later(PostAction::PluginMenu(m.id.clone())));
     }
+}
+
+/// An official plugin that was uninstalled, in the market.
+pub(super) unsafe fn away(p: &mut Pane, rec: &PluginRecord, kind: &str, r: RECT) {
+    if !p.visible(&r) {
+        return;
+    }
+    let (th, m) = (p.th, &rec.manifest);
+    p.card(r);
+    let (x, w) = (r.left + p.px(14), r.right - r.left - p.px(28));
+    let mut side = badge(p, r, "未安装", false) + p.px(6);
+    if !kind.is_empty() {
+        side += badge(p, RECT { right: r.right - side, ..r }, kind, false);
+    }
+    p.text(BOLD, rc(x, r.top + p.px(11), w - side - p.px(6), p.px(22)), &m.name, &th.text_primary, LEFT);
+    p.text(SMALL, rc(x, r.top + p.px(36), w, p.px(42)), &m.description, &th.text_secondary, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+    p.text(CAPTION, rc(x, r.top + p.px(82), w, p.px(18)), &format!("{}{}", language::say("作者："), m.author), &th.text_muted, LEFT);
+    let action = HitAction::Run(KernelCommand::Market { action: lx_contract::MarketAction::Install { id: m.id.clone() } });
+    p.button(rc(x, r.bottom - p.px(38), p.px(74), p.px(26)), "安装", Tone::Primary, Some(action));
 }
 
 pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
@@ -209,7 +245,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     let mut members = snap.plugins.iter().filter(|r| match own {
         _ if !query.is_empty() => found(r, &query),
         Some(g) => picking.is_some() || g.plugins.contains(&r.manifest.id),
-        None => r.manifest.group.id() == group,
+        None => info.is_some_and(|g| g.plugins.contains(&r.manifest.id)),
     }).collect::<Vec<_>>();
     if let Some(g) = picking {
         members.sort_by_key(|r| snap.sidebar_groups.iter().position(|g| g.id == r.manifest.group.id()));
@@ -230,7 +266,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
         if p.visible(&r) {
             p.st.hub_cards.push((r, rec.manifest.id.clone()));
         }
-        card(&mut p, snap, rec, r, rec.manifest.group.is_exclusive());
+        card(&mut p, snap, rec, r, rec.manifest.group.is_exclusive(), false);
     }
     p.end_scroll();
 }
@@ -258,7 +294,7 @@ unsafe fn pick(mut p: Pane, snap: &KernelSnapshot, group: &lx_contract::SidebarG
         }
         let side = p.px(96);
         p.text(BODY, rc(r.left + p.px(36), r.top, wide - p.px(50) - side, p.px(40)), &m.name, &th.text_primary, LEFT);
-        let kind = snap.sidebar_groups.iter().find(|g| g.id == m.group.id()).map_or("", |g| &g.label);
+        let kind = places(snap, &m.id).next().map_or("", |g| &g.label);
         p.text(CAPTION, rc(r.right - side - p.px(10), r.top, side, p.px(40)), kind, &th.text_muted, RIGHT);
         let action = CategoryAction::Put { id: group.id.clone(), plugin_id: m.id.clone(), on: !on };
         p.hit(r, HitAction::Run(KernelCommand::Category { action }));
@@ -355,6 +391,31 @@ pub(super) unsafe fn guide(h: HWND) {
     }
 }
 
+/// The groups a plugin is shown in: one of the player, then those of the user.
+pub(super) fn places<'a>(snap: &'a KernelSnapshot, id: &str) -> impl Iterator<Item = &'a lx_contract::SidebarGroupSummary> {
+    let id = id.to_owned();
+    snap.sidebar_groups.iter().filter(move |g| g.plugins.contains(&id))
+}
+/// Where it can go: into one group of the player at a time, and into any number of those of the user.
+pub(super) fn place_items(snap: &KernelSnapshot, id: &str) -> Vec<tray::Item> {
+    use tray::Item::*;
+    let mut items = Vec::new();
+    let run = |action| HitAction::Run(KernelCommand::Category { action });
+    let inside = |g: &lx_contract::SidebarGroupSummary| g.plugins.iter().any(|p| p == id);
+    if snap.plugins.iter().any(|r| r.manifest.id == id && movable(r)) {
+        items.extend(snap.sidebar_groups.iter().filter(|g| !g.own && g.id != "source").map(|g| Mark(g.label.clone(), inside(g), run(CategoryAction::Move { plugin_id: id.into(), to: g.id.clone() }))));
+        items.push(Line);
+    }
+    items.extend(snap.sidebar_groups.iter().filter(|g| g.own).map(|g| Mark(g.label.clone(), inside(g), run(CategoryAction::Put { id: g.id.clone(), plugin_id: id.into(), on: !inside(g) }))));
+    items.push(Line);
+    items.push(Do("新建分类…".into(), HitAction::Later(PostAction::NewCategory(Some(id.into())))));
+    items
+}
+
+/// Sources have a page of their own.
+fn movable(r: &lx_contract::PluginRecord) -> bool {
+    !r.built_in && r.manifest.group != lx_contract::PluginGroup::Source
+}
 pub(super) unsafe fn menu(h: HWND, id: &str) {
     use tray::Item::*;
     let Some(snap) = picked::state() else { return };
@@ -372,13 +433,7 @@ pub(super) unsafe fn menu(h: HWND, id: &str) {
     if rec.asks.is_empty() && rec.manifest.permissions.iter().any(|p| matches!(p, lx_contract::Permission::Programs(_))) {
         items.push(Do("不再允许运行程序".into(), HitAction::Run(KernelCommand::AllowProgram { plugin_id: id.into(), allow: false })));
     }
-    let mut into: Vec<_> = snap.sidebar_groups.iter().filter(|g| g.own).map(|g| {
-        let on = g.plugins.iter().any(|p| p == id);
-        Mark(g.label.clone(), on, HitAction::Run(KernelCommand::Category { action: CategoryAction::Put { id: g.id.clone(), plugin_id: id.into(), on: !on } }))
-    }).collect();
-    into.push(Line);
-    into.push(Do("新建分类…".into(), HitAction::Later(PostAction::NewCategory(Some(id.into())))));
-    items.push(Sub("放进分类".into(), into));
+    items.push(Sub(if movable(rec) { "移动到分类" } else { "放进分类" }.into(), place_items(&snap, id)));
     items.push(Line);
     if market::can_pack(rec) {
         items.push(Do("打包成文件…".into(), market::later(market::Do::Pack(id.into()))));
@@ -400,6 +455,14 @@ pub(super) unsafe fn menu(h: HWND, id: &str) {
             title: "删除插件",
             text: format!("删除「{}」？文件会移到插件目录的 .removed 文件夹。", rec.manifest.name),
             button: "删除",
+            command: KernelCommand::RemoveUserPlugin { plugin_id: id.into() },
+        })))));
+    }
+    if rec.built_in {
+        items.push(Do("卸载插件…".into(), HitAction::Later(PostAction::Confirm(Box::new(Confirm {
+            title: "卸载插件",
+            text: format!("卸载「{}」？它的功能会停用，设置会保留，在插件市场里可以随时装回来。", rec.manifest.name),
+            button: "卸载",
             command: KernelCommand::RemoveUserPlugin { plugin_id: id.into() },
         })))));
     }

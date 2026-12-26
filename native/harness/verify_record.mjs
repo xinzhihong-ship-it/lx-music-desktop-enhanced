@@ -87,7 +87,11 @@ try {
   assert.ok(voice.level > .02 && strength(wav, 440, 1).level < voice.level / 30, 'voice alone, on both sides')
   wav = await readFile(await take({ what: 'both', voice: 50, music: 100 }))
   assert.ok(near(strength(wav, 440, 0).level, music.level) && near(strength(wav, 330, 0).level, voice.level / 2), 'both, the voice at half')
-  await take({ what: 'split', voice: 100 })
+  // Too loud for the file: all of it is quieter by the same, and no other tones come up.
+  wav = await readFile(await take({ what: 'both', voice: 300, music: 300 }))
+  const [one, two] = [440, 330].map(t => strength(wav, t, 0).level)
+  assert.ok(near(one / two, music.level / voice.level) && [110, 220, 550, 770, 880, 990].every(t => strength(wav, t, 0).level < one / 300), 'loud, and nothing but the two tones')
+  await take({ what: 'split', voice: 100, music: 100 })
   const pair = (await readdir(folder)).filter(n => /人声|音乐/.test(n)).sort()
   assert.equal(pair.length, 2, pair.join())
   for (const name of pair) {

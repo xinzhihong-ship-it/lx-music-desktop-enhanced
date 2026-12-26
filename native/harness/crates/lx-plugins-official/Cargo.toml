@@ -8,6 +8,5 @@ rust-version.workspace = true
 lx-contract = { workspace = true }
 lx-kernel = { workspace = true }
 lx-runtime = { workspace = true }
-hound = "3.5"
 serde = { workspace = true }
 serde_json = { workspace = true }

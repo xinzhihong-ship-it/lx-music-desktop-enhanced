@@ -4,9 +4,11 @@
 // Its data is deleted first. The package has to be made with --debug. Without LX_APK nothing is done.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { songs } from './tools/test-song.mjs'
 
 const APP = 'lx.music.mobile', apk = process.env.LX_APK
 if (!apk) { console.log('no LX_APK, skipped'); process.exit(0) }
@@ -53,10 +55,18 @@ const PAGES = [['主页', 'home'], ['歌单广场', 'songlist'], ['排行榜', '
 const more = () => run(`const t=document.querySelector('.tabs');return !!t.getClientRects().length`)
 
 const density = (await sh('wm density')).match(/(\d+)\s*$/)[1]
+const own = await mkdtemp(join(tmpdir(), 'lx-taps-'))
 const turned = async key => (await sh(`settings get system ${key}`)).trim(), before = [await turned('accelerometer_rotation'), await turned('user_rotation')]
 try {
   await sh(`am force-stop ${APP}`); await adb('install', '-r', '-d', apk); await sh(`pm clear ${APP}; logcat -c; input keyevent 224; wm dismiss-keyguard`)
+  // Something to play.
+  await songs(own, ['第一首 - 甲', '第二首 - 乙'], 90)
+  await sh('mkdir -p /sdcard/Music/lxtaps'); for (const [i, name] of ['第一首 - 甲', '第二首 - 乙'].entries()) await adb('push', join(own, name + '.wav'), `/sdcard/Music/lxtaps/${i + 1}.wav`)
+  const api = +(await sh('getprop ro.build.version.sdk')).trim()
+  for (const p of api >= 33 ? ['READ_MEDIA_AUDIO', 'POST_NOTIFICATIONS'] : ['READ_EXTERNAL_STORAGE']) await sh(`pm grant ${APP} android.permission.${p}`)
   await start()
+  await run(`await sendCmd({cmd:'import-local-paths',paths:['/storage/emulated/0/Music/lxtaps']})`); await until('the songs are there', () => run('return snap.tracks.length===2'))
+  await run(`await sendCmd({cmd:'set-volume',volume:0})`)
   console.log('android', (await sh('getprop ro.build.version.release')).trim(), await run('return navigator.userAgent.match(/Chrome.[0-9.]+/)[0]'))
   for (const [look, car, dpi] of [['tablet', 'off', density], ['car', 'on', density], ['car-big', 'on', String(Math.round(density * 1.5))]]) {
     if (dpi !== density) { await sh(`wm density ${dpi}`); await sleep(1500); await start() }
@@ -92,5 +102,6 @@ try {
   }
   console.log('taps ok')
 } finally {
-  await sh(`wm density reset; am force-stop ${APP}; settings put system user_rotation ${before[1] === 'null' ? 0 : before[1]}; settings put system accelerometer_rotation ${before[0]}`).catch(() => {}); if (wire) wire.close()
+  await sh(`wm density reset; am force-stop ${APP}; settings put system user_rotation ${before[1] === 'null' ? 0 : before[1]}; settings put system accelerometer_rotation ${before[0]}; rm -rf /sdcard/Music/lxtaps`).catch(() => {}); if (wire) wire.close()
+  await rm(own, { recursive: true, force: true })
 }

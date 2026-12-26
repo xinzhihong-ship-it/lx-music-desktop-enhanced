@@ -28,7 +28,8 @@ pub(crate) fn each(mut from: impl Read + Seek, most: u64, take: &mut dyn FnMut(&
         let entry = list.get(at..at + 46).filter(|e| e.starts_with(b"PK\x01\x02")).ok_or(BAD)?;
         let (way, packed, full, place) = (two(entry, 10), four(entry, 20), four(entry, 24), four(entry, 42));
         let (name, extra, note) = (two(entry, 28), two(entry, 30), two(entry, 32));
-        let name = std::str::from_utf8(list.get(at + 46..at + 46 + name).ok_or(BAD)?)?;
+        // The system packs Chinese names in the way of the own country, which only it can read.
+        let name = std::str::from_utf8(list.get(at + 46..at + 46 + name).ok_or(BAD)?).map_err(|_| "压缩包里有中文文件名，编码不是 UTF-8。请改成英文文件名再打包")?;
         at += 46 + name.len() + extra + note;
         if name.contains(['\\', ':', '\0']) || !Path::new(name).components().all(|c| matches!(c, Component::Normal(_))) {
             return Err(BAD.into());

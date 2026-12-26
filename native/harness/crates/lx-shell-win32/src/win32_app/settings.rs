@@ -583,7 +583,7 @@ fn record(snap: &KernelSnapshot) -> Group {
             (None, "") => "录下麦克风的人声、播放器的声音，或者两者都录。直播歌词和 K 歌里也有录音按钮".into(),
             (None, e) => e.into(),
         }),
-        line("录什么", Control::Choice(lx_contract::RECORDS.iter().map(|(id, name)| (name.to_string(), s.what == *id, run(record_set(json!({ "what": id }))))).collect())),
+        line("录什么", Control::Choice(lx_contract::RECORDS.iter().map(|(id, name)| (name.to_string(), s.what == *id, run(record_set(json!({ "what": id }))))).collect())).note("录的是原始声音，不降噪，也不加效果。外放时麦克风会把歌再录一遍，戴耳机唱最清楚"),
         line("麦克风", Control::Mic(
             vec![
                 (format!("{} ▾", if r.microphone().is_empty() { "跟随系统" } else { r.microphone() }), HitAction::Later(PostAction::MicMenu)),
@@ -917,10 +917,15 @@ fn link(snap: &KernelSnapshot, web: Option<&str>) -> Vec<Group> {
         keep.push(line("不喜欢的歌曲", button("编辑…", HitAction::Later(PostAction::EditDislikes))).note(count));
     }
     let site = |name: &str, page: &str| (name.to_string(), HitAction::OpenWebUrl(format!("{HOME}{page}")));
-    let mut about = vec![
-        line(concat!("LX Music 原生版 ", env!("CARGO_PKG_VERSION")), Control::Buttons(vec![site("项目主页", ""), site("下载新版本", "/releases"), site("反馈问题", "/issues")])).note(format!("预览版 · Apache License 2.0 · 内存占用 {:.0} MB", process_memory_mib())),
+    let mut sites = vec![site("项目主页", ""), site("反馈问题", "/issues")];
+    if !snap.update.enabled {
+        sites.insert(1, site("下载新版本", "/releases"));
+    }
+    let mut about = updates(snap);
+    about.extend([
+        line(concat!("LX Music 原生版 ", env!("CARGO_PKG_VERSION")), Control::Buttons(sites)).note(format!("预览版 · Apache License 2.0 · 内存占用 {:.0} MB", process_memory_mib())),
         line("声明", Control::Nothing).note("非官方的个人分支，与 LX Music 原作者无关。播放器本身不提供音频、歌词和封面，代码由 AI 编程助手完成。"),
-    ];
+    ]);
     if let Some(dir) = lx_runtime::store::path().ok().and_then(|p| p.parent().map(PathBuf::from)) {
         let note = dir.display().to_string();
         about.push(line("数据文件夹", button("打开", HitAction::Later(PostAction::OpenFolder(dir)))).note(note));
@@ -931,6 +936,40 @@ fn link(snap: &KernelSnapshot, web: Option<&str>) -> Vec<Group> {
         Group { title: "数据", lines: keep },
         Group { title: "关于", lines: about },
     ]
+}
+
+/// Whether there is a new version, and what to do about it.
+fn updates(snap: &KernelSnapshot) -> Vec<Line> {
+    use lx_contract::UpdateAction as Act;
+    let u = &snap.update;
+    if !u.enabled {
+        return Vec::new();
+    }
+    let run = |label: &str, action| (label.to_string(), HitAction::Run(KernelCommand::Update { action }));
+    let page = || ("打开发布页".to_string(), HitAction::OpenWebUrl(if u.page.starts_with("https://") { u.page.clone() } else { format!("{HOME}/releases") }));
+    let size = if u.megabytes > 0 { format!(" · {} MB", u.megabytes) } else { String::new() };
+    let (note, buttons) = match u.state.as_str() {
+        "checking" => ("正在检查…".to_string(), vec![]),
+        "latest" => (format!("{} · 已经是最新版本", u.now), vec![run("检查更新", Act::Check)]),
+        "unpublished" => (format!("{} · 还没有发布可以自动更新的版本", u.now), vec![run("检查更新", Act::Check), page()]),
+        "found" if u.kind.is_empty() => (format!("有新版本：{}", u.title), vec![page()]),
+        "found" => (format!("有新版本：{}{size}", u.title), vec![run("下载并安装", Act::Download), page()]),
+        "loading" => (format!("正在下载 {} · {}%", u.title, u.percent), vec![run("取消", Act::Cancel)]),
+        "ready" => (format!("{} 已经下载好", u.title), vec![run("重启并更新", Act::Install)]),
+        "failed" => (u.note.clone(), vec![run("重试", if u.title.is_empty() { Act::Check } else { Act::Download }), page()]),
+        _ => (u.now.clone(), vec![run("检查更新", Act::Check)]),
+    };
+    let mut lines = vec![line("软件更新", Control::Buttons(buttons)).note(note)];
+    if matches!(u.state.as_str(), "found" | "loading" | "ready") && !u.notes.is_empty() {
+        lines.push(line("更新内容", Control::Nothing).note(u.notes.replace('\n', " · ")));
+    }
+    let ways = [("auto", "自动下载"), ("tell", "只提醒"), ("off", "不检查")];
+    lines.push(line("有新版本时", Control::Choice(ways.iter().map(|(id, name)| (name.to_string(), *id == snap.options.update, HitAction::Run(tray::options(json!({ "update": id }))))).collect())).note("自动下载的在退出时装好。走插件市场的线路，国内国外都能下，核对过签名和校验值才会安装"));
+    if plugin(snap, lx_contract::MARKET) {
+        lines.push(line("插件有新版本时", Control::Choice(market::NEWS.iter().map(|(id, name)| (name.to_string(), *id == snap.options.plugin_update, HitAction::Run(tray::options(json!({ "plugin_update": id }))))).collect())).note("每 12 小时在插件市场查一次。新版本要更多权限时，总会先问你"));
+        lines.push(line("下载线路", Control::Buttons(vec![("管理…".into(), market::later(market::Do::OpenLines))])).note("GitHub 连不上时换用的镜像站，可以自己添加和测速"));
+    }
+    lines
 }
 
 /// Shows a section from elsewhere, such as from the lyrics above the desktop.

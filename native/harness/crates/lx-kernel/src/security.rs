@@ -8,7 +8,7 @@ use lx_contract::{Permission, PluginManifest, PluginRuntime, SecurityLevel};
 /// 1. Sandboxed script plugins (e.g. third-party LX custom sources) can NEVER claim
 ///    arbitrary filesystem or desktop shell privileges; network access MUST be domain-whitelisted.
 /// 2. Declarative plugins (themes, layouts) MUST be `Pure` (zero IO/network/process side effects).
-/// 3. Wildcard network domains (`*`) are explicitly rejected for user scripts.
+/// 3. A script may ask for every server (`*`). The user is told so before it is installed.
 pub fn audit_manifest(manifest: &PluginManifest) -> SecurityLevel {
     match manifest.runtime {
         PluginRuntime::NativeBuiltin => SecurityLevel::VerifiedOfficial,
@@ -29,9 +29,9 @@ pub fn audit_manifest(manifest: &PluginManifest) -> SecurityLevel {
                     Permission::Pure => {}
                     Permission::NetDomains(domains) => {
                         for d in domains {
-                            if d.trim() == "*" || d.trim().is_empty() || d.contains("..") {
+                            if d.trim().is_empty() || d.contains("..") {
                                 return SecurityLevel::Blocked(format!(
-                                    "沙箱脚本禁止通配或非法域名: {}",
+                                    "网站地址写得不对: {}",
                                     d
                                 ));
                             }
@@ -43,7 +43,7 @@ pub fn audit_manifest(manifest: &PluginManifest) -> SecurityLevel {
                     Permission::Programs(names) if names.iter().all(|n| !n.trim().is_empty() && n.len() < 400 && !n.chars().any(char::is_control)) => {}
                     other => {
                         return SecurityLevel::Blocked(format!(
-                            "沙箱脚本禁止申请系统权限: {}",
+                            "脚本用不到这个权限，要用系统的功能请写 programs: {}",
                             other.badge()
                         ));
                     }
@@ -66,5 +66,6 @@ pub fn is_safe_plugin_relpath(rel: &str) -> bool {
         return false;
     }
     let normalized = rel.replace('\\', "/");
-    !normalized.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    // Windows drops dots and spaces at the end, so such a name would be that of another file.
+    !normalized.split('/').any(|seg| seg.is_empty() || seg.ends_with(['.', ' ']) || seg.chars().any(char::is_control))
 }

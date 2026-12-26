@@ -1,9 +1,14 @@
 //! Groups the user makes in the plugin centre. They only sort what is shown: a plugin in one stays in
 //! its own group and works as before.
-use crate::Kernel;
-use lx_contract::{CategoryAction, PluginCategory, SidebarGroupSummary};
+use crate::{Kernel, PluginRecord};
+use lx_contract::{CategoryAction, PluginCategory, PluginGroup, SidebarGroupSummary};
 
 const LONGEST: usize = 24;
+
+/// Plugins of the player stay where they are described, and sources have a page of their own.
+fn movable(rec: &PluginRecord) -> bool {
+    !rec.built_in && rec.manifest.group != PluginGroup::Source
+}
 
 impl Kernel {
     pub(crate) fn change_categories(&mut self, action: CategoryAction) -> Result<String, String> {
@@ -36,9 +41,31 @@ impl Kernel {
                 }
                 "ok".into()
             }
+            CategoryAction::Move { plugin_id, to } => {
+                let rec = self.records.get(&plugin_id).ok_or("插件不存在")?;
+                if !movable(rec) {
+                    return Err("内置插件和音源留在原来的分类里".into());
+                }
+                let (name, own) = (rec.manifest.name.clone(), rec.manifest.group.id());
+                if to.is_empty() || to == own {
+                    self.places.remove(&plugin_id);
+                } else {
+                    let there = self.views().groups.iter().any(|g| g.id == to && !g.own);
+                    if !there || to == PluginGroup::Source.id() {
+                        return Err("不能移到这个分类".into());
+                    }
+                    self.places.insert(plugin_id.clone(), to);
+                }
+                let place = PluginGroup::from_id(&self.place_of(&self.records[&plugin_id])).label_zh();
+                format!("「{name}」已移到「{place}」")
+            }
         };
         self.save_choices();
         Ok(message)
+    }
+    /// The group a plugin is shown in: the one the user moved it to, or its own.
+    pub(crate) fn place_of(&self, rec: &PluginRecord) -> String {
+        self.places.get(&rec.manifest.id).filter(|_| movable(rec)).cloned().unwrap_or_else(|| rec.manifest.group.id())
     }
     fn category(&mut self, id: &str) -> Result<&mut PluginCategory, String> {
         self.categories.iter_mut().find(|c| c.id == id).ok_or_else(|| "分类不存在".into())

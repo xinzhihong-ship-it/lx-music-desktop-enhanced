@@ -50,6 +50,20 @@ try {
     // A plugin made in a group is in it.
     made = (await yes(command('create-user-plugin', { group_id: 'my:2', slug: 'mine', name: '我的' }))).snapshot.sidebar_groups.find(g => g.id === 'my:2').plugins.at(-1)
     assert.match(made, /mine/)
+    // A plugin of the user is shown in the group of its kind, or in another one it was moved to.
+    const where = async () => (await state()).sidebar_groups.filter(g => g.plugins.includes(made)).map(g => g.id)
+    assert.deepEqual(await where(), ['integration', 'my:2'])
+    const old = (await state()).sidebar_groups.find(g => g.id === 'lyrics')
+    await yes(change('move', { plugin_id: made, to: 'lyrics' }))
+    assert.deepEqual(await where(), ['lyrics', 'my:2'])
+    const then = (await state()).sidebar_groups.find(g => g.id === "lyrics")
+    assert.deepEqual([then.total_count, then.enabled_count], [old.total_count + 1, old.enabled_count + 1])
+    assert.equal((await state()).plugins.find(p => p.manifest.id === made).manifest.group, 'integration', 'what it is stays')
+    await yes(change('move', { plugin_id: made, to: '' })); assert.deepEqual(await where(), ['integration', 'my:2'])
+    for (const to of ['source', 'my:1', 'nowhere']) await no(change('move', { plugin_id: made, to }), /不能移到/)
+    await no(change('move', { plugin_id: 'lyrics.desktop-overlay', to: 'integration' }), /内置/)
+    await no(change('move', { plugin_id: 'not.there', to: 'integration' }), /不存在/)
+    assert.ok((await mcp({ op: 'move', plugin_id: made, to: 'library' })).groups.find(g => g.id === 'library').plugins.includes(made))
     console.log('groups')
 
     await yes(command('reveal-plugin', { plugin_id: made }))
@@ -78,7 +92,8 @@ try {
     assert.equal((await lyric()).manifest.name, '桌面歌词 2')
     console.log('older copies')
   })
-  await run({ LX_DOCKER: '1' }, async ({ command, own, change, yes, no }) => {
+  await run({ LX_DOCKER: '1' }, async ({ command, state, own, change, yes, no }) => {
+    assert.ok((await state()).sidebar_groups.find(g => g.id === 'library').plugins.includes(made), 'it stays there')
     assert.deepEqual((await own()).map(g => [g.label, g.plugins]), [['常用', ['lyrics.desktop-overlay']], ['助手', ['theme.apple-light', made]]])
     await yes(change('remove', { id: 'my:1' }))
     assert.deepEqual((await own()).map(g => g.id), ['my:2'])

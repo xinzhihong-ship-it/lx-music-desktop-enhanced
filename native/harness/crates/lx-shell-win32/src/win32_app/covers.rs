@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 const BUDGET: usize = 10 * 1024 * 1024;
-const WORKERS: usize = 4;
+const WORKERS: usize = 6;
 /// Requests older than this many newer ones have scrolled away.
 const QUEUE: usize = 48;
 const RETRY: Duration = Duration::from_secs(60);
@@ -90,7 +90,7 @@ fn work() {
                 store.arrived += 1;
                 Entry::Ready(Arc::new(art), clock)
             }
-            None if tries < TRIES && key.0.starts_with("https:") && store.queue.len() < QUEUE => {
+            None if tries < TRIES && ["https:", "find:"].iter().any(|k| key.0.starts_with(k)) && store.queue.len() < QUEUE => {
                 store.queue.insert(0, (key, tries + 1));
                 continue;
             }
@@ -101,7 +101,28 @@ fn work() {
     }
 }
 
+/// Asks for the addresses of all covers that wait together with this one, which is one request for most
+/// platforms. The others then find them known.
+fn look_up(source: &str) {
+    let platform = source.rfind(':').map_or(source, |at| &source[..=at]);
+    // Kuwo has to be asked for one at a time anyway.
+    if platform == "find:kw:" {
+        return;
+    }
+    static ASKING: [Mutex<()>; 3] = [const { Mutex::new(()) }; 3];
+    let at = ["find:kg:", "find:wy:"].iter().position(|p| *p == platform).unwrap_or(2);
+    let _one = ASKING[at].lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = vec![source.to_owned()];
+    let store = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    all.extend(store.queue.iter().map(|q| &q.0.0).filter(|s| s.starts_with(platform) && *s != source).cloned());
+    drop(store);
+    lx_runtime::covers::find(&all);
+}
+
 fn load(source: &str, side: u32) -> Option<Artwork> {
+    if lx_runtime::covers::is_wanted(source) {
+        look_up(source);
+    }
     let image = lx_runtime::media::small_picture(source, side)?;
     let (width, height) = image.dimensions();
     let mut bgra = image.into_raw();

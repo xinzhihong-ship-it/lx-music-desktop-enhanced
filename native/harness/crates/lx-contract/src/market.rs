@@ -1,5 +1,5 @@
 //! The market of plugins, and packages that bring some: what is offered, and what waits for the user's yes.
-use crate::Shared;
+use crate::{LineDto, Shared};
 use serde::{Deserialize, Serialize};
 
 pub const MARKET: &str = "integration.plugin-market";
@@ -101,7 +101,12 @@ pub struct MarketDto {
     pub updates: usize,
     /// The plugin that is fetched now, or the address of a package.
     pub busy: String,
+    /// How many of the new versions are still to come.
+    pub updating: usize,
     pub waiting: Option<ArrivedDto>,
+    /// The ways to files on GitHub, and the name of the one the list came by.
+    pub lines: Vec<LineDto>,
+    pub by: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,8 +119,20 @@ pub enum MarketAction {
     },
     /// Another market. Empty for the usual one.
     Address { url: String },
+    /// Another way to files on GitHub.
+    AddLine { address: String },
+    RemoveLine { address: String },
+    SwitchLine { address: String, on: bool },
+    /// The one to ask first. Empty for the one that answered last.
+    FirstLine { address: String },
+    /// How fast each of them is, off or not.
+    TestLines,
     /// Fetches a plugin of the market. It waits for `confirm` then.
     Install { id: String },
+    /// Looks for new versions of the plugins that are here and says what it found.
+    Check,
+    /// Installs all of them, one after another. One that wants more than before waits for `confirm`.
+    UpdateAll,
     /// A package or the file of a single plugin, by address or as a file of this computer.
     Import {
         #[serde(default)]
@@ -140,12 +157,16 @@ pub enum MarketWant {
     /// The first address that answers.
     Index(Vec<String>),
     Package { urls: Vec<String>, sha256: String },
+    /// Lines, each with the address of an index there.
+    Lines(Vec<(String, String)>),
 }
 #[derive(Debug, Clone)]
 pub enum MarketArrival {
     /// With the address that answered.
     Index(Result<(String, MarketIndex), String>),
     Package(Result<Vec<PackageFile>, String>),
+    /// A line, and its milliseconds.
+    Line(String, Result<u32, String>),
 }
 
 /// Whether version `a` comes after version `b`. Numbers count as numbers, and `1.0-beta` comes before `1.0`.

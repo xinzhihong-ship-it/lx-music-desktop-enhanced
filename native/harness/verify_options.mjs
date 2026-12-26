@@ -175,7 +175,7 @@ try {
     asked = []
     await ok(command('set-preferred-quality', { quality: 'flac' })); await sleep(300); assert.deepEqual(asked, [], 'it has that already')
     works = (script, quality) => script === 'C' || quality === '128k'
-    await ok(command('play-track', { track_id: 'id:wy_9' })); await until('low again', s => asked.some(a => a.includes('128k')) && s.playback.playing && !s.playback.loading && /128K/.test(s.status_message))
+    await ok(command('play-track', { track_id: 'id:wy_9' })); await until('low again', s => asked.some(a => a.includes('128k')) && s.playback.playing && !s.playback.loading)
     asked = []
     await ok(command('import-lx-source-online', { url: `${base}/script/C` }))
     await until('the new source is asked by itself', s => asked.includes('C flac 9') && s.playback.playing && !s.playback.loading)

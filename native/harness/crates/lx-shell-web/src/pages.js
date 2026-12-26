@@ -44,7 +44,38 @@ const disabled = (name, id) =>
   `<div class="set-card"><div class="set-row"><span>${html(name)}已停用</span>${button('启用插件', { cmd: 'toggle-plugin', plugin_id: id }, { cls: 'btn-accent' })}</div></div>`
 
 // Covers of songs and playlists; `i` picks the colours shown without one.
-const coverStyle = (url, i) => {
+// Songs saved without one say what to ask for. All that a page shows are asked for together, and only once.
+const found = new Map()
+let asked = []
+const coverOf = url => {
+  if (!/^find:/.test(url || '')) return url || ''
+  if (found.has(url)) return found.get(url)
+  found.set(url, '')
+  if (asked.push(url) === 1) setTimeout(findCovers, 30)
+  return ''
+}
+const findCovers = () => {
+  const by = {}
+  for (const url of asked) (by[url.split(':')[1]] ||= []).push(url)
+  asked = []
+  // Every platform on its own: none waits for a slower one. Kuwo is asked song by song.
+  for (const [platform, all] of Object.entries(by)) findSome(all, platform === 'kw' ? 8 : 50)
+}
+const findSome = async (all, size) => {
+  for (let at = 0; at < all.length; at += size) {
+    const part = all.slice(at, at + size)
+    let some = []
+    try { some = await (await fetch('/api/covers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(part) })).json() } catch { /* asked again below */ }
+    part.forEach((url, i) => some[i] ? found.set(url, some[i]) : setTimeout(() => found.delete(url), 120000))
+    for (const el of document.querySelectorAll('[style*="find:"]')) {
+      const url = el.style.getPropertyValue('--of').trim().replace(/^"|"$/g, ''), seed = el.style.getPropertyValue('--seed')
+      if (found.get(url)) el.style.cssText = coverStyle(url, +seed).replaceAll('&quot;', '"')
+    }
+  }
+}
+const coverStyle = (from, i) => {
+  const url = coverOf(from)
+  if (!url && /^find:/.test(from || '')) return `--of:&quot;${html(from)}&quot;;--seed:${i};background:${GRADS[i % GRADS.length]}`
   const picture = /^https?:\/\//.test(url || '') ? `center/cover url("${html(encodeURI(url.replace(/^http:/, 'https:')).replace(/%25([0-9A-Fa-f]{2})/g, '%$1'))}"), ` : ''
   return `background:${picture}${GRADS[i % GRADS.length]}`.replaceAll('"', '&quot;')
 }
@@ -171,7 +202,7 @@ async function usePlugin(id) {
 /** Changes the engine. Without an MPV it is offered first, and the engine changes when it is there. */
 async function useEngine(id, box) {
   const old = snap.plugins.find(p => p.manifest.group === 'audio-engine' && p.active)?.manifest.id
-  if (snap.plugins.find(p => p.manifest.id === id).asks.length) {
+  if (snap.plugins.find(p => p.manifest.id === id)?.asks.length) {
     if (box) { box.value = old; box.blur() }
     if (!await allowPrograms(id)) return
   }
@@ -189,13 +220,15 @@ const mpvRow = m => m.found ? '' : m.installing ? row('MPV', `<progress max="100
 const pluginAct = (id, name) => sendCmd({ cmd: 'script', action: { op: 'act', id, name } }).then(() => setTimeout(load, 300))
 // The group a plugin belongs to, as the list of groups names it.
 const groupOf = m => typeof m.group === 'string' ? m.group : 'custom:' + m.group.custom
-const pluginCard = (s, rec, exclusive) => {
+const INSTALLED = '<span class="p-badge here">已安装</span>'
+// In the market with `tag`, who made it stands on the card too.
+const pluginCard = (s, rec, exclusive, tag = '') => {
   const m = rec.manifest, id = html(JSON.stringify(m.id)), script = s.scripts.find(x => x.id === m.id)
   const fits = !m.platforms?.length || m.platforms.includes(s.system) || m.platforms.includes('web'), on = fits && (rec.active || rec.enabled)
   const label = !fits ? '仅 ' + m.platforms.map(x => ({ windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android', ios: 'iOS' })[x]).filter(Boolean).join('、') : on && rec.asks.length ? '允许…' : exclusive ? (rec.active ? '使用中' : '使用') : on ? '已启用' : '启用'
   const official = rec.built_in, badge = rec.is_overridden ? '已修改' : official ? '' : '自定义', [note, bad] = pluginState(rec, script)
-  return `<div class="p-card ${exclusive && on ? 'on' : ''}" oncontextmenu="event.preventDefault();pluginMenu(${id})"><div class="p-head"><strong>${html(m.name)}</strong>${badge ? `<span class="p-badge">${badge}</span>` : ''}</div>
-    <p>${html(m.description)}</p><small${bad ? ' class="bad"' : ''}>${html(note)}</small>
+  return `<div class="p-card ${exclusive && on ? 'on' : ''}" oncontextmenu="event.preventDefault();pluginMenu(${id})"><div class="p-head"><strong>${html(m.name)}</strong>${badge ? `<span class="p-badge">${badge}</span>` : ''}${tag}</div>
+    <p>${html(m.description)}</p>${tag && m.author ? `<small>作者：<span data-raw>${html(m.author)}</span></small>` : ''}<small${bad ? ' class="bad"' : ''}>${html(note)}</small>
     <div class="p-do"><button class="btn ${on ? 'btn-accent' : ''}" ${fits ? '' : 'disabled'} onclick="usePlugin(${id})">${label}</button><button class="btn" onclick="editPluginById(${id})">${m.config?.script_file ? '编辑脚本' : '编辑'}</button>${script?.actions.length ? `<button class="btn" onclick="pluginAct(${id},${html(JSON.stringify(script.actions[0]))})">${html(script.actions[0])}</button>` : ''}<button class="icon-mini" title="更多" aria-label="更多" onclick="pluginMenu(${id})">${ICONS.more}</button></div></div>`
 }
 function pluginMenu(id) {
@@ -204,15 +237,26 @@ function pluginMenu(id) {
   if (script) items.push(...script.actions.map(name => [name, () => pluginAct(id, name)]), null, ['查看日志', () => showText('最近的输出', script.log.slice(-20).join('\n') || '还没有输出。脚本里用 console.log 输出内容。')])
   if (!onPhone()) items.push(null, ['打开所在位置', () => revealPlugin(id)])
   if (!rec.asks.length && rec.manifest.permissions.some(p => p.kind === 'programs')) items.push(['不再允许运行程序', () => sendCmd({ cmd: 'allow-program', plugin_id: id, allow: false })])
-  const own = snap.sidebar_groups.filter(g => g.own)
-  items.push(['放进分类', [...own.map(g => { const on = g.plugins.includes(id); return [g.label, () => categoryCmd('put', { id: g.id, plugin_id: id, on: !on }), on, FOLDER] }), null, ['新建分类…', () => newCategory(id)]], undefined, FOLDER], null)
+  items.push(placeItem(id), null)
   if (canPack(rec)) items.push(['打包成文件', () => savePlugin(id)], ['提交到插件市场…', () => marketSubmit(id)])
   if (rec.manifest.config?.script_file) items.push(['编辑清单', () => editPluginById(id, true)])
   if (rec.is_overridden || rec.built_in && rec.problem) items.push(['恢复默认', async () => { if (await sure(`把「${rec.manifest.name}」恢复成默认？名称、说明和它的设置都会还原。`)) sendCmd({ cmd: 'reset-plugin-override', plugin_id: id }) }])
   else if (!rec.built_in) items.push(['删除插件', async () => { if (await sure(`删除「${rec.manifest.name}」？文件会移到插件目录的 .removed 文件夹。`)) sendCmd({ cmd: 'remove-user-plugin', plugin_id: id }) }])
+  if (rec.built_in) items.push(['卸载插件…', async () => { if (await sure(`卸载「${rec.manifest.name}」？它的功能会停用，设置会保留，在插件市场里可以随时装回来。`)) { const r = await sendCmd({ cmd: 'remove-user-plugin', plugin_id: id }); if (r.ok) toast(r.message) } }])
   menu(rec.manifest.name, items)
 }
 const FOLDER = '<path d="M3.500 7A2 2 0 0 1 5.500 5h4l2 2.500h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>'
+/** The groups a plugin is shown in: one of the player, then those of the user. */
+const placesOf = id => snap.sidebar_groups.filter(g => g.plugins.includes(id))
+const movable = rec => !rec.built_in && groupOf(rec.manifest) !== 'source'
+/** Where it can go. In one group of the player at a time, and in any number of those of the user. */
+function placeItems(id) {
+  const rec = snap.plugins.find(p => p.manifest.id === id)
+  const auto = movable(rec) ? snap.sidebar_groups.filter(g => !g.own && g.id !== 'source').map(g => [g.label, () => categoryCmd('move', { plugin_id: id, to: g.id }).then(r => r.ok && toast(r.message)), g.plugins.includes(id)]) : []
+  return [...auto, null, ...snap.sidebar_groups.filter(g => g.own).map(g => { const on = g.plugins.includes(id); return [g.label, () => categoryCmd('put', { id: g.id, plugin_id: id, on: !on }), on, FOLDER] }), null, ['新建分类…', () => newCategory(id)]]
+}
+const placeItem = id => [movable(snap.plugins.find(p => p.manifest.id === id)) ? '移动到分类' : '放进分类', placeItems(id), undefined, FOLDER]
+const moveMenu = id => menu('移动到分类', placeItems(id))
 const revealPlugin = id => sendCmd({ cmd: 'reveal-plugin', plugin_id: id })
 // Groups the user makes. While `hubPick` all plugins are shown, to be put into the one on the page.
 let hubPick = false
@@ -273,13 +317,13 @@ const hubHtml = (s, group) => {
     return `<div class="page-h1"><span data-raw>${html(group.label)}</span><span class="p-actions"><button class="btn btn-accent" onclick="hubPick=false;hubText='';render()">完成</button></span></div>
       <p class="p-note" style="margin:-4px 0 16px">选择要放进这个分类的插件，可以在左边查找。插件仍在原来的分组，用法不变</p>
       <div class="p-pick">${found.sort((a, b) => at(a) - at(b)).map(p => { const on = group.plugins.includes(p.manifest.id)
-        return `<button class="p-row ${on ? 'on' : ''}" aria-pressed="${on}" onclick="categoryCmd('put',${html(JSON.stringify({ id: group.id, plugin_id: p.manifest.id, on: !on }))})"><i>${on ? line('<path d="m5 12.500 4.500 4.500L19 7.500"/>') : ''}</i><span class="p-main"><strong>${html(p.manifest.name)}</strong><small>${html(kind(p)?.label || '')}</small></span></button>` }).join('') || '<p class="p-note">没有找到这样的插件</p>'}</div>`
+        return `<button class="p-row ${on ? 'on' : ''}" aria-pressed="${on}" onclick="categoryCmd('put',${html(JSON.stringify({ id: group.id, plugin_id: p.manifest.id, on: !on }))})"><i>${on ? line('<path d="m5 12.500 4.500 4.500L19 7.500"/>') : ''}</i><span class="p-main"><strong>${html(p.manifest.name)}</strong><small>${html(placesOf(p.manifest.id)[0]?.label || '')}</small></span></button>` }).join('') || '<p class="p-note">没有找到这样的插件</p>'}</div>`
   }
   if (words) {
     return `<div class="page-h1"><span>查找插件</span></div><p class="p-note" style="margin:-4px 0 16px">${found.length ? `找到 ${found.length} 个插件` : '没有找到这样的插件'}</p><div class="p-grid">${found.map(rec => pluginCard(s, rec, kind(rec)?.exclusive)).join('')}</div>`
   }
   const note = group.own ? '自己建的分类。插件同时也在原来的分组里，用法不变' : { source: '各平台可以逐个开关，音源脚本在「管理音源」里排序和测试', theme: '同一时间使用其中一个。编辑后保存，立即生效', font: '整个界面的字体，同一时间使用其中一个。导入的字体文件会成为这里的插件，也能用在桌面歌词上', language: '同一时间使用其中一个。编辑后保存，立即生效；没有译文的内容保持原样', layout: '同一时间使用其中一个。编辑后保存，立即生效', 'audio-engine': '同一时间使用其中一个' }[group.id] || '可以用 JavaScript 开发自己的插件。编辑后保存，立即生效'
-  const members = s.plugins.filter(p => group.own ? group.plugins.includes(p.manifest.id) : groupOf(p.manifest) === group.id).sort((a, b) => a.built_in - b.built_in)
+  const members = s.plugins.filter(p => group.plugins.includes(p.manifest.id)).sort((a, b) => a.built_in - b.built_in)
   const make = group.id === 'source' ? `<button class="btn btn-accent" onclick="setPage('sources')">管理音源</button>` : group.own ? `<button class="btn btn-accent" onclick="hubPick=true;render()">添加插件…</button><button class="btn" onclick="openCreate()">新建插件</button><button class="btn" title="更多" onclick="categoryMenu('${group.id}')">更多</button>` : group.id === 'font' ? '<button class="btn btn-accent" onclick="pickFont()">选择字体…</button><button class="btn" onclick="openGuide()">开发文档</button>' : '<button class="btn btn-accent" onclick="openCreate()">新建插件</button><button class="btn" onclick="openGuide()">开发文档</button>'
   return `<div class="page-h1"><span ${group.own ? 'data-raw' : ''}>${html(group.label)}</span><span class="p-actions">${make}${button('刷新', { cmd: 'reload-user-plugins' })}</span></div><p class="p-note" style="margin:-4px 0 16px">${note}</p>
     <div class="p-grid">${members.map(rec => pluginCard(s, rec, kind(rec)?.exclusive)).join('') || '<p class="p-note">这个分类里还没有插件</p>'}</div>`
@@ -361,7 +405,8 @@ function soundCards(x) {
     slideRow('环绕一圈', 'turn', surround.turn, 1, 36, sound('surround')) + slideRow('声音距离', 'distance', surround.distance, 1, 30, sound('surround')))}
   ${!pitch.enabled ? disabled('升降调', 'dsp.pitch') : card('升降调', pitch.percent === 100 ? '' : button('重置', sound('pitch', { percent: 100 })),
     slideRow('音调', 'percent', pitch.percent, 50, 150, sound('pitch')) +
-    `<div class="set-row"><span class="p-note">倍速播放时保持原调</span>${button(pitch.keep ? '已开启' : '已关闭', sound('pitch', { keep: !pitch.keep }), { cls: pitch.keep ? 'btn-accent' : '' })}</div>`)}</div>`
+    `<div class="set-row"><span class="p-note">倍速播放时保持原调</span>${button(pitch.keep ? '已开启' : '已关闭', sound('pitch', { keep: !pitch.keep }), { cls: pitch.keep ? 'btn-accent' : '' })}</div>`)}</div>` + (snap.song_key.enabled ? card('歌曲调性', snap.playback.current_track ? `<button class="btn" onclick="openKey()">手动设置…</button>` : '',
+    `<p class="p-note" style="margin:0">${snap.playback.current_track ? `<b>${html(keyText(snap.song_key))}</b>　${snap.song_key.own && !snap.song_key.auto ? '手动设置' : '自动识别。不准的话可以手动改，改过的会记住'}` : '播放歌曲后自动识别，也可以手动设置'}</p>`) : '')
 }
 const soundBar = x => {
   const pick = (items, active, op, label) => `<label class="p-note">${label} <select class="tb-select" onchange="sendCmd(sound('${op}',{id:this.value}))">${items.map(i => `<option value="${html(i.id)}" ${i.id === active ? 'selected' : ''}>${html(i.name)}</option>`).join('')}</select></label>`
@@ -386,7 +431,6 @@ const ago = time => {
   const m = Math.floor((Date.now() - time) / 60000)
   return m < 1 ? '刚刚' : m < 60 ? `${m} 分钟前` : m < 1440 ? `${Math.floor(m / 60)} 小时前` : `${Math.floor(m / 1440)} 天前`
 }
-const syncConnect = () => sendCmd({ cmd: 'sync', action: { op: 'connect', host: document.getElementById('sync-host').value.trim(), code: document.getElementById('sync-code').value.trim() } })
 const syncServe = () => sendCmd({ cmd: 'sync', action: { op: 'serve', enabled: true, port: Number(document.getElementById('sync-port').value) } })
 const cloudSave = () => {
   const value = id => document.getElementById('cloud-' + id).value
@@ -437,7 +481,8 @@ let snapAt = 0
 const playingArt = (track, i) => {
   if (!track) return GRADS[i % GRADS.length]
   // Local covers come from this server, the address only tells songs apart.
-  const url = /^https?:/.test(track.cover) ? track.cover.replace(/^http:/, 'https:') : '/api/cover?song=' + encodeURIComponent(track.id)
+  const known = coverOf(track.cover)
+  const url = /^https?:/.test(known) ? known.replace(/^http:/, 'https:') : '/api/cover?song=' + encodeURIComponent(track.id)
   return `center/cover url("${new URL(url, location.href).href.replaceAll('"', '%22')}"), ${GRADS[i % GRADS.length]}`
 }
 let lyricPause = 0
@@ -579,7 +624,7 @@ function recordGroup(s) {
   const d = r.settings, set = key => [recordAct('set'), 'action.settings.' + key]
   return group('录音', [
     row('录音', button(r.on ? '停止录音' : '开始录音', recordAct('toggle'), { cls: r.on ? 'btn-accent' : '' }) + (r.on ? `<output data-recording data-raw>${recordTime(r)}</output>` : ''), r.on ? '正在录音' : r.error || '录下麦克风的人声、播放器的声音，或者两者都录。直播歌词和 K 歌里也有录音按钮'),
-    row('录什么', choose(d.what, RECORDS, ...set('what'))),
+    row('录什么', choose(d.what, RECORDS, ...set('what')), '录的是原始声音，不降噪，也不加效果。外放时麦克风会把歌再录一遍，戴耳机唱最清楚'),
     row('麦克风', `${r.on || r.testing ? micMeter : ''}<span data-mics data-raw>${choose(d.mic, micList(r), ...set('mic'))}</span>` + button(r.testing ? '停止' : '试音', recordAct('test', { on: !r.testing }), { off: r.on }), r.testing ? '对着麦克风说话，绿条会跟着动' : '录音、K 歌的音高和听歌识曲都用这一个'),
     d.what !== 'voice' && !onPhone() && row('音乐来自', choose(d.source, RECORD_SOURCES, ...set('source')), '只有播放器时，其他程序的声音不会录进去。在浏览器网页里发声时要选电脑的全部声音'),
     row('格式', choose(d.format, recordFormats(s), ...set('format')), 'FLAC、ALAC 和 WAV 是无损的，MP3 和 AAC 文件更小'),
@@ -588,6 +633,13 @@ function recordGroup(s) {
     d.what !== 'voice' && row('音乐音量', range(d.music, 0, 300, '%', ...set('music'))),
     !['music', 'voice'].includes(d.what) && row('人声提前', range(d.ahead, 0, 500, ' 毫秒', ...set('ahead')), '录出来人声比伴奏慢时调大，用蓝牙耳机时常常需要'),
   ])
+}
+// What devices share. Of sources and plugins single ones can be left out.
+const SYNC_KINDS = [['list', '歌单', ''], ['dislike', '不喜欢的歌曲', ''], ['settings', '设置', '选方向同步时才复制，之后两台各用各的'], ['source', '自定义音源', '互相补上缺少的音源和新版本'], ['plugin', '自己安装的插件', '主题、布局、字体和脚本插件']]
+const syncThings = kind => snap.plugins.filter(p => !p.built_in && (groupOf(p.manifest) === 'source') === (kind === 'source') && ['source', 'plugin'].includes(kind)).map(p => [`${kind}:${kind === 'source' ? p.manifest.name : p.manifest.id}`, p.manifest.name])
+function syncPick(kind) {
+  const out = snap.sync.left_out
+  menu(kind === 'source' ? '同步哪些音源' : '同步哪些插件', syncThings(kind).map(([one, name]) => { const on = !out.includes(one); return [name, () => sendCmd({ cmd: 'sync', action: { op: 'pick', one, enabled: !on } }).then(() => syncPick(kind)), on] }), { plain: true })
 }
 const singKeys = s => {
   const n = semitones(), turn = v => sound('pitch', { percent: Math.round(100 * 2 ** (v / 12)) })
@@ -839,15 +891,21 @@ const finderPanel = d => {
 }
 const keyAct = (op, args = {}) => ({ cmd: 'song-key', action: { op, ...args } })
 const keyNow = d => { const ms = snap.playback.position_ms; let i = d.segments.length ? 0 : -1; d.segments.forEach((x, n) => { if (x.at_ms <= ms) i = n }); return i }
-const keyTag = d => {
-  const now = d.enabled ? d.segments[keyNow(d)] : null, text = now ? now.name : d.busy ? '识别调性…' : d.open || d.error ? '调性' : ''
-  return text && snap.playback.current_track ? button(text, keyAct(d.open ? 'close' : 'open'), { cls: 'lyr-key' + (d.open ? ' on' : '') }) : ''
+const keyText = d => { const now = d.segments[keyNow(d)]; return now ? now.name : d.busy ? '识别调性…' : '歌曲调性' }
+const keyTag = (d, cls = 'lyr-key') => d.enabled && snap.playback.current_track ? button(keyText(d), keyAct(d.open ? 'close' : 'open'), { cls: cls + (d.open ? ' on' : '') }) : ''
+/** Opens the settings of the key from anywhere: at the button in the bar, or on the page of the lyrics if the bar has none. */
+function openKey() {
+  const at = document.querySelector('.lcd-key[data-key]')
+  if (!compact() && at?.offsetWidth && page !== 'lyrics') return showKey(true)
+  if (page !== 'lyrics') toggleLyricsStage()
+  phoneWords = true
+  sendCmd(keyAct('open'))
 }
 /** What the playing song has in the bar: its key and the heart. */
 const lcdMore = t => {
   if (!t) return ''
   const d = snap.song_key, now = d.segments[keyNow(d)], kept = isKept(snap.playback)
-  return (filmHas(snap) ? `<button class="lcd-key ${snap.video.on && page === 'lyrics' ? '' : 'none'}" title="看这首歌的视频，声音不会断" onclick="showFilm(!(snap.video.on&&page==='lyrics'))">视频</button>` : '') + (d.enabled ? `<button class="lcd-key ${now ? '' : 'none'}" title="歌曲调性" onclick="showKey()">${now ? html(now.name.slice(0, -3)) : d.busy ? '识别中' : '调性'}</button>` : '')
+  return (filmHas(snap) ? `<button class="lcd-key ${snap.video.on && page === 'lyrics' ? '' : 'none'}" title="看这首歌的视频，声音不会断" onclick="showFilm(!(snap.video.on&&page==='lyrics'))">视频</button>` : '') + (d.enabled ? `<button class="lcd-key ${now ? '' : 'none'}" data-key title="歌曲调性，点击可以手动设置" onclick="compact()?openKey():showKey()">${now ? html(now.name.slice(0, -3)) : d.busy ? '识别中' : '调性'}</button>` : '')
     + `<button class="icon-mini ${kept ? 'liked' : ''}" title="收藏到…" aria-label="收藏到…" aria-haspopup="menu" onclick="collect()"><svg width="17" height="17" viewBox="0 0 24 24" fill="${kept ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">${HEART}</svg></button>`
 }
 /** The settings of the key, below the button in the bar. On the page of the lyrics they have a place of their own. */
@@ -866,7 +924,7 @@ function showKey(on = !keyPop.on) {
   } else { keyPop.box.remove(); keyPop.box = null }
 }
 function drawKey() {
-  const from = document.querySelector('.lcd-key'), box = keyPop.box
+  const from = document.querySelector('.lcd-key[data-key]'), box = keyPop.box
   if (!box) return
   if (!from || !from.offsetWidth || !snap.playback.current_track) return showKey(false)
   // A slider that is being moved stays as it is.
@@ -912,21 +970,22 @@ const PLATFORM_ICON = '<circle cx="12" cy="8" r="4"/><path d="M4 20.500c1-4.200 
 const NOTE_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
 const keyPanel = (d, shut = button('完成', keyAct('close'))) => {
   const ms = snap.playback.position_ms, time = v => `${Math.floor(v / 60000)}:${String(Math.floor(v / 1000) % 60).padStart(2, '0')}`
-  const now = d.segments[keyNow(d)], own = d.segments[d.selected], minor = !!own?.minor
-  const origin = { user: '自己设置', library: '来自内置曲库' }[d.origin] || `自动识别 · 可信度 ${now?.sure}%`
-  const about = now ? `${now.camelot} · ${origin}${d.shift ? ` · 变调 ${d.shift > 0 ? '+' : ''}${d.shift}` : ''}` : d.busy ? '整首歌听完只要几秒' : d.error || '也可以直接在下面选择'
+  const now = d.segments[keyNow(d)], own = d.segments[d.selected], minor = !!own?.minor, hand = d.own && !d.auto
+  const origin = { user: '手动设置', library: '来自内置曲库' }[d.origin] || `自动识别 · 可信度 ${now?.sure}%`
+  const about = now ? `${now.camelot} · ${origin}${d.shift ? ` · 变调 ${d.shift > 0 ? '+' : ''}${d.shift}` : ''}` : d.busy ? '整首歌听完只要几秒' : d.error || '不等识别也可以在下面手动设置'
   const pick = (label, on, op, args) => button(label, keyAct(op, args), { cls: on ? 'on' : '' })
   return `<div class="talk find"><div class="find-top"><strong>歌曲调性</strong>${shut}</div>
     <div class="key-now"><b>${html(now ? now.name : d.busy ? '正在识别…' : d.error ? '没有结果' : '等待歌曲缓冲完')}</b><small>${html(about)}</small></div>
+    <div class="key-mode" role="group" aria-label="使用哪一个">${[['自动识别', false], ['手动设置', true]].map(([n, own]) => `<button class="${own === hand ? 'on' : ''}" aria-pressed="${own === hand}" data-cmd="${html(JSON.stringify(keyAct('use', { own })))}">${n}</button>`).join('')}</div>
+    <p class="key-hint">${hand ? d.hand_over ? '已记住，以后播放这首歌都用你设置的调，Auto-Tune 也用它' : '已记住，以后播放这首歌都用你设置的调' : d.own ? '这首歌现在用自动识别的结果，你设置的调还留着' : '改过的调会记住，以后播放这首歌都用它'}</p>
     <div class="key-mode" role="group" aria-label="歌曲调性">${[['整首统一', true], ['分段设置', false]].map(([n, on]) => `<button class="${on === d.whole ? 'on' : ''}" aria-pressed="${on === d.whole}" data-cmd="${html(JSON.stringify(keyAct('whole', { on })))}">${n}</button>`).join('')}</div>
-    ${d.own ? `<div class="key-mode" role="group" aria-label="使用哪一个">${[['我设置的', true], ['自动识别', false]].map(([n, own]) => `<button class="${own === !d.auto ? 'on' : ''}" aria-pressed="${own === !d.auto}" data-cmd="${html(JSON.stringify(keyAct('use', { own })))}">${n}</button>`).join('')}</div>` : ''}
-    <p class="key-hint">${!d.own ? '改过的调会记住，以后播放这首歌都用它' : d.auto ? '这首歌现在用自动识别的结果，你设置的调还留着' : '已记住，以后播放这首歌都用你设置的调'}</p>
     ${d.whole ? '<p class="key-hint">整首歌用同一个调，Auto-Tune 中途不会换调</p>' : ''}
     ${d.whole ? '' : `<div class="find-tabs">${d.segments.map((x, i) => pick(`${time(x.at_ms)}  ${x.name.slice(0, -3)}`, i === d.selected, 'select', { index: i })).join('')}${button('+ 从现在分段', keyAct('split'))}</div>`}
     ${d.segments.length > 1 ? `<div class="find-tabs">${button('删除这一段', keyAct('remove', { index: d.selected }))}${d.selected ? button('提前 1 秒', keyAct('move', { at_ms: Math.max(0, own.at_ms - 1000) })) + button('延后 1 秒', keyAct('move', { at_ms: own.at_ms + 1000 })) : ''}</div>` : ''}
+    <p class="key-hint"><b>${hand ? '我的调' : '改成手动'}</b>　点一个音名，再选大调或小调</p>
     <div class="key-notes">${NOTE_NAMES.map((n, i) => pick(n, own?.note === i, 'note', { note: i, minor })).join('')}</div>
     <div class="key-notes two">${['大调', '小调'].map((n, i) => pick(n, own && minor === !!i, 'note', { note: own?.note ?? 0, minor: !!i })).join('')}</div>
-    <div class="find-tabs">${button('重新识别', keyAct('listen'))}${d.own ? button('删除我设置的', keyAct('restore')) : ''}</div>
+    <div class="find-tabs">${hand ? '' : button('重新识别', keyAct('listen'))}${d.own ? button('删除我设置的', keyAct('restore')) : ''}</div>
     <div class="find-top key-sync"><div><b>同步给 Auto-Tune</b><small>${!d.hand_over ? '播放时把调性告诉机架里的 Auto-Tune' : d.retune_to ? `修音速度 ${d.retune}（0 最硬）· MIDI 控制器 14 · ${html(d.retune_to)}` : '没有 MIDI 输出，修音速度要在 Auto-Tune 里调'}</small></div>${toggle(d.hand_over, keyAct('set'), 'action.hand_over')}</div>
     ${d.hand_over && d.retune_to ? range(d.retune, 0, 100, '', keyAct('set'), 'action.retune') : ''}</div>`
 }
@@ -1021,7 +1080,7 @@ const toggle = (on, cmd, path) => `<input type="checkbox" class="switch" ${on ? 
 const choose = (now, items, cmd, path) => `<select class="tb-select" ${send(cmd, path)}>${items.map(([v, name]) => `<option value="${html(v)}" ${String(v) === String(now) ? 'selected' : ''}>${html(name)}</option>`).join('')}</select>`
 const range = (now, min, max, unit, cmd, path) => `<input type="range" min="${min}" max="${max}" value="${now}" ${send(cmd, path)} data-unit="${unit}"><output>${now}${unit}</output>`
 const entry = (now, hint, cmd, path) => `<input class="p-input" value="${html(now)}" placeholder="${html(hint)}" ${send(cmd, path)}>`
-const row = (name, control, note = '') => `<div class="s-row${name.startsWith('　') ? ' sub' : ''}"><div><span>${html(name)}</span>${note ? `<small>${html(note)}</small>` : ''}</div><div class="p-actions">${control}</div></div>`
+const row = (name, control, note = '') => `<div class="s-row${name.startsWith('　') ? ' sub' : ''}${/class="p-input|<\/select><button/.test(control) ? ' wide' : /<\/(button|a)>\s*<(button|a)/.test(control) ? ' many' : ''}"><div><span>${html(name)}</span>${note ? `<small>${html(note)}</small>` : ''}</div><div class="p-actions">${control}</div></div>`
 const group = (title, rows) => `<div class="s-head">${html(title)}</div><div class="s-card">${rows.filter(Boolean).join('')}</div>`
 document.addEventListener('change', async event => {
   const input = event.target
@@ -1139,6 +1198,7 @@ function songMenu(ids) {
   if (ownList() || platformList()) items.push(['从歌单移除', () => removeTracks(ids)])
   if (/^native:(?!history)/.test(snap.active_playlist_id)) items.push(['调整位置…', async () => { const n = parseInt(await ask('移到第几位', snap.tracks.indexOf(t) + 1, 'type="number" min="1"')); if (n > 0) many('place', { position: n })() }])
   items.push(null)
+  if (one && t.id === snap.playback.current_track?.id && snap.song_key.enabled) items.push(['歌曲调性…', () => openKey()])
   if (local && one && pluginOn('dsp.wav-converter')) items.push(['转换格式…', () => convertTrack(t.id)])
   if (!local && pluginOn('integration.downloader')) items.push(['下载…', () => downloadTracks(ids)])
   if (one) {
@@ -1175,7 +1235,7 @@ function loadList() {
   input.onchange = async() => {
     const d = await (await fetch('/api/import-list?have=' + have(), { method: 'POST', body: input.files[0] })).json()
     if (d.snapshot) { ++revision; take(d.snapshot); render() }
-    toast(d.ok ? d.message : '提示: ' + d.error)
+    toast(d.ok ? d.message : d.error)
   }
   input.click()
 }
@@ -1282,7 +1342,7 @@ function themeSettings(s) {
 async function openLink(input) {
   const link = input.value.trim()
   if (!link) return
-  const goes = /^lxmusic:\/\/music\/search[/?]/.test(link) ? 'search' : /^lxmusic:\/\/songlist\//.test(link) ? 'library' : ''
+  const goes = /^lxmusic:\/\/music\/search[/?]/.test(link) ? 'search' : /^lxmusic:\/\/songlist\//.test(link) ? 'library' : link.startsWith(JOIN) ? 'sync' : ''
   if ((await sendCmd({ cmd: 'open-link', link })).ok && goes) setPage(goes)
 }
 const optionFlag = s => (name, key, note) => row(name, toggle(s.options[key], options(), 'action.settings.' + key), note)
@@ -1547,10 +1607,44 @@ const SETTINGS = {
       row('导入本地音乐', `<span class="path-field">${entry('', '输入文件夹，回车导入', { cmd: 'import-local-paths' }, 'paths.0')}<button class="btn" onclick="addLocal()">选择…</button></span>`, '选择运行 LX Music 的设备上的文件夹或歌曲'),
       row('设备同步与备份', '<button class="btn" onclick="setPage(\'sync\')">打开</button>'),
     ]) + foliaSettings(s) + group('关于', [
-      row(`LX Music 原生版 ${s.version}`, `<a class="btn" href="${SITE}" target="_blank" rel="noopener">项目主页</a><a class="btn" href="${SITE}/releases" target="_blank" rel="noopener">下载新版本</a><a class="btn" href="${SITE}/issues" target="_blank" rel="noopener">反馈问题</a>`, '预览版 · Apache License 2.0'),
+      ...updateRows(s),
+      row(`LX Music 原生版 ${s.version}`, `<a class="btn" href="${SITE}" target="_blank" rel="noopener">项目主页</a>${s.update?.enabled ? '' : `<a class="btn" href="${SITE}/releases" target="_blank" rel="noopener">下载新版本</a>`}<a class="btn" href="${SITE}/issues" target="_blank" rel="noopener">反馈问题</a>`, '预览版 · Apache License 2.0'),
       row('声明', '', '非官方的个人分支，与 LX Music 原作者无关。播放器本身不提供音频、歌词和封面，代码由 AI 编程助手完成。'),
     ])
   },
+}
+
+const updateCmd = op => ({ cmd: 'update', action: { op } })
+/** Whether there is a new version of the player, and what to do about it. */
+function updateRows(s) {
+  const u = s.update
+  if (!u?.enabled) return []
+  const page = `<a class="btn" href="${html(/^https:\/\//.test(u.page) ? u.page : SITE + '/releases')}" target="_blank" rel="noopener">打开发布页</a>`, check = button('检查更新', updateCmd('check'))
+  const size = u.megabytes ? ` · ${u.megabytes} MB` : '', here = u.kind === 'android' && onPhone() && inApp
+  const [note, act] = {
+    checking: ['正在检查…', ''], latest: [`${u.now} · 已经是最新版本`, check], unpublished: [`${u.now} · 还没有发布可以自动更新的版本`, check + page], failed: [u.note, button('重试', updateCmd(u.title ? 'download' : 'check')) + page],
+    found: u.kind ? [`有新版本：${u.title}${size}`, button('下载并安装', updateCmd('download'), { cls: 'btn-accent' }) + page] : [`有新版本：${u.title}`, page],
+    loading: [`正在下载 ${u.title} · ${u.percent}%`, button('取消', updateCmd('cancel'))],
+    ready: [`${u.title} 已经下载好`, here ? '<button class="btn btn-accent" onclick="fetch(\'/api/window?do=install-update\',{method:\'POST\'})">安装</button>' : u.kind === 'android' ? '' : `<button class="btn btn-accent" onclick="updateNow()">重启并更新</button>`],
+  }[u.state] || [u.now, check]
+  return [
+    row('软件更新', act, note), ['found', 'loading', 'ready'].includes(u.state) && u.notes && row('更新内容', '', u.notes.replace(/\n/g, ' · ')),
+    row('有新版本时', choose(s.options.update, u.kind && u.kind !== 'android' ? [['auto', '自动下载，退出时装好'], ['tell', '只提醒'], ['off', '不检查']] : [...(u.kind ? [['auto', '自动下载']] : []), ['tell', '提醒我'], ['off', '不检查']], options(), 'action.settings.update'), '安装包走插件市场的下载线路，国内国外都能下。核对过签名和校验值才会安装'),
+    pluginOn('integration.plugin-market') && row('插件有新版本时', button('检查', { cmd: 'market', action: { op: 'check' } }) + choose(s.options.plugin_update, PLUGIN_NEWS, options(), 'action.settings.plugin_update'), '每 12 小时在插件市场查一次。新版本要更多权限时，总会先问你'),
+    pluginOn('integration.plugin-market') && row('下载线路', '<button class="btn" onclick="openLines()">管理…</button>', 'GitHub 连不上时换用的镜像站，可以自己添加和测速'),
+  ]
+}
+/** The player goes away for a moment and comes back as the new version. */
+async function updateNow() {
+  if (!await sure('重启并更新？播放会停几秒，歌单和设置都保留。')) return
+  const old = snap.update.now, r = await sendCmd(updateCmd('install'))
+  if (!r.ok) return
+  toast('正在更新，马上回来…')
+  for (let i = 0; i < 60; i++) {
+    await new Promise(done => setTimeout(done, 1000))
+    const s = await fetch('/api/snapshot').then(r => r.json()).catch(() => null)
+    if (s && s.update.now !== old) return location.reload()
+  }
 }
 
 const SITE = 'https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced'
@@ -1628,7 +1722,7 @@ const PAGES = {
     const chip = t => `<button class="pill-btn ${t.id === v.tag.id ? 'on' : ''}" data-id="${html(t.id)}" onclick="pickCategory(this.dataset.id)">${html(t.name)}</button>`
     const head = heading('歌单广场', '', `<input id="extPlInput" placeholder="粘贴歌单链接" class="p-input" style="width:230px"/><button class="btn btn-accent" onclick="sendCmd({cmd:'import-online-playlist',input:document.getElementById('extPlInput').value});setPage('library')">打开</button>`)
     if (!v.sources.length) return head + disabled('音乐平台', 'source.netease-public')
-    const bar = `<div class="plaza-bar">${seg(v.sources, v.source, 'source')}${v.sorts.length > 1 ? seg(v.sorts, v.sort, 'sort') : ''}<select class="tb-select" aria-label="排序" style="margin-left:auto" onchange="plazaCmd('open',{order:this.value})">${v.orders.map(o => `<option value="${o.id}" ${o.id === v.order ? 'selected' : ''}>${html(o.name)}</option>`).join('')}</select></div>`
+    const bar = `<div class="plaza-bar">${seg(v.sources, v.source, 'source')}<div class="plaza-sort">${v.sorts.length > 1 ? seg(v.sorts, v.sort, 'sort') : ''}<select class="tb-select" aria-label="排序" onchange="plazaCmd('open',{order:this.value})">${v.orders.map(o => `<option value="${o.id}" ${o.id === v.order ? 'selected' : ''}>${html(o.name)}</option>`).join('')}</select></div></div>`
     const toggle = `<button class="pill-btn ${plazaAll || v.tag.id ? 'on' : ''}" onclick="plazaAll=!plazaAll;render()">${html(plazaAll || !v.tag.name ? '全部分类' : v.tag.name)} ${plazaAll ? '▴' : '▾'}</button>`
     if (plazaAll) {
       return head + bar + `<div class="plaza-tags">${toggle}</div><div class="plaza-tags">${chip({ id: '', name: '全部歌单' })}</div>` + (v.groups.map(g => `<div class="plaza-group"><span>${html(g.name)}</span><div class="plaza-tags">${g.tags.map(chip).join('')}</div></div>`).join('') || '<p class="p-note">正在加载分类…</p>')
@@ -1655,11 +1749,11 @@ const PAGES = {
     const picture = filmOn(s) && !singing
     return `<div class="lyr ${phoneWords || panel ? 'words' : ''} ${singing ? 'sing' : ''} ${picture ? film.wide && !panel ? 'film-on wide' : 'film-on' : ''}"><div class="lyr-bg" style="background:${html(art)}"></div>
       <div class="lyr-top">${compact() ? `<button class="lyr-icon" aria-label="收起" onclick="toggleLyricsStage()">${line('<path d="m5.500 9 6.500 6.500L18.500 9"/>')}</button><span></span>${
-        talk.open ? button('完成', { cmd: 'comments', action: { op: 'close' } }) : ''}<button class="lyr-icon" aria-label="更多" onclick="playingMenu()">${line('<path d="M5 12h.01M12 12h.01M19 12h.01"/>')}</button>` : `<button class="btn" title="收起" aria-label="收起" onclick="toggleLyricsStage()" style="width:34px;padding:0;display:grid;place-items:center">${line('<path d="m5.500 9 6.500 6.500L18.500 9"/>')}</button><span></span>
+        talk.open ? button('完成', { cmd: 'comments', action: { op: 'close' } }) : keyTag(s.song_key, 'lyr-tune')}<button class="lyr-icon" aria-label="更多" onclick="playingMenu()">${line('<path d="M5 12h.01M12 12h.01M19 12h.01"/>')}</button>` : `<button class="btn" title="收起" aria-label="收起" onclick="toggleLyricsStage()" style="width:34px;padding:0;display:grid;place-items:center">${line('<path d="m5.500 9 6.500 6.500L18.500 9"/>')}</button><span></span>
         ${talk.enabled ? on('评论', talk.open, { cmd: 'comments', action: { op: talk.open ? 'close' : 'open' } }) : ''}${picture && s.video.qualities.length > 1 ? `<button class="btn" title="画质" onclick="filmQuality()">${html(s.video.quality || '画质')}</button>` : ''}${s.video.enabled && s.video.available ? `<button class="btn ${picture ? 'on' : ''}" title="${picture ? '只听声音' : '看这首歌的视频，声音不会断'}" onclick="showFilm(${!picture})">视频</button>` : ''}${cur && find.enabled ? on('换歌词', find.open && !talk.open, finderAct(find.open ? 'close' : 'open')) : ''}${choose(view, views(), options(), 'action.settings.lyric_view').replace('<select', '<select aria-label="显示方式"')}${on('译文', p.show_translation, { cmd: 'toggle-lyric-translation' })}${on('罗马音', p.show_roman, { cmd: 'toggle-lyric-roman' })}
         ${move('-' + secs(step), -step)}<button class="btn join ${p.lyric_offset_ms ? 'on' : ''}" title="歌词时间：填写秒数，或选择每次移动多少" onclick="lyricTimeMenu()">${p.lyric_offset_ms ? secs(p.lyric_offset_ms, true) + ' 秒' : '时间'}</button>${move('+' + secs(step), step)}${document.fullscreenEnabled ? '<button class="btn" onclick="fullLyrics()">' + (full.on ? '退出全屏' : '全屏') + '</button>' : ''}`}</div>
       <div class="lyr-body"><div class="lyr-song">${picture ? `<div class="lyr-film" style="background:${html(art)};aspect-ratio:${film.ratio || 16 / 9}" title="${full.on ? '' : film.wide ? '显示歌词' : '放大画面'}" onclick="filmClick(event)"></div>` : `<div class="lyr-art" aria-label="封面" style="background:${html(art)}" onclick="toggleLyricsStage()"></div>`}
-        <strong>${html(cur ? cur.title : 'LX Music')}</strong><small>${html(cur ? [cur.artist, cur.album].filter(Boolean).join(' — ') : '还没有播放歌曲')}</small>${keyTag(s.song_key)}${pluginOn('lyrics.visualizer') ? '<canvas class="lyr-bars"></canvas>' : ''}</div>${right}${nowKeys(p)}</div></div>`
+        <strong>${html(cur ? cur.title : 'LX Music')}</strong><small>${html(cur ? [cur.artist, cur.album].filter(Boolean).join(' — ') : '还没有播放歌曲')}</small>${compact() ? '' : keyTag(s.song_key)}${pluginOn('lyrics.visualizer') ? '<canvas class="lyr-bars"></canvas>' : ''}</div>${right}${nowKeys(p)}</div></div>`
   },
   sources(s) {
     const d = s.sources
@@ -1670,7 +1764,7 @@ const PAGES = {
       off: '已停用', unknown: '使用时自动启动', starting: '正在启动…', failed: `启动失败：${x.error}`,
       ready: x.running ? `运行中 · ${(x.memory_kb / 1024).toFixed(1)} MB` : '就绪，闲置时已释放内存',
     })[x.phase]
-    const card = (x, i) => `<div class="set-card"><div class="set-row"><div class="p-main"><strong>${i + 1}. ${html(x.name)}${x.id === first ? '（优先）' : ''}</strong>
+    const card = (x, i) => `<div class="set-card"><div class="set-row"><div class="p-main"><strong><span data-raw>${i + 1}. ${html(x.name)}</span>${x.id === first ? ' <span class="p-first">优先</span>' : ''}</strong>
         <small>${html([x.version && `v${x.version.replace(/^v/i, '')}`, x.author, state(x)].filter(Boolean).join(' · '))}</small></div>
         <div class="p-actions">${button('↑', act('move', { id: x.id, delta: -1 }), { off: i === 0 })}${button('↓', act('move', { id: x.id, delta: 1 }), { off: i === d.scripts.length - 1 })}
         ${button(x.enabled ? '停用' : '启用', { cmd: 'toggle-plugin', plugin_id: x.id }, { cls: x.enabled ? '' : 'btn-accent' })}</div></div>
@@ -1681,6 +1775,7 @@ const PAGES = {
         ${x.enabled ? button(x.id === first ? '不再优先使用' : '优先使用', { cmd: 'set-active-lx-source', source_id: x.id === first ? 'auto' : x.id }) + button('立即启动', act('start', { id: x.id })) : ''}
         ${button(x.alerts ? '不再提醒新版本' : '有新版本时提醒', act('alerts', { id: x.id, enabled: !x.alerts }))}
         <button class="btn" onclick="saveFile('what=source&id=${encodeURIComponent(x.id)}')">导出脚本…</button>
+        <button class="btn" onclick="savePlugin(${html(JSON.stringify(x.id))})">打包成文件</button><button class="btn" onclick="marketSubmit(${html(JSON.stringify(x.id))})">提交到插件市场…</button>
         ${x.url ? button('重新下载', { cmd: 'import-lx-source-online', url: x.url }) : ''}
         ${onPhone() ? '' : button('打开所在位置', { cmd: 'reveal-plugin', plugin_id: x.id })}
         ${button('删除', { cmd: 'remove-user-plugin', plugin_id: x.id }, { ask: `删除音源「${x.name}」？脚本会移到插件目录的 .removed 文件夹。` })}</div></details></div>`
@@ -1693,7 +1788,7 @@ const PAGES = {
         ${t.running ? button('停止', act('stop-test')) : '<button class="btn btn-accent" onclick="testSources([])">测试已启用的音源</button>'}</div></div>
       ${t.running ? `<span class="p-note">${html(t.now)}（${t.done} / ${t.total}）</span><progress max="${t.total}" value="${t.done}" style="width:100%"></progress>`
         : `<span class="p-note">填歌名，或「歌名 歌手」，没填的平台会跳过。会逐档请求地址并读取文件开头，核对真实音质。</span>
-      <div class="p-grid">${['wy', 'tx', 'kg', 'kw', 'mg'].map(id => `<label class="p-note">${PLATFORM_NAMES[id]}<input class="p-input" style="width:100%;margin-top:4px" value="${html(sourceWords[id] || '')}" oninput="sourceWords.${id}=this.value"></label>`).join('')}</div>`}</div>`
+      <div class="p-grid">${['wy', 'tx', 'kg', 'kw', 'mg'].map(id => `<label class="p-note p-field">${PLATFORM_NAMES[id]}<input class="p-input" value="${html(sourceWords[id] || '')}" oninput="sourceWords.${id}=this.value"></label>`).join('')}</div>`}</div>`
     const got = r => r.kind === 'pass' ? html(r.got) : r.kind === 'less' ? `<span style="color:var(--accent)">降级为 ${html(r.got || '较低音质')}</span>`
       : r.kind === 'unknown' ? '无法确认' : r.kind === 'unsupported' ? '—' : '<span style="color:var(--accent)">获取失败</span>'
     const blocks = t.blocks.map(b => `<div class="set-card"><div class="set-row"><div class="p-main"><strong>${html([b.script, b.label].filter(Boolean).join(' · '))}</strong><small>${html([b.song, b.summary].filter(Boolean).join('　'))}</small></div>
@@ -1706,7 +1801,7 @@ const PAGES = {
     const w = s.cloud
     const cloudAct = (op, args = {}) => ({ cmd: 'cloud', action: { op, ...args } })
     const cloud = w.enabled ? `<div class="set-card"><div class="set-row"><strong>WebDAV 云端</strong>${w.url ? button(w.auto ? '关闭自动同步' : '开启自动同步', cloudAct('auto', { enabled: !w.auto })) : ''}</div>
-      <span class="p-note">${html(!w.url ? '把歌单保存在自己的网盘或 NAS，不需要两台设备同时在线' : w.busy ? '正在同步…' : w.message || (w.last_sync ? `上次同步 ${ago(w.last_sync)}` : '尚未同步歌单'))}</span>
+      <span class="p-note">${html(!w.url ? '歌单存在自己的网盘或 NAS，不用两台同时在线' : w.busy ? '正在同步…' : w.message || (w.last_sync ? `上次同步 ${ago(w.last_sync)}` : '尚未同步歌单'))}</span>
       ${w.url ? `<div class="p-actions">${button('立即同步', cloudAct('sync'), { cls: 'btn-accent', off: w.busy })}
         ${button('覆盖云端', cloudAct('upload'), { off: w.busy, ask: '云端的全部歌单会换成本机的歌单，确定吗？' })}
         ${button('覆盖本机', cloudAct('download'), { off: w.busy, ask: '本机的全部歌单会换成云端的歌单，当前歌单会先备份。确定吗？' })}
@@ -1724,21 +1819,12 @@ const PAGES = {
     const choice = c ? `<div class="set-card"><strong>与「${html(c.device)}」首次同步${c.kind === 'list' ? '歌单' : '不喜欢的歌曲'}，两边都有内容</strong>
       <span class="p-note">合并会保留两边内容并去重，覆盖会替换其中一边。操作前自动备份。</span>
       <div class="p-actions">${SYNC_MODES.slice(0, c.kind === 'list' ? 6 : 4).map(([mode, label], i) => button(label, act('choose', { mode }), { cls: i ? '' : 'btn-accent' })).join('')}${button('取消同步', act('choose', { mode: 'cancel' }))}</div></div>` : ''
-    const on = d.role === 'server'
-    const server = `<div class="set-card"><div class="set-row"><strong>让其他设备连接本机</strong>${on ? button('关闭', act('serve', { enabled: false })) : ''}</div>
-      ${on && d.running ? `<div class="p-code-text">${html(d.code)}</div><span class="p-note">连接码，每台设备只需输入一次。数据以明文传输，请只在可信的网络中开启。</span>
-        ${d.addresses.map(ip => `<code>http://${html(ip)}:${d.port}</code>`).join('')}<div class="p-actions">${button('更换连接码', act('refresh-code'))}</div>`
-      : on ? `<span class="p-note">${html(d.message || '正在启动…')}</span>` : ''}
-      ${on && d.running ? '' : `<div class="p-actions"><input id="sync-port" class="p-input" type="number" min="1" max="65535" aria-label="端口" value="${d.port}"><button class="btn btn-accent" onclick="syncServe()">开启</button></div>`}
-      ${on ? d.devices.map(x => `<div class="p-row"><div class="p-main"><strong>${html(x.name)}</strong><small>${x.mobile ? '手机' : '电脑'} · ${x.connected ? '已连接' : `上次连接 ${ago(x.last)}`}</small></div>
-        ${button('移除', act('remove-device', { id: x.id }), { ask: `移除「${x.name}」？再次连接需要新的连接码。` })}</div>`).join('') : ''}</div>`
-    const client = `<div class="set-card"><strong>连接到另一台设备</strong>${d.role === 'client' ? `<span class="p-note">${html(d.running && !d.message ? `已连接「${d.server}」` : d.message)}</span>` : ''}
-      <div class="p-actions"><input id="sync-host" class="p-input" aria-label="地址" placeholder="http://192.168.1.10:23332" value="${html(d.host)}" style="flex:1">
-      <input id="sync-code" class="p-input" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="连接码" placeholder="连接码">
-      <button class="btn btn-accent" onclick="syncConnect()">连接</button>${d.role === 'client' ? button('断开', act('disconnect')) : ''}</div></div>`
+    const what = `<div class="set-card"><strong>同步内容</strong>${SYNC_KINDS.map(([id, name, note]) => { const on = d.kinds.includes(id), all = syncThings(id)
+      return `<div class="set-row"><div class="sync-what"><span>${name}</span><small>${note}</small></div><span class="p-actions">${on && all.length ? `<button class="btn" onclick="syncPick('${id}')">选择…</button>` : ''}<input type="checkbox" class="switch" aria-label="${name}" ${on ? 'checked' : ''} onchange="sendCmd({cmd:'sync',action:{op:'share',kind:'${id}',enabled:this.checked}})"></span></div>` }).join('')}
+      <span class="p-note">设置、音源和插件加密传输，只在新版播放器之间同步，两台都要打开。一台上删除，不影响另一台。</span></div>`
     const history = d.history.length ? `<div class="set-card"><strong>同步前的备份</strong>${d.history.map(k => `<div class="p-row"><div class="p-main"><strong>${html(k.reason)}</strong>
-      <small>${ago(k.id)} · ${k.lists} 个歌单 · ${k.songs} 首歌曲</small></div>${button('恢复', act('restore', { id: k.id }), { ask: '恢复到这个备份？已连接的设备也会随之更改，当前内容会先备份。' })}</div>`).join('')}</div>` : ''
-    return heading('设备同步', '歌单和不喜欢的歌曲在设备之间保持一致') + choice + server + client + cloud + history
+      <small>${ago(k.id)} · ${k.settings ? '设置' : `${k.lists} 个歌单 · ${k.songs} 首歌曲`}</small></div>${button('恢复', act('restore', { id: k.id }), { ask: k.settings ? '恢复这份设置？只改这台设备，当前设置会先备份。' : '恢复到这个备份？已连接的设备也会随之更改，当前内容会先备份。' })}</div>`).join('')}</div>` : ''
+    return heading('设备同步', '在设备之间保持一致，内容可以自己选') + syncAsked(d) + choice + syncServer(d) + syncClient(d) + syncDevices(d) + what + cloud + history
   },
   accounts(s) {
     const data = s.accounts
@@ -1961,10 +2047,19 @@ const TAB_ICONS = {
   search: '<circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/>',
   more: '<path d="M4 7h16M4 12h16M4 17h16"/>',
 }
+/** The player is dark under every theme, so the clock and the signs of the phone have to be light there. */
+let barsDark
+function phoneBars() {
+  const dark = page === 'lyrics'
+  if (!inApp || !onPhone() || dark === barsDark) return
+  barsDark = dark
+  fetch('/api/window?do=bars-' + (dark ? 'dark' : 'theme'), { method: 'POST' }).catch(() => {})
+}
 /** Tabs, and whether the player fills the screen. */
 function phoneParts() {
   restMotion(); fullDraw(); queueMicrotask(paintRanges)
   document.getElementById('shellRoot').classList.toggle('playing-page', page === 'lyrics')
+  phoneBars()
   const tabs = document.getElementById('tabs')
   const now = { songlist: 'charts', shelf: 'library', lyrics: prevPage === 'shelf' ? 'library' : prevPage }[page] || page
   if (tabs.dataset.now === now) return

@@ -225,9 +225,11 @@ impl Engine {
         }
         Ok(Self { js, host })
     }
-    /// Limits its requests to these servers.
+    /// Limits its requests to these servers and those below them.
     pub fn only(&mut self, domains: Vec<String>) {
-        self.host.domains = Some(domains.into_iter().map(|d| d.trim().to_ascii_lowercase()).collect());
+        // `*.example.com` says the same as `example.com`, and `*` means all of them.
+        let all: Vec<String> = domains.into_iter().map(|d| d.trim().trim_start_matches("*.").to_ascii_lowercase()).collect();
+        self.host.domains = (!all.iter().any(|d| d == "*")).then_some(all);
     }
     fn begin(&mut self) {
         self.host.slice = Instant::now() + SLICE;

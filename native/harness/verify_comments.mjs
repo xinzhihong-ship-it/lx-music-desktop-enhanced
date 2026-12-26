@@ -37,8 +37,7 @@ try {
   let s = await state()
   assert.equal(s.comments.enabled, true)
   assert.equal(s.comments.open, false)
-  assert.equal((await talk('open')).snapshot.comments.available, false, 'the built-in sample has none')
-  await talk('close')
+  assert.match((await send('comments', { action: { op: 'open' } })).error, /还没有播放/)
 
   for (const source of ['wy', 'tx', 'kg', 'kw', 'mg']) {
     await command('search-online', { query: '晴天 周杰伦', source })

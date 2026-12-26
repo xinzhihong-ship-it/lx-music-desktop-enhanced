@@ -16,6 +16,7 @@ mod sing;
 mod mpv;
 mod market;
 mod song_key;
+mod update;
 mod record;
 mod plaza;
 mod queue;
@@ -45,7 +46,6 @@ use lx_runtime::{
     store::{self, Store, HISTORY, LOVE, QUEUE},
 };
 use std::collections::HashSet;
-use std::f32::consts::TAU;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -191,6 +191,7 @@ pub struct OfficialRuntime {
     comments: comments::Comments,
     finder: finder::Finder,
     song_key: song_key::SongKey,
+    update: update::Update,
     record: record::Recording,
     mpv: mpv::Mpv,
     sing: sing::Sing,
@@ -360,6 +361,7 @@ impl OfficialRuntime {
         let mut init_order = None;
         if let Some(ref p) = store_path {
             if let Ok(db) = Store::open(p) {
+                let gone = drop_samples(p, &db);
                 custom = sources::Sources::open(Some(&db));
                 init_add_first = db.adds_first();
                 init_video = db.get(video::PREF);
@@ -376,7 +378,7 @@ impl OfficialRuntime {
                 options = options::open(Some(&db));
                 options::open_index(&mut options, &db);
                 loudness = options::Loudness::restore(&db);
-                last = db.get(options::LAST).and_then(|v| serde_json::from_str(&v).ok());
+                last = db.get(options::LAST).and_then(|v| serde_json::from_str(&v).ok()).filter(|l: &options::Last| !gone.contains(&l.song.key()));
                 last_position = db.get(options::POSITION).filter(|_| options.keep_position).and_then(|v| v.parse().ok()).unwrap_or(0);
                 downloads = download::Downloads::open(Some(&db));
                 search_history=db.get("search_history").and_then(|v|serde_json::from_str(&v).ok()).unwrap_or_default();
@@ -446,6 +448,7 @@ impl OfficialRuntime {
             comments: Default::default(),
             finder: Default::default(),
             song_key,
+            update: update::Update::open(),
             record,
             mpv: Default::default(),
             sing: Default::default(),
@@ -469,9 +472,9 @@ impl OfficialRuntime {
             backup_pending:false,
             bg_tx,
             bg_rx,
-            active_playlist_id: "starter:samples".into(),
-            active_playlist_title: "内置无损试音".into(),
-            active_source_plugin: "library.local-folder".into(),
+            active_playlist_id: String::new(),
+            active_playlist_title: String::new(),
+            active_source_plugin: "library.native-sqlite".into(),
             playlist_filter: String::new(),
             current_songs: Default::default(),
             current_view: None,
@@ -537,7 +540,7 @@ impl OfficialRuntime {
             updates: Default::default(),
             shown_at: 0,
             add_first: init_add_first,
-            lyrics_lines: default_demo_lyrics().into(),
+            lyrics_lines: Default::default(),
             lyrics_turn: 0,
             audio_devices: audio_devices.into(),
             status_message: None,
@@ -551,20 +554,9 @@ impl OfficialRuntime {
             return rt;
         }
         if !rt.try_load_initial_real_list() {
-            let sample_songs = ensure_playable_sample_tracks(rt.store_path.as_deref());
-            *rt.current_songs = sample_songs;
-            rt.current_view = Library::Songs(Arc::new(rt.current_songs.clone()))
-                .search("")
-                .ok();
-            if let Some(first) = rt.current_songs.first().cloned() {
-                rt.duration_sec = parse_duration_sec(&first.length);
-                rt.current_song = Some(first);
-                rt.current_idx = Some(0);
-            }
-            rt.status_message = Some(
-                "点击封面查看歌词，右键曲目可管理歌单。"
-                    .into(),
-            );
+            // Nothing to play yet.
+            let _ = rt.load_native_list("default", "试听列表");
+            rt.status_message = None;
         } else if let Some(first) = rt.current_songs.first().cloned() {
             rt.duration_sec = parse_duration_sec(&first.length);
             rt.current_song = Some(first);
@@ -617,8 +609,7 @@ impl OfficialRuntime {
         let list = if self.interlude { "" } else { &self.playback_list };
         let place = format!("{list}\n{key}");
         if self.remembered.0 != place {
-            // The songs that come with the program are no one's last song.
-            if !self.player_active || list.starts_with("starter:") {
+            if !self.player_active {
                 return;
             }
             if let Ok(text) = serde_json::to_string(&options::Last { list: list.into(), song: song.clone() }) {
@@ -1329,13 +1320,6 @@ impl OfficialRuntime {
                 }
             }
         }
-        out.push(PlaylistSummary {
-            id: "starter:samples".into(),
-            name: "内置无损试音".into(),
-            count: 2,
-            provider_plugin: "library.local-folder".into(),
-            ..Default::default()
-        });
         out
     }
 
@@ -1421,7 +1405,7 @@ impl OfficialRuntime {
             playable_hint: hint,
             cover: match &song.source {
                 SongSource::File(p) => format!("file:{}", p.display()),
-                SongSource::Online(v) => v["meta"]["picUrl"].as_str().unwrap_or_default().into(),
+                SongSource::Online(v) => lx_runtime::covers::of(v),
                 SongSource::List { .. } => String::new(),
             },
             page: match &song.source {
@@ -1797,10 +1781,10 @@ impl OfficialRuntime {
         self.position_at = Instant::now();
         self.loading = true;
         self.playing = false;
-        let message = format!("正在加载并播放「{}」…", named(&song));
-        self.status_message = Some(message.clone());
+        // The bar of the player shows the song and that it loads. Nothing has to lie over the page for that.
+        self.status_message = None;
         self.request_media(song,gate);
-        Ok(Some(message))
+        Ok(None)
     }
 
     fn play_direct_song(&mut self, song: Song, gate: &dyn PluginGate) -> Result<Option<String>, String> {
@@ -1904,6 +1888,9 @@ impl CapabilityRuntime for OfficialRuntime {
             }
         }
         let position_ms = self.position_now();
+        if let Some(news) = self.update.poll(gate, &self.options) {
+            self.status_message = Some(news);
+        }
         self.song_key.poll(gate, song_key::Now {
             song: self.current_song.as_ref(),
             // Between two songs the player still reports the last one.
@@ -1940,7 +1927,13 @@ impl CapabilityRuntime for OfficialRuntime {
             self.status_message = Some(text);
         }
         self.accounts.poll(gate, folder);
-        if self.devices.poll(gate, self.store_path.clone()) {
+        let kind = match self.options.car.as_str() {
+            _ if !cfg!(any(target_os = "android", target_os = "ios")) => "computer",
+            "on" => "car",
+            "auto" if cfg!(target_os = "android") => "mobile",
+            _ => "phone",
+        };
+        if self.devices.poll(gate, self.store_path.clone(), kind) {
             self.reload_shared();
         }
         let engine=gate.active_in_group("audio-engine").unwrap_or_default();
@@ -2057,18 +2050,16 @@ impl CapabilityRuntime for OfficialRuntime {
                             .is_none_or(|old| old.key() != song.key());
                         if (was_loading || changed) && st.playing {
                             if gate.is_plugin_enabled("library.native-sqlite"){self.record_history(&song);}
-                            let from = match st.place.as_ref().map(|p| (&p.other, p.quality.as_str())) {
-                                Some((Some(other), _)) => {
-                                    let source = other.info().map(|v| text(&v["source"])).unwrap_or_default();
-                                    format!("（原平台无音源，已换用{}的「{} - {}」）", lx_contract::platform_name(&source), other.name, other.artist)
-                                }
-                                Some((None, quality)) if !quality.is_empty() => format!(" · {}", quality.to_uppercase()),
-                                _ => String::new(),
-                            };
-                            self.status_message = Some(match self.video.trouble() {
-                                Some(why) => format!("视频打不开，先只播放声音（{why}）"),
-                                None => format!("正在播放「{}」{from}", named(&song)),
+                            // The bar shows what plays. Only what nobody would expect is told.
+                            let other = st.place.as_ref().and_then(|p| p.other.as_ref());
+                            let news = self.video.trouble().map(|why| format!("视频打不开，先只播放声音（{why}）")).or_else(|| {
+                                let other = other?;
+                                let source = other.info().map(|v| text(&v["source"])).unwrap_or_default();
+                                Some(format!("原平台无音源，已换用{}的「{} - {}」", lx_contract::platform_name(&source), other.name, other.artist))
                             });
+                            if news.is_some() || self.status_message.as_ref().is_some_and(|m| m.contains("正在重试")) {
+                                self.status_message = news;
+                            }
                         }
                         if changed {
                             self.request_media((*song).clone(),gate);
@@ -2109,7 +2100,9 @@ impl CapabilityRuntime for OfficialRuntime {
                         self.tries += 1;
                         let tries = self.tries;
                         if self.resume(gate).is_ok() {
-                            self.status_message = Some(format!("{base_msg}，正在重试（{tries}/{}）", self.options.retries));
+                            // There is little room for it in the bar.
+                            let why = err.trim_end_matches("，请稍后再试");
+                            self.status_message = Some(format!("{why}，正在重试（{tries}/{}）", self.options.retries));
                             continue;
                         }
                     }
@@ -2199,7 +2192,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 }
                 BgResult::Error(msg) => {
                     if self.active_playlist_id.is_empty() && self.catalog_request.0.is_none() {
-                        self.active_playlist_title = msg.clone();
+                        self.active_playlist_title = "没有加载成功".into();
                     }
                     self.status_message = Some(msg);
                 }
@@ -2308,6 +2301,7 @@ impl CapabilityRuntime for OfficialRuntime {
             comments: self.comments.dto(gate),
             lyric_finder: self.finder.dto(gate),
             song_key: self.song_key.dto(gate),
+            update: self.update.dto(gate),
             record: self.record.dto(gate),
             mpv: mpv::dto(),
             sing: self.sing.dto(gate),
@@ -2373,7 +2367,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 if matches!(action, lx_contract::MpvAction::Install { .. }) && lx_runtime::mpv::check_path(&self.options.mpv_path).is_err() {
                     self.handle(&KernelCommand::Options { action: lx_contract::OptionsAction::Set { settings: serde_json::json!({ "mpv_path": "" }) } }, gate)?;
                 }
-                let news = self.mpv.apply(action, gate)?;
+                let news = self.mpv.apply(action, gate, &self.options)?;
                 self.status_message = Some(news.clone());
                 Ok(Some(news))
             }
@@ -2451,6 +2445,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 }
                 Ok(message)
             }
+            KernelCommand::Update { action } => self.update.apply(action, gate, &self.options),
             KernelCommand::SongKey { action } => {
                 if let Some(settings) = self.song_key.apply(action, gate, u64::from(self.duration_sec) * 1000)? {
                     self.save_pref(song_key::PREF, &settings);
@@ -2532,7 +2527,7 @@ impl CapabilityRuntime for OfficialRuntime {
                             Err(e) => BgResult::Error(format!("加载「{}」失败: {e}", place.name)),
                         });
                     });
-                    Ok(Some(message))
+                    Ok(None)
                 }
                 accounts::Outcome::Add(place, tracks) => {
                     let songs = tracks
@@ -2561,19 +2556,9 @@ impl CapabilityRuntime for OfficialRuntime {
                         .map(|p| p.name)
                         .unwrap_or_else(|| id.into());
                     self.load_native_list(id, &title)?;
-                    Ok(Some(format!("打开歌单: {}", title)))
+                    Ok(None)
                 } else {
-                    *self.current_songs = ensure_playable_sample_tracks(self.store_path.as_deref());
-                    self.current_view = Library::Songs(Arc::new(self.current_songs.clone()))
-                        .search("")
-                        .ok();
-                    self.catalog_request.0 = None;
-                    self.active_playlist_id = "starter:samples".into();
-                    self.active_playlist_title = "内置无损试音".into();
-                    self.active_source_plugin = "library.local-folder".into();
-                    self.status_message =
-                        Some("已打开内置无损试音，可用来试听音效和倍速".into());
-                    Ok(Some("已打开内置无损试音".into()))
+                    Err("歌单不存在".into())
                 }
             }
             KernelCommand::CreatePlaylist { name } => {
@@ -2740,7 +2725,7 @@ impl CapabilityRuntime for OfficialRuntime {
                         Err(e) => BgResult::Error(format!("加载{label}失败: {e}")),
                     });
                 });
-                Ok(Some(message))
+                Ok(None)
             }
             KernelCommand::Plaza { action } => {
                 if let Some(place) = self.plaza.apply(action, gate)? {
@@ -2874,7 +2859,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 };
                 self.search.quest.page = 0;
                 quest.start(tx);
-                Ok(Some(message))
+                Ok(None)
             }
             KernelCommand::LoadRelated { track_id, artist_only } => {
                 let found = self.current_songs.iter().chain(&self.current_song).find(|s| s.key() == *track_id);
@@ -2919,7 +2904,7 @@ impl CapabilityRuntime for OfficialRuntime {
                         Err(e) => BgResult::Error(format!("查询失败: {e}")),
                     });
                 });
-                Ok(Some(message))
+                Ok(None)
             }
             KernelCommand::PlayTrack { track_id } => {
                 let Some(idx) = self.current_songs.iter().position(|s| s.key() == *track_id) else {
@@ -3445,6 +3430,21 @@ impl CapabilityRuntime for OfficialRuntime {
     fn take_engine(&mut self) -> Option<String> {
         self.mpv.take_engine()
     }
+    fn wants_plugins(&mut self) -> bool {
+        self.devices.wants_plugins()
+    }
+    fn share_plugins(&mut self, all: Vec<lx_contract::SharedPlugin>) {
+        self.devices.share_plugins(all);
+    }
+    fn take_plugins(&mut self) -> Vec<lx_contract::FetchedPlugin> {
+        self.devices.take_plugins()
+    }
+    fn wants_settings(&mut self) -> bool {
+        self.devices.wants_settings()
+    }
+    fn settings(&mut self, now: &KernelSnapshot) -> Option<Moved> {
+        self.devices.settings(now)
+    }
     fn take_sources(&mut self) -> Vec<lx_contract::FetchedSource> {
         let (mut all, trouble) = self.sources.arrived();
         if trouble.is_some() {
@@ -3545,7 +3545,7 @@ impl CapabilityRuntime for OfficialRuntime {
                     if !scripts.is_empty() {
                         news.push(format!("{} 个音源", scripts.len()));
                     }
-                    self.moved_scripts.extend(scripts.into_iter().map(|(name, text)| lx_contract::FetchedSource { name, text, url: String::new() }));
+                    self.moved_scripts.extend(scripts.into_iter().map(|(name, text)| lx_contract::FetchedSource { name, text, ..Default::default() }));
                 }
                 // Before the settings, which say what is to sound in the end.
                 if all("effects") {
@@ -3597,6 +3597,12 @@ impl CapabilityRuntime for OfficialRuntime {
             Ok(lx_contract::SoundFile { bytes: Box::new(song.bytes), length: song.length, mime: song.mime })
         }))
     }
+    fn code_reader(&self) -> Option<fn(&[u8]) -> Result<Option<String>, String>> {
+        Some(|picture| lx_runtime::qr::read(picture).map_err(|e| format!("无法读取图片：{e}")))
+    }
+    fn find_covers(&self) -> Option<fn(&[String]) -> Vec<String>> {
+        Some(lx_runtime::covers::find)
+    }
     fn fonts(&self) -> Option<fn() -> Vec<lx_contract::FontDto>> {
         Some(|| {
             let all = lx_runtime::fonts::installed().into_iter().filter(|f| lx_contract::is_font_name(&f.family));
@@ -3621,79 +3627,21 @@ impl CapabilityRuntime for OfficialRuntime {
     }
 }
 
-/// Generate 2 genuine, pleasant stereo ambient-chord lossless WAV files on disk
-/// so out-of-the-box playback, seek, speed, and 3-band EQ ALWAYS work with real sound!
-/// The two songs that come with the player.
-pub fn ensure_playable_sample_tracks(store_path: Option<&Path>) -> Vec<Song> {
-    let dir = store_path
-        .and_then(|p| p.parent())
-        .map(|d| d.join("Samples"))
-        .unwrap_or_else(|| std::env::temp_dir().join("lx-harness-samples"));
-    let _ = std::fs::create_dir_all(&dir);
-
-    let specs = [
-        (
-            "morning-piano-demo.wav",
-            "晨曦钢琴 · 无损试音",
-            "LX Studio",
-            "原生音频引擎演示 (44.1kHz WAV)",
-            [261.63f32, 329.63, 392.00, 493.88],
-        ),
-        (
-            "midnight-synth-demo.wav",
-            "静夜和弦 · 立体声试音",
-            "LX Studio",
-            "三段均衡器测试音轨 (44.1kHz WAV)",
-            [220.00f32, 261.63, 329.63, 392.00],
-        ),
-    ];
-
-    let mut out = Vec::new();
-    for (file, title, artist, album, freqs) in specs {
-        let p = dir.join(file);
-        if !p.exists() {
-            let _ = write_warm_chord_wav(&p, &freqs, 14);
-        }
-        out.push(Song {
-            name: title.into(),
-            artist: artist.into(),
-            album: album.into(),
-            length: "00:14".into(),
-            source: SongSource::File(p),
-        });
+/// Two songs of its own came with the player once. Takes them and their files away. Their keys.
+fn drop_samples(store: &Path, db: &Store) -> Vec<String> {
+    let Some(dir) = store.parent().map(|d| d.join("Samples")).filter(|d| d.is_dir()) else { return vec![] };
+    let mut keys = Vec::new();
+    for file in ["morning-piano-demo.wav", "midnight-synth-demo.wav"].map(|f| dir.join(f)) {
+        let _ = std::fs::remove_file(&file);
+        let [name, artist, album, length] = Default::default();
+        keys.push(Song { name, artist, album, length, source: SongSource::File(file) }.key());
     }
-    out
-}
-
-fn write_warm_chord_wav(path: &Path, freqs: &[f32; 4], secs: u32) -> Result<(), String> {
-    let spec = hound::WavSpec {
-        channels: 2,
-        sample_rate: 44100,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(path, spec).map_err(|e| e.to_string())?;
-    let total = 44100 * secs;
-    for n in 0..total {
-        let t = n as f32 / 44100.0;
-        let beat = (t % 3.5) / 3.5;
-        let env = (beat * 14.0).min(1.0) * (-beat * 1.4).exp() * (1.0 - (t / secs as f32).powi(8));
-        let mut l = 0.0f32;
-        let mut r = 0.0f32;
-        for (i, &f) in freqs.iter().enumerate() {
-            let detune = 1.0 + (i as f32 - 1.5) * 0.0012;
-            let wave = (TAU * f * t).sin() * 0.7 + (TAU * f * 2.0 * t).sin() * 0.18;
-            let wave_r =
-                (TAU * f * detune * t).sin() * 0.7 + (TAU * f * 2.0 * detune * t).sin() * 0.18;
-            l += wave * 0.22;
-            r += wave_r * 0.22;
-        }
-        let sl = (l * env * 22000.0).clamp(-32767.0, 32767.0) as i16;
-        let sr = (r * env * 22000.0).clamp(-32767.0, 32767.0) as i16;
-        writer.write_sample(sl).map_err(|e| e.to_string())?;
-        writer.write_sample(sr).map_err(|e| e.to_string())?;
+    // Only if nothing else lies there.
+    let _ = std::fs::remove_dir(dir);
+    for list in db.lists().unwrap_or_default() {
+        let _ = db.remove_keys(&list.id, &keys);
     }
-    writer.finalize().map_err(|e| e.to_string())
+    keys
 }
 
 fn collect_audio_files(path: &Path, out: &mut Vec<PathBuf>) {
@@ -3709,17 +3657,33 @@ fn collect_audio_files(path: &Path, out: &mut Vec<PathBuf>) {
         }
     } else if path.is_dir() {
         if let Ok(rd) = std::fs::read_dir(path) {
-            for entry in rd.flatten() {
-                if entry.file_type().is_ok_and(|t|!t.is_symlink()){collect_audio_files(&entry.path(), out);}
-            }
+            // Only Windows gives them in an order of its own.
+            let mut all: Vec<_> = rd.flatten().filter(|e| e.file_type().is_ok_and(|t| !t.is_symlink())).map(|e| (in_order(&e.file_name().to_string_lossy()), e.path())).collect();
+            all.sort();
+            all.iter().for_each(|(_, path)| collect_audio_files(path, out));
         }
     }
 }
-
-/// `name - singer`, for messages.
-fn named(song: &Song) -> String {
-    if song.artist.is_empty() { song.name.clone() } else { format!("{} - {}", song.name, song.artist) }
+/// For sorting names as people do: `2` comes before `10`, and capitals do not count.
+fn in_order(name: &str) -> Vec<(u64, String)> {
+    let mut parts = vec![(0u64, String::new())];
+    let mut digits = false;
+    for c in name.chars() {
+        if let Some(d) = c.to_digit(10) {
+            if !digits {
+                parts.push((0, String::new()));
+            }
+            if let Some(last) = parts.last_mut() {
+                last.0 = last.0.saturating_mul(10).saturating_add(d.into());
+            }
+        } else if let Some(last) = parts.last_mut() {
+            last.1.extend(c.to_lowercase());
+        }
+        digits = c.is_ascii_digit();
+    }
+    parts
 }
+
 fn text(v: &serde_json::Value) -> String {
     v.as_str().map_or_else(|| if v.is_null() { String::new() } else { v.to_string() }, str::to_owned)
 }
@@ -3743,39 +3707,12 @@ fn parse_duration_sec(length: &str) -> u32 {
     }
 }
 
-fn default_demo_lyrics() -> Vec<LyricLineDto> {
-    vec![
-        LyricLineDto {
-            words:Vec::new(),
-            time_ms: 0,
-            text: "晨曦钢琴 · 原生无损音频试音".into(),
-            translation: Some("点击播控栏专辑封面可随时展开或收起歌词舞台".into()),
-            roman: None,
-        },
-        LyricLineDto {
-            words:Vec::new(),
-            time_ms: 3500,
-            text: "支持列表循环 · 单曲循环 · 随机播放 · 0.5x~2.0x 倍速".into(),
-            translation: Some("全部播控按钮已常驻播放栏，点击任意歌词行可直接跳转进度".into()),
-            roman: None,
-        },
-        LyricLineDto {
-            words:Vec::new(),
-            time_ms: 7000,
-            text: "网易云 · QQ音乐 · 酷狗 · 酷我 · 咪咕 五大音源全插件化".into(),
-            translation: Some("支持全网聚合搜歌、五大平台排行榜、歌单广场与落雪源(.js)分流".into()),
-            roman: None,
-        },
-        LyricLineDto {
-            words:Vec::new(),
-            time_ms: 10500,
-            text: "顶部或底部播放栏、左右侧边栏与菜单顺序均可自由定义".into(),
-            translation: Some("也可随时开启独立桌面悬浮歌词窗或通过 AI MCP 实时控制".into()),
-            roman: None,
-        },
-    ]
+#[test]
+fn songs_of_a_folder_come_by_name() {
+    let mut names = ["10 - a.mp3", "b2.mp3", "2 - z.mp3", "B1.mp3", "01 - c.mp3", "b10.mp3", "第二首.mp3", "第一首.mp3"];
+    names.sort_by_key(|n| in_order(n));
+    assert_eq!(names, ["01 - c.mp3", "2 - z.mp3", "10 - a.mp3", "B1.mp3", "b2.mp3", "b10.mp3", "第一首.mp3", "第二首.mp3"]);
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

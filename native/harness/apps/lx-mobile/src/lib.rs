@@ -259,13 +259,9 @@ pub fn browse(id: &str) -> Vec<Value> {
         }
         list => {
             let read = || Store::open(&lx_runtime::store::path()?)?.entries(list.strip_prefix("native:").unwrap_or_default());
-            let songs: Vec<_> = if list == "starter:samples" {
-                lx_plugins_official::runtime::ensure_playable_sample_tracks(lx_runtime::store::path().ok().as_deref())
-            } else {
-                read().unwrap_or_default().into_iter().map(|(_, s, _)| s).collect()
-            };
+            let songs = read().unwrap_or_default().into_iter().map(|(_, s, _)| s);
             // More than a car can show at once makes the system refuse all of them.
-            songs.into_iter().take(500).map(|s| json!({ "id": format!("{list}\n{}", s.key()), "title": s.name, "sub": s.artist })).collect()
+            songs.take(500).map(|s| json!({ "id": format!("{list}\n{}", s.key()), "title": s.name, "sub": s.artist })).collect()
         }
     }
 }
@@ -300,7 +296,7 @@ mod tests {
         assert!(url.contains("/?token=") && start(&places).unwrap() == url);
 
         let first = state(Duration::ZERO, true).unwrap();
-        assert!(first["song"]["title"].is_string() && first["car"] == "auto" && first["playing"] == false && first["asked"] == json!([]), "{first}");
+        assert!(first["song"].is_null() && first["car"] == "auto" && first["playing"] == false && first["asked"] == json!([]), "{first}");
         assert!(state(Duration::from_millis(300), false).is_none(), "nothing happened");
         std::thread::spawn(|| {
             std::thread::sleep(Duration::from_millis(200));
@@ -312,7 +308,6 @@ mod tests {
         act(r#"{"cmd":"create-playlist","name":"路上听"}"#).unwrap();
         assert!(browse("").iter().all(|l| l["title"] != "路上听"), "empty lists are of no use in a car");
         assert!(browse("nothing like it").is_empty());
-        assert_eq!(browse("starter:samples").len(), 2);
         let mut wav = b"RIFF\x24\x7d\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\0\x7d\0\0".to_vec();
         wav.resize(44 + 32000, 0);
         for name in ["甲 - 第一首.wav", "乙 - 第二首.wav"] {

@@ -8,6 +8,8 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
     private var ready = false, waiting: [String] = []
     private var saved: [ObjectIdentifier: URL] = [:]
     private var light = false, hideBar = false
+    /// The theme is dark; the page shows something dark under a light one.
+    private var dark = true, darkPage = false
 
     static func quote(_ text: String) -> String {
         String(decoding: (try? JSONSerialization.data(withJSONObject: text, options: .fragmentsAllowed)) ?? Data("\"\"".utf8), as: UTF8.self)
@@ -70,18 +72,27 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
         if gesture.state == .ended, gesture.translation(in: view).x > 50 { run("typeof phoneBack==='function'&&phoneBack()") }
     }
     private func take(_ told: Told) {
-        if light == told.dark {
-            light = !told.dark
-            setNeedsStatusBarAppearanceUpdate()
-        }
+        dark = told.dark
+        tone()
         if let color = UInt32(told.color.dropFirst().prefix(6), radix: 16), told.color.count == 7 {
             view.backgroundColor = UIColor(red: CGFloat(color >> 16) / 255, green: CGFloat(color >> 8 & 255) / 255, blue: CGFloat(color & 255) / 255, alpha: 1)
         }
         // While driving nobody touches the screen to keep it on.
         UIApplication.shared.isIdleTimerDisabled = told.car == "on"
     }
-    /// What the page asks for, see `phoneNeeds` in phone.js.
+    /// Light signs on what is dark, and the other way round.
+    private func tone() {
+        if light == (dark || darkPage) {
+            light = !light
+            setNeedsStatusBarAppearanceUpdate()
+        }
+    }
+    /// What the page asks for, see `phoneNeeds` and `phoneBars`.
     private func wish(_ what: String) {
+        if what.hasPrefix("bars-") {
+            darkPage = what == "bars-dark"
+            return tone()
+        }
         guard what.hasPrefix("need-") else { return }
         let what = String(what.dropFirst(5)), answer = { (ok: Bool) in self.run("phoneSays(\(Self.quote(what)),\(ok))") }
         if what == "microphone" { Core.shared.microphone(answer) } else { answer(what.contains("files")) }
@@ -129,7 +140,7 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.load() }
     }
     func webView(_ web: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler decide: @escaping (WKPermissionDecision) -> Void) {
-        decide(origin.host == Core.shared.url?.host && type == .microphone ? .grant : .deny)
+        decide(origin.host == Core.shared.url?.host && (type == .microphone || type == .camera) ? .grant : .deny)
     }
 
     // ---- Files that the page gives out, such as a list or the settings.

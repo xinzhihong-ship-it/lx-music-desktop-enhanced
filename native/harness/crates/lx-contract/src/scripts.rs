@@ -22,13 +22,30 @@ pub fn has_starters(group: &str) -> bool {
     !["theme", "layout", "language", "font", "source", "audio-engine"].contains(&group)
 }
 /// What the user agrees to when a plugin wants to run programs: these programs, for this script and no other.
-pub fn seal(programs: &[String], code: &[u8]) -> String {
+/// A program that came with the plugin is part of it, so another one in its place is asked about again.
+pub fn seal(programs: &[String], code: &[u8], home: &std::path::Path) -> String {
     use sha2::{Digest, Sha256};
     let mut all = Sha256::new();
     all.update(serde_json::to_vec(programs).unwrap_or_default());
     all.update([0]);
     all.update(code);
+    for path in programs.iter().filter_map(|name| brought(name, home)) {
+        let mut one = Sha256::new();
+        if std::fs::File::open(path).and_then(|mut f| std::io::copy(&mut f, &mut one)).is_ok() {
+            all.update([1]);
+            all.update(one.finalize());
+        }
+    }
     all.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+/// `folder/name` is a program in the folder of the plugins.
+pub fn brought(name: &str, home: &std::path::Path) -> Option<std::path::PathBuf> {
+    let clean = name.replace('\\', "/");
+    if std::path::Path::new(name).is_absolute() || !clean.contains('/') || clean.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
+        return None;
+    }
+    let path = home.join(&clean);
+    Some(if cfg!(windows) && path.extension().is_none() { path.with_extension("exe") } else { path })
 }
 /// A function that a plugin takes over or adds.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

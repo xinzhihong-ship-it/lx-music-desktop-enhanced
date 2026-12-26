@@ -529,6 +529,39 @@ impl Device {
         }
     }
 
+    /// A client that is already set up to give the sound of a microphone as it is. `None` where that does not work.
+    unsafe fn plain_client(
+        &self,
+        config: &StreamConfig,
+        sample_format: SampleFormat,
+        stream_flags: u32,
+    ) -> Option<Audio::IAudioClient> {
+        let client = self.build_audioclient().ok()?;
+        let properties = Audio::AudioClientProperties {
+            cbSize: mem::size_of::<Audio::AudioClientProperties>() as u32,
+            bIsOffload: false.into(),
+            eCategory: Audio::AudioCategory_Other,
+            Options: Audio::AUDCLNT_STREAMOPTIONS_RAW,
+        };
+        client
+            .cast::<Audio::IAudioClient2>()
+            .ok()?
+            .SetClientProperties(&properties)
+            .ok()?;
+        let format = config_to_waveformatextensible(config, sample_format)?;
+        client
+            .Initialize(
+                Audio::AUDCLNT_SHAREMODE_SHARED,
+                stream_flags,
+                buffer_size_to_duration(&config.buffer_size, config.sample_rate.0),
+                0,
+                &format.Format,
+                None,
+            )
+            .ok()?;
+        Some(client)
+    }
+
     pub(crate) fn build_input_stream_raw_inner(
         &self,
         config: &StreamConfig,
@@ -539,8 +572,16 @@ impl Device {
             // It's not actually sure that this is required, but when in doubt do it.
             com::com_initialized();
 
+            let mut stream_flags = Audio::AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+            let plain = if crate::wants_plain_input() && self.data_flow() == Audio::eCapture {
+                self.plain_client(config, sample_format, stream_flags)
+            } else {
+                None
+            };
+            let ready = plain.is_some();
+
             // Obtaining a `IAudioClient`.
-            let audio_client = match self.build_audioclient() {
+            let audio_client = match plain.map_or_else(|| self.build_audioclient(), Ok) {
                 Ok(client) => client,
                 Err(ref e) if e.code() == Audio::AUDCLNT_E_DEVICE_INVALIDATED => {
                     return Err(BuildStreamError::DeviceNotAvailable)
@@ -554,8 +595,6 @@ impl Device {
 
             let buffer_duration =
                 buffer_size_to_duration(&config.buffer_size, config.sample_rate.0);
-
-            let mut stream_flags = Audio::AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
 
             if self.data_flow() == Audio::eRender {
                 stream_flags |= Audio::AUDCLNT_STREAMFLAGS_LOOPBACK;
@@ -575,14 +614,18 @@ impl Device {
                 }
 
                 // Finally, initializing the audio client
-                let hresult = audio_client.Initialize(
-                    share_mode,
-                    stream_flags,
-                    buffer_duration,
-                    0,
-                    &format_attempt.Format,
-                    None,
-                );
+                let hresult = if ready {
+                    Ok(())
+                } else {
+                    audio_client.Initialize(
+                        share_mode,
+                        stream_flags,
+                        buffer_duration,
+                        0,
+                        &format_attempt.Format,
+                        None,
+                    )
+                };
                 match hresult {
                     Err(ref e) if e.code() == Audio::AUDCLNT_E_DEVICE_INVALIDATED => {
                         return Err(BuildStreamError::DeviceNotAvailable);

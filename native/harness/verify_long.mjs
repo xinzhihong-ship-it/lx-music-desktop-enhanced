@@ -23,7 +23,7 @@ const app = spawn(exe, ['--headless', '--web', '--bind', '127.0.0.1:0', '--plugi
 let browser
 try {
   const web = (await once(app.stdout, 'data', { signal: AbortSignal.timeout(15000) }))[0].toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0]
-  browser = spawn(chrome, ['--headless=new', '--disable-gpu', '--no-sandbox', '--mute-audio', '--remote-debugging-port=0', '--user-data-dir=' + join(root, 'chrome'), '--no-first-run', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
+  browser = spawn(chrome, ['--headless=new', '--use-mock-keychain', '--disable-gpu', '--no-sandbox', '--mute-audio', '--remote-debugging-port=0', '--user-data-dir=' + join(root, 'chrome'), '--no-first-run', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
   const port = await new Promise((done, no) => { let all = ''; browser.stderr.on('data', d => { const m = (all += d).match(/ws:\/\/127\.0\.0\.1:(\d+)/); if (m) done(m[1]) }); setTimeout(() => no(Error('the browser did not start')), 15000).unref() })
   const ws = new WebSocket((await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page').webSocketDebuggerUrl); await once(ws, 'open')
   let n = 0; const wait = new Map(), wrong = []

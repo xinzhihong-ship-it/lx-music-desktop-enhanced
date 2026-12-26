@@ -73,6 +73,15 @@ fn kind(song: &Song) -> Option<Kind> {
 pub fn available(song: &Song) -> bool {
     kind(song).is_some()
 }
+/// Direct MP4 links can supply both tracks without a temporary file. A WebDAV file
+/// needs its own credentials and must stay on its authenticated path.
+pub(crate) fn mp4_link(song: &Song) -> Option<String> {
+    let Source::Online(v) = &song.source else { return None };
+    if v["meta"]["webdav"] == true { return None }
+    let Kind::Link(url) = kind(song)? else { return None };
+    let path = url.split(['?', '#']).next()?;
+    (url.starts_with("https://") && path.to_ascii_lowercase().ends_with(".mp4") && net::address(&url).is_ok()).then_some(url)
+}
 
 /// Where the picture and the sound come from.
 #[derive(Debug, Clone, Default)]
@@ -126,7 +135,8 @@ pub fn film(song: &Song, wanted: &str) -> Result<Film> {
         return Ok(Film { length: file.metadata()?.len(), bytes: Box::new(file), mime: mime(&path) });
     }
     let key = song.key();
-    let known = found().as_ref().filter(|f| f.song == key && f.wanted == wanted && f.at.elapsed().as_secs() < 3000).map(|f| f.stream.clone());
+    let known = found().as_ref().filter(|f| f.song == key && f.wanted == wanted && f.at.elapsed().as_secs() < 3000
+        && !matches!(kind(song), Some(Kind::Link(url)) if f.stream.picture != url)).map(|f| f.stream.clone());
     let fresh = known.is_none();
     let look = || -> Result<Stream> {
         let stream = find_for(song, wanted, true)?;
@@ -204,6 +214,79 @@ impl Seek for Remote {
             (self.at, self.body) = (at, None);
         }
         Ok(at)
+    }
+}
+
+pub(crate) fn online_sound(url: &str) -> Result<crate::browser::Sound> {
+    let remote = Remote::open(url)?;
+    Ok(crate::browser::Sound { length: remote.length, bytes: Box::new(remote), mime: "video/mp4" })
+}
+
+// Keep a few blocks ahead of the native decoder. Seeking to a distant MP4 index
+// or another part of the episode replaces the reader, never spooling to disk.
+const BLOCK: usize = 128 * 1024;
+type Blocks = std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>;
+pub(crate) struct Online {
+    url: String,
+    pub length: u64,
+    at: u64,
+    next: u64,
+    blocks: Mutex<Blocks>,
+    recent: std::collections::VecDeque<(u64, Vec<u8>)>,
+}
+impl Online {
+    pub fn open(url: &str) -> Result<Self> {
+        let remote = Remote::open(url)?;
+        Ok(Self {
+            url: url.into(), length: remote.length, at: 0, next: 0,
+            blocks: Mutex::new(Self::read_ahead(remote)), recent: Default::default(),
+        })
+    }
+    fn read_ahead(mut remote: Remote) -> Blocks {
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        std::thread::spawn(move || {
+            while remote.at < remote.length {
+                let mut bytes = vec![0; (remote.length - remote.at).min(BLOCK as u64) as usize];
+                if let Err(err) = remote.read_exact(&mut bytes) {
+                    let _ = tx.send(Err(err));
+                    break;
+                }
+                if tx.send(Ok(bytes)).is_err() { break }
+            }
+        });
+        rx
+    }
+}
+impl Read for Online {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() || self.at >= self.length { return Ok(0) }
+        loop {
+            if let Some((start, bytes)) = self.recent.iter().find(|(start, bytes)| self.at >= *start && self.at - *start < bytes.len() as u64) {
+                let n = (&bytes[(self.at - *start) as usize..]).read(buf)?;
+                self.at += n as u64;
+                return Ok(n);
+            }
+            if self.at < self.next || self.at - self.next >= 4 * BLOCK as u64 {
+                self.next = self.at;
+                self.blocks = Mutex::new(Self::read_ahead(Remote { url: self.url.clone(), at: self.at, length: self.length, body: None }));
+            }
+            let bytes = self.blocks.get_mut().unwrap_or_else(|e| e.into_inner()).recv()
+                .map_err(|_| std::io::Error::other("视频流已断开"))??;
+            if self.recent.len() == 4 { self.recent.pop_front(); }
+            let start = self.next;
+            self.next += bytes.len() as u64;
+            self.recent.push_back((start, bytes));
+        }
+    }
+}
+impl Seek for Online {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.at = match to {
+            SeekFrom::Start(n) => n,
+            SeekFrom::End(n) => self.length.saturating_add_signed(n),
+            SeekFrom::Current(n) => self.at.saturating_add_signed(n),
+        };
+        Ok(self.at)
     }
 }
 
@@ -403,6 +486,44 @@ mod tests {
         assert_eq!(film.read(&mut four).unwrap(), 0);
         assert_eq!(serve.join().unwrap(), [0, 150]);
     }
+    #[test]
+    fn direct_mp4_skips_disk_but_not_webdav_credentials() {
+        let link = "https://example.org/123.MP4?test=1";
+        let song = |dav| Song::from_info(json!({"id":"https_dj:h:123:1","source":"https","name":"episode","meta":{"url":link,"webdav":dav}})).unwrap();
+        assert_eq!(mp4_link(&song(false)).as_deref(), Some(link));
+        assert!(mp4_link(&song(true)).is_none());
+        assert!(mp4_link(&Song::from_file("movie.mp4".into())).is_none());
+    }
+
+    #[test]
+    fn online_opens_before_the_end_and_seeks_across_a_gap() {
+        use std::io::{BufRead, BufReader, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/film.mp4", server.local_addr().unwrap());
+        let length = 100 * BLOCK;
+        let serve = std::thread::spawn(move || {
+            for from in [0, length - 77] {
+                let mut stream = server.accept().unwrap().0;
+                let request = BufReader::new(&stream).lines().map_while(|l| l.ok()).take_while(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+                assert!(request.to_ascii_lowercase().contains(&format!("range: bytes={from}-")));
+                write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{length}\r\nConnection: close\r\n\r\n", length-from, length-1).unwrap();
+                // Deliberately withhold the entire middle of the movie.
+                stream.write_all(&vec![if from == 0 { 1 } else { 9 }; BLOCK.min(length-from)]).unwrap();
+            }
+        });
+        let mut reader = Online::open(&url).unwrap();
+        let mut buf = [0; 16];
+        reader.read_exact(&mut buf).unwrap();
+        assert_eq!(buf, [1; 16]);
+        reader.seek(SeekFrom::End(-77)).unwrap();
+        reader.read_exact(&mut buf).unwrap();
+        assert_eq!(buf, [9; 16]);
+        reader.seek(SeekFrom::Start(32)).unwrap();
+        reader.read_exact(&mut buf).unwrap();
+        assert_eq!(buf, [1; 16]);
+        serve.join().unwrap();
+    }
+
     #[test]
     fn knows_songs_with_a_picture() {
         let online = |source: &str, meta| Song::from_info(json!({"id":"1","name":"a","source":source,"meta":meta})).unwrap();

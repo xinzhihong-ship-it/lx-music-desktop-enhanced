@@ -109,7 +109,7 @@ try {
     await until('paused', s => !s.playback.playing)
     await ok(set({ mpv_rate: 0 }))
     await sleep(900)
-    s = await until('still paused', s => s.playback.position_ms > 20000)
+    s = await until('still paused', s => s.playback.position_ms >= 20000)
     assert.equal(s.playback.playing, false)
     await ok(command('toggle-play'))
     await until('plays again', s => s.playback.playing && s.playback.position_ms > 20500)

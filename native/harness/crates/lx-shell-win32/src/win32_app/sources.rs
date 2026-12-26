@@ -266,6 +266,8 @@ pub(super) unsafe fn menu(h: HWND, id: &str) {
     }
     add("打开所在位置", HitAction::Run(KernelCommand::RevealPlugin { plugin_id: id.into() }));
     add("导出脚本…", HitAction::Later(PostAction::SourceExport(s.id.clone())));
+    add("打包成文件…", market::later(market::Do::Pack(s.id.clone())));
+    add("提交到插件市场…", market::later(market::Do::HandIn(s.id.clone())));
     let question = Confirm {
         title: "删除音源",
         text: format!("删除音源「{}」？脚本会移到插件目录的 .removed 文件夹。", s.name),

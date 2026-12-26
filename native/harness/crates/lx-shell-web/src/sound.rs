@@ -35,7 +35,8 @@ pub(crate) fn send(stream: &mut TcpStream, open: Option<OpenSound>, range: &str,
         Ok(song) => song,
         Err(e) => return super::write_response(stream, "500 Internal Server Error", "text/plain; charset=utf-8", e.as_bytes()),
     };
-    let common = format!("Content-Type: {mime}\r\nAccept-Ranges: bytes\r\nCache-Control: private, max-age=3600\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n");
+    let cache = if mime.starts_with("video/") { "no-store" } else { "private, max-age=3600" };
+    let common = format!("Content-Type: {mime}\r\nAccept-Ranges: bytes\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n");
     let (status, first, count, extra) = match part(range, length) {
         Err(()) => {
             return stream.write_all(format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{length}\r\nContent-Length: 0\r\n{common}\r\n").as_bytes());

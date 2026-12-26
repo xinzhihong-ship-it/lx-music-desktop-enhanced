@@ -19,6 +19,8 @@ pub(super) enum Wish {
     /// One of the user's own lists.
     Own { name: String, play: usize },
     Player(&'static str),
+    /// Another device invites this one to sync.
+    Join(String),
 }
 
 fn text(v: &Value, key: &str, most: usize) -> String {
@@ -85,6 +87,7 @@ pub(super) fn read(link: &str) -> Result<Wish, String> {
         ("songlist", "open") => songlist(at(0), at(1), None),
         ("songlist", "play") if data.is_object() => songlist(&text(&data, "source", 8), &first(&data), Some(data["index"].as_u64().unwrap_or(0) as usize)),
         ("songlist", "play") => songlist(at(0), at(1), Some(at(2).parse().unwrap_or(0))),
+        ("sync", "join") => Ok(Wish::Join(link.into())),
         ("player", action) => Ok(Wish::Player(match action {
             "play" => "play",
             "pause" => "pause",
@@ -190,6 +193,7 @@ impl OfficialRuntime {
                 self.handle(&KernelCommand::TogglePlay, gate)
             }
             Wish::Player(what) => self.press(what, gate),
+            Wish::Join(link) => self.devices.ask(&link).map(Some),
             Wish::Find { name, singer, album, length, later } => {
                 let platforms: Vec<String> = Self::enabled_platform_sources(gate).into_iter().filter(|p| p != "bili").collect();
                 if platforms.is_empty() {

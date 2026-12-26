@@ -66,11 +66,11 @@ fn two_devices_from_code_to_reconnect() {
     wait("server runs", || server.view().running);
 
     // Without a code, then with a wrong one.
-    client.connect(&host, "").unwrap();
+    client.connect(&host, "", None).unwrap();
     wait("asks for a code", || client.view().needs_code);
-    client.connect(&host, "x").unwrap();
-    wait("refuses a wrong code", || client.view().needs_code && client.view().message.contains("无效"));
-    client.connect(&host, &server.view().code).unwrap();
+    client.connect(&host, "x", None).unwrap();
+    wait("refuses a wrong code", || client.view().needs_code && client.view().message.contains("过期"));
+    client.connect(&host, &server.view().code, None).unwrap();
     wait("asks how to join", || server.view().choice.is_some());
     assert_eq!(server.view().choice.unwrap().1, "list");
     server.choose(Some("merge_local_remote")).unwrap();
@@ -117,7 +117,7 @@ fn two_devices_from_code_to_reconnect() {
     let id = server.view().devices[0].id.clone();
     server.remove(&id).unwrap();
     wait("ended", || !client.view().running);
-    client.connect(&host, "").unwrap();
+    client.connect(&host, "", None).unwrap();
     wait("needs a code again", || client.view().needs_code);
     let text = std::fs::read_to_string(a.folder.join("sync/config.json")).unwrap();
     assert!(!text.contains(&server.view().code));
@@ -134,7 +134,7 @@ fn a_cancelled_choice_changes_nothing() {
     let port = free_port();
     server.serve(true, port).unwrap();
     wait("server runs", || server.view().running);
-    client.connect(&format!("http://127.0.0.1:{port}"), &server.view().code).unwrap();
+    client.connect(&format!("http://127.0.0.1:{port}"), &server.view().code, None).unwrap();
     wait("asks", || server.view().choice.is_some());
     server.choose(None).unwrap();
     wait("still joined", || client.view().last_sync > 0);
@@ -155,10 +155,20 @@ fn strangers_are_blocked() {
     assert_eq!(address.get("/x/hello", &[]).unwrap().1, wire::HELLO);
     assert_eq!(address.get("/", &[]).unwrap(), (401, "Forbidden".into()));
     assert!(address.connect("/socket?i=a&t=b").is_err());
-    for _ in 0..9 {
+    let known = Place::new("guard2").open();
+    known.connect(&format!("http://127.0.0.1:{port}"), &server.view().code, None).unwrap();
+    wait("joined", || known.view().last_sync > 0);
+    for _ in 0..10 {
         assert_eq!(address.get("/ah", &[("m", "AAAA")]).unwrap(), (401, wire::AUTH_FAILED.into()));
     }
     assert_eq!(address.get("/ah", &[("m", "AAAA")]).unwrap(), (403, wire::BLOCKED.into()));
+    // From other networks all have the same address: those that were let in come back all the same.
+    let before = known.view().last_sync;
+    known.stop();
+    known.connect(&format!("http://127.0.0.1:{port}"), "", None).unwrap();
+    wait("known devices come back", || known.view().last_sync > before);
+    server.refresh_code().unwrap();
+    assert_eq!(address.get("/ah", &[("m", "AAAA")]).unwrap().0, 401);
 }
 
 /// A tiny WebDAV server: one folder, tags, conditions.
@@ -280,4 +290,231 @@ fn cloud_merges_edits_of_two_devices() {
     std::thread::sleep(Duration::from_millis(300));
     a.add("favorites", &["automatic"]);
     wait("uploaded", || String::from_utf8_lossy(&lock(&dav.files)[file].1).contains("automatic"));
+}
+
+/// What the plugin host does: tell what is there, install what came.
+fn sources(place: &Place, sync: &Sync) -> Vec<Thing> {
+    let folder = place.folder.join("sources");
+    std::fs::create_dir_all(&folder).unwrap();
+    for new in sync.new_things() {
+        assert_eq!(new.kind, SOURCE);
+        std::fs::write(folder.join(&new.name), new.text).unwrap();
+    }
+    let mut all: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|f| f.unwrap().path()).map(|path| {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let name: String = path.file_name().unwrap().to_string_lossy().into();
+        Thing { kind: SOURCE.into(), key: name.clone(), version: text.rsplit(' ').next().unwrap().into(), enabled: true, files: vec![(name.clone(), path)], name, ..Default::default() }.hashed().unwrap()
+    }).collect();
+    all.sort_by(|a, b| a.name.cmp(&b.name));
+    sync.set_things(sync.wants(SOURCE).then(|| all.clone()));
+    all
+}
+#[test]
+fn custom_sources_follow_and_removals_stay_here() {
+    let (a, b) = (Place::new("sources-a"), Place::new("sources-b"));
+    let write = |p: &Place, name: &str, text: &str| {
+        std::fs::create_dir_all(p.folder.join("sources")).unwrap();
+        std::fs::write(p.folder.join("sources").join(name), format!("{name} {text}")).unwrap();
+    };
+    write(&a, "from a", "1");
+    write(&a, "both", "1.9");
+    write(&b, "from b", "1");
+    write(&b, "both", "1.10");
+    let (server, client) = (a.open(), b.open());
+    let port = free_port();
+    server.serve(true, port).unwrap();
+    wait("server runs", || server.view().running);
+    client.connect(&format!("http://127.0.0.1:{port}"), &server.view().code, None).unwrap();
+    let text = |all: Vec<Thing>| all.into_iter().map(|s| format!("{}={}", s.name, s.version)).collect::<Vec<_>>();
+    // Both hosts always run.
+    let have = || (text(sources(&a, &server)), text(sources(&b, &client)));
+    let both = |want: &[&str]| { let (a, b) = have(); a == want && b == want };
+    let run = |ms| { let end = Instant::now() + Duration::from_millis(ms); while Instant::now() < end { have(); std::thread::sleep(Duration::from_millis(50)); } };
+    wait("both have all", || both(&["both=1.10", "from a=1", "from b=1"]));
+    run(700);
+
+    // A change follows even without a higher number.
+    write(&b, "from a", "0.5");
+    wait("a change", || both(&["both=1.10", "from a=0.5", "from b=1"]));
+    run(700);
+    // Removed here: it stays there and does not come back.
+    std::fs::remove_file(a.folder.join("sources/from b")).unwrap();
+    write(&a, "later", "1");
+    wait("a new one", || have().1.contains(&"later=1".to_owned()));
+    run(700);
+    assert_eq!(have().0, ["both=1.10", "from a=0.5", "later=1"]);
+    assert!(have().1.contains(&"from b=1".to_owned()));
+
+    // Switched off on one side nothing moves in either direction; on again everything does.
+    client.share(SOURCE, false).unwrap();
+    assert!(!client.wants(SOURCE));
+    write(&a, "off", "1");
+    write(&b, "off b", "1");
+    let end = Instant::now() + Duration::from_millis(900);
+    while Instant::now() < end {
+        assert!(!have().1.contains(&"off=1".to_owned()) && !have().0.contains(&"off b=1".to_owned()));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    client.share(SOURCE, true).unwrap();
+    wait("on again", || have().1.contains(&"off=1".to_owned()) && have().0.contains(&"off b=1".to_owned()));
+    assert_eq!((server.view().message, client.view().message), (String::new(), String::new()));
+}
+
+#[test]
+fn only_what_is_chosen_is_shared() {
+    let (a, b) = (Place::new("kinds-a"), Place::new("kinds-b"));
+    a.add("favorites", &["a"]);
+    Rules::edit(&a.store(), |r| r.add("坏歌", "甲")).unwrap();
+    let (server, client) = (a.open(), b.open());
+    assert!(client.share("songs", true).is_err());
+    client.share("list", false).unwrap();
+    let port = free_port();
+    server.serve(true, port).unwrap();
+    wait("server runs", || server.view().running);
+    client.connect(&format!("http://127.0.0.1:{port}"), &server.view().code, None).unwrap();
+    wait("only the rules", || Rules::load(&b.store()).text() == "坏歌@甲" && client.view().last_sync > 0);
+    a.add("favorites", &["later"]);
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(b.names("favorites").is_empty());
+    // It counts as soon as it is switched, on either side.
+    client.share("list", true).unwrap();
+    wait("the lists as well", || b.names("favorites").len() == 2);
+    wait("connected again", || server.view().devices.iter().any(|d| d.connected));
+    server.share("dislike", false).unwrap();
+    wait("met again", || server.view().devices.iter().any(|d| d.connected) && client.view().running && client.view().message.is_empty());
+    Rules::edit(&a.store(), |r| r.add("", "乙")).unwrap();
+    a.add("favorites", &["last"]);
+    wait("lists still follow", || b.names("favorites").len() == 3);
+    assert_eq!(Rules::load(&b.store()).text(), "坏歌@甲");
+
+    // Single things, and a plugin of several files.
+    let folder = a.folder.join("p");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("x.js"), "1").unwrap();
+    std::fs::write(folder.join("x.png"), [0, 255, 7]).unwrap();
+    let files = ["x.js", "x.png"].map(|n| (format!("s/{n}"), folder.join(n)));
+    let plugin = |key: &str| Thing { kind: PLUGIN.into(), key: key.into(), name: key.into(), enabled: true, files: files[..if key == "one" { 2 } else { 1 }].to_vec(), ..Default::default() }.hashed().unwrap();
+    server.share(PLUGIN, true).unwrap();
+    client.share(PLUGIN, true).unwrap();
+    server.pick(PLUGIN, "two", false);
+    wait("asked", || server.wants(PLUGIN) && client.wants(PLUGIN));
+    server.set_things(Some(vec![plugin("one"), plugin("two")]));
+    client.set_things(Some(vec![]));
+    let mut came = Vec::new();
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        came.extend(client.new_things());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(came.iter().map(|t| t.key.as_str()).collect::<Vec<_>>(), ["one"]);
+    assert_eq!(came[0].files().unwrap(), [("s/x.js".to_owned(), b"1".to_vec()), ("s/x.png".to_owned(), vec![0, 255, 7])]);
+    server.pick(PLUGIN, "two", true);
+    wait("the other one", || client.new_things().iter().any(|t| t.key == "two"));
+}
+
+/// Answers what the plugin host would.
+fn host_of(sync: &Sync, own: &str) {
+    if sync.settings_wanted() {
+        sync.set_settings(own.into());
+    }
+}
+#[test]
+fn everything_goes_the_way_the_user_wants() {
+    let (a, b) = (Place::new("way-a"), Place::new("way-b"));
+    let (server, client) = (a.open(), b.open());
+    server.set_name("客厅");
+    client.set_name("手机");
+    client.set_kind("phone");
+    let port = free_port();
+    let host = format!("127.0.0.1:{port}");
+    server.serve(true, port).unwrap();
+    wait("server runs", || server.view().running);
+    assert!(server.invitation().0.contains("n="));
+    let source = |place: &Place, name: &str, text: &str| {
+        let path = place.folder.join(format!("{name}.js"));
+        std::fs::write(&path, text).unwrap();
+        Thing { kind: SOURCE.into(), key: name.into(), name: name.into(), version: "1".into(), enabled: true, files: vec![(String::new(), path)], ..Default::default() }.hashed().unwrap()
+    };
+    let turn = || {
+        host_of(&server, "设置甲");
+        host_of(&client, "设置乙");
+    };
+    let own = |sync: &Sync| std::cell::RefCell::new((sync.new_things(), sync.new_settings()));
+    let (at_a, at_b) = (own(&server), own(&client));
+    let look = |sync: &Sync, all: &std::cell::RefCell<(Vec<NewThing>, Option<NewSettings>)>| {
+        turn();
+        let mut all = all.borrow_mut();
+        all.0.extend(sync.new_things());
+        if let Some(new) = sync.new_settings() {
+            all.1 = Some(new);
+        }
+        all.1.is_some()
+    };
+
+    // The client becomes like the server: nobody is asked, and what only the client had is in a backup.
+    a.add("favorites", &["a", "both"]);
+    b.add("favorites", &["b", "both"]);
+    server.set_things(Some(vec![source(&a, "共有", "server"), source(&a, "甲", "a")]));
+    client.set_things(Some(vec![source(&b, "共有", "client"), source(&b, "乙", "b")]));
+    assert!(client.connect(&host, "x", Some("sideways")).is_err());
+    client.connect(&host, &server.view().code, Some("take")).unwrap();
+    wait("settings come", || look(&client, &at_b));
+    assert_eq!(b.names("favorites"), a.names("favorites"));
+    assert_eq!(sorted(a.names("favorites")), ["a", "both"]);
+    let (things, settings) = at_b.take();
+    let settings = settings.unwrap();
+    assert_eq!((settings.from.as_str(), settings.text.as_str()), ("客厅", "设置甲"));
+    assert_eq!(sorted(things.into_iter().map(|t| t.key).collect()), ["共有", "甲"], "all that differ, whatever the version");
+    assert!(client.view().history.iter().any(|k| k.songs == 2) && server.view().history.is_empty());
+    wait("the server knows", || server.notes().iter().any(|n| n == "「手机」已换成这台设备的设置、2 个音源"));
+    assert!(server.new_things().is_empty() && server.view().choice.is_none(), "one way only");
+    let seen = server.view().devices[0].clone();
+    assert_eq!((seen.name.as_str(), seen.kind.as_str(), seen.connected, seen.copies), ("手机", "phone", true, true));
+    let seen = client.view().devices[0].clone();
+    assert_eq!((seen.name.as_str(), seen.kind.as_str(), seen.connected, seen.copies), ("客厅", "computer", true, true));
+
+    // Edits still go both ways.
+    b.add("favorites", &["later"]);
+    wait("live", || a.names("favorites").iter().any(|n| n == "later"));
+
+    // From the list of devices, on either side and either way.
+    client.set_things(Some(vec![source(&b, "共有", "changed on the client")]));
+    assert!(server.copy("nobody", "take").is_err());
+    server.copy(&server.view().devices[0].id, "take").unwrap();
+    wait("the server takes", || look(&server, &at_a));
+    let (things, settings) = at_a.take();
+    assert_eq!((settings.unwrap().text.as_str(), things.len()), ("设置乙", 1));
+    wait("connected", || client.view().devices.len() == 1);
+    client.copy(&client.view().devices[0].id, "give").unwrap();
+    wait("the client gives", || look(&server, &at_a));
+    assert!(client.new_settings().is_none());
+
+    // Both keep their settings, or one does not give them away.
+    wait("connected again", || client.view().devices.len() == 1);
+    server.share(SETTINGS, false).unwrap();
+    assert!(!server.shared().0.iter().any(|k| k == SETTINGS));
+    client.copy(&client.view().devices[0].id, "take").unwrap();
+    wait("says so", || { turn(); client.notes().iter().any(|n| n.contains("没有打开「设置」的同步")) });
+    assert!(client.new_settings().is_none());
+
+    // A backup of settings comes back as settings.
+    client.keep_settings("与「客厅」同步前", "旧设置").unwrap();
+    let kept = client.view().history[0].clone();
+    assert!(kept.settings);
+    client.restore(kept.id).unwrap();
+    client.new_things();
+    let back = client.new_settings().unwrap();
+    assert_eq!((back.from.as_str(), back.text.as_str()), ("", "旧设置"));
+}
+#[test]
+fn an_empty_device_takes_nothing_away() {
+    let (a, b) = (Place::new("way-c"), Place::new("way-d"));
+    b.add("favorites", &["b"]);
+    let (server, client) = (a.open(), b.open());
+    let port = free_port();
+    server.serve(true, port).unwrap();
+    wait("server runs", || server.view().running);
+    client.connect(&format!("127.0.0.1:{port}"), &server.view().code, Some("take")).unwrap();
+    wait("joined", || a.names("favorites") == ["b"]);
+    assert_eq!(b.names("favorites"), ["b"]);
 }

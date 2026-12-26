@@ -68,6 +68,12 @@ pub fn bring() -> bool {
     win32_app::bring()
 }
 
+/// Ends the window and with it the program, from any thread.
+pub fn quit() {
+    #[cfg(windows)]
+    win32_app::end();
+}
+
 #[cfg(windows)]
 pub fn run_win32_shell(
     kernel: Arc<Mutex<Kernel>>,

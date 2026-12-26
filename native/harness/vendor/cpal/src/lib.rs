@@ -183,6 +183,19 @@ pub use host::aaudio::rest_outputs;
 #[cfg(target_os = "ios")]
 pub use host::coreaudio::rest_outputs;
 pub mod platform;
+
+std::thread_local! {
+    static PLAIN_INPUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Input streams that this thread builds from now on come without the effects of the system, such as the
+/// suppression of noise that is made for calls, where the device can do that. Only WASAPI has them.
+pub fn plain_input(on: bool) {
+    PLAIN_INPUT.with(|p| p.set(on));
+}
+#[cfg(windows)]
+pub(crate) fn wants_plain_input() -> bool {
+    PLAIN_INPUT.with(|p| p.get())
+}
 mod samples_formats;
 pub mod traits;
 

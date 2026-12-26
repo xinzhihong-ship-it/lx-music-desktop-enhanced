@@ -270,11 +270,16 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
         }
         "lx_sync" => {
             let mut message = None;
+            if args.get("op").and_then(|v| v.as_str()) == Some("join") {
+                return Err("请让用户在「设备同步」页面里确认邀请".into());
+            }
             if args.get("op").and_then(|v| v.as_str()).is_some_and(|op| op != "status") {
                 let action = serde_json::from_value(args.clone()).map_err(|e| format!("参数无效: {e}"))?;
                 message = Some(k.execute(KernelCommand::Sync { action })?);
             }
-            let sync = serde_json::to_value(k.snapshot("MCP").sync).map_err(|e| e.to_string())?;
+            let mut sync = serde_json::to_value(k.snapshot("MCP").sync).map_err(|e| e.to_string())?;
+            // The picture says the same as `invite`.
+            sync.as_object_mut().map(|s| s.remove("qr"));
             Ok(json!({ "message": message, "sync": sync }))
         }
         "lx_cloud" => {
@@ -388,11 +393,28 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
             if op == "confirm" && args.get("user_agreed").and_then(|v| v.as_bool()) != Some(true) {
                 return Err("安装前请把 waiting 里的插件、网站和权限告诉用户，得到同意后再带上 user_agreed=true".into());
             }
-            if op != "status" {
+            if op == "uninstall" {
+                let plugin_id = args.get("id").and_then(|v| v.as_str()).ok_or("缺少 id")?.to_string();
+                message = Some(k.execute(KernelCommand::RemoveUserPlugin { plugin_id })?);
+            } else if op != "status" {
                 let action = serde_json::from_value(args.clone()).map_err(|e| format!("参数无效: {e}"))?;
                 message = Some(k.execute(KernelCommand::Market { action })?);
             }
-            Ok(json!({ "message": message, "market": k.snapshot("MCP").market }))
+            let snap = k.snapshot("MCP");
+            let gone: Vec<_> = snap.uninstalled.iter().map(|r| json!({ "id": r.manifest.id, "name": r.manifest.name, "description": r.manifest.description })).collect();
+            Ok(json!({ "message": message, "market": snap.market, "uninstalled": gone }))
+        }
+        "lx_update" => {
+            let mut message = None;
+            let op = args.get("op").and_then(|v| v.as_str()).unwrap_or("status");
+            if op == "install" && args.get("user_agreed").and_then(|v| v.as_bool()) != Some(true) {
+                return Err("播放器会重启，请先告诉用户，得到同意后再带上 user_agreed=true".into());
+            }
+            if op != "status" {
+                let action = serde_json::from_value(args.clone()).map_err(|e| format!("参数无效: {e}"))?;
+                message = Some(k.execute(KernelCommand::Update { action })?);
+            }
+            Ok(json!({ "message": message, "update": k.snapshot("MCP").update }))
         }
         "lx_options" => {
             if args.get("op").and_then(|v| v.as_str()).is_some_and(|op| op != "status") {
@@ -576,7 +598,7 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
                 let action = serde_json::from_value(args.clone()).map_err(|e| format!("参数无效: {e}"))?;
                 message = Some(k.execute(KernelCommand::Category { action })?);
             }
-            Ok(json!({ "message": message, "categories": k.snapshot("MCP").sidebar_groups.iter().filter(|g| g.own).collect::<Vec<_>>() }))
+            Ok(json!({ "message": message, "categories": k.snapshot("MCP").sidebar_groups.iter().filter(|g| g.own).collect::<Vec<_>>(), "groups": k.snapshot("MCP").sidebar_groups.iter().filter(|g| !g.own).map(|g| json!({ "id": g.id, "label": g.label, "plugins": g.plugins })).collect::<Vec<_>>() }))
         }
         "lx_scripts" => {
             let mut message = None;
@@ -777,18 +799,23 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_sync",
-            "description": "Sync playlists and blocked songs with other computers and LX Music phones. serve lets devices join this computer with the shown code (plain text on the local network); connect joins another computer. When status has a choice, ask the user which mode to use, because the overwrite modes replace songs on one side. restore brings back a copy from history on every connected device. Ask the user before serve, connect, choose, remove-device and restore.",
+            "description": "Sync playlists, blocked songs and, between native versions, custom sources and installed plugins (sealed; removals stay on one device) and settings (only copied by a direction, afterwards each device keeps its own) with other computers and LX Music phones. kinds is what is shared (share switches one), left_out are single sources and plugins that are not (pick). serve lets devices join this computer with the shown code (plain text on the local network); remote (enabled, relay) also lets in devices from other networks, directly or over a relay, sealed from end to end; invite is the link another device opens or passes to connect, only for the own devices of the user; connect joins another computer; its way says what happens then: take makes this device like the other one, give makes the other one like this, both joins them; always ask the user which. copy (id, way take or give) does the same with a connected device of the list that has copies set. name is what other devices call this one. sync.way says how the server is reached. When asked is set, a link wants this device to join another one: only the user answers that, in the app. When status has a choice, ask the user which mode to use, because the overwrite modes replace songs on one side. restore brings back a copy from history on every connected device. Ask the user before serve, connect, copy, choose, remove-device, restore, share, pick, name and remote.",
             "inputSchema": {
                 "type": "object",
                 "required": ["op"],
                 "properties": {
-                    "op": { "type": "string", "enum": ["status", "serve", "refresh-code", "remove-device", "connect", "disconnect", "choose", "restore"] },
-                    "enabled": { "type": "boolean", "description": "serve: on or off" },
+                    "op": { "type": "string", "enum": ["status", "serve", "refresh-code", "remove-device", "connect", "copy", "name", "disconnect", "choose", "restore", "share", "pick", "remote"] },
+                    "enabled": { "type": "boolean", "description": "serve, share, pick and remote: on or off" },
+                    "relay": { "type": "string", "description": "remote: address of an own iroh relay, empty for the public ones" },
+                    "kind": { "type": "string", "enum": ["list", "dislike", "settings", "source", "plugin"], "description": "share: what" },
+                    "one": { "type": "string", "description": "pick: source:<name> or plugin:<id>" },
                     "port": { "type": "integer", "description": "serve: default 23332" },
-                    "host": { "type": "string", "description": "connect: address such as http://192.168.1.10:23332" },
+                    "host": { "type": "string", "description": "connect: address such as http://192.168.1.10:23332, or an invite link" },
                     "code": { "type": "string", "description": "connect: code shown by the other computer; leave out to reconnect" },
+                    "way": { "type": "string", "enum": ["take", "give", "both"], "description": "connect and copy: which way everything goes, seen from this device; copy knows take and give" },
+                    "name": { "type": "string", "description": "name: how other devices call this one, empty for the name of the system" },
                     "mode": { "type": "string", "enum": ["merge_local_remote", "merge_remote_local", "overwrite_local_remote", "overwrite_remote_local", "overwrite_local_remote_full", "overwrite_remote_local_full", "cancel"] },
-                    "id": { "type": ["string", "integer"], "description": "remove-device: device id (string); restore: history id (integer)" }
+                    "id": { "type": ["string", "integer"], "description": "remove-device and copy: device id (string); restore: history id (integer)" }
                 }
             }
         },
@@ -860,7 +887,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_song_key",
-            "description": "Musical key of the playing song. status gives the segments with their start, key and Camelot code, and the one heard now, moved by speed and pitch. whole switches between one key for all of the song (on true; segments then has just that one) and a key for every segment (on false). note sets the key of the selected segment or of the whole song (note 0-11 from C to B, minor); it is remembered for this song. use (own true or false) switches this song between the remembered key and the one that was found, without losing either, split starts another segment at at_ms or at the current position, select, move and remove change segments, listen analyses the song again, restore forgets what was set by hand. set turns the hand-over to Antares Auto-Tune on (hand_over) and its retune speed (retune, 0-100).",
+            "description": "Musical key of the playing song. status gives the segments with their start, key and Camelot code, and the one heard now, moved by speed and pitch. whole switches between one key for all of the song (on true; segments then has just that one) and a key for every segment (on false). note sets the key of the selected segment or of the whole song (note 0-11 from C to B, minor); it is remembered for this song. use (own true or false) switches this song between the key set by hand and the one that was found, without losing either; own true on a song without an own key keeps what was found as the own key. A song set by hand is never analysed again and Auto-Tune gets that key. split starts another segment at at_ms or at the current position, select, move and remove change segments, listen analyses the song again, restore forgets what was set by hand. set turns the hand-over to Antares Auto-Tune on (hand_over) and its retune speed (retune, 0-100).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1015,17 +1042,30 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_market",
-            "description": "The plugin market. status shows what is offered (items; installed and update tell what is here), what is being fetched (busy) and what waits for a yes (waiting). refresh reads the market again. install fetches a plugin of the market by id, import takes a .lxplugin package or a single plugin file from an https address or an absolute path; both run in the background and install nothing: ask status until waiting is there. Then tell the user the name, author, hosts, new_hosts, commands and programs of every plugin in waiting, and only after they agree send confirm with user_agreed=true; cancel throws it away. pack writes a plugin that is here as a package to hand in. address changes the market, empty for the usual one. Plugins are removed with the plugin tools.",
+            "description": "The plugin market. lines are the ways to files on GitHub (GitHub itself, mirrors, those of the user); they are asked one after another until one answers, by names the one that did, test-lines measures them in the background. status shows what is offered (items; installed and update tell what is here), what is being fetched (busy) and what waits for a yes (waiting). refresh reads the market again; check does so too and says in the player which plugins that are here have a new version (updates counts them). update-all installs those one after another in the background (updating counts what is left); one that wants more than before stops in waiting and needs confirm like a new one. install fetches a plugin of the market by id, import takes a .lxplugin package or a single plugin file from an https address or an absolute path; both run in the background and install nothing: ask status until waiting is there. Then tell the user the name, author, hosts, new_hosts, commands and programs of every plugin in waiting, and only after they agree send confirm with user_agreed=true; cancel throws it away. pack writes a plugin that is here as a package to hand in. address changes the market, empty for the usual one. uninstall removes a plugin by id, also an official one that came with the player; those are listed as uninstalled, and install brings them back at once.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "op": { "type": "string", "enum": ["status", "refresh", "install", "import", "confirm", "cancel", "pack", "address"] },
+                    "op": { "type": "string", "enum": ["status", "refresh", "check", "update-all", "install", "uninstall", "import", "confirm", "cancel", "pack", "address", "add-line", "remove-line", "switch-line", "first-line", "test-lines"] },
+                    "address": { "type": "string", "description": "add-line: an https address of a mirror of GitHub that the user named; remove-line, switch-line, first-line: address of a line in lines, empty for first-line lets the player choose" },
+                    "on": { "type": "boolean", "description": "switch-line: whether it is asked" },
                     "id": { "type": "string", "description": "install: id of the plugin" },
                     "url": { "type": "string", "description": "import, address: an https address" },
                     "path": { "type": "string", "description": "import: absolute path of a file" },
                     "user_agreed": { "type": "boolean", "description": "confirm: the user has seen what waits and said yes" },
                     "plugin_id": { "type": "string", "description": "pack: id of the plugin" },
                     "target_path": { "type": "string", "description": "pack: absolute path of the new .lxplugin file" }
+                }
+            }
+        },
+        {
+            "name": "lx_update",
+            "description": "New versions of the player itself. status tells what runs (now) and what is known about a new one: state is empty, checking, latest, found, loading, ready or failed. check looks for one, download fetches and checks it in the background (kind is empty where the player cannot replace itself, then give the user the address in page), install restarts the player as the new version once state is ready. Playing stops for a few seconds, so ask the user first and send user_agreed=true.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "op": { "type": "string", "enum": ["status", "check", "download", "cancel", "install"] },
+                    "user_agreed": { "type": "boolean", "description": "install: the user has said yes to a restart" }
                 }
             }
         },
@@ -1184,16 +1224,17 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_plugin_categories",
-            "description": "The groups the user made in the plugin centre to sort plugins. They change nothing about the plugins, which also stay in their own group.",
+            "description": "The groups the user made in the plugin centre to sort plugins. They change nothing about the plugins, which also stay in their own group. move shows a plugin of the user in another group of the player.",
             "inputSchema": {
                 "type": "object",
                 "required": ["op"],
                 "properties": {
-                    "op": { "type": "string", "enum": ["status", "new", "rename", "remove", "put"] },
+                    "op": { "type": "string", "enum": ["status", "new", "rename", "remove", "put", "move"] },
+                    "to": { "type": "string", "description": "move: id of a group of the player like integration or lyrics (status lists all groups), empty for the one of its author" },
                     "id": { "type": "string", "description": "rename, remove, put: id of the group" },
                     "name": { "type": "string", "description": "new, rename: at most 24 characters" },
                     "plugins": { "type": "array", "items": { "type": "string" }, "description": "new: ids of plugins to put in" },
-                    "plugin_id": { "type": "string", "description": "put: the plugin" },
+                    "plugin_id": { "type": "string", "description": "put, move: the plugin" },
                     "on": { "type": "boolean", "description": "put: whether it is in the group" }
                 }
             }

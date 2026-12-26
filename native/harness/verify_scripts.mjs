@@ -8,11 +8,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { songs } from './tools/test-song.mjs'
 
 const root = await mkdtemp(join(tmpdir(), 'lx-check-'))
 const exe = process.env.LX_TEST_EXE || fileURLToPath(new URL('./target/release/lx-harness.exe', import.meta.url))
 const plugins = join(root, 'plugins')
 await mkdir(plugins)
+const music = await songs(join(root, 'music'))
 const env = { ...process.env, LX_NATIVE_DATA_DIR: root, APPDATA: root }
 const asked = []
 const server = http.createServer((q, r) => { asked.push(q.url); r.setHeader('Content-Type', 'application/json'); r.end('{"hello":"插件"}') })
@@ -20,7 +22,7 @@ server.listen(0, '127.0.0.1'); await once(server, 'listening')
 const site = `http://127.0.0.1:${server.address().port}`
 
 async function run(check) {
-  const child = spawn(exe, ['--headless', '--web', '--bind', '127.0.0.1:0', '--plugins-dir', plugins], { env, windowsHide: true })
+  const child = spawn(exe, ['--headless', '--web', '--bind', '127.0.0.1:0', '--plugins-dir', plugins, music], { env, windowsHide: true })
   try {
     const [line] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(15000) })
     const web = line.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0]

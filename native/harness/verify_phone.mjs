@@ -26,7 +26,7 @@ try {
   const chrome = [process.env.LX_CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(p => p && existsSync(p))
   if (!chrome) { console.log('no browser here, skipped'); process.exitCode = 0 }
   else {
-    browser = spawn(chrome, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'chrome')}`, 'about:blank'])
+    browser = spawn(chrome, ['--headless=new', '--use-mock-keychain', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'chrome')}`, 'about:blank'])
     const ws = await new Promise(r => { let t = ''; browser.stderr.on('data', d => { t += d; const m = t.match(/ws:\/\/\S+/); if (m) r(m[0]) }) })
     const tab = (await (await fetch(`http://127.0.0.1:${new URL(ws).port}/json/list`)).json()).find(t => t.type === 'page')
     const wire = new WebSocket(tab.webSocketDebuggerUrl); await once(wire, 'open')
@@ -39,8 +39,8 @@ try {
     const open = async (agent, w, h, system = 'android', path = '') => {
       await call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/130.0.0.0 ' + agent })
       await size(w, h)
-      await call('Page.navigate', { url: web + path }); await sleep(300)
-      for (let i = 0; i < 60 && !await run('return typeof snap!=="undefined" && !!snap'); i++) await sleep(100)
+      await run('window.leaving=1'); await call('Page.navigate', { url: web + path }); await sleep(300)
+      for (let i = 0; i < 60 && !await run('return !window.leaving && typeof snap!=="undefined" && !!snap').catch(() => false); i++) await sleep(100)
       // The player runs here; the page is told that this is a phone. What it asks the app is written down.
       await run(`window.asked=[]; const real=window.fetch; window.fetch=(u,o)=>{ if(String(u).startsWith('/api/window?do=')){ asked.push(String(u).slice(15)); return Promise.resolve(new Response('{"ok":true}')) } return real(u,o) }
         const old=take; take=s=>{ if(s){ s.system='${system}'; s.platform='${system === 'android' ? 'Android' : 'iOS'} App + Web' } return old(s) }; snap=null; shown=undefined`.replace('; shown=undefined', '')
@@ -128,7 +128,9 @@ try {
 
     // The app is asked once, before the command goes out, and a no is told.
     await run(`window.sent=null; sendCmd({cmd:'record',action:{op:'toggle'}}).then(r=>{sent=r.ok})`); await sleep(150)
-    assert.deepEqual(await run('return [asked,sent,snap.record.on]'), [['need-microphone'], null, false])
+    // The player is dark under a light theme too: the signs of the system follow it, there and back.
+    assert.deepEqual(await run(`return asked.filter(a=>a.startsWith('bars-'))`), ['bars-theme', 'bars-dark', 'bars-theme'])
+    assert.deepEqual(await run(`return [asked.filter(a=>!a.startsWith('bars-')),sent,snap.record.on]`), [['need-microphone'], null, false])
     await run(`phoneSays('microphone',false)`); await sleep(100)
     assert.deepEqual(await run('return [sent,snap.record.on]'), [false, false])
     assert.match(await run(`return document.getElementById('toast').textContent`), /麦克风权限/)

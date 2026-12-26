@@ -169,6 +169,10 @@ pub fn run(args: &[String]) {
         }
 
         HELPER = send!(send!(helper(), "alloc"), "init");
+        let _ = WINDOW_ENDS.set(|| unsafe {
+            ASKED.lock().unwrap_or_else(|e| e.into_inner()).push("close".into());
+            send!(HELPER, "performSelectorOnMainThread:withObject:waitUntilDone:", Sel => sel("lxAsked:"), Id => NIL, bool => false; ());
+        });
         send!(ns, "setDelegate:", Id => HELPER);
         lx_shell_web::window_does(|what| {
             ASKED.lock().unwrap_or_else(|e| e.into_inner()).push(what.into());

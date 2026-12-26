@@ -137,7 +137,7 @@ try {
   else {
     await plugin('')
     await cmd('play-track', { track_id: (await state()).tracks[0].id }); await cmd('toggle-play')
-    browser = spawn(chrome, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'browser')}`, '--window-size=1500,900', '--no-first-run', 'about:blank'], { windowsHide: true })
+    browser = spawn(chrome, ['--headless=new', '--use-mock-keychain', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'browser')}`, '--window-size=1500,900', '--no-first-run', 'about:blank'], { windowsHide: true })
     const at = await new Promise((done, fail) => { let t = ''; browser.stderr.on('data', d => { t += d; const m = t.match(/ws:\/\/[^\s/]+/); if (m) done(m[0].replace('ws', 'http')) }); setTimeout(() => fail(Error('no browser')), 15000).unref() })
     const tab = (await (await fetch(at + '/json/list')).json()).find(t => t.type === 'page')
     const socket = new WebSocket(tab.webSocketDebuggerUrl); await once(socket, 'open')
@@ -230,7 +230,7 @@ try {
   for (const name of ['复制歌名', '随便听听']) {
     const e = s.ui.entries.find(e => e.name === name)
     await press(e.act, null, { tracks: [song.id] })
-    await sleep(400); assert.doesNotMatch((await state()).status_message, /无效|不能|失败/, name)
+    await sleep(400); assert.doesNotMatch((await state()).status_message ?? '', /无效|不能|失败/, name)
   }
   assert.equal((await page('tools')).blocks.length, 4)
   console.log(examples.length, 'examples of the documentation work')

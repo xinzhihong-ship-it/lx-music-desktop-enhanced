@@ -55,7 +55,7 @@ import org.json.JSONObject;
 
 /** The window: the page of the player, and what a page cannot do by itself. */
 public final class MainActivity extends Activity implements Core.Listener {
-    private static final int FILES = 1, ALL_FILES = 2, OVERLAY = 3, ASK = 100;
+    private static final int FILES = 1, ALL_FILES = 2, OVERLAY = 3, INSTALL = 4, ASK = 100;
 
     private FrameLayout frame;
     private WebView page;
@@ -303,14 +303,15 @@ public final class MainActivity extends Activity implements Core.Listener {
 
         @Override
         public void onPermissionRequest(PermissionRequest r) {
-            boolean sound = r.getResources().length == 1 && PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r.getResources()[0]);
-            if (!own(r.getOrigin()) || !sound) {
+            String what = r.getResources().length == 1 ? r.getResources()[0] : "";
+            boolean film = PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(what);
+            if (!own(r.getOrigin()) || !film && !PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(what)) {
                 r.deny();
-            } else if (has(Manifest.permission.RECORD_AUDIO)) {
+            } else if (has(film ? Manifest.permission.CAMERA : Manifest.permission.RECORD_AUDIO)) {
                 r.grant(r.getResources());
             } else {
                 wanted = r;
-                ask("microphone");
+                ask(film ? "camera" : "microphone");
             }
         }
 
@@ -395,9 +396,8 @@ public final class MainActivity extends Activity implements Core.Listener {
             } catch (RuntimeException e) {
                 Log.w(Core.TAG, "colour", e);
             }
-            View d = getWindow().getDecorView();
-            int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            d.setSystemUiVisibility(s.optBoolean("dark") ? d.getSystemUiVisibility() & ~light : d.getSystemUiVisibility() | light);
+            dark = s.optBoolean("dark");
+            tone();
         }
         String car = s.optString("car", "auto");
         // While driving nobody touches the screen to keep it on.
@@ -411,6 +411,17 @@ public final class MainActivity extends Activity implements Core.Listener {
         for (int i = 0; all != null && i < all.length(); i++) wish(all.optString(i));
     }
 
+    /** The theme is dark; the page shows something dark under a light one. */
+    private boolean dark, darkPage;
+
+    /** Light signs on what is dark, and the other way round. */
+    @SuppressWarnings("deprecation")
+    private void tone() {
+        View d = getWindow().getDecorView();
+        int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        d.setSystemUiVisibility(dark || darkPage ? d.getSystemUiVisibility() & ~light : d.getSystemUiVisibility() | light);
+    }
+
     private Boolean car;
 
     private boolean isCarOnce() {
@@ -422,11 +433,26 @@ public final class MainActivity extends Activity implements Core.Listener {
 
     private void wish(String what) {
         if (what.startsWith("need-")) ask(what.substring(5));
+        else if (what.startsWith("bars-")) {
+            darkPage = what.equals("bars-dark");
+            tone();
+        } else if (what.equals("install-update")) install();
         else if (what.equals("quit")) {
             Core.playing(false);
             finishAndRemoveTask();
             stopService(new Intent(this, PlayerService.class));
         }
+    }
+
+    /** The package the player fetched and checked. The system asks the user, and only takes one with the same signature. */
+    private void install() {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            toast(Core.words("请允许 LX Music 安装应用，再点一次「安装」")[0]);
+            open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())), INSTALL, "install");
+            return;
+        }
+        android.content.Context app = getApplicationContext();
+        Core.later(() -> Installed.begin(app, new java.io.File(app.getFilesDir(), "lx-native/update/LX-Music.apk")));
     }
 
     private boolean has(String permission) {
@@ -435,7 +461,7 @@ public final class MainActivity extends Activity implements Core.Listener {
 
     private void answer(String what, boolean yes) {
         run("phoneSays(" + JSONObject.quote(what) + "," + yes + ")");
-        if (what.equals("microphone") && wanted != null) {
+        if ((what.equals("microphone") || what.equals("camera")) && wanted != null) {
             if (yes) wanted.grant(wanted.getResources());
             else wanted.deny();
             wanted = null;
@@ -470,6 +496,9 @@ public final class MainActivity extends Activity implements Core.Listener {
                 return;
             case "microphone":
                 need.add(Manifest.permission.RECORD_AUDIO);
+                break;
+            case "camera":
+                need.add(Manifest.permission.CAMERA);
                 break;
             case "overlay":
                 if (!Settings.canDrawOverlays(this)) {

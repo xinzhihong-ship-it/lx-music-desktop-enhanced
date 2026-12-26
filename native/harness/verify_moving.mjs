@@ -71,6 +71,8 @@ async function until(state, what, test) {
   for (let i = 0; i < 100; i++) { s = await state(); if (test(s)) return s; await new Promise(d => setTimeout(d, 100)) }
   assert.fail(`${what}: ${s.status_message}`)
 }
+// The original's `mod` is the command key on a Mac.
+const mod = process.platform === 'darwin' ? 'win' : 'ctrl'
 const same = (s, name) => {
   assert.equal(s.playback.volume, 35, name)
   assert.equal(s.playback.mode, '随机播放')
@@ -90,7 +92,7 @@ const same = (s, name) => {
   assert.ok(s.sound.rooms.list.some(r => r.own && r.name === '我的房间' && r.dry === 120 && r.wet === 40))
   assert.deepEqual([s.sound.rooms.active, s.sound.rooms.dry, s.sound.rooms.wet], ['bright_hall', 70, 210])
   const key = (action, scope) => s.hotkeys.list.find(h => h.action === action)[scope]
-  assert.deepEqual([key('prev', 'local'), key('next', 'local'), key('love', 'local'), key('toggle-play', 'global'), key('volume-up', 'global')], ['ctrl+right', '', 'f6', 'ctrl+alt+k', ''])
+  assert.deepEqual([key('prev', 'local'), key('next', 'local'), key('love', 'local'), key('toggle-play', 'global'), key('volume-up', 'global')], [mod + '+right', '', 'f6', mod === 'win' ? 'alt+win+k' : 'ctrl+alt+k', ''])
   assert.equal(s.hotkeys.global_on, true)
 }
 const saved = join(root, 'settings.json')

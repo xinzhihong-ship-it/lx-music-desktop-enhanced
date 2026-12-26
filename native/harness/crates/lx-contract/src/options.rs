@@ -64,6 +64,14 @@ pub struct OptionsDto {
     pub song_index_token: bool,
     /// The address of another market of plugins, empty for the usual one.
     pub market: String,
+    /// Ways to files on GitHub the user added, those that are not asked, and the one to ask first.
+    pub lines: Vec<String>,
+    pub lines_off: Vec<String>,
+    pub line_first: String,
+    /// New versions of the player: `auto` fetches them and puts them in place at the end, `tell` only says so, `off`.
+    pub update: String,
+    /// The same for plugins of the market.
+    pub plugin_update: String,
     /// Pages glide and fade.
     pub animations: bool,
     /// The MPV to use instead of the one beside this program. Names a program that is started, so only
@@ -136,6 +144,12 @@ impl Default for OptionsDto {
             song_index: String::new(),
             song_index_token: false,
             market: String::new(),
+            lines: vec![],
+            lines_off: vec![],
+            line_first: String::new(),
+            // Phones and cars pay for what they fetch.
+            plugin_update: "tell".into(),
+            update: if cfg!(any(target_os = "android", target_os = "ios")) { "tell" } else { "auto" }.into(),
             animations: true,
             mpv_path: String::new(),
             mpv_args: vec![],
@@ -191,6 +205,7 @@ pub fn link_page(link: &str) -> Option<&'static str> {
     match link.strip_prefix("lxmusic://") {
         Some(rest) if rest.starts_with("music/search/") || rest.starts_with("music/search?") => Some("search"),
         Some(rest) if rest.starts_with("songlist/") => Some("library"),
+        Some(rest) if rest.starts_with("sync/join?") => Some("sync"),
         None if link.starts_with("-search=") => Some("search"),
         None if link.starts_with("-play=") => Some("library"),
         _ => None,

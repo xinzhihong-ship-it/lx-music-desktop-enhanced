@@ -157,9 +157,6 @@ pub(super) fn weapi(value: &Value) -> Result<String> {
     let secret = process::random_bytes::<16>()?.map(|b| LETTERS[b as usize % 62]);
     Ok(weapi_with(&value.to_string(), secret))
 }
-pub(super) fn linuxapi(value: &Value) -> String {
-    form(&[("eparams", &process::hex(&encrypt(value.to_string().as_bytes(), b"rFgB&h#%2?^eDg:Q", None)).to_uppercase())])
-}
 pub(super) fn eapi(path: &str, value: &Value) -> String {
     let text = value.to_string();
     let digest = md5_hex(format!("nobody{path}use{text}md5forencrypt").as_bytes());
@@ -180,7 +177,6 @@ mod tests {
         // Values from the original neteaseCrypto.ts.
         let value = json!({"a":"中文 & x","b":1});
         let checks: Value = serde_json::from_str(include_str!("../../assets/netease-crypto.json")).unwrap();
-        assert_eq!(linuxapi(&value), checks["linuxapi"].as_str().unwrap());
         assert_eq!(eapi("/api/login/qrcode/unikey", &value), checks["eapi"].as_str().unwrap());
         assert_eq!(weapi_with(&value.to_string(), *b"abcdefghijklmnop"), checks["weapi"].as_str().unwrap());
     }

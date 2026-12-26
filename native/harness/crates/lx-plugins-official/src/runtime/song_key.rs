@@ -120,7 +120,8 @@ impl SongKey {
             }
         }
         let missing = |k: &Keys| k.auto && k.is_own() && self.song.as_ref().is_some_and(|s| k.automatic(s).segments.is_empty());
-        let wanted = self.keys.as_ref().is_none_or(|k| k.segments.is_empty() || missing(k) || k.origin != Origin::Library && k.own.is_none() && k.whole.is_none());
+        // Nobody listens to a song whose key the user set.
+        let wanted = !self.by_hand() && self.keys.as_ref().is_none_or(|k| k.segments.is_empty() || missing(k) || k.origin != Origin::Library && k.own.is_none() && k.whole.is_none());
         if wanted && self.task.is_none() && self.error.is_empty() && now.playing && self.since.elapsed() >= PATIENCE {
             if let Some(file) = now.file {
                 self.listen(file);
@@ -146,11 +147,16 @@ impl SongKey {
     pub fn setting(&self, key: &str) -> Option<serde_json::Value> {
         serde_json::to_value(&self.settings).ok()?.get(key).cloned()
     }
+    /// The user set the key of this song, and wants it.
+    fn by_hand(&self) -> bool {
+        self.keys.as_ref().is_some_and(|k| k.is_own() && !k.auto)
+    }
     /// What counts: the own choice, unless the user prefers what was found.
     fn used(&self) -> Option<Keys> {
         let keys = self.keys.as_ref()?;
         Some(match &self.song {
             Some(song) if keys.auto && keys.is_own() => keys.automatic(song),
+            _ if keys.is_own() => keys.by_hand(),
             _ => keys.clone(),
         })
     }
@@ -234,9 +240,31 @@ impl SongKey {
             }
             SongKeyAction::Use { own } => {
                 let song = self.song.as_ref().ok_or("还没有播放歌曲")?;
-                let keys = self.keys.as_mut().filter(|k| k.is_own()).ok_or("这首歌还没有自己设置的调性")?;
-                keys.auto = !own;
-                key::keep(song, keys).map_err(|e| e.to_string())?;
+                let (whole, parts) = (self.whole(), self.parts());
+                match self.keys.as_mut() {
+                    Some(keys) if keys.is_own() => keys.auto = !own,
+                    // What was found is where the own choice begins.
+                    Some(keys) if *own && !parts.is_empty() => {
+                        let mine = parts.into_iter().map(|s| Segment { sure: 1., ..s });
+                        if whole {
+                            keys.own = mine.into_iter().next();
+                        } else {
+                            if keys.origin == Origin::Analysis {
+                                keys.found = std::mem::take(&mut keys.segments);
+                            }
+                            (keys.origin, keys.segments) = (Origin::User, mine.collect());
+                        }
+                        (keys.united, keys.auto) = (Some(whole), false);
+                    }
+                    _ if *own => return Err("还没有识别出调性，直接点一个音名就是手动设置".into()),
+                    _ => return Ok(None),
+                }
+                if let Some(keys) = &self.keys {
+                    key::keep(song, keys).map_err(|e| e.to_string())?;
+                }
+                if *own {
+                    self.task = None;
+                }
                 self.error.clear();
                 self.select_now();
             }
@@ -313,21 +341,14 @@ impl SongKey {
             }
             SongKeyAction::Listen | SongKeyAction::Restore => {
                 let song = self.song.as_ref().ok_or("还没有播放歌曲")?;
-                let (whole, before) = (self.whole(), self.keys.take());
+                let before = self.keys.take();
                 key::forget(song).map_err(|e| e.to_string())?;
-                let heard = before.as_ref().map(|k| Keys { united: None, ..k.automatic(song) }).filter(|k| !k.segments.is_empty());
-                self.keys = if matches!(action, SongKeyAction::Restore) { key::known(song).or(heard) } else { None };
-                // Only what is shown goes: the one key, or the segments.
-                let stays = before.and_then(|k| match whole {
-                    true => (k.origin == Origin::User).then_some(Keys { own: None, whole: None, auto: false, ..k }),
-                    false => k.own.is_some().then(|| Keys { origin: Origin::Analysis, segments: vec![], united: Some(false), auto: false, ..k }),
-                });
-                if let Some(mut keys) = stays {
-                    if let (false, Some(found)) = (whole, self.keys.take()) {
-                        (keys.origin, keys.segments) = (found.origin, found.segments);
+                if matches!(action, SongKeyAction::Restore) {
+                    let heard = before.map(|k| Keys { united: None, ..k.automatic(song) }).filter(|k| !k.segments.is_empty());
+                    if let Some(keys) = &heard {
+                        key::keep(song, keys).map_err(|e| e.to_string())?;
                     }
-                    key::keep(song, &keys).map_err(|e| e.to_string())?;
-                    self.keys = Some(keys);
+                    self.keys = heard.or_else(|| key::known(song));
                 }
                 (self.task, self.selected) = (None, 0);
                 self.error.clear();
@@ -366,12 +387,11 @@ impl SongKey {
             open: self.open && self.song.is_some(),
             busy: self.task.is_some(),
             error: self.error.clone(),
-            own: self.keys.as_ref().is_some_and(|k| if whole { k.own.is_some() } else { k.origin == Origin::User }),
+            own: self.keys.as_ref().is_some_and(Keys::is_own),
             auto: self.keys.as_ref().is_some_and(|k| k.auto),
             origin: used.as_ref().map_or("", |k| match k.origin {
-                _ if whole && k.own.is_some() => "user",
-                _ if whole && k.whole.is_some() => "analysis",
                 Origin::User => "user",
+                _ if whole && k.whole.is_some() => "analysis",
                 Origin::Library => "library",
                 Origin::Analysis => "analysis",
             }).into(),
