@@ -157,7 +157,7 @@ try {
       await until('conversion', s => s.transfers.conversions[0]?.state === 'done')
     }
     await cmd('stop').catch(() => {})
-    browser = spawn(chrome, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'chrome')}`, '--no-first-run', 'about:blank'])
+    browser = spawn(chrome, ['--headless=new', '--use-mock-keychain', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'chrome')}`, '--no-first-run', 'about:blank'])
     const address = await new Promise(done => { let t = ''; browser.stderr.on('data', d => { t += d; const m = t.match(/ws:\/\/\S+/); if (m) done(m[0]) }) })
     const tab = (await (await fetch(`http://127.0.0.1:${new URL(address).port}/json/list`)).json()).find(t => t.type === 'page')
     const socket = new WebSocket(tab.webSocketDebuggerUrl)

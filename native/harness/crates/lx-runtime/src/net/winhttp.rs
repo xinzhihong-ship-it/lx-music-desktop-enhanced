@@ -3,11 +3,14 @@ use super::*;
 use std::{
     ffi::c_void,
     ptr::{null, null_mut},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::Networking::WinHttp::*;
 struct Handle(*mut c_void);
 // WinHTTP lets every thread use a handle, and this one has a single owner.
 unsafe impl Send for Handle {}
+unsafe impl Sync for Handle {}
 impl Drop for Handle {
     fn drop(&mut self) {
         unsafe {
@@ -50,7 +53,28 @@ fn check(value: i32) -> io::Result<()> {
 }
 /// A session that reaches `host` the way the user wants.
 fn open(host: &str, tls: bool) -> io::Result<Handle> {
-    let own = proxy_for(host).map(|p| wide(&p));
+    start(proxy_for(host), tls)
+}
+/// The same for reading. Windows keeps the connections of a session for the next request to that server,
+/// which saves the greeting: with many small pictures that is most of the time. Whatever changes
+/// something on the server gets a connection of its own, as a kept one may turn out to be cut.
+fn shared(host: &str, tls: bool) -> io::Result<Arc<Handle>> {
+    type Kept = (Option<String>, bool, Instant, Arc<Handle>);
+    /// Somebody may change the network settings at any time.
+    const FRESH: Duration = Duration::from_secs(60);
+    static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+    let proxy = proxy_for(host);
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    kept.retain(|k| k.2.elapsed() < FRESH);
+    if let Some(k) = kept.iter().find(|k| k.0 == proxy && k.1 == tls) {
+        return Ok(k.3.clone());
+    }
+    let session = Arc::new(start(proxy.clone(), tls)?);
+    kept.push((proxy, tls, Instant::now(), session.clone()));
+    Ok(session)
+}
+fn start(proxy: Option<String>, tls: bool) -> io::Result<Handle> {
+    let own = proxy.map(|p| wide(&p));
     let kind = match &own {
         Some(_) => WINHTTP_ACCESS_TYPE_NAMED_PROXY,
         None if tls => WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -65,10 +89,15 @@ fn wide(v: &str) -> Vec<u16> {
 pub(super) struct Body {
     req: Handle,
     _conn: Handle,
-    _session: Handle,
+    _session: Arc<Handle>,
+    /// What the server still owes, if it said how much there is.
+    left: Option<u64>,
 }
 impl Read for Body {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
         let mut n = 0;
         unsafe {
             check(WinHttpReadData(
@@ -78,6 +107,11 @@ impl Read for Body {
                 &mut n,
             ))?
         }
+        // WinHTTP calls it the end when a connection is cut.
+        if n == 0 && self.left.is_some_and(|l| l > 0) {
+            return Err(explain(ERROR_WINHTTP_CONNECTION_ERROR).unwrap_or_else(|| io::ErrorKind::ConnectionReset.into()));
+        }
+        self.left = self.left.map(|l| l.saturating_sub(n.into()));
         Ok(n as usize)
     }
 }
@@ -96,8 +130,7 @@ pub(super) fn attempt(url: &str, method: &str, headers: &str, data: &[u8], allow
     let (host, port, path, tls) = address_with_http(url, allow_http)?;
     let size = u32::try_from(data.len())?;
     unsafe {
-        let session = open(host, tls)?;
-        check(WinHttpSetTimeouts(session.0, 5000, 6000, 12000, patience))?;
+        let session = if method == "GET" { shared(host, tls)? } else { Arc::new(open(host, tls)?) };
         let conn = handle(WinHttpConnect(session.0, wide(host).as_ptr(), port, 0))?;
         let req = handle(WinHttpOpenRequest(
             conn.0,
@@ -108,6 +141,7 @@ pub(super) fn attempt(url: &str, method: &str, headers: &str, data: &[u8], allow
             null(),
             if tls { WINHTTP_FLAG_SECURE } else { 0 },
         ))?;
+        check(WinHttpSetTimeouts(req.0, 5000, 6000, 12000, patience))?;
         let disable = WINHTTP_DISABLE_AUTHENTICATION
             | WINHTTP_DISABLE_COOKIES
             | WINHTTP_DISABLE_REDIRECTS;
@@ -133,7 +167,9 @@ pub(super) fn attempt(url: &str, method: &str, headers: &str, data: &[u8], allow
         check(WinHttpReceiveResponse(req.0, null_mut()))?;
         let head = head(&req)?;
         let status = head.split(' ').nth(1).ok_or("服务器没有返回状态")?.trim().parse()?;
-        Ok(Response::new(status, &head, Body { req, _conn: conn, _session: session }))
+        let mut response = Response::new(status, &head, Body { req, _conn: conn, _session: session, left: None });
+        response.body.left = response.len().filter(|_| method != "HEAD" && !matches!(status, 204 | 304) && response.header("transfer-encoding").is_none());
+        Ok(response)
     }
 }
 /// Client web socket. One thread may receive while another sends.

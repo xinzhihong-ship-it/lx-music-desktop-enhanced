@@ -15,14 +15,31 @@ const LINE: u64 = 4 * 1024 * 1024;
 /// Where a pipe is put into the arguments.
 const PIPE: &str = "$pipe";
 
-/// What the user agrees to: these programs, for this script and no other.
-pub fn seal(programs: &[String], code: &[u8]) -> String {
+/// What the user agrees to when a plugin wants to run programs: these programs, for this script and no other.
+/// A program that came with the plugin is part of it, so another one in its place is asked about again.
+pub fn seal(programs: &[String], code: &[u8], home: &std::path::Path) -> String {
     use sha2::{Digest, Sha256};
     let mut all = Sha256::new();
     all.update(serde_json::to_vec(programs).unwrap_or_default());
     all.update([0]);
     all.update(code);
+    for path in programs.iter().filter_map(|name| brought(name, home)) {
+        let mut one = Sha256::new();
+        if std::fs::File::open(path).and_then(|mut f| std::io::copy(&mut f, &mut one)).is_ok() {
+            all.update([1]);
+            all.update(one.finalize());
+        }
+    }
     all.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+/// `folder/name` is a program in the folder of the plugins.
+pub fn brought(name: &str, home: &std::path::Path) -> Option<std::path::PathBuf> {
+    let clean = name.replace('\\', "/");
+    if std::path::Path::new(name).is_absolute() || !clean.contains('/') || clean.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
+        return None;
+    }
+    let path = home.join(&clean);
+    Some(if cfg!(windows) && path.extension().is_none() { path.with_extension("exe") } else { path })
 }
 
 /// `mpv` is looked for in the usual places, `folder/name` in the folder of the plugins, anything else is a whole path.
@@ -35,10 +52,7 @@ fn find(name: &str, home: &Path) -> Result<PathBuf> {
     }
     let clean = name.replace('\\', "/");
     if clean.contains('/') {
-        if clean.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
-            return Err("程序的路径写得不对".into());
-        }
-        let path = file(home.join(&clean));
+        let path = brought(name, home).ok_or("程序的路径写得不对")?;
         return if path.is_file() { Ok(path) } else { Err(format!("找不到程序：{}", path.display()).into()) };
     }
     if clean == "mpv" {
@@ -223,6 +237,16 @@ fn talks_with_a_program() {
     for bad in ["no-such-program-here", "../mpv", "a//b"] {
         assert!(Program::start(bad, &[], Path::new("."), Arc::new(|_| ())).is_err(), "{bad}");
     }
-    assert_ne!(seal(&["a".into()], b"x"), seal(&["b".into()], b"x"));
-    assert_ne!(seal(&["a".into()], b"x"), seal(&["a".into()], b"y"));
+    let home = std::env::temp_dir().join(format!("lx-seal-{}", std::process::id()));
+    std::fs::create_dir_all(home.join("bin")).unwrap();
+    let of = |name: &str, code: &[u8]| seal(&[name.into()], code, &home);
+    assert_ne!(of("a", b"x"), of("b", b"x"));
+    assert_ne!(of("a", b"x"), of("a", b"y"));
+    // One that came with the plugin was changed.
+    let name = if cfg!(windows) { "bin/own.exe" } else { "bin/own" };
+    std::fs::write(home.join(name), "one").unwrap();
+    let before = of("bin/own", b"x");
+    std::fs::write(home.join(name), "two").unwrap();
+    assert_ne!(before, of("bin/own", b"x"));
+    std::fs::remove_dir_all(&home).unwrap();
 }

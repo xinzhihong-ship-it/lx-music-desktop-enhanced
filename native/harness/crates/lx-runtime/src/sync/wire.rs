@@ -21,6 +21,8 @@ pub const AUTH_FAILED: &str = "Auth failed";
 pub const BLOCKED: &str = "Blocked IP";
 pub const CONNECT: &str = "lx-music connect";
 pub const NORMAL: u16 = 1000;
+/// This connection ends, the service goes on: the other side connects again.
+pub const AWAY: u16 = 1001;
 pub const FAILED: u16 = 4100;
 const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 const MAX_HEAD: usize = 64 * 1024;

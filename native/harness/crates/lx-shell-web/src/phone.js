@@ -5,6 +5,9 @@ const html0 = document.documentElement
 
 // Held sideways a phone has no room above and below the list, and in a car everything has to be big.
 const byFinger = /LXMusicApp/.test(navigator.userAgent) && /Android|iPhone|iPad/.test(navigator.userAgent)
+// An iPhone or iPad makes the whole page bigger when a finger goes into a field with small letters, and leaves it so.
+const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1
+if (apple) document.querySelector('meta[name=viewport]').content += ', maximum-scale=1'
 const flat = matchMedia('(orientation: landscape) and (min-width: 560px)'), low = matchMedia('(max-height: 500px)' + (byFinger ? '' : ' and (hover: none)'))
 // Boards made for cars often tell of a mouse that nobody has. In the app the styles for fingers always count.
 if (byFinger && !matchMedia('(hover: none)').matches) {
@@ -85,6 +88,7 @@ function playingMenu() {
     ['显示方式', views().map(([id, name]) => [name, () => sendCmd(options({ lyric_view: id })), id === viewNow()])],
     ['译文', () => sendCmd({ cmd: 'toggle-lyric-translation' }), p.show_translation], ['罗马音', () => sendCmd({ cmd: 'toggle-lyric-roman' }), p.show_roman],
     ['歌词时间', lyricTimes()],
+    t && snap.song_key.enabled && ['歌曲调性…', () => openKey()],
     t && find.enabled && ['换歌词', () => { phoneWords = true; sendCmd(finderAct('open')) }], null,
     t && talk.enabled && ['评论', () => sendCmd({ cmd: 'comments', action: { op: 'open' } })],
     snap.video.enabled && snap.video.available && ['视频', () => showFilm(!picture), picture],

@@ -423,7 +423,33 @@ pub(super) fn own(now: &KernelSnapshot) -> Value {
         }
     })
 }
+/// Leaves only what is not that way here already: every command writes to the disk, which takes its time in a car.
+fn news(all: &Value, now: &KernelSnapshot) -> Value {
+    let (mut all, here) = (all.clone(), own(now)["data"].take());
+    if !all.is_object() {
+        return Value::Null;
+    }
+    for part in ["options", "desktop_lyric", "download", "playback", "plugins"] {
+        if let (Some(new), Some(old)) = (all[part].as_object_mut(), here[part].as_object()) {
+            new.retain(|key, value| old.get(key) != Some(value));
+        }
+    }
+    if let Some(keys) = all["hotkeys"].as_object_mut() {
+        let here = &here["hotkeys"];
+        if let Some(rows) = keys.get_mut("list").and_then(Value::as_array_mut) {
+            rows.retain(|row| !here["list"].as_array().is_some_and(|old| old.contains(row)));
+        }
+        keys.retain(|key, value| here[key] != *value);
+    }
+    for part in ["sound", "theme", "layout"] {
+        if all[part] == here[part] {
+            all[part].take();
+        }
+    }
+    all
+}
 pub(super) fn from_own(all: &Value, now: &KernelSnapshot) -> Vec<KernelCommand> {
+    let all = &news(all, now);
     let mut to = Script(vec![]);
     let part = |key: &str| all[key].as_object().cloned().unwrap_or_default();
     // Plugins first: a plugin that is off refuses its settings.
@@ -525,13 +551,68 @@ pub(super) fn from_own(all: &Value, now: &KernelSnapshot) -> Vec<KernelCommand> 
             to.act("appearance", "use", json!({ "id": id }));
         }
     }
-    let mut layout = part("layout");
-    if !layout.is_empty() {
-        layout.insert("cmd".into(), json!("update-layout"));
-        to.add(Value::Object(layout));
+    let layout = &all["layout"];
+    if layout.is_object() && *layout != json!(now.layout) {
+        to.act("layout", "set", json!({ "layout": layout }));
     }
     off.iter().for_each(|(id, _)| to.plugin(now, id, false));
     to.0
+}
+
+/// Options about this machine, its system or its network, of no use to another device.
+const LOCAL: [&str; 23] = [
+    "proxy", "proxy_on", "song_index", "api_port", "mpv_args", "mpv_pure", "mpv_exclusive", "mpv_rate", "island_open", "start_in", "start_full", "close_to_tray", "tray_icon",
+    "taskbar_progress", "media_card", "menu_bar", "menu_lyric", "links", "car", "boot", "title_lyric", "update", "line_first",
+];
+/// Plugins that connect a device with others or with its system, and the one that keeps the lists.
+const LOCAL_PLUGINS: [&str; 12] = [
+    "library.native-sqlite", "library.local-folder", "integration.device-sync", "integration.webdav-sync", "integration.open-api", "integration.folia-link", "integration.folia-stage", "integration.lx-relay",
+    "integration.links", "integration.car", "integration.tray-hotkeys", "integration.mcp-server",
+];
+const WINDOWS: [&str; 2] = ["lyrics.desktop-overlay", "lyrics.island"];
+const MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
+
+/// Takes out what belongs to one device only. `windows` is false if one of the two has no desktop.
+fn common(data: &mut Value, windows: bool) {
+    let mut drop = |part: &str, keys: &[&str]| {
+        if let Some(part) = data[part].as_object_mut() {
+            part.retain(|key, _| !keys.contains(&key.as_str()));
+        }
+    };
+    drop("options", &PRIVATE);
+    drop("options", &LOCAL);
+    // How loud it is and how fast it plays right now is no choice about the player.
+    drop("playback", &["volume", "speed"]);
+    drop("download", &["folder"]);
+    drop("desktop_lyric", &["place", "width"]);
+    drop("plugins", &LOCAL_PLUGINS);
+    if !windows {
+        drop("plugins", &WINDOWS);
+        if let Some(all) = data.as_object_mut() {
+            all.remove("desktop_lyric");
+            all.remove("hotkeys");
+        }
+    }
+    // What plays the sound depends on the machine.
+    if let Some(active) = data["active"].as_array_mut() {
+        active.retain(|id| !id.as_str().unwrap_or("audio.").starts_with("audio."));
+    }
+}
+/// The settings of this device for a connected one.
+pub(super) fn for_another(now: &KernelSnapshot) -> Value {
+    let mut doc = own(now);
+    common(&mut doc["data"], !MOBILE);
+    doc["mobile"] = MOBILE.into();
+    doc
+}
+pub(super) fn from_another(doc: &Value, now: &KernelSnapshot) -> Option<Vec<KernelCommand>> {
+    if doc["type"] != KIND || !doc["data"].is_object() {
+        return None;
+    }
+    let mut data = doc["data"].clone();
+    // Whatever the other one sent, it does not decide about this machine.
+    common(&mut data, !MOBILE && doc["mobile"] != true);
+    Some(from_own(&data, now))
 }
 
 /// The settings inside a backup file, if it has any.
@@ -572,8 +653,36 @@ fn settings_become_commands() {
     // Whatever is saved can be read.
     let saved = own(&now);
     assert!(saved["data"]["options"].get("mpv_path").is_none());
-    let same = from_own(&saved["data"], &now).len();
-    assert!(same > 43, "{same}");
+    assert_eq!(json!(from_own(&saved["data"], &now)), json!([]), "nothing to do");
+    let mut other = saved["data"].clone();
+    other["options"]["lyric_size"] = 120.into();
+    other["playback"]["volume"] = 7.into();
+    other["sound"]["pitch"]["percent"] = 110.into();
+    other["hotkeys"]["list"] = json!([{ "action": "next", "local": "mod+9", "global": "" }]);
+    let text = json!(from_own(&other, &now)).to_string();
+    for part in [r#""lyric_size":120"#, r#""volume":7"#, r#""percent":110"#, r#""key":"mod+9""#] {
+        assert!(text.contains(part), "{part} in {text}");
+    }
+    assert!(!text.contains("lyric_view") && text.matches("hotkeys").count() <= 3, "{text}");
+    // Another device gets the taste of the user, not what belongs to this machine.
+    let mut far = for_another(&now);
+    assert!(far["data"]["options"].get("proxy").is_none() && far["data"]["options"]["lyric_view"] == "scroll" && far["data"]["playback"].get("volume").is_none());
+    far["mobile"] = true.into();
+    far["data"]["options"]["proxy"] = "1.2.3.4:5".into();
+    far["data"]["options"]["mpv_path"] = "bad.exe".into();
+    far["data"]["options"]["lyric_size"] = 130.into();
+    far["data"]["active"] = json!(["audio.mpv-adapter"]);
+    let text = json!(from_another(&far, &now).unwrap()).to_string();
+    assert!(text.contains(r#""lyric_size":130"#), "{text}");
+    for bad in ["proxy", "mpv", "hotkeys", "desktop-lyric", "set-volume", "folder"] {
+        assert!(!text.contains(bad), "{bad} in {text}");
+    }
+    // Nonsense is no reason to fall over.
+    for bad in [json!([]), json!("x"), json!({ "options": 3, "hotkeys": "a", "sound": [1], "theme": 4, "layout": "b", "playback": [], "plugins": 1, "active": {} }), json!({ "hotkeys": { "list": [1, {}] } })] {
+        from_file(&json!({ "type": KIND, "data": bad }), &now);
+        from_another(&json!({ "type": KIND, "data": bad }), &now);
+    }
+    assert!(from_another(&json!({ "type": "setting_v2", "data": {} }), &now).is_none());
     assert!(from_file(&json!({ "type": "playList_v2", "data": [] }), &now).is_none());
     assert!(from_file(&json!({ "type": "allData_v2", "setting": { "player.isMute": true } }), &now).is_some());
 }

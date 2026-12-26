@@ -8,6 +8,7 @@ mod categories;
 mod config;
 mod fonts;
 mod market;
+mod official;
 mod reveal;
 mod themes;
 pub use reveal::show as show_file;
@@ -84,6 +85,7 @@ impl<'a> PluginGate for GateView<'a> {
 #[derive(Clone)]
 struct Views {
     plugins: Shared<PluginRecord>,
+    uninstalled: Shared<PluginRecord>,
     groups: Shared<SidebarGroupSummary>,
     theme: ThemeTokens,
     appearance: Arc<lx_contract::AppearanceDto>,
@@ -98,8 +100,12 @@ pub struct Kernel {
     builtin_manifests: Vec<PluginManifest>,
     builtin_ids: HashSet<String>,
     records: Watched<BTreeMap<String, PluginRecord>>,
-    views: Memo<(u64, u64), Views>,
+    /// Official plugins the user took out. They stay to be had in the market.
+    uninstalled: BTreeMap<String, PluginRecord>,
+    views: Memo<(u64, u64, u64), Views>,
     categories: Watched<Vec<lx_contract::PluginCategory>>,
+    /// The groups the user moved plugins to.
+    places: Watched<BTreeMap<String, String>>,
     presets: Shared<PresetConfig>,
     active_preset: String,
     runtime: Option<Box<dyn CapabilityRuntime>>,
@@ -122,6 +128,8 @@ pub struct Kernel {
     problems: BTreeMap<String, (bool, String)>,
     /// What was chosen before is restored: files may be compared.
     settled: bool,
+    /// Settings of another device are being put in place, or handed out.
+    copying: bool,
     /// Chosen plugins whose files are gone or cannot be read, in groups that need one.
     gone: BTreeMap<PluginGroup, String>,
     market: market::Market,
@@ -137,6 +145,8 @@ struct PluginChoices {
     themes: themes::Halves,
     #[serde(default)]
     categories: Vec<lx_contract::PluginCategory>,
+    #[serde(default)]
+    places: BTreeMap<String, String>,
     /// The font of the system that was chosen last.
     #[serde(default)]
     font: String,
@@ -146,6 +156,8 @@ struct PluginChoices {
     allowed: BTreeMap<String, String>,
     #[serde(default)]
     packages: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    uninstalled: Vec<String>,
 }
 
 /// The copy of an official plugin the user edits holds its settings and texts. What the plugin can do
@@ -174,9 +186,15 @@ impl Kernel {
         self.halves = choices.themes.clone();
         self.system_font = choices.font.clone();
         *self.categories = choices.categories;
+        *self.places = choices.places;
         self.agreed = choices.agreed;
         self.allowed = choices.allowed;
         self.packages = choices.packages;
+        for id in &choices.uninstalled {
+            if self.can_go(id).is_ok() {
+                self.put_away(id);
+            }
+        }
         self.ask_for_programs();
         let preset = if self.presets.iter().any(|p|p.id==choices.preset) {
             choices.preset
@@ -198,7 +216,7 @@ impl Kernel {
     }
     fn write_choices(&mut self) {
         let Some(preset)=self.presets.iter().find(|p|p.id==self.active_preset) else {return};
-        let mut choices = PluginChoices { preset:self.active_preset.clone(), themes:self.halves.clone(), font:self.system_font.clone(), categories:self.categories.to_vec(), agreed:self.agreed.clone(), allowed:self.allowed.clone(), packages:self.packages.clone(), ..Default::default() };
+        let mut choices = PluginChoices { preset:self.active_preset.clone(), themes:self.halves.clone(), font:self.system_font.clone(), categories:self.categories.to_vec(), places:self.places.clone(), agreed:self.agreed.clone(), allowed:self.allowed.clone(), packages:self.packages.clone(), uninstalled:self.uninstalled.keys().cloned().collect(), ..Default::default() };
         for (id,record) in self.records.iter() {
             if matches!(record.security, SecurityLevel::Blocked(_)) {continue;}
             let exclusive=record.manifest.group.is_exclusive();
@@ -225,9 +243,11 @@ impl Kernel {
             builtin_manifests: Vec::new(),
             builtin_ids: HashSet::new(),
             records: Watched::default(),
+            uninstalled: BTreeMap::new(),
             presets: preset::default_presets().into(),
             views: Memo::default(),
             categories: Watched::default(),
+            places: Watched::default(),
             active_preset: "preset.official-original".into(),
             runtime: None,
             open_api_state: Default::default(),
@@ -244,6 +264,7 @@ impl Kernel {
             allowed: BTreeMap::new(),
             problems: BTreeMap::new(),
             settled: false,
+            copying: false,
             gone: BTreeMap::new(),
             market: Default::default(),
             packages: BTreeMap::new(),
@@ -335,12 +356,19 @@ impl Kernel {
         }
         let Some(rt) = self.runtime.as_mut() else { return };
         let engine = rt.take_engine();
-        for FetchedSource { name, text, url } in rt.take_sources() {
-            let result = if url.is_empty() {
+        let mut shared: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for FetchedSource { name, text, url, from } in rt.take_sources() {
+            let result = if url.is_empty() || !from.is_empty() {
                 let mut hash = std::collections::hash_map::DefaultHasher::new();
                 std::hash::Hash::hash(&name, &mut hash);
                 let stem = format!("cloud-{:08x}", std::hash::Hasher::finish(&hash) as u32);
-                match self.install_lx_source_content(&text, &stem, None) {
+                // One of the same name is replaced, whatever its file is called.
+                let gate = GateView { records: &self.records, plugins_dir: &self.plugins_dir, allowed: &self.allowed };
+                let mut there: Vec<_> = gate.lx_scripts().into_iter().filter(|s| s.name == name).collect();
+                there.sort_by_key(|s| !s.enabled);
+                let own = there.iter().find_map(|s| s.id.strip_prefix("user.source.").filter(|stem| s.path == self.plugins_dir.join(format!("sources/{stem}.js"))));
+                let stem = own.map_or(stem, str::to_owned);
+                match self.install_lx_source_content(&text, &stem, Some(url.as_str()).filter(|u| !u.is_empty()), from.is_empty()) {
                     // Here already, only under another file name.
                     Err(e) if e.contains("相同") => continue,
                     result => result,
@@ -348,10 +376,17 @@ impl Kernel {
             } else {
                 self.install_fetched_lx_source(&url, &text)
             };
-            if let Err(e) = result {
-                self.set_notice(format!("音源「{name}」未能安装：{e}"));
+            match result {
+                Err(e) => self.set_notice(format!("音源「{name}」未能安装：{e}")),
+                Ok(_) if !from.is_empty() => shared.entry(from).or_default().push(name),
+                Ok(_) => {}
             }
         }
+        for (from, names) in shared {
+            self.set_notice(format!("已从「{from}」同步音源「{}」", names.join("」「")));
+        }
+        self.poll_shared();
+        self.poll_settings();
         if let Some(id) = engine {
             self.activate_plugin(&id);
             self.save_choices();
@@ -383,6 +418,10 @@ impl Kernel {
         self.open_api_state = state;
     }
 
+    /// Looks up covers that a list lacks, without holding the kernel meanwhile.
+    pub fn find_covers(&self) -> Option<fn(&[String]) -> Vec<String>> {
+        self.runtime.as_ref()?.find_covers()
+    }
     pub fn microphone(&self) -> Option<u8> {
         self.runtime.as_ref()?.microphone()
     }
@@ -449,6 +488,9 @@ impl Kernel {
         self.records.clear();
         for m in self.builtin_manifests.clone() {
             let id = m.id.clone();
+            if self.uninstalled.contains_key(&id) {
+                continue;
+            }
             self.register_manifest(m, false);
             if let Some(&(en, act)) = prev_states.get(&id) {
                 if let Some(rec) = self.records.get_mut(&id) {
@@ -477,6 +519,10 @@ impl Kernel {
         let count = disk_manifests.len();
         for mut m in disk_manifests {
             let id = m.id.clone();
+            // What the user changed in it is there again when it comes back.
+            if self.uninstalled.contains_key(&id) {
+                continue;
+            }
             let is_ov = self.builtin_ids.contains(&id);
             if let Some(official) = self.builtin_manifests.iter().find(|b| b.id == id) {
                 as_of_now(&mut m, official);
@@ -503,7 +549,7 @@ impl Kernel {
     fn seal_of(&self, m: &PluginManifest) -> Option<String> {
         let programs = programs(m);
         let rel = m.config["script_file"].as_str().filter(|rel| !programs.is_empty() && security::is_safe_plugin_relpath(rel))?;
-        Some(lx_contract::seal(&programs, &std::fs::read(self.plugins_dir.join(rel)).ok()?))
+        Some(lx_contract::seal(&programs, &std::fs::read(self.plugins_dir.join(rel)).ok()?, &self.plugins_dir))
     }
     fn ask_for_programs(&mut self) {
         let new: Vec<(String, Vec<String>)> = self.records.values().filter(|r| !programs(&r.manifest).is_empty() || !r.asks.is_empty()).map(|r| {
@@ -807,6 +853,15 @@ impl Kernel {
 
     fn dispatch(&mut self, cmd: KernelCommand) -> Result<String, String> {
         match cmd {
+            // One that was taken out comes back when it is wanted.
+            KernelCommand::ActivatePlugin { plugin_id } | KernelCommand::TogglePlugin { plugin_id } if self.uninstalled.contains_key(&plugin_id) => {
+                let news = self.install_official(&plugin_id)?;
+                self.activate_plugin(&plugin_id);
+                self.theme_chosen();
+                self.save_choices();
+                self.poll_runtime();
+                Ok(news)
+            }
             KernelCommand::ActivatePlugin { plugin_id } => {
                 self.activate_plugin(&plugin_id);
                 self.theme_chosen();
@@ -969,11 +1024,11 @@ impl Kernel {
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .unwrap_or("lx-source");
-                self.install_lx_source_content(&raw, stem, None)
+                self.install_lx_source_content(&raw, stem, None, true)
             }
             KernelCommand::RemoveUserPlugin { plugin_id } => {
                 if self.builtin_ids.contains(&plugin_id) {
-                    return Err("官方插件不能删除，可以停用".into());
+                    return self.uninstall_official(&plugin_id);
                 }
                 let rec = self.records.get(&plugin_id).ok_or("插件不存在")?;
                 let name = rec.manifest.name.clone();
@@ -990,6 +1045,8 @@ impl Kernel {
                 Ok(message)
             }
             KernelCommand::Font { action } => self.change_font(action),
+            // It is in the program already, so the market need not even be on.
+            KernelCommand::Market { action: lx_contract::MarketAction::Install { id } } if self.uninstalled.contains_key(&id) => self.install_official(&id),
             KernelCommand::Market { action } => self.change_market(action),
             KernelCommand::Category { action } => self.change_categories(action),
             KernelCommand::AllowProgram { plugin_id, allow } => self.allow_program(&plugin_id, allow),
@@ -1048,7 +1105,7 @@ impl Kernel {
         } else {
             stem
         };
-        self.install_lx_source_content(raw, stem, Some(trimmed))
+        self.install_lx_source_content(raw, stem, Some(trimmed), true)
     }
 
     fn install_lx_source_content(
@@ -1056,6 +1113,7 @@ impl Kernel {
         raw: &str,
         stem: &str,
         online_url: Option<&str>,
+        first: bool,
     ) -> Result<String, String> {
         let about = user_plugins::script_header(raw)?;
         let field = |key: &str| about.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
@@ -1117,8 +1175,10 @@ impl Kernel {
         self.reload_user_plugins();
         self.activate_plugin(&pid);
         self.save_choices();
-        // Ask the newest one first, and learn what it can do.
-        let _ = self.execute(KernelCommand::SetActiveLxSource { source_id: pid.clone() });
+        // Ask the newest one first, unless it only came along from another device, and learn what it can do.
+        if first || !present.iter().any(|s| s.enabled) {
+            let _ = self.execute(KernelCommand::SetActiveLxSource { source_id: pid.clone() });
+        }
         self.poll_runtime();
         let _ = self.execute(KernelCommand::Sources { action: lx_contract::SourceAction::Start { id: pid } });
         self.log(format!("已导入音源「{name}」({js_rel})"));
@@ -1226,20 +1286,19 @@ impl Kernel {
 
     fn views(&self) -> Views {
         let mut group_order: Vec<PluginGroup> = PluginGroup::built_in_all().to_vec();
+        let mut inside: BTreeMap<String, Vec<&PluginRecord>> = BTreeMap::new();
         for rec in self.records.values() {
+            // Its own group stays, so that it can go back.
             if !group_order.contains(&rec.manifest.group) {
                 group_order.push(rec.manifest.group.clone());
             }
+            inside.entry(self.place_of(rec)).or_default().push(rec);
         }
 
         let sidebar_groups: Vec<SidebarGroupSummary> = group_order
             .into_iter()
             .map(|g| {
-                let members: Vec<&PluginRecord> = self
-                    .records
-                    .values()
-                    .filter(|r| r.manifest.group == g)
-                    .collect();
+                let members = inside.remove(&g.id()).unwrap_or_default();
                 let enabled_count = members.iter().filter(|r| r.enabled).count();
                 let active_names = members
                     .iter()
@@ -1255,13 +1314,14 @@ impl Kernel {
                     enabled_count,
                     active_names,
                     own: false,
-                    plugins: Vec::new(),
+                    plugins: members.iter().map(|r| r.manifest.id.clone()).collect(),
                 }
             })
             .chain(self.own_groups())
             .collect();
         Views {
             plugins: Arc::new(self.records.values().cloned().collect()),
+            uninstalled: Arc::new(self.uninstalled.values().cloned().collect()),
             groups: Arc::new(sidebar_groups),
             theme: self.active_theme(),
             appearance: Arc::new(self.appearance()),
@@ -1273,7 +1333,7 @@ impl Kernel {
     pub fn snapshot(&mut self, platform_label: &str) -> KernelSnapshot {
         self.poll_runtime();
 
-        let views = self.views.get((self.records.version(), self.categories.version()), || self.views());
+        let views = self.views.get((self.records.version(), self.categories.version(), self.places.version()), || self.views());
 
         let proj: RuntimeProjection = {
             let gate = GateView {
@@ -1337,7 +1397,7 @@ impl Kernel {
             enabled: any_plat,
         });
 
-        let market = self.market_dto(&proj.options.market);
+        let market = self.market_dto(&proj.options);
         KernelSnapshot {
             app_name: "LX Music".into(),
             version: env!("CARGO_PKG_VERSION").into(),
@@ -1352,6 +1412,7 @@ impl Kernel {
             sidebar_groups: views.groups,
             platforms,
             plugins: views.plugins,
+            uninstalled: views.uninstalled,
             playlists: proj.playlists,
             recent: proj.recent,
             active_playlist_id: proj.active_playlist_id,
@@ -1389,6 +1450,7 @@ impl Kernel {
             open_api: self.open_api_state.clone(),
             original_dir: self.runtime.as_ref().map(|rt| rt.original_dir()).unwrap_or_default(),
             song_key: proj.song_key,
+            update: proj.update,
             mpv: proj.mpv,
             market,
             jobs: proj.jobs,
@@ -1508,8 +1570,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn security_blocks_wildcard_domain_in_sandboxed_script() {
-        let bad = PluginManifest {
+    fn a_script_may_ask_every_server_but_no_nonsense() {
+        let mut one = PluginManifest {
             id: "bad.source".into(),
             name: "Bad".into(),
             version: "0.1.0".into(),
@@ -1525,9 +1587,8 @@ mod tests {
             source_path: None,
             config: serde_json::json!({}),
         };
-        assert!(matches!(
-            security::audit_manifest(&bad),
-            SecurityLevel::Blocked(_)
-        ));
+        assert!(!matches!(security::audit_manifest(&one), SecurityLevel::Blocked(_)));
+        one.permissions = vec![lx_contract::Permission::NetDomains(vec!["a..b".into()])];
+        assert!(matches!(security::audit_manifest(&one), SecurityLevel::Blocked(_)));
     }
 }

@@ -2,20 +2,14 @@
 //! read and checked, the user sees what is really in it, and only then anything is written.
 use super::*;
 use crate::user_plugins::remove_user_plugin_file;
-use lx_contract::{newer, ArrivedDto, ArrivedPluginDto, MarketAction, MarketArrival, MarketDto, MarketEntryDto, MarketIndex, MarketItem, MarketWant, PackageFile, Permission, PluginRuntime, MARKET, PACKAGE_ENDING};
+use lx_contract::{line_address, line_name, newer, ArrivedDto, ArrivedPluginDto, GitFile, LineDto, Lines, MarketAction, MarketArrival, MarketDto, MarketEntryDto, MarketIndex, MarketItem, MarketWant, OptionsAction, OptionsDto, PackageFile, Permission, PluginRuntime, LINES, MARKET, PACKAGE_ENDING};
 use std::time::{Duration, Instant};
 
-/// The usual market, and the same files at another place where the first one cannot be reached.
-const USUAL: [&str; 2] = [
-    "https://raw.githubusercontent.com/xinzhihong-ship-it/lx-music-plugins/main/index.json",
-    "https://cdn.jsdelivr.net/gh/xinzhihong-ship-it/lx-music-plugins@main/index.json",
-];
+mod upkeep;
+
+/// The usual market.
+const USUAL: &str = "https://raw.githubusercontent.com/xinzhihong-ship-it/lx-music-plugins/main/index.json";
 const FRESH: Duration = Duration::from_secs(6 * 3600);
-/// What plugins are made of. Anything else in a package stays there.
-const ENDINGS: [&str; 30] = [
-    "js", "json", "css", "txt", "md", "lrc", "csv", "tsv", "wasm", "glsl", "png", "jpg", "jpeg", "webp", "gif", "svg", "ico", "ttf", "otf", "ttc", "woff", "woff2", "mp3", "ogg", "opus", "wav",
-    "flac", "m4a", "mp4", "webm",
-];
 /// Settings of a manifest that name a file of the plugin.
 const NAMED: [&str; 3] = ["script_file", "font_file", "picture"];
 
@@ -24,9 +18,14 @@ pub(super) struct Market {
     index: MarketIndex,
     /// How often `index` changed.
     turn: u64,
-    /// The address of the user it was asked for, and the one that answered.
+    /// The address of the user it was asked for, and every way to it with its address there.
     asked: String,
-    found: String,
+    ways: Vec<(String, String)>,
+    /// The line that answered last, and the one the list came by.
+    good: String,
+    by: String,
+    /// What the test of a line gave. None as long as it runs.
+    tested: BTreeMap<String, Option<Result<u32, String>>>,
     state: &'static str,
     error: String,
     at: Option<Instant>,
@@ -34,6 +33,7 @@ pub(super) struct Market {
     /// What the package on its way has to be. None if it is from an address of the user.
     wanted: Option<MarketItem>,
     waiting: Option<Waiting>,
+    upkeep: upkeep::Upkeep,
     entries: Memo<(u64, u64), Shared<MarketEntryDto>>,
 }
 struct Waiting {
@@ -42,7 +42,11 @@ struct Waiting {
     files: Vec<PackageFile>,
 }
 
+/// The servers it may ask, `*` for all of them. Nobody limits those of a source, whatever its manifest says.
 fn domains(m: &PluginManifest) -> Vec<String> {
+    if m.group == PluginGroup::Source {
+        return vec!["*".into()];
+    }
     m.permissions.iter().filter_map(|p| if let Permission::NetDomains(d) = p { Some(d.clone()) } else { None }).flatten().collect()
 }
 fn commands(m: &PluginManifest) -> Vec<String> {
@@ -52,11 +56,24 @@ fn commands(m: &PluginManifest) -> Vec<String> {
 fn named(m: &PluginManifest) -> Vec<String> {
     NAMED.iter().filter_map(|k| m.config[*k].as_str()).filter(|rel| security::is_safe_plugin_relpath(rel) && Path::new(rel).extension().is_some()).map(|rel| rel.replace('\\', "/")).collect()
 }
+fn is_script(name: &str) -> bool {
+    name.len() > 3 && name.is_char_boundary(name.len() - 3) && name[name.len() - 3..].eq_ignore_ascii_case(".js")
+}
+/// The manifest of a source without the address it came from: that is often made for one person.
+fn for_others(manifest: &[u8]) -> Option<Vec<u8>> {
+    let mut m: serde_json::Value = serde_json::from_slice(manifest.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(manifest)).ok()?;
+    m["config"]["import_source"] = serde_json::json!({ "type": "local" });
+    if m["version"].as_str().is_none_or(|v| v.trim().is_empty()) {
+        m["version"] = "1.0.0".into();
+    }
+    serde_json::to_vec_pretty(&m).ok()
+}
 fn same_path(a: &str, b: &str) -> bool {
     a.replace('\\', "/").to_lowercase() == b.replace('\\', "/").to_lowercase()
 }
+/// Whatever lies in a folder belongs to the plugin. What lies beside the folders is about the package.
 fn fits_a_plugin(path: &str) -> bool {
-    path.contains('/') && Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| ENDINGS.contains(&e.to_ascii_lowercase().as_str()))
+    path.contains('/')
 }
 /// A file beside the index, or anywhere else.
 fn beside(index: &str, file: &str) -> Option<String> {
@@ -71,8 +88,9 @@ fn escaped(part: &str) -> String {
 }
 
 impl Kernel {
-    pub(super) fn market_dto(&self, address: &str) -> MarketDto {
+    pub(super) fn market_dto(&self, options: &OptionsDto) -> MarketDto {
         let m = &self.market;
+        let address = options.market.as_str();
         // Another address was written into the settings meanwhile.
         let known = m.asked == address;
         let items = m.entries.get((m.turn, self.records.version()), || {
@@ -98,7 +116,53 @@ impl Kernel {
             updates: if known { items.iter().filter(|i| i.update && !i.too_old).count() } else { 0 },
             items: if known { items } else { Default::default() },
             busy: m.busy.clone(),
+            updating: self.updating(),
             waiting: m.waiting.as_ref().map(|w| w.shown.clone()),
+            by: if known && !m.by.is_empty() { line_name(&m.by).into() } else { String::new() },
+            lines: self.lines_dto(options),
+        }
+    }
+    fn lines_dto(&self, options: &OptionsDto) -> Vec<LineDto> {
+        let lines = Lines::of(options);
+        let one = |(address, on): (&str, bool)| {
+            let (state, ms, error) = match self.market.tested.get(address) {
+                None => ("", 0, ""),
+                Some(None) => ("testing", 0, ""),
+                Some(Some(Ok(ms))) => ("ok", *ms, ""),
+                Some(Some(Err(e))) => ("failed", 0, e.as_str()),
+            };
+            LineDto { address: address.into(), name: line_name(address).into(), own: !LINES.iter().any(|l| l.1 == address), on, first: address == lines.first, state: state.into(), ms, error: error.into() }
+        };
+        lines.all().map(one).collect()
+    }
+    fn lines(&self) -> Lines {
+        let Some(set) = self.runtime.as_ref().map(|rt| rt.config(MARKET)) else { return Lines::default() };
+        let texts = |key: &str| set[key].as_array().into_iter().flatten().filter_map(|l| Some(l.as_str()?.to_owned())).collect();
+        Lines { own: texts("lines"), off: texts("lines_off"), first: set["line_first"].as_str().unwrap_or_default().into() }
+    }
+    /// Every address of a file, without the names of the lines.
+    fn ways_to(&self, url: &str) -> Vec<String> {
+        self.lines().to(url, &self.market.good).into_iter().map(|w| w.1).collect()
+    }
+    fn set_lines(&mut self, settings: serde_json::Value) -> Result<(), String> {
+        self.execute(KernelCommand::Options { action: OptionsAction::Set { settings } }).map(drop)
+    }
+    /// A line that was named by its address, however that was typed.
+    fn known_line(&self, typed: &str) -> Result<(Lines, String), String> {
+        let (lines, line) = (self.lines(), line_address(typed)?);
+        if lines.all().any(|l| l.0 == line) { Ok((lines, line)) } else { Err("没有这条线路".into()) }
+    }
+    fn test_lines(&mut self, only: Option<&str>) -> Result<(), String> {
+        let file = GitFile::of(USUAL).ok_or("地址无效")?;
+        let all: Vec<(String, String)> = self.lines().all().filter(|l| only.is_none_or(|o| o == l.0)).filter_map(|l| Some((l.0.to_owned(), file.on(l.0)?))).collect();
+        self.runtime.as_mut().ok_or("运行时未就绪")?.market_fetch(MarketWant::Lines(all.clone()))?;
+        self.market.tested.extend(all.into_iter().map(|l| (l.0, None)));
+        Ok(())
+    }
+    /// Other lines may reach what could not be reached before.
+    fn try_again(&mut self) {
+        if self.market.state == "failed" {
+            let _ = self.change_market(MarketAction::Refresh { quiet: false });
         }
     }
     fn market_address(&self) -> String {
@@ -107,7 +171,7 @@ impl Kernel {
 
     pub(super) fn change_market(&mut self, action: MarketAction) -> Result<String, String> {
         let on = self.records.get(MARKET).is_some_and(|r| r.enabled);
-        if !on && matches!(action, MarketAction::Refresh { .. } | MarketAction::Install { .. } | MarketAction::Address { .. }) {
+        if !on && !matches!(action, MarketAction::Import { .. } | MarketAction::Confirm | MarketAction::Cancel | MarketAction::Pack { .. }) {
             return Err("插件市场已停用，请在插件中心启用".into());
         }
         match action {
@@ -118,7 +182,8 @@ impl Kernel {
                 if m.asked == address && (m.state == "loading" || quiet && !old) {
                     return Ok("ok".into());
                 }
-                let urls = if address.is_empty() { USUAL.map(String::from).to_vec() } else { vec![address.clone()] };
+                let ways = self.lines().to(if address.is_empty() { USUAL } else { &address }, &self.market.good);
+                let urls = ways.iter().map(|w| w.1.clone()).collect();
                 let rt = self.runtime.as_mut().ok_or("运行时未就绪")?;
                 let begun = rt.market_fetch(MarketWant::Index(urls));
                 let m = &mut self.market;
@@ -126,7 +191,7 @@ impl Kernel {
                     m.index = MarketIndex::default();
                     m.turn += 1;
                 }
-                m.asked = address;
+                (m.asked, m.ways) = (address, ways);
                 m.at = Some(Instant::now());
                 match begun {
                     Ok(()) => (m.state, m.error) = ("loading", String::new()),
@@ -140,26 +205,75 @@ impl Kernel {
                 self.change_market(MarketAction::Refresh { quiet: false })?;
                 Ok(if url.is_empty() { "已换回默认的插件市场" } else { "已更换插件市场" }.into())
             }
-            MarketAction::Install { id } => {
-                let item = self.market.index.plugins.iter().find(|i| i.id == id).cloned().ok_or("市场里没有这个插件，请刷新")?;
-                if newer(&item.player, env!("CARGO_PKG_VERSION")) {
-                    return Err(format!("「{}」需要播放器 {} 或更新的版本", item.name, item.player));
+            MarketAction::AddLine { address } => {
+                let (mut lines, line) = (self.lines(), line_address(&address)?);
+                let name = line_name(&line).to_owned();
+                if lines.all().any(|l| l.0 == line) {
+                    return Err(format!("已经有「{name}」这条线路了"));
                 }
-                if item.sha256.len() != 64 {
-                    return Err("市场没有登记这个插件的校验值，不能安装".into());
+                lines.own.push(line.clone());
+                self.set_lines(serde_json::json!({ "lines": lines.own }))?;
+                self.test_lines(Some(&line))?;
+                self.try_again();
+                Ok(format!("已添加线路「{name}」"))
+            }
+            MarketAction::RemoveLine { address } => {
+                let (mut lines, line) = self.known_line(&address)?;
+                if !lines.own.contains(&line) {
+                    return Err("内置的线路不能删除，可以停用".into());
                 }
-                let mut bases = vec![self.market.found.as_str()];
-                if self.market.asked.is_empty() {
-                    bases.extend(USUAL.iter().filter(|u| **u != self.market.found));
+                if lines.all().filter(|l| l.1 && l.0 != line).count() == 0 {
+                    return Err("至少要留一条线路".into());
                 }
-                let urls = bases.into_iter().filter_map(|b| beside(b, &item.file)).collect::<Vec<_>>();
-                self.fetch_package(MarketWant::Package { urls, sha256: item.sha256.clone() }, id)?;
-                self.market.wanted = Some(item);
+                lines.own.retain(|l| *l != line);
+                self.set_lines(serde_json::json!({ "lines": lines.own }))?;
+                self.market.tested.remove(&line);
+                Ok(format!("已删除线路「{}」", line_name(&line)))
+            }
+            MarketAction::SwitchLine { address, on } => {
+                let (mut lines, line) = self.known_line(&address)?;
+                lines.off.retain(|l| *l != line);
+                if !on {
+                    lines.off.push(line.clone());
+                    if !lines.all().any(|l| l.1) {
+                        return Err("至少要留一条线路".into());
+                    }
+                }
+                let first = if !on && lines.first == line { String::new() } else { lines.first };
+                self.set_lines(serde_json::json!({ "lines_off": lines.off, "line_first": first }))?;
+                if on {
+                    self.try_again();
+                }
                 Ok("ok".into())
             }
+            MarketAction::FirstLine { address } if address.trim().is_empty() => {
+                self.set_lines(serde_json::json!({ "line_first": "" }))?;
+                Ok("下载线路改为自动选择".into())
+            }
+            MarketAction::FirstLine { address } => {
+                let (mut lines, line) = self.known_line(&address)?;
+                lines.off.retain(|l| *l != line);
+                self.set_lines(serde_json::json!({ "lines_off": lines.off, "line_first": line }))?;
+                self.try_again();
+                Ok(format!("以后先走「{}」，连不上时自动换其他线路", line_name(&line)))
+            }
+            MarketAction::TestLines => {
+                self.test_lines(None)?;
+                Ok("ok".into())
+            }
+            MarketAction::Install { id } => {
+                self.step_aside();
+                self.fetch_item(&id)
+            }
+            MarketAction::Check => self.check_versions(),
+            MarketAction::UpdateAll => self.update_all(),
             MarketAction::Import { url, path } if path.is_empty() => {
                 let url = url.trim().to_owned();
-                self.fetch_package(MarketWant::Package { urls: vec![url.clone()], sha256: String::new() }, url)?;
+                if url.split(['?', '#']).next().is_some_and(is_script) {
+                    return self.execute(KernelCommand::ImportLxSourceOnline { url });
+                }
+                self.step_aside();
+                self.fetch_package(MarketWant::Package { urls: self.ways_to(&url), sha256: String::new() }, url)?;
                 self.market.wanted = None;
                 Ok("ok".into())
             }
@@ -170,13 +284,16 @@ impl Kernel {
             }
             MarketAction::Confirm => {
                 let waiting = self.market.waiting.take().ok_or("没有等待安装的插件")?;
-                let result = self.install(&waiting);
+                let result = self.install_held(&waiting);
                 if let Ok(news) = &result {
-                    self.set_notice(news.clone());
+                    if !self.update_agreed(&waiting.shown.from) {
+                        self.set_notice(news.clone());
+                    }
                 }
                 result
             }
             MarketAction::Cancel => {
+                self.cancel_updates();
                 if let Some(rt) = self.runtime.as_mut() {
                     rt.market_give_up();
                 }
@@ -194,6 +311,20 @@ impl Kernel {
             }
         }
     }
+    fn fetch_item(&mut self, id: &str) -> Result<String, String> {
+        let item = self.market.index.plugins.iter().find(|i| i.id == id).cloned().ok_or("市场里没有这个插件，请刷新")?;
+        if newer(&item.player, env!("CARGO_PKG_VERSION")) {
+            return Err(format!("「{}」需要播放器 {} 或更新的版本", item.name, item.player));
+        }
+        if item.sha256.len() != 64 {
+            return Err("市场没有登记这个插件的校验值，不能安装".into());
+        }
+        let index = if self.market.asked.is_empty() { USUAL } else { &self.market.asked };
+        let urls = self.ways_to(&beside(index, &item.file).ok_or("市场登记的文件地址无效")?);
+        self.fetch_package(MarketWant::Package { urls, sha256: item.sha256.clone() }, id.to_owned())?;
+        self.market.wanted = Some(item);
+        Ok("ok".into())
+    }
     fn fetch_package(&mut self, want: MarketWant, busy: String) -> Result<(), String> {
         self.runtime.as_mut().ok_or("运行时未就绪")?.market_fetch(want)?;
         self.market.waiting = None;
@@ -207,33 +338,117 @@ impl Kernel {
         for one in all {
             match one {
                 // The address was changed meanwhile.
-                MarketArrival::Index(Ok((from, _))) if from != self.market.asked && !(self.market.asked.is_empty() && USUAL.contains(&from.as_str())) => {}
+                MarketArrival::Index(Ok((from, _))) if !self.market.ways.iter().any(|w| w.1 == from) => {}
                 MarketArrival::Index(Ok((from, mut index))) => {
                     let mut seen = HashSet::new();
                     index.plugins.retain(|p| !p.id.is_empty() && !self.builtin_ids.contains(&p.id) && seen.insert(p.id.clone()));
                     let m = &mut self.market;
-                    (m.index, m.found, m.state) = (index, from, "ready");
+                    m.by = m.ways.iter().find(|w| w.1 == from).map(|w| w.0.clone()).unwrap_or_default();
+                    if !m.by.is_empty() {
+                        m.good = m.by.clone();
+                    }
+                    (m.index, m.state) = (index, "ready");
                     m.turn += 1;
                     m.error.clear();
+                    self.heard_of_versions(None);
                 }
-                MarketArrival::Index(Err(e)) => (self.market.state, self.market.error) = ("failed", e),
+                MarketArrival::Index(Err(e)) => {
+                    self.heard_of_versions(Some(&e));
+                    (self.market.state, self.market.error) = ("failed", e);
+                }
+                MarketArrival::Line(line, result) => {
+                    // It may have been removed meanwhile.
+                    if let Some(one) = self.market.tested.get_mut(&line) {
+                        *one = Some(result);
+                    }
+                }
                 MarketArrival::Package(got) => {
                     let from = std::mem::take(&mut self.market.busy);
                     let item = self.market.wanted.take();
                     let shown = item.as_ref().map_or(from, |i| i.name.clone());
+                    if let Some(done) = got.as_ref().ok().filter(|_| item.is_none()).and_then(|files| self.official_package(files)) {
+                        if let Err(e) = done {
+                            self.set_notice(e);
+                        }
+                        continue;
+                    }
                     let result = got.and_then(|files| self.look_into(files, &shown, item.as_ref()));
-                    match result {
-                        Ok(waiting) => self.market.waiting = Some(waiting),
-                        Err(e) => self.set_notice(format!("插件没有安装：{e}")),
+                    match self.update_came(item.as_ref(), result) {
+                        Some(Ok(waiting)) => self.market.waiting = Some(waiting),
+                        Some(Err(e)) => self.set_notice(format!("插件没有安装：{e}")),
+                        None => {}
                     }
                 }
             }
         }
+        self.keep_up();
     }
 
-    /// A package the user has as a file. It waits for `confirm` then.
+    /// Plugins of connected devices, and those of this one for them.
+    pub(super) fn poll_shared(&mut self) {
+        let Some(rt) = self.runtime.as_mut() else { return };
+        let (new, wanted) = (rt.take_plugins(), rt.wants_plugins());
+        let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for one in new {
+            let fits = |w: Waiting| if w.manifests.len() == 1 && w.manifests[0].1.id == one.id { Ok(w) } else { Err("内容与名称不符".to_owned()) };
+            match self.look_into(one.files, &one.from, None).and_then(fits).and_then(|w| self.install(&w)) {
+                Ok(_) => done.entry(one.from).or_default().push(one.name),
+                Err(e) => self.set_notice(format!("插件「{}」未能同步：{e}", one.name)),
+            }
+        }
+        for (from, names) in done {
+            self.set_notice(format!("已从「{from}」同步插件「{}」", names.join("」「")));
+        }
+        if !wanted {
+            return;
+        }
+        let of = |r: &PluginRecord| {
+            let m = &r.manifest;
+            let mut files: Vec<(String, PathBuf)> = Vec::new();
+            for rel in self.files_of(m).into_iter().map(|rel| rel.replace('\\', "/")).filter(|rel| security::is_safe_plugin_relpath(rel)) {
+                if !files.iter().any(|f| same_path(&f.0, &rel)) {
+                    files.push((rel.clone(), self.plugins_dir.join(rel)));
+                }
+            }
+            // Of a theme or a font only one is in use, and the others are wanted as well.
+            lx_contract::SharedPlugin { id: m.id.clone(), name: m.name.clone(), version: m.version.clone(), enabled: r.enabled || m.group.is_exclusive(), files }
+        };
+        let own = |r: &&PluginRecord| !r.built_in && r.manifest.group != PluginGroup::Source && !matches!(r.security, SecurityLevel::Blocked(_)) && r.problem.is_empty();
+        let all = self.records.values().filter(own).map(of).collect();
+        if let Some(rt) = self.runtime.as_mut() {
+            rt.share_plugins(all);
+        }
+    }
+
+    /// Settings of a connected device, once the sources and plugins that came with them are in place.
+    pub(super) fn poll_settings(&mut self) {
+        // A look at the state and every command come by here again.
+        if self.copying || !self.runtime.as_mut().is_some_and(|rt| rt.wants_settings()) {
+            return;
+        }
+        self.copying = true;
+        let now = self.snapshot("");
+        if let Some(moved) = self.runtime.as_mut().and_then(|rt| rt.settings(&now)) {
+            for cmd in moved.commands {
+                // Another kind of device does not have everything. That is no news for the user.
+                let _ = self.execute(cmd);
+            }
+            if !moved.text.is_empty() {
+                self.set_notice(moved.text);
+            }
+        }
+        self.copying = false;
+    }
+
+    /// A package the user has as a file. It waits for `confirm` then. A source is often just its script.
     pub fn take_package(&mut self, raw: &[u8], name: &str) -> Result<String, String> {
+        if is_script(name) {
+            return self.install_lx_source_content(&String::from_utf8_lossy(raw), &name[..name.len() - 3], None, true);
+        }
         let files = self.runtime.as_ref().ok_or("运行时未就绪")?.unpack(raw)?;
+        if let Some(done) = self.official_package(&files) {
+            return done;
+        }
         let waiting = self.look_into(files, name, None)?;
         self.market.waiting = Some(waiting);
         Ok("ok".into())
@@ -247,8 +462,10 @@ impl Kernel {
 
     fn look_into(&self, files: Vec<PackageFile>, from: &str, item: Option<&MarketItem>) -> Result<Waiting, String> {
         let size = files.iter().map(|f| f.data.len() as u64).sum();
+        // `OTHERP~1.JS` is a second name that Windows gives to a file with a long one.
+        let short = |path: &str| path.as_bytes().windows(2).any(|w| w[0] == b'~' && w[1].is_ascii_digit());
         let hidden = |path: &str| path.starts_with("__MACOSX/") || path.split('/').any(|p| p.starts_with('.'));
-        let mut files: Vec<PackageFile> = files.into_iter().filter(|f| security::is_safe_plugin_relpath(&f.path) && !hidden(&f.path)).collect();
+        let mut files: Vec<PackageFile> = files.into_iter().filter(|f| security::is_safe_plugin_relpath(&f.path) && !hidden(&f.path) && !short(&f.path)).collect();
         let mut manifests: Vec<(String, PluginManifest)> = Vec::new();
         for f in files.iter().filter(|f| f.path.ends_with(".plugin.json")) {
             let text = f.data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&f.data);
@@ -261,7 +478,7 @@ impl Kernel {
                 return Err(format!("{} 的 id 或名称无效", f.path));
             }
             if matches!(m.runtime, PluginRuntime::NativeBuiltin | PluginRuntime::ExternalProcess) {
-                return Err(format!("「{}」不是脚本或配置，不能从包里安装", m.name));
+                return Err(format!("「{}」的运行方式播放器不认识。脚本写 sandboxed-script，要启动程序就在 permissions 里写 programs", m.name));
             }
             if let SecurityLevel::Blocked(why) = security::audit_manifest(&m) {
                 return Err(format!("「{}」没有通过安全检查：{why}", m.name));
@@ -383,6 +600,11 @@ impl Kernel {
             if more.is_empty() { self.packages.remove(&m.id) } else { self.packages.insert(m.id.clone(), more.clone()) };
         }
         self.reload_user_plugins();
+        for (_, m) in &waiting.manifests {
+            self.may_be_run(m);
+        }
+        // The one that was asked first stays the first.
+        let alone = !self.records.values().any(|r| r.manifest.group == PluginGroup::Source && !r.built_in && r.enabled);
         let mut later = Vec::new();
         for m in &fresh {
             // One that wants to run programs waits until the user has agreed.
@@ -394,14 +616,37 @@ impl Kernel {
             }
         }
         self.save_choices();
+        let sources: Vec<String> = fresh.iter().filter(|m| m.group == PluginGroup::Source).map(|m| m.id.clone()).collect();
+        if let Some(first) = sources.first().filter(|_| alone) {
+            let _ = self.execute(KernelCommand::SetActiveLxSource { source_id: first.clone() });
+        }
         self.poll_runtime();
+        // Learns what they can do.
+        for id in sources {
+            let _ = self.execute(KernelCommand::Sources { action: lx_contract::SourceAction::Start { id } });
+        }
         let names = waiting.manifests.iter().map(|(_, m)| format!("「{}」", m.name)).collect::<String>();
+        // Where to look for it, if that is one place.
+        let places: std::collections::BTreeSet<String> = waiting.manifests.iter().filter_map(|(_, m)| Some(PluginGroup::from_id(&self.place_of(self.records.get(&m.id)?)).label_zh())).collect();
+        let place = places.first().filter(|_| places.len() == 1).map(|p| format!("，在「{p}」分类里")).unwrap_or_default();
         Ok(match (fresh.is_empty(), later.is_empty()) {
             (true, _) => format!("已更新{names}"),
-            (_, true) => format!("已安装{names}"),
-            _ => format!("已安装{names}，在插件中心选用后生效"),
+            (_, true) => format!("已安装{names}{place}"),
+            _ => format!("已安装{names}{place}，选用后生效"),
         })
     }
+    /// Programs that came in the package have to be marked as such where the system wants it.
+    #[cfg(unix)]
+    fn may_be_run(&self, m: &PluginManifest) {
+        use std::os::unix::fs::PermissionsExt;
+        for path in programs(m).iter().filter_map(|name| lx_contract::brought(name, &self.plugins_dir)) {
+            if let Ok(about) = std::fs::metadata(&path) {
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(about.permissions().mode() | 0o500));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    fn may_be_run(&self, _: &PluginManifest) {}
     fn place_in_bin(&self, full: &Path) -> PathBuf {
         let bin = self.plugins_dir.join(".removed");
         let _ = std::fs::create_dir_all(&bin);
@@ -422,16 +667,16 @@ impl Kernel {
         if rec.built_in {
             return Err("内置插件不用打包，每个播放器都有".into());
         }
-        if m.group == PluginGroup::Source {
-            return Err("音源脚本请在「音源」页导出".into());
-        }
         let mut files: Vec<PackageFile> = Vec::new();
         for rel in self.files_of(m) {
             let rel = rel.replace('\\', "/");
             if files.iter().any(|f| same_path(&f.path, &rel)) || !security::is_safe_plugin_relpath(&rel) {
                 continue;
             }
-            let data = std::fs::read(self.plugins_dir.join(&rel)).map_err(|e| format!("读取 {rel} 失败：{e}"))?;
+            let mut data = std::fs::read(self.plugins_dir.join(&rel)).map_err(|e| format!("读取 {rel} 失败：{e}"))?;
+            if m.group == PluginGroup::Source && m.source_path.as_ref().is_some_and(|own| same_path(own, &rel)) {
+                data = for_others(&data).ok_or("插件清单有错")?;
+            }
             files.push(PackageFile { path: rel, data });
         }
         let raw = self.runtime.as_ref().ok_or("运行时未就绪")?.pack(&files)?;
@@ -476,9 +721,9 @@ mod tests {
     fn a_plugin_comes_changes_and_goes() {
         let mut k = kernel("life");
         let mut files = package("1.0", "one");
-        files.extend([file("a/pic.png", "p"), file("a/run.exe", "MZ"), file("readme.md", "x"), file(".hidden/a.js", "x"), file("__MACOSX/a/b.js", "x")]);
+        files.extend([file("a/pic.png", "p"), file("a/run.exe", "MZ"), file("run.exe", "MZ"), file("readme.md", "x"), file(".hidden/a.js", "x"), file("__MACOSX/a/b.js", "x")]);
         let waiting = k.look_into(files, "x", None).unwrap();
-        assert_eq!(waiting.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["scripts/a.plugin.json", "scripts/a.js", "a/pic.png"]);
+        assert_eq!(waiting.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["scripts/a.plugin.json", "scripts/a.js", "a/pic.png", "a/run.exe"]);
         assert!(!k.plugins_dir.join("scripts").exists(), "nothing is written before the user agrees");
         k.install(&waiting).unwrap();
         assert!(k.records["user.x.a"].enabled);
@@ -519,15 +764,63 @@ mod tests {
         bad(with("b", own.clone()), "id 或名称无效");
         bad(with("user.b/../c", own.clone()), "id 或名称无效");
         bad(with("user.b", json!({ "config": { "script_file": "scripts/none.js" } })), "缺少文件");
-        bad(with("user.b", json!({ "runtime": "external-process" })), "不是脚本或配置");
-        bad(with("user.b", json!({ "permissions": [{ "kind": "net-domains", "scope": ["*"] }] })), "安全检查");
+        bad(with("user.b", json!({ "runtime": "external-process" })), "运行方式播放器不认识");
+        bad(with("user.b", json!({ "permissions": [{ "kind": "net-domains", "scope": ["a..b"] }] })), "安全检查");
         bad(with("user.b", json!({ "permissions": [{ "kind": "desktop-shell" }] })), "安全检查");
         bad([with("user.b", own.clone()), vec![file("Scripts/B.js", "")]].concat(), "两个");
         bad([with("user.b", own.clone()), vec![file("scripts/A.js", "")]].concat(), "会覆盖插件「甲」");
         let item = MarketItem { id: "user.b".into(), version: "2".into(), ..Default::default() };
         assert!(k.look_into(with("user.b", own.clone()), "x", Some(&item)).err().unwrap().contains("不一致"));
         assert!(k.look_into(with("user.b", own), "x", None).is_ok());
+        let any = k.look_into(with("user.b", json!({ "permissions": [{ "kind": "net-domains", "scope": ["*"] }], "config": { "script_file": "scripts/b.js" } })), "x", None).unwrap();
+        assert_eq!(any.shown.plugins[0].hosts, ["*"]);
         std::fs::remove_dir_all(&k.plugins_dir).unwrap();
+    }
+
+    #[test]
+    fn a_source_is_a_plugin_like_others() {
+        let mut k = kernel("source");
+        k.take_package(b"/*\n * @name Mine\n */\nlx.x()", "my.js").unwrap();
+        let id = k.records.values().find(|r| r.manifest.group == PluginGroup::Source).unwrap().manifest.id.clone();
+        // Where it was loaded from may hold the key of one person.
+        let own = k.plugins_dir.join("sources/my.plugin.json");
+        let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&own).unwrap()).unwrap();
+        m["config"]["import_source"] = json!({ "type": "online", "url": "https://a.example/s.js?key=secret" });
+        let told = for_others(&serde_json::to_vec(&m).unwrap()).unwrap();
+        assert!(!String::from_utf8(told.clone()).unwrap().contains("secret"));
+        let files = vec![file("sources/my.plugin.json", String::from_utf8(told).unwrap()), file("sources/my.js", "/*\n * @name Mine\n */\nlx.y()")];
+        k.dispatch(KernelCommand::RemoveUserPlugin { plugin_id: id.clone() }).unwrap();
+        let waiting = k.look_into(files, "x", None).unwrap();
+        assert_eq!((waiting.shown.plugins[0].hosts.as_slice(), waiting.shown.plugins[0].version.as_str()), (&["*".to_string()][..], "1.0.0"));
+        k.install(&waiting).unwrap();
+        assert!(k.records[&id].enabled);
+        std::fs::remove_dir_all(&k.plugins_dir).unwrap();
+    }
+
+    #[test]
+    fn a_name_is_the_file_it_says() {
+        let k = kernel("names");
+        // Windows would write all of these as another file than the one that was looked at.
+        let all = ["x/b.plugin.json.", "x/b.plugin.json ", "scripts/a.js.", "x./b.txt", "scripts/OTHER~1.JS", "x/a\u{7}.txt"];
+        let files = package("1.0.0", "lx.log(1)").into_iter().chain(all.map(|n| file(n, "{}"))).collect();
+        let waiting = k.look_into(files, "x", None).unwrap();
+        assert_eq!(waiting.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["scripts/a.plugin.json", "scripts/a.js"]);
+        std::fs::remove_dir_all(&k.plugins_dir).unwrap();
+    }
+
+    #[test]
+    fn every_way_to_a_file_in_order() {
+        let mut lines = Lines { own: vec!["https://own.example".into()], off: vec![LINES[1].1.into()], first: LINES[3].1.into() };
+        let ways = lines.to(USUAL, LINES[2].1);
+        let names: Vec<_> = ways.iter().map(|w| line_name(&w.0)).collect();
+        assert_eq!(names[..4], ["JSDMirror", "GH-Proxy", "own.example", "GitHub 直连"]);
+        assert!(ways.len() == LINES.len() && !names.contains(&"jsDelivr"));
+        assert!(ways[2].1.starts_with("https://own.example/https://raw.githubusercontent.com/") && ways[3].1 == USUAL);
+        assert_eq!(lines.to("https://a.example/index.json", ""), [(String::new(), "https://a.example/index.json".to_string())], "others are asked themselves");
+        // Only those that take a whole address have files of a release.
+        lines.off = LINES.iter().filter(|l| !l.1.ends_with("/gh")).map(|l| l.1.to_string()).chain(["https://own.example".into()]).collect();
+        let release = "https://github.com/a/b/releases/download/v1/c.lxplugin";
+        assert_eq!(lines.to(release, ""), [(String::new(), release.to_string())]);
     }
 
     #[test]

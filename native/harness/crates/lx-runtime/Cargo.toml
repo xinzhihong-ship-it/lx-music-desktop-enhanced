@@ -16,10 +16,14 @@ image = { version = "0.25", default-features = false, features = ["gif", "jpeg",
 hound = "3.5"
 qrcodegen = "1.8"
 aes = "0.8"
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 rsa = "0.9"
 sha1 = "0.10"
 sha2 = "0.10"
 roxmltree = "0.20"
+rqrr = { version = "0.10", default-features = false }
+iroh = { version = "1.7", default-features = false, features = ["tls-ring"] }
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "io-util", "macros"] }
 rodio = { version = "0.21.1", features = ["symphonia-alac"] }
 
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }

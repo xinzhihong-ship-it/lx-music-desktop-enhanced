@@ -1,11 +1,13 @@
 //! Fetches MPV for people who have none: one release of the project itself, whose sizes and
 //! checksums are written down here, unpacked into the folder with the player's own data. Nothing
 //! else on the computer changes, and nobody can name another place to fetch from.
-use crate::{net, process, store, Result};
-use sha2::{Digest, Sha256};
+use crate::{
+    mirror::{self, Step, Wanted},
+    process, store, Result,
+};
 use std::{
     fs::{self, File},
-    io::{self, Read, Seek, SeekFrom, Write},
+    io::{self, Read, Seek},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -167,9 +169,10 @@ fn arrived(done: u64, total: u64) {
     }
     job.told = Some((Instant::now(), done));
 }
-/// Begins, unless it runs already.
-pub fn start() -> Result<()> {
+/// Begins, unless it runs already. `ways` knows more addresses of a file, the best one first.
+pub fn start(ways: impl Fn(&str) -> Vec<String>) -> Result<()> {
     let package = package().ok_or("这个系统没有可以自动安装的 MPV")?;
+    let urls = ways(&package.url);
     let mut now = job();
     if now.state.running {
         return Ok(());
@@ -178,7 +181,7 @@ pub fn start() -> Result<()> {
     now.state = State { running: true, ..Default::default() };
     (now.end, now.ready, now.told) = (None, None, None);
     let started = std::thread::Builder::new().name("lx-mpv-install".into()).spawn(move || {
-        let result = std::panic::catch_unwind(|| install(&package)).unwrap_or_else(|_| Err("安装 MPV 时出错".into())).map_err(|e| e.to_string());
+        let result = std::panic::catch_unwind(|| install(&package, &urls)).unwrap_or_else(|_| Err("安装 MPV 时出错".into())).map_err(|e| e.to_string());
         super::forget();
         let mut now = job();
         // Stopping on purpose is no failure.
@@ -194,10 +197,10 @@ pub fn start() -> Result<()> {
     Ok(())
 }
 
-fn install(package: &Package) -> Result<()> {
+fn install(package: &Package, urls: &[String]) -> Result<()> {
     let home = folder()?;
     let (part, fresh) = (home.with_file_name(format!("mpv-{}.part", &package.sum[..8.min(package.sum.len())])), home.with_file_name("mpv.new"));
-    let fetched = fetch(package, &part);
+    let fetched = fetch(package, urls, &part);
     if fetched.as_ref().is_err_and(|e| e.to_string() == STOPPED) {
         let _ = fs::remove_file(&part);
     }
@@ -215,102 +218,21 @@ fn install(package: &Package) -> Result<()> {
 }
 
 /// Everything up to the checksum. What arrived stays for the next try.
-fn fetch(package: &Package, to: &Path) -> Result<()> {
-    let mut failures = 0;
-    loop {
-        let before = fs::metadata(to).map_or(0, |m| m.len());
-        let got = more(package, to, before);
-        go_on()?;
-        match got {
-            Ok(()) if sum(to)? == package.sum => return Ok(()),
-            // Not what was expected. What was kept from an earlier try may be at fault, once.
-            Ok(()) => {
-                fs::remove_file(to)?;
-                if before == 0 || failures > 2 {
-                    return Err("下载的 MPV 和官方的校验值不一致，没有安装".into());
-                }
-                failures += 1;
-            }
-            Err(e) => {
-                let kept = fs::metadata(to).map_or(0, |m| m.len());
-                failures = if kept > before + (1 << 20) { 1 } else { failures + 1 };
-                // Nothing at all came: the server is out of reach, which waiting rarely changes.
-                if failures > if kept == 0 { 1 } else { 3 } {
-                    return Err(match e.downcast_ref::<io::Error>() {
-                        Some(e) if e.kind() == io::ErrorKind::StorageFull => "磁盘空间不足，无法安装 MPV".into(),
-                        _ => format!("无法从 GitHub 下载 MPV：{e}。可以在「连接与备份」里设置代理后重试，会从中断的地方继续"),
-                    }.into());
-                }
-                tell(Stage::Again, (kept * 100 / package.bytes.max(1)) as u8);
-                job().told = None;
-                for _ in 0..failures * 8 {
-                    std::thread::sleep(Duration::from_millis(100));
-                    go_on()?;
-                }
-            }
+fn fetch(package: &Package, urls: &[String], to: &Path) -> Result<()> {
+    let tell = |step: Step| match step {
+        Step::Have(n) => arrived(n, package.bytes),
+        Step::Again(kept) => {
+            tell(Stage::Again, (kept * 100 / package.bytes.max(1)) as u8);
+            job().told = None;
         }
-    }
-}
-fn more(package: &Package, to: &Path, mut have: u64) -> Result<()> {
-    if have == package.bytes {
-        return Ok(());
-    }
-    if have > package.bytes {
-        have = 0;
-    }
-    // Only a package named for a test may come without encryption.
-    let plain = package.url.starts_with("http://127.0.0.1:");
-    let head = format!("User-Agent: LX-Music\r\n{}", if have > 0 { format!("Range: bytes={have}-\r\n") } else { String::new() });
-    let mut url = package.url.clone();
-    let mut answer = None;
-    for _ in 0..5 {
-        go_on()?;
-        let r = net::request_ex(&url, "GET", &head, &[], plain)?;
-        match (r.status, r.header("location")) {
-            (301 | 302 | 303 | 307 | 308, Some(next)) if next.starts_with("https://") || plain && next.starts_with("http://127.0.0.1:") => url = next,
-            _ => {
-                answer = Some(r);
-                break;
-            }
-        }
-    }
-    let mut answer = answer.ok_or("转到其他地址的次数过多")?;
-    match answer.status {
-        206 if answer.range().is_some_and(|r| r.starts_with(&format!("bytes {have}-"))) => {}
-        200 => have = 0,
-        status => return Err(format!("服务器返回 HTTP {status}").into()),
-    }
-    let mut file = fs::OpenOptions::new().create(true).write(true).truncate(false).open(to)?;
-    file.set_len(have)?;
-    file.seek(SeekFrom::Start(have))?;
-    let mut buffer = vec![0; 128 << 10];
-    loop {
-        go_on()?;
-        arrived(have, package.bytes);
-        match answer.read(&mut buffer)? {
-            0 => break,
-            n => {
-                have += n as u64;
-                if have > package.bytes {
-                    drop(file);
-                    fs::remove_file(to)?;
-                    return Err("文件比预期的大".into());
-                }
-                file.write_all(&buffer[..n])?;
-            }
-        }
-    }
-    file.sync_all()?;
-    if have < package.bytes { Err("连接中断".into()) } else { Ok(()) }
-}
-fn sum(file: &Path) -> Result<String> {
-    let (mut file, mut hash, mut buffer) = (File::open(file)?, Sha256::new(), vec![0; 256 << 10]);
-    loop {
-        match file.read(&mut buffer)? {
-            0 => return Ok(process::hex(&hash.finalize())),
-            n => hash.update(&buffer[..n]),
-        }
-    }
+    };
+    let wanted = Wanted { urls, bytes: package.bytes, sum: &package.sum, to };
+    mirror::get(&wanted, &|| go_on().is_ok(), &tell).map(drop).map_err(|e| match e.downcast_ref::<io::Error>() {
+        _ if go_on().is_err() => STOPPED.into(),
+        Some(e) if e.kind() == io::ErrorKind::StorageFull => "磁盘空间不足，无法安装 MPV".into(),
+        _ if e.to_string() == mirror::OTHER => "下载的 MPV 和官方的校验值不一致，没有安装".into(),
+        _ => format!("无法从 GitHub 下载 MPV：{e}。可以在「连接与备份」里设置代理后重试，会从中断的地方继续").into(),
+    })
 }
 
 fn unpack(from: &Path, to: &Path) -> Result<()> {
@@ -389,7 +311,7 @@ fn settle(fresh: &Path, home: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use std::io::{Cursor, Write};
 
     /// name, method, content as stored, length when unpacked
     fn zip(files: &[(&str, u16, &[u8], usize)]) -> Vec<u8> {

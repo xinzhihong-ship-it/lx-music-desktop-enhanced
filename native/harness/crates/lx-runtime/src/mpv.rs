@@ -251,6 +251,7 @@ impl Drop for Process {
 /// What to play.
 pub(super) enum Input<'a> {
     Sound(&'a Path),
+    Online(&'a str),
     Picture(&'a Stream, Screen),
 }
 pub(super) struct Session {
@@ -276,6 +277,7 @@ impl Session {
         let filename = match &input {
             Input::Sound(path) => path.canonicalize()?.into_os_string().into_string().map_err(|_| "文件名含有无法识别的字符")?,
             Input::Picture(stream, _) => stream.picture.clone(),
+            Input::Online(url) => url.to_string(),
         };
         let mut cmd = Command::new(executable()?);
         let uid = format!(
@@ -317,10 +319,12 @@ impl Session {
             "--audio-display=no",
             "--load-unsafe-playlists=no",
             "--no-resume-playback",
+            "--cache-on-disk=no",
             "--pause",
         ])
         .args(match &input {
             Input::Sound(_) => vec!["--no-video".into()],
+            Input::Online(_) => vec!["--no-video".into(), "--demuxer-max-bytes=4MiB".into(), "--demuxer-max-back-bytes=1MiB".into()],
             Input::Picture(_, screen) => {
                 // The window belongs to the shell, which also gets the mouse and the keys.
                 let mut args = ["--vid=no", "--profile=fast", "--hwdec=auto-safe", "--osd-level=0", "--osc=no", "--input-default-bindings=no",

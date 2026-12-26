@@ -10,7 +10,7 @@ mod system;
 mod instance;
 mod start;
 mod themes;
-pub use instance::{bring, hand_over};
+pub use instance::{bring, end, hand_over};
 pub use start::ask;
 mod language;
 mod hotkeys;
@@ -219,6 +219,11 @@ enum PostAction {
     RecordKey(lx_contract::HotkeyScope, String),
     AddCookie,
     SyncPort,
+    SyncName,
+    /// Which sources or plugins are shared.
+    SyncPick(&'static str),
+    SyncPicture,
+    SyncRelay,
     CloudForm,
     CloudMenu,
     SyncConnect(bool),
@@ -315,6 +320,8 @@ enum PostAction {
     SingVoice,
     LyricFile,
     TrackMenu,
+    /// The key of the playing song.
+    Key,
     VideoMenu,
     Film,
     FullScreen,
@@ -1114,7 +1121,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
 
     // On the whole screen the sidebar is out of sight.
     let side_x = if full { -sidebar_w } else if sidebar_right { width - sidebar_w } else { 0 };
-    let side_h = if transport_bottom { height - transport_h } else { height };
+    let side_h = height;
     let main_x = if sidebar_right || full { 0 } else { sidebar_w };
     let main_w = if full { width } else { (width - sidebar_w).max(320) };
     let show_subbar = lay.show_audio_bar
@@ -1214,7 +1221,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     let enabled_plugins = snap.plugins.iter().filter(|p| p.enabled).count();
     let below = |id: &str, label: &str, icon, badge: String, action| own::Nav { id: id.into(), label: label.into(), badge, visible: true, icon: own::Picture::Usual(icon), on: st.page == id, action };
     let mut bottom_nav = vec![
-        below("plugins", "插件中心", AppleIcon::Plugins, enabled_plugins.to_string(), HitAction::SwitchPage("plugins".into())),
+        below("plugins", "插件中心", AppleIcon::Plugins, if snap.market.updates > 0 { language::say(&format!("{} 个更新", snap.market.updates)).into_owned() } else { enabled_plugins.to_string() }, HitAction::SwitchPage("plugins".into())),
         below("settings", "设置", AppleIcon::Settings, String::new(), HitAction::SwitchPage("settings".into())),
     ];
     if let Some(url) = &st.web_url {
@@ -1328,10 +1335,12 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         }
         let col = if item.on { argb(&th.accent, 255) } else { argb(&th.text_secondary, 220) };
         item.icon.draw(dc, g, st.fonts[4], ir.left + s(16, dpi), ir.top + s(15, dpi), s(13, dpi), col);
+        // A number is short, "2 updates" is not.
+        let badge_w = (language::width(dc, st.fonts[4], &item.badge) + s(2, dpi)).clamp(s(26, dpi), sidebar_w / 2);
         draw_text(
             dc,
             if item.on { st.fonts[2] } else { st.fonts[0] },
-            rc(ir.left + s(34, dpi), ir.top, ir.right - ir.left - s(66, dpi), s(30, dpi)),
+            rc(ir.left + s(34, dpi), ir.top, ir.right - ir.left - s(40, dpi) - badge_w, s(30, dpi)),
             &item.label,
             colorref(if item.on { &th.accent } else { &th.text_primary }),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
@@ -1339,7 +1348,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         draw_text(
             dc,
             st.fonts[4],
-            rc(ir.right - s(34, dpi), ir.top, s(26, dpi), s(30, dpi)),
+            rc(ir.right - s(8, dpi) - badge_w, ir.top, badge_w, s(30, dpi)),
             &item.badge,
             colorref(&th.text_muted),
             DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
@@ -1360,11 +1369,8 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     }
 
     // === 2. Unified Player Transport Bar (Top Apple Style OR Bottom Classic LX Style!) ===
-    let (tb_x, tb_y, tb_w) = if transport_bottom {
-        (0, height - transport_h, width)
-    } else {
-        (main_x, 0, main_w)
-    };
+    // Beside the sidebar either way, which keeps its full height.
+    let (tb_x, tb_y, tb_w) = (main_x, if transport_bottom { height - transport_h } else { 0 }, main_w);
     st.transport = rc(tb_x, tb_y, tb_w, transport_h);
     themes::ground(st, dc, g, st.transport, &th.bg_footer, 150);
     if !g.is_null() {
@@ -1460,7 +1466,9 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         st.notice = (snap.status_message.clone(), std::time::Instant::now());
     }
     st.notice_until = None;
-    if let (Some(msg), since) = &st.notice {
+    // Pages show themselves that they load and what was found.
+    let known = |m: &String| ["正在加载", "正在搜索", "已加载「", "找到「"].iter().any(|w| m.starts_with(w));
+    if let (Some(msg), since) = (st.notice.0.as_ref().filter(|m| !known(m)), &st.notice.1) {
         let warn = ["失败", "停用", "无法", "不支持", "错误"].iter().any(|w| msg.contains(w));
         let until = *since + std::time::Duration::from_secs(if warn { 9 } else { 5 });
         if std::time::Instant::now() < until {
@@ -2280,13 +2288,17 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::SleepTime => unsafe { settings::sleep_time(hwnd) },
         PostAction::AddCookie => unsafe { accounts::add_cookie(hwnd) },
         PostAction::SyncPort => unsafe { sync::port(hwnd) },
+        PostAction::SyncName => unsafe { sync::rename(hwnd) },
+        PostAction::SyncPick(kind) => unsafe { sync::pick(hwnd, kind) },
+        PostAction::SyncPicture => unsafe { sync::picture(hwnd) },
+        PostAction::SyncRelay => unsafe { sync::relay(hwnd) },
         PostAction::SyncConnect(code_only) => unsafe { sync::connect(hwnd, code_only) },
         PostAction::EditDislikes => unsafe { sync::dislikes(hwnd) },
         PostAction::Confirm(question) => unsafe { question.ask(hwnd) },
         PostAction::AcrcloudForm => unsafe { recognize::settings(hwnd) },
         PostAction::CopyText(text) => unsafe {
             if tray::copy(hwnd, &text) {
-                if let Some(k) = tray::kernel() { k.lock().unwrap().set_notice(format!("已复制「{text}」")); }
+                if let Some(k) = tray::kernel() { k.lock().unwrap().set_notice(if text.starts_with("lxmusic://sync/") { "链接已复制，请只发给自己的设备".into() } else { format!("已复制「{text}」") }); }
                 InvalidateRect(hwnd, null(), 0);
             }
         },
@@ -2361,6 +2373,7 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
                 tray::track_menu(hwnd, x, y);
             }
         },
+        PostAction::Key => unsafe { key::open(hwnd) },
         PostAction::Film => unsafe { video::from_bar(hwnd) },
         PostAction::VideoMenu => unsafe { video::menu(hwnd) },
         PostAction::FullScreen => unsafe { video::toggle_full(hwnd) },
@@ -2907,7 +2920,11 @@ unsafe extern "system" fn wndproc(
         }
         WM_COPYDATA => instance::received(hwnd, lparam) as isize,
         instance::EVENT => {
-            if wparam == 1 { tray::raise(hwnd) } else { instance::arrived(hwnd) }
+            match wparam {
+                1 => tray::raise(hwnd),
+                2 => tray::quit(hwnd),
+                _ => instance::arrived(hwnd),
+            }
             0
         }
         WM_DROPFILES => {

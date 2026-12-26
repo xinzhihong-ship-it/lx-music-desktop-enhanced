@@ -328,7 +328,7 @@ fn serve(script: &Script, kept: &Path, send: mpsc::Sender<Msg>, receive: &mpsc::
     }
     let code = std::fs::read(&script.path)?;
     // Looked at here, in what really runs.
-    let allowed = !script.programs.is_empty() && crate::program::seal(&script.programs, &code) == script.seal;
+    let allowed = !script.programs.is_empty() && crate::program::seal(&script.programs, &code, &script.home) == script.seal;
     let mut programs: HashMap<u64, crate::program::Program> = HashMap::new();
     let code = String::from_utf8_lossy(&code);
     let mut starting = Some(Starting::new());

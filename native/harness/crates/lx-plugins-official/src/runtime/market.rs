@@ -5,45 +5,112 @@ use lx_runtime::{
     market::{check, fetch, read_zip, sum, write_zip},
     Result,
 };
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Mutex,
+use std::{
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc, Arc, Mutex,
+    },
+    time::{Duration, Instant},
 };
 
 /// Fonts are the largest of what a package may have.
 const LARGEST: u64 = 64 << 20;
 const UNPACKED: u64 = 160 << 20;
-const FILES: usize = 400;
+const FILES: usize = 4000;
 const INDEX: u64 = 4 << 20;
+/// How long one address may say nothing, or take with what it sends, before another one is asked as well.
+const SILENT: Duration = Duration::from_millis(1500);
+const SLOW: Duration = Duration::from_secs(8);
+
+/// The lines work, but what is asked for is not there.
+pub(super) const MISSING: &str = "线路连得上，但上面没有这个文件，可能还没有发布";
 
 static ARRIVED: Mutex<Vec<MarketArrival>> = Mutex::new(Vec::new());
 /// A package that was given up does not arrive any more.
 static TURN: AtomicU64 = AtomicU64::new(0);
 
 pub fn start(want: MarketWant) -> std::result::Result<(), String> {
-    match &want {
-        MarketWant::Index(urls) | MarketWant::Package { urls, .. } => {
-            for url in urls {
-                check(url).map_err(|e| e.to_string())?;
+    let run: Box<dyn FnOnce() + Send> = match want {
+        MarketWant::Index(urls) => {
+            safe(urls.iter())?;
+            Box::new(move || arrive(MarketArrival::Index(first_of(urls, || true, |url, go_on| index(url, go_on)))))
+        }
+        MarketWant::Package { urls, sha256 } => {
+            safe(urls.iter())?;
+            let turn = TURN.fetch_add(1, Ordering::AcqRel) + 1;
+            let wanted = move || TURN.load(Ordering::Acquire) == turn;
+            Box::new(move || {
+                let got = first_of(urls, wanted, move |url, go_on| package(url, &sha256, go_on)).map(|(_, files)| files);
+                if wanted() {
+                    arrive(MarketArrival::Package(got));
+                }
+            })
+        }
+        MarketWant::Lines(lines) => {
+            safe(lines.iter().map(|l| &l.1))?;
+            for (line, url) in lines {
+                spawn(move || {
+                    let begun = Instant::now();
+                    let result = index(&url, &|| begun.elapsed() < Duration::from_secs(15)).map(|_| begun.elapsed().as_millis() as u32).map_err(|e| e.to_string());
+                    arrive(MarketArrival::Line(line, result));
+                })?;
+            }
+            return Ok(());
+        }
+    };
+    spawn(run)
+}
+fn safe<'a>(mut urls: impl Iterator<Item = &'a String>) -> std::result::Result<(), String> {
+    urls.try_for_each(|url| check(url)).map_err(|e| e.to_string())
+}
+fn spawn(run: impl FnOnce() + Send + 'static) -> std::result::Result<(), String> {
+    std::thread::Builder::new().name("lx-market".into()).spawn(run).map(drop).map_err(|e| e.to_string())
+}
+fn arrive(news: MarketArrival) {
+    ARRIVED.lock().unwrap_or_else(|e| e.into_inner()).push(news);
+    lx_runtime::pulse::wake();
+}
+/// What the first of these addresses gives that has it. The next one is asked when the one before failed or
+/// keeps silent, and also when it is slow: nobody waits for a server that cannot be reached.
+pub(super) fn first_of<T: Send + 'static>(urls: Vec<String>, wanted: impl Fn() -> bool + Send + Sync + Clone + 'static, get: impl Fn(&str, &dyn Fn() -> bool) -> Result<T> + Send + Sync + 'static) -> std::result::Result<(String, T), String> {
+    let (tell, news) = mpsc::channel();
+    let (get, done, many) = (Arc::new(get), Arc::new(AtomicBool::new(false)), urls.len());
+    let mut left = urls.into_iter();
+    let (mut running, mut why, mut missing) = (0, String::from("没有下载地址"), 0);
+    // Whether the newest one has begun to answer.
+    let mut answers = Arc::new(AtomicBool::new(false));
+    let mut begun = Instant::now();
+    let mut next = true;
+    let result = loop {
+        if !wanted() {
+            break Err("已取消".into());
+        }
+        if next {
+            if let Some(url) = left.next() {
+                (answers, begun) = (Arc::new(AtomicBool::new(false)), Instant::now());
+                let (tell, get, done, seen, wanted) = (tell.clone(), get.clone(), done.clone(), answers.clone(), wanted.clone());
+                spawn(move || {
+                    let go_on = || { seen.store(true, Ordering::Release); wanted() && !done.load(Ordering::Acquire) };
+                    let got = get(&url, &go_on).map_err(|e| e.to_string());
+                    let _ = tell.send((url, got));
+                })?;
+                running += 1;
+            } else if running == 0 {
+                // Some mirrors say 404 for whatever they cannot reach, so one alone proves nothing.
+                break Err(if missing * 2 > many { MISSING.into() } else if many > 1 { format!("{many} 条线路都没有连上：{why}") } else { why });
             }
         }
-    }
-    let turn = if matches!(want, MarketWant::Package { .. }) { TURN.fetch_add(1, Ordering::AcqRel) + 1 } else { 0 };
-    let run = move || {
-        let news = match want {
-            MarketWant::Index(urls) => MarketArrival::Index(index(&urls).map_err(|e| e.to_string())),
-            MarketWant::Package { urls, sha256 } => {
-                let got = package(&urls, &sha256, &|| TURN.load(Ordering::Acquire) == turn).map_err(|e| e.to_string());
-                if TURN.load(Ordering::Acquire) != turn {
-                    return;
-                }
-                MarketArrival::Package(got)
+        match news.recv_timeout(Duration::from_millis(100)) {
+            Ok((url, Ok(got))) => break Ok((url, got)),
+            Ok((_, Err(e))) => {
+                missing += usize::from(e.ends_with("HTTP 404"));
+                (running, why, next) = (running - 1, e, true);
             }
-        };
-        ARRIVED.lock().unwrap_or_else(|e| e.into_inner()).push(news);
-        lx_runtime::pulse::wake();
+            Err(_) => next = running < 3 && left.len() > 0 && begun.elapsed() > if answers.load(Ordering::Acquire) { SLOW } else { SILENT },
+        }
     };
-    std::thread::Builder::new().name("lx-market".into()).spawn(run).map(drop).map_err(|e| e.to_string())
+    done.store(true, Ordering::Release);
+    result
 }
 /// The package on its way is not wanted any more.
 pub fn give_up() {
@@ -53,33 +120,21 @@ pub fn arrived() -> Vec<MarketArrival> {
     std::mem::take(&mut ARRIVED.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-fn index(urls: &[String]) -> Result<(String, MarketIndex)> {
-    let mut why = "没有市场地址".into();
-    for url in urls {
-        let got = fetch(url, INDEX, &|| true).and_then(|raw| {
-            let index: MarketIndex = serde_json::from_slice(raw.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&raw)).map_err(|_| "这个地址不是插件市场的列表")?;
-            if index.format != 1 {
-                return Err(if index.format > 1 { "这个市场需要更新的播放器" } else { "这个地址不是插件市场的列表" }.into());
-            }
-            Ok(index)
-        });
-        match got {
-            Ok(index) => return Ok((url.clone(), index)),
-            Err(e) => why = e,
-        }
+fn index(url: &str, go_on: &dyn Fn() -> bool) -> Result<MarketIndex> {
+    let raw = fetch(url, INDEX, go_on)?;
+    let index: MarketIndex = serde_json::from_slice(raw.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&raw)).map_err(|_| "这个地址不是插件市场的列表")?;
+    match index.format {
+        1 => Ok(index),
+        0 => Err("这个地址不是插件市场的列表".into()),
+        _ => Err("这个市场需要更新的播放器".into()),
     }
-    Err(why)
 }
-fn package(urls: &[String], sha256: &str, go_on: &dyn Fn() -> bool) -> Result<Vec<PackageFile>> {
-    let mut why = "没有下载地址".into();
-    for url in urls {
-        match fetch(url, LARGEST, go_on) {
-            Ok(raw) if !sha256.is_empty() && !sum(&raw).eq_ignore_ascii_case(sha256) => why = "下载的文件与市场登记的不一致，没有安装".into(),
-            Ok(raw) => return unpack(&raw),
-            Err(e) => why = e,
-        }
+fn package(url: &str, sha256: &str, go_on: &dyn Fn() -> bool) -> Result<Vec<PackageFile>> {
+    let raw = fetch(url, LARGEST, go_on)?;
+    if !sha256.is_empty() && !sum(&raw).eq_ignore_ascii_case(sha256) {
+        return Err("下载的文件与市场登记的不一致，没有安装".into());
     }
-    Err(why)
+    unpack(&raw)
 }
 
 /// The files of a package. A single `.plugin.json` is a package with one file.

@@ -185,7 +185,14 @@ static DEVICES: [Field; 1] = [field("port", Number(1024, 65535), Own, "其他设
 static CLOUD: [Field; 1] = [field("auto", Switch, Own, "自动同步歌单。地址和密码在设置的「连接与备份」里填写，不会写进这个文件")];
 static LINK: [Field; 1] = [field("on", Switch, Own, "让 Folia 连接")];
 static STAGE: [Field; 1] = [field("on", Switch, Own, "向 Folia 的歌词舞台推送")];
-static MARKET: [Field; 1] = [field("market", Text, O, "插件市场的地址，一个 index.json 的网址。空的时候用默认的市场")];
+static MARKET: [Field; 5] = [
+    field("market", Text, O, "插件市场的地址，一个 index.json 的网址。空的时候用默认的市场"),
+    field("lines", Texts, O, "自己加的下载线路，也就是 GitHub 镜像站的地址，例如 https://ghproxy.net。也可以写成带 {url}，或者带 {repo}、{ref} 和 {path} 的样子"),
+    field("lines_off", Texts, O, "不用的线路"),
+    field("line_first", Text, O, "总是先试的线路。空的时候先试上次连上的"),
+    field("plugin_update", One(&["auto", "tell", "off"]), O, "插件有新版本时：auto 自动更新，要更多权限的仍会先问；tell 只提醒；off 不检查"),
+];
+static UPDATE: [Field; 1] = [field("update", One(&["auto", "tell", "off"]), O, "有新版本时：auto 自动下载，退出时装好；tell 只提醒；off 不检查")];
 static LINKS: [Field; 1] = [field("links", Switch, O, "用这个播放器打开 lxmusic:// 链接")];
 static CAR: [Field; 3] = [
     field("car", One(&["auto", "on", "off"]), O, "开车时用的大字界面。auto 由系统判断是不是车机"),
@@ -231,6 +238,7 @@ fn fields(plugin: &str) -> Vec<&'static Field> {
         "integration.folia-stage" => &STAGE,
         "integration.links" => &LINKS,
         "integration.plugin-market" => &MARKET,
+        "integration.updater" => &UPDATE,
         "integration.tray-hotkeys" => &TRAY,
         _ => &[],
     };

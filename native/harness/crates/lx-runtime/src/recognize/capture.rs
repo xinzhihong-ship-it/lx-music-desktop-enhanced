@@ -134,8 +134,9 @@ pub fn want_microphones() {
 }
 /// What a device is called here. `None` for what is of no use for singing or listening.
 #[cfg(not(target_os = "android"))]
-pub(crate) fn title(name: &str, _input: bool) -> Option<String> {
-    Some(name.into())
+pub(crate) fn title(name: &str, input: bool) -> Option<String> {
+    // An iPhone has one microphone at a time and gives it no name.
+    Some(if cfg!(target_os = "ios") && input && name == "Default Device" { "系统麦克风" } else { name }.into())
 }
 #[cfg(target_os = "android")]
 pub(crate) use of_android as title;
@@ -290,12 +291,16 @@ pub(crate) fn stream(input: Input, output: &str, feed: Arc<Mutex<Feed>>, failed:
     }
     hold(&feed).ready(config.sample_rate().0, config.channels().into());
     let voice = input == Input::Microphone;
+    // What Windows does to a microphone is made for calls: it takes a song for noise.
+    cpal::plain_input(voice);
     let all = open_raw(&device, &config, move |at, samples| {
         if voice {
             heard(samples);
         }
         hold(&feed).push(at, samples);
-    }, failed)?;
+    }, failed);
+    cpal::plain_input(false);
+    let all = all?;
     Ok(Stream { apart: input != Input::Player, ..Stream::new(all) })
 }
 /// The microphone open for its `level` alone. Closes when it is dropped.
@@ -492,4 +497,37 @@ fn resamples_common_rates_without_drift() {
         assert!(audible(&r.out));
     }
     assert!(!audible(&[3; 100]));
+}
+/// Needs a virtual cable with these names, so no real microphone opens: `LX_CABLE='CABLE Input|CABLE Output' cargo test -- --ignored cable`.
+#[cfg(windows)]
+#[test]
+#[ignore]
+fn a_cable_gives_the_sound_as_it_is() {
+    use rodio::Source;
+    let names = std::env::var("LX_CABLE").unwrap();
+    let (into, out) = names.split_once('|').unwrap();
+    let host = cpal::default_host();
+    let player = host.output_devices().unwrap().find(|d| d.name().unwrap().starts_with(into)).unwrap();
+    let ear = host.input_devices().unwrap().map(|d| d.name().unwrap()).find(|n| n.starts_with(out)).unwrap();
+    choose_microphone(&ear);
+    let play = rodio::OutputStreamBuilder::from_device(player).unwrap().open_stream().unwrap();
+    play.mixer().add(rodio::source::SineWave::new(1000.).amplify(0.1));
+    let heard = Arc::new(Mutex::new((0u32, Vec::<f32>::new())));
+    for plain in [false, true] {
+        let (device, config) = microphone().unwrap();
+        let (sink, channels) = (heard.clone(), usize::from(config.channels()));
+        *hold(&sink) = (config.sample_rate().0, vec![]);
+        cpal::plain_input(plain);
+        let stream = open_raw(&device, &config, move |_, s| hold(&sink).1.extend(s.iter().step_by(channels)), mpsc::channel().0).unwrap();
+        cpal::plain_input(false);
+        std::thread::sleep(Duration::from_millis(1500));
+        drop(stream);
+        let (rate, all) = std::mem::take(&mut *hold(&heard));
+        let all = &all[all.len() / 2..];
+        let sum = |tone: f64, turn: f64| all.iter().enumerate().map(|(i, v)| f64::from(*v) * (i as f64 / f64::from(rate) * tone * std::f64::consts::TAU + turn).sin()).sum::<f64>() / all.len() as f64 * 2.;
+        let level = sum(1000., 0.).hypot(sum(1000., std::f64::consts::FRAC_PI_2));
+        let power = all.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / all.len() as f64;
+        println!("plain {plain}: {rate} Hz, level {level:.4}, everything else {:.1} dB", 10. * ((power - level * level / 2.).max(1e-15) / power).log10());
+        assert!(level > 0.05);
+    }
 }

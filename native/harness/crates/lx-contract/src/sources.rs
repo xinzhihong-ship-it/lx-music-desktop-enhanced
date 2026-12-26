@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// A script the plugin host has installed.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScriptInfo {
     pub id: String,
     pub name: String,
@@ -115,4 +115,25 @@ pub struct FetchedSource {
     pub text: String,
     /// Empty when it came from the user's cloud.
     pub url: String,
+    /// The connected device that shared it.
+    pub from: String,
+}
+
+/// A plugin of the user, for other devices.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SharedPlugin {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub enabled: bool,
+    /// Names in the folder of the plugins, and where they are.
+    pub files: Vec<(String, std::path::PathBuf)>,
+}
+/// One that came from another device.
+#[derive(Debug, Clone, Default)]
+pub struct FetchedPlugin {
+    pub id: String,
+    pub name: String,
+    pub from: String,
+    pub files: Vec<crate::PackageFile>,
 }

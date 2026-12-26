@@ -264,6 +264,10 @@ pub(super) fn menu(snap: &KernelSnapshot, ids: Vec<String>) -> Vec<Item> {
             items.extend(targets(snap, &ids, true).map(|t| Sub("移动到歌单".into(), t)));
         }
     }
+    if one && snap.song_key.enabled && snap.playback.current_track.as_ref().is_some_and(|t| t.id == first.id) {
+        items.push(Line);
+        items.push(Do("歌曲调性…".into(), later(PostAction::Key)));
+    }
     let same = songs.iter().all(|t| t.platform == first.platform);
     let mut platform = Vec::new();
     for a in snap.accounts.accounts.iter().filter(|a| same && a.source == first.platform) {

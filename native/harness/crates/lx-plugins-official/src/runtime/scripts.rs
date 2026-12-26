@@ -225,7 +225,7 @@ fn secrets_never_reach_a_plugin() {
     use lx_runtime::scripts::{is_secret, may_take};
     for cmd in [
         KernelCommand::Account { action: AccountAction::Cookie { source: "tx".into(), cookie: "a".into() } },
-        KernelCommand::Sync { action: SyncAction::Connect { host: "a".into(), code: "b".into() } },
+        KernelCommand::Sync { action: SyncAction::Connect { host: "a".into(), code: "b".into(), way: None } },
         KernelCommand::Cloud { action: CloudAction::Configure { url: "a".into(), user: "b".into(), pass: Some("c".into()), path: String::new(), auto: false } },
     ] {
         assert!(is_secret(&serde_json::to_value(&cmd).unwrap()));
@@ -252,7 +252,7 @@ pub(super) fn interfaces() -> Vec<lx_contract::InterfaceDto> {
 #[test]
 fn both_sides_mean_the_same() {
     let programs = ["mpv".to_owned(), "C:/a b".to_owned()];
-    assert_eq!(lx_contract::seal(&programs, b"code"), lx_runtime::program::seal(&programs, b"code"));
+    assert_eq!(lx_contract::seal(&programs, b"code", ".".as_ref()), lx_runtime::program::seal(&programs, b"code", ".".as_ref()));
 }
 #[test]
 fn scripts_may_only_play() {

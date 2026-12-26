@@ -388,5 +388,20 @@ const playAll = (n = 1) => n ? `<button class="btn btn-accent play-all" data-cmd
 const PLAY_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.500v15L20 12z"/></svg>'
 const playOver = cmd => `<button class="play-over" title="播放全部" aria-label="播放全部" data-cmd="${html(JSON.stringify({ ...cmd, play: true }))}">${PLAY_ICON.replace('width="12" height="12"', 'width="18" height="18"')}</button>`
 
-// The bar takes a second line in a narrow window, and the list of songs that play begins below it.
-new ResizeObserver(([e]) => document.documentElement.style.setProperty('--bar-h', Math.ceil(e.target.getBoundingClientRect().height) + 'px')).observe(document.querySelector('.topbar'))
+// Browsers that make a list as wide as its longest entry leave a hole behind the short ones.
+const inkOf = (el, pen = inkOf.pen ||= document.createElement('canvas').getContext('2d')) => { const c = getComputedStyle(el); pen.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`; return pen.measureText(el.options[el.selectedIndex]?.text || '').width }
+const trimSelects = () => { if (!CSS.supports('field-sizing', 'content')) for (const el of document.querySelectorAll('.topbar .tb-select, .audio-bar .tb-select')) if (!el.closest('.tb-icon')) { const wide = Math.ceil(inkOf(el)) + 43 + 'px'; if (el.style.width !== wide) el.style.width = wide } }
+/** Leaves out what does not fit beside the song, so that the bar stays one line. While parts are moved all of them are there. */
+let barFits = ''
+function fitBar() {
+  const bar = document.querySelector('.topbar'), cut = n => { bar.classList.toggle('snug', n >= 0); for (let i = 1; i <= 6; i++) bar.classList.toggle('cut' + i, i <= n) }
+  if (matchMedia('(max-width: 760px)').matches || document.documentElement.classList.contains('car') || desk.on) { cut(-1); barFits = ''; return }
+  trimSelects()
+  const now = [bar.clientWidth, document.querySelector('.shell').className, ...[...bar.querySelectorAll('.part, .own-in')].map(p => `${p.dataset.part}${p.dataset.part === 'now' ? '' : p.querySelector('select') ? p.querySelector('select').value : p.textContent}`)].join()
+  if (now === barFits) return
+  barFits = now
+  for (let n = 0; n <= 6; n++) { cut(n); if (bar.scrollWidth <= bar.clientWidth) return }
+  // More parts than any width has room for: two lines after all.
+  cut(-1)
+}
+new ResizeObserver(([e]) => { fitBar(); document.documentElement.style.setProperty('--bar-h', Math.ceil(e.target.getBoundingClientRect().height) + 'px') }).observe(document.querySelector('.topbar'))

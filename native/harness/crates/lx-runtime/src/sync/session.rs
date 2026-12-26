@@ -1,5 +1,6 @@
 //! One connected device. The same code serves both roles: `known` is what the other device has, and
 //! whatever differs from the local lists is sent to it.
+use super::copying::{Copying, Toward};
 use super::data::{Lists, Mode};
 use super::part::Part;
 use super::wire::{Answer, Peer, FAILED};
@@ -27,6 +28,16 @@ pub(super) struct Session {
     pub ready: AtomicBool,
     pub lists: Mutex<Slot<Lists>>,
     pub rules: Mutex<Slot<Rules>>,
+    /// What the devices agreed on when they were paired.
+    pub key: String,
+    /// The other side is a native version that also shares sources and plugins, and there may be new ones.
+    pub extras: AtomicBool,
+    pub look: AtomicBool,
+    /// The other side can also copy settings, and what is to be copied now.
+    pub copies: AtomicBool,
+    pub copying: Mutex<Copying>,
+    /// The way the user chose for this meeting.
+    pub toward: Mutex<Option<Toward>>,
 }
 /// Work the reading thread hands to the session's own thread, which may wait for answers.
 pub(super) enum Task {
@@ -37,8 +48,8 @@ pub(super) enum Task {
 const SWEEPING: [&str; 6] = ["list_data_overwrite", "list_remove", "list_music_overwrite", "list_music_clear", "dislike_data_overwrite", "dislike_music_clear"];
 
 impl Session {
-    pub fn new(id: String, name: String, mobile: bool, peer: Arc<Peer>) -> Arc<Self> {
-        Arc::new(Self { id, name, mobile, peer, ready: false.into(), lists: Mutex::default(), rules: Mutex::default() })
+    pub fn new(id: String, name: String, mobile: bool, key: String, peer: Arc<Peer>) -> Arc<Self> {
+        Arc::new(Self { id, name, mobile, peer, ready: false.into(), lists: Mutex::default(), rules: Mutex::default(), key, extras: false.into(), look: false.into(), copies: false.into(), copying: Mutex::default(), toward: Mutex::default() })
     }
 
     /// An edit made on the other device.
@@ -93,7 +104,7 @@ impl Session {
     }
     /// Send every local edit until the connection ends.
     fn follow(&self, core: &Core, tasks: &Receiver<Task>) {
-        let mut sent = 0;
+        let (mut sent, mut told) = (0, super::extras::Told::default());
         loop {
             if self.peer.is_closed() {
                 return;
@@ -106,6 +117,8 @@ impl Session {
                 }
                 sent = now;
             }
+            self.follow_extras(core, &mut told);
+            self.follow_copying(core);
             match tasks.recv_timeout(Duration::from_millis(250)) {
                 Ok(Task::Features { id, features }) => {
                     self.serve::<Lists>(core, &features);
@@ -125,10 +138,18 @@ impl Session {
     pub fn lead(&self, core: &Core, tasks: &Receiver<Task>) {
         core.message(super::SYNCING);
         let first = || -> Result<()> {
-            let features = self.peer.call("getEnabledFeatures", json!(["desktop-app", { "list": 1, "dislike": 1 }]))?;
+            let mut shared = json!({ "extra": 1, "copy": self.card(core, self.wish(core, true)) });
+            for part in [Lists::NAME, Rules::NAME].into_iter().filter(|p| core.shares(p)) {
+                shared[part] = 1.into();
+            }
+            let features = self.peer.call("getEnabledFeatures", json!(["desktop-app", shared]))?;
+            self.meet(core, &features["copy"], true);
             self.serve::<Lists>(core, &features);
             self.serve::<Rules>(core, &features);
             self.peer.call("finished", json!([]))?;
+            if features["extra"].is_object() {
+                self.with_extras();
+            }
             Ok(())
         };
         if let Err(e) = first() {
@@ -139,10 +160,11 @@ impl Session {
             return;
         }
         self.ready.store(true, Ordering::Release);
+        core.granted(&self.id);
         core.synced();
         self.follow(core, tasks);
     }
-    pub fn answer_client(&self, core: &Core, tasks: &Sender<Task>, id: &str, name: &str, args: &[Value]) -> Answer {
+    pub fn answer_client(self: &Arc<Self>, core: &Arc<Core>, tasks: &Sender<Task>, id: &str, name: &str, args: &[Value]) -> Answer {
         let action = args.first().unwrap_or(&Value::Null);
         let done = match name {
             "onListSyncAction" => self.receive::<Lists>(core, action),
@@ -151,13 +173,16 @@ impl Session {
                 let _ = tasks.send(Task::Features { id: id.into(), features: action.clone() });
                 return None;
             }
-            _ => Err(format!("{name} is not defined").into()),
+            _ => match self.answer_copying(core, id, name, args).or_else(|| self.answer_extras(core, name, args).map(|r| Some(r.map_err(|e| e.to_string())))) {
+                Some(answer) => return answer,
+                None => Err(format!("{name} is not defined").into()),
+            },
         };
         Some(done.map(|()| Value::Null).map_err(|e| e.to_string()))
     }
     fn serve<T: Part>(&self, core: &Core, features: &Value) {
         let feature = &features[T::NAME];
-        if feature.is_null() {
+        if feature.is_null() || !core.shares(T::NAME) {
             return;
         }
         lock(T::slot(self)).ready = false;
@@ -178,7 +203,8 @@ impl Session {
     }
     fn first_sync<T: Part>(&self, core: &Core, fresh: bool) -> Result<()> {
         let call = |what: &str, args: Value| self.peer.call(&format!("{}_sync_{what}", T::NAME), args);
-        let base = if fresh { None } else { core.recall::<T>(&self.id) };
+        let toward = *lock(&self.toward);
+        let base = if fresh || toward.is_some_and(Toward::one_way) { None } else { core.recall::<T>(&self.id) };
         let before = core.read::<T>()?.seen_by(self.mobile);
         let known = if call("get_md5", json!([]))? == before.hash() {
             before
@@ -186,9 +212,15 @@ impl Session {
             let mut remote = T::from_remote(&call("get_list_data", json!([]))?);
             let mut mode = None;
             if base.is_none() && !before.nothing() && !remote.nothing() {
-                mode = Some(core.ask(&self.name, T::NAME, &|| self.peer.is_closed())?);
-                // It may have changed while the user was choosing.
-                remote = T::from_remote(&call("get_list_data", json!([]))?);
+                mode = Some(match toward {
+                    Some(way) => way.mode(),
+                    None => {
+                        let mode = core.ask(&self.name, T::NAME, &|| self.peer.is_closed())?;
+                        // It may have changed while the user was choosing.
+                        remote = T::from_remote(&call("get_list_data", json!([]))?);
+                        mode
+                    }
+                });
             }
             let mut merged = T::default();
             core.edit::<T>(Some(&self.name), |local| {
@@ -230,14 +262,23 @@ impl Session {
                 let supported = args.get(1).unwrap_or(&Value::Null);
                 let mut features = serde_json::Map::new();
                 for part in ["list", "dislike"] {
-                    if supported[part] == 1 {
+                    if supported[part] == 1 && core.shares(part) {
                         features.insert(part.into(), json!({ "skipSnapshot": false }));
                     }
+                }
+                let way = self.meet(core, &supported["copy"], false);
+                if supported["copy"].is_object() {
+                    features.insert("copy".into(), self.card(core, way));
+                }
+                if supported["extra"] == 1 {
+                    features.insert("extra".into(), json!({}));
+                    self.with_extras();
                 }
                 Ok(features.into())
             }
             "finished" => {
                 self.ready.store(true, Ordering::Release);
+                core.granted("");
                 core.synced();
                 Ok(Value::Null)
             }
@@ -246,7 +287,8 @@ impl Session {
             _ => match (name.strip_prefix("list_sync_"), name.strip_prefix("dislike_sync_")) {
                 (_, Some(what)) => return self.obey::<Rules>(core, id, what, first),
                 (Some(what), _) => return self.obey::<Lists>(core, id, what, first),
-                _ => Err(format!("{name} is not defined").into()),
+                _ if name.starts_with("copy_sync_") => return self.answer_copying(core, id, name, args).unwrap_or_else(|| Some(Err(format!("{name} is not defined")))),
+                _ => self.answer_extras(core, name, args).unwrap_or_else(|| Err(format!("{name} is not defined").into())),
             },
         };
         Some(result.map_err(|e: Box<dyn std::error::Error>| e.to_string()))
@@ -283,7 +325,8 @@ impl Session {
         if what == "get_sync_mode" {
             let (session, core, id) = (self.clone(), core.clone(), id.to_owned());
             std::thread::spawn(move || {
-                let mode = core.ask(&session.name, T::NAME, &|| session.peer.is_closed()).map(|m| m.name().into()).map_err(|e| e.to_string());
+                let way = *lock(&session.toward);
+                let mode = way.map_or_else(|| core.ask(&session.name, T::NAME, &|| session.peer.is_closed()), |way| Ok(way.mode())).map(|m| m.name().into()).map_err(|e| e.to_string());
                 if let Err(e) = &mode {
                     core.message(e);
                 }

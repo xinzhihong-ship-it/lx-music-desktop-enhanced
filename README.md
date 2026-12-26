@@ -22,7 +22,7 @@
 | 技术 | Electron、Vue 3，在原项目代码上修改 | Rust 重写，不带 Chromium |
 | 打开方式 | 桌面应用 | Windows 原生窗口、macOS 应用、安卓手机和车机、iPhone、浏览器网页、NAS / Docker |
 | 安装包 | Windows、macOS、Linux | Windows x64、macOS（Apple 芯片）、安卓、Docker 镜像（x64），iOS 要自己签名，其他自己编译 |
-| 自动更新 | 有 | 没有，到 Releases 查看 |
+| 自动更新 | 有 | Windows、macOS 和安卓有（预览版 5 起） |
 | 代码 | 仓库根目录 | [`native/harness`](native/harness) |
 
 两个版本可以同时安装，数据分开保存。原生版第一次启动时会把这台电脑上已有的歌单合并过去，不改动原来的数据。
@@ -40,7 +40,9 @@
 - **能让 AI 控制**：内置 MCP，可以让 AI 助手搜歌、播放、管理歌单、调整外观和写插件。
 - 桌面歌词、歌词岛、听歌识曲、VST3 效果链、MPV、多端同步、WebDAV、Folia 对接也都有。
 
-还没有的：Audirvana 引擎和自动更新。它是预览版，有些功能没有充分测过，详见 [更新记录](native/harness/CHANGELOG.md)。安装、使用和编译方法见 [原生版说明](native/harness/README.md)。
+> **原生版还在开发中，bug 较多，欢迎[提建议和反馈 bug](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/issues)。**
+
+还没有的：Audirvana 引擎。有些功能没有充分测过，详见 [更新记录](native/harness/CHANGELOG.md)。安装、使用和编译方法见 [原生版说明](native/harness/README.md)。
 
 > 下面从「增强版加了什么」到「从源码构建」介绍的都是 Electron 版 3.4.0。
 

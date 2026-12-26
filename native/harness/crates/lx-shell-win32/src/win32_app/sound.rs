@@ -2,7 +2,7 @@
 use super::kit::*;
 use super::slide::Slide;
 use super::*;
-use lx_contract::{SoundAction, SoundDto};
+use lx_contract::{SoundAction};
 
 fn act(action: SoundAction) -> HitAction {
     HitAction::Run(KernelCommand::Sound { action })
@@ -71,7 +71,8 @@ unsafe fn off(p: &mut Pane, r: RECT, name: &str, id: &str) {
     p.button(b, "启用插件", Tone::Soft, Some(HitAction::TogglePlugin(id.into())));
 }
 
-pub(super) unsafe fn render(p: &mut Pane, sound: &SoundDto) {
+pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot) {
+    let sound = &snap.sound;
     let (eq, rooms) = (&sound.equalizer, &sound.rooms);
     let (pad, gap) = (p.px(18), p.px(14));
     let inner = |p: &Pane, top: i32| rc(p.area.left + pad, top, p.width() - pad * 2, 0);
@@ -91,7 +92,7 @@ pub(super) unsafe fn render(p: &mut Pane, sound: &SoundDto) {
     let pair_h = p.px(134);
     let half = if wide { (p.width() - gap) / 2 } else { p.width() };
     let notice = if sound.engine == "all" { 0 } else { p.px(36) };
-    let total = notice + eq_h + gap + rooms_h + gap + if wide { pair_h } else { pair_h * 2 + gap } + p.px(20);
+    let total = notice + eq_h + gap + rooms_h + gap + if wide { pair_h } else { pair_h * 2 + gap } + if snap.song_key.enabled { p.px(66) + gap } else { 0 } + p.px(20);
     let mut y = p.scroll(total);
     let th = p.th;
     let (left, w) = (p.area.left, p.width());
@@ -204,6 +205,21 @@ pub(super) unsafe fn render(p: &mut Pane, sound: &SoundDto) {
         }
     } else {
         off(p, card, "升降调", "dsp.pitch");
+    }
+    if snap.song_key.enabled && !own::hidden("歌曲调性") {
+        let (d, playing) = (&snap.song_key, snap.playback.current_track.is_some());
+        let r = rc(left, card.bottom + gap, w, p.px(66));
+        p.card(r);
+        let name = d.at(snap.playback.position_ms).map_or(if d.busy { "正在识别…" } else { "" }, |i| &d.segments[i].name);
+        title(p, r, "歌曲调性", name);
+        let note = if !playing { "播放歌曲后自动识别，也可以手动设置" } else if d.own && !d.auto { "手动设置" } else { "自动识别。不准的话可以手动改，改过的会记住" };
+        p.text(CAPTION, rc(r.left + pad, r.top + p.px(38), w - p.px(150), p.px(20)), note, &th.text_muted, LEFT);
+        if playing {
+            let (label, high) = ("手动设置…", p.px(28));
+            let wide = p.chip_width(label);
+            let x = r.right - pad - wide;
+            p.button(rc(x, r.top + (r.bottom - r.top - high) / 2, wide, high), label, Tone::Soft, Some(HitAction::Later(PostAction::Key)));
+        }
     }
     p.end_scroll();
 }

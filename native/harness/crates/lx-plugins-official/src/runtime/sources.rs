@@ -111,7 +111,7 @@ impl Sources {
         let fetched = self.fetched.clone();
         std::thread::spawn(move || {
             let result = lx_source::download(&url).map_err(|e| format!("在线导入失败：{e}"));
-            let result = result.map(|text| FetchedSource { name: url.rsplit('/').next().unwrap_or(&url).into(), text, url });
+            let result = result.map(|text| FetchedSource { name: url.rsplit('/').next().unwrap_or(&url).into(), text, url, ..Default::default() });
             fetched.lock().unwrap_or_else(|e| e.into_inner()).push(result);
             lx_runtime::pulse::wake();
         });

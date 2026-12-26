@@ -178,13 +178,18 @@ pub(super) fn details(ids: &[String], jar: &Cookies) -> Result<Vec<Song>> {
 fn numeric(ids: Vec<String>) -> Vec<String> {
     ids.into_iter().filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())).collect()
 }
+/// The numbers of all songs of a playlist. NetEase closed the address the original asks, so there are
+/// two that take turns.
+fn members(id: &str, jar: &Cookies) -> Result<Vec<String>> {
+    const TROUBLE: &str = "获取歌单歌曲失败";
+    // The songs themselves are asked for later; one row is the least that is sent along.
+    let ask = json!({"id":id,"n":1,"s":0});
+    let v = weapi("/weapi/v6/playlist/detail", &ask, jar, TROUBLE)
+        .or_else(|first| checked(&eapi("/api/v6/playlist/detail", ask.clone(), jar)?, TROUBLE).map_err(|_| first))?;
+    Ok(v["playlist"]["trackIds"].as_array().into_iter().flatten().map(|t| text(&t["id"])).collect())
+}
 pub(super) fn tracks(s: &Session, id: &str) -> Result<Vec<Song>> {
-    let body = crypto::linuxapi(&json!({"method":"POST","url":format!("{BASE}/api/v3/playlist/detail"),"params":{"id":id,"n":100000,"s":8}}));
-    let head = headers(AGENT, "https://music.163.com/", &s.cookies) + FORM;
-    let reply = net::exchange(&format!("{BASE}/api/linux/forward"), "POST", &head, body.as_bytes(), LIMIT)?;
-    let v = checked(&reply, "获取歌单歌曲失败")?;
-    let ids = v["playlist"]["trackIds"].as_array().into_iter().flatten().map(|t| text(&t["id"])).collect();
-    details(&numeric(ids), &s.cookies)
+    details(&numeric(members(id, &s.cookies)?), &s.cookies)
 }
 pub(super) fn daily(s: &Session) -> Result<Vec<Song>> {
     let v = weapi("/weapi/v3/discovery/recommend/songs", &json!({}), &s.cookies, "获取每日推荐失败")?;
@@ -209,6 +214,17 @@ pub(super) fn similar(id: &str) -> Result<Vec<Song>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "contacts NetEase"]
+    fn public_playlists_open() {
+        let jar = visitor().unwrap();
+        for (id, least) in [("3778678", 150), ("397398135", 140), ("19723756", 90)] {
+            let ids = numeric(members(id, &jar).unwrap());
+            let songs = details(&ids, &jar).unwrap();
+            println!("{id}: {} numbers, {} songs, {} covers", ids.len(), songs.len(), songs.iter().filter(|s| s.info().unwrap()["meta"]["picUrl"].as_str().is_some_and(|u| u.starts_with("http"))).count());
+            assert!(songs.len() >= least);
+        }
+    }
     #[test]
     #[ignore = "contacts NetEase"]
     fn public_details_keep_the_order() {

@@ -93,8 +93,8 @@ try {
     assert.equal(find(s, '待播清单').count, 0)
     await fails(lists('clear', { list_id: trip.id }), /只能清空/)
 
-    // The library page: the liked songs come first, the samples last, and a list has the picture of its first song.
-    assert.deepEqual([s.playlists[0].id, s.playlists.at(-1).id], ['native:favorites', 'starter:samples'])
+    // The library page: the liked songs come first, nothing else is there but lists of the user, and a list has the picture of its first song.
+    assert.deepEqual([s.playlists[0].id, s.playlists.filter(l => !l.id.startsWith('native:'))], ['native:favorites', []])
 
     // The playing song goes into lists and out of them while another list is on screen.
     s = await ok(lists('play', { list_id: 'native:favorites', track_id: id(4) }).then(async r => r.ok ? r : command('play-track', { track_id: id(4) })))

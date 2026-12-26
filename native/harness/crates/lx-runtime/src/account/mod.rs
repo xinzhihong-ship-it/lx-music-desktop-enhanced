@@ -24,6 +24,10 @@ use std::{
 };
 
 pub use similar::similar_songs;
+/// Addresses of covers by the hashes of Kugou's songs. No account is needed. Blocks.
+pub(crate) fn kugou_covers(hashes: &[&str]) -> Result<Vec<(String, String)>> {
+    kg::covers(hashes)
+}
 /// Body of a request to NetEase's `eapi` addresses that needs no account.
 pub(crate) fn netease_form(path: &str, value: &Value) -> String {
     crypto::eapi(path, value)

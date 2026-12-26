@@ -111,12 +111,14 @@
 - **界面**：网页在 `own.js`，Windows 在 `win32_app/own.rs`。每个部件都有「页面 › 分组 › 名称」这样的地址，由画出来的文字得到，所以新部件不用登记；图标按钮要有 `aria-label` 或提示。「插件中心」不能隐藏。`--safe` 和网页的 `?safe` 不加载插件的改动。
 - **运行程序** `lx-runtime/src/program.rs`：用户同意的是「这些程序 + 这份脚本」的 SHA-256（`lx_contract::seal`，记在 `active-plugins.json`）。内核用它决定要不要问，真正运行前再核对一次。`AllowProgram` 只接受本机的请求，MCP 没有这个工具。
 - **插件市场** `lx-contract/src/market.rs`（格式）、`lx-kernel/src/market.rs`（所有检查和安装）、`lx-runtime/src/market.rs`（下载和 zip）、网页 `market.js`、Windows `win32_app/market.rs`。先下载到内存，`waiting` 里写明内容，`confirm` 才写文件；先放进 `.incoming`，全部成功才换上，旧文件留在 `.removed`。脚本插件不能用这个命令。每个包装了哪些文件记在 `active-plugins.json` 的 `packages`。市场是单独的仓库，里面的 `tools/market.py` 做检查和列表。测试是 `verify_market.mjs`。
+- **下载线路** `lx-contract/src/lines.rs`：内置镜像、用户的线路（设置项 `lines`、`lines_off`、`lines_first`），`Lines::to(网址, 上次连上的)` 给出要试的地址。市场、软件更新、MPV 安装共用。大文件用 `lx-runtime/src/mirror.rs` 下载：断点续传，太慢、断开、给错文件时换下一个地址，最后核对校验值。jsDelivr 类线路只能给仓库里的文件，不能给 Release 附件。
+- **软件更新** `lx-contract/src/update.rs`（`RELEASE` 是发布序号，每次发布必须加一）、`lx-runtime/src/update.rs`（验签、解包、试运行、替换、重启）、`lx-plugins-official/src/runtime/update.rs`（何时检查和下载）。清单 `update.json` 在市场仓库的根目录，用 `tools/update-index.mjs` 生成：RSA 签名，私钥不在仓库里，丢了旧版本就再也不能自动更新，泄露了别人就能给所有人推送程序。Windows 的包是 zip（`lx-harness.exe` 在最外层或一个文件夹里），Mac 的包是装着 `.app` 的 tar.gz，安卓是 apk。新程序放在程序旁边的 `.lx-update`，先用 `--help` 启动一次，再改名替换；旧文件留作 `.old`，新版本运行 40 秒后删除。测试：`verify_update.mjs`（环境变量 `LX_UPDATE_KEY`、`LX_UPDATE_LIST`、`LX_UPDATE_SOON` 只为测试）。
 - **播放引擎** `lx-runtime/src/foreign.rs` 和 `player.rs` 的 `Player::Own`：每首歌有一个 `turn`，旧歌迟到的消息不算数。
 - **外部调用**：`/api/interfaces`、`/api/call`、MCP 的 `lx_call`，插件提供的 `mcp` 接口会成为单独的工具。调用时不能锁着内核，插件可能要用它。
 
 ### 录音和转换
 
-录音在 `lx-runtime/src/record.rs`，只录播放器用各系统的按进程采集。转换在 `convert/`，macOS 用系统编码器（`apple.rs`，函数在运行时查找），其他格式交给 MPV。属性代码写错时系统只返回 -66561。
+录音在 `lx-runtime/src/record.rs`，只录播放器用各系统的按进程采集。录的是原始声音，这是用户定的：不加降噪、限幅、混响或任何处理，也不做成选项。两者都录时按不会溢出的比例写进文件，停止后由 `raise` 把整段乘同一个数，还原到原来的音量。转换在 `convert/`，macOS 用系统编码器（`apple.rs`，函数在运行时查找），其他格式交给 MPV。属性代码写错时系统只返回 -66561。
 
 麦克风只有一个选择，在 `RecordSettingsDto.mic`，录音、音高（网页的 `sing.js`）和识曲都用它。麦克风列表只在界面要显示时才去取：在 macOS 上一启动就列会弹出权限询问，`verify_microphone.mjs` 守着这一点。
 
@@ -125,6 +127,8 @@
 - **旧网页组件**：Chrome 58–104 的浏览器和 WebView（按 User-Agent 判断）拿到的是 `crates/lx-shell-web/src/old.html.gz`，由 `crates/lx-shell-web/old/make.mjs` 从现在的网页自动转换：postcss 改样式（`gap`、`:has`、`inset`、`color-mix`、`min()` 等），esbuild 把脚本降到 `chrome58`，`old.js` 补上缺少的接口。**改过 `ui.html` 或任何网页脚本以后要重新运行它**，忘了时单元测试 `old_browsers_have_a_page_of_their_own` 会失败。用真正的 Chromium 61 对比过车机、手机和桌面三种版式。
 - **旧网页组件的登录凭证**：72 版以前 `fetch` 默认不带 cookie，应用里和设了访问令牌的网页会全部得到 401；`old/old.js` 替它补上 `credentials: 'same-origin'`。80 版左右以前，因为页面声明了 `no-referrer`，发命令时的 `Origin` 是 `null`，会被当成别的网站拒绝（403）；同一处给发往自己的请求加上 `referrerPolicy: 'origin'`。在旧浏览器里测试时要设 `LX_WEB_TOKEN`，中间也不能有改写 `Origin` 的代理，否则测不出来。
 - **长列表**：`ui.html` 的 `trackRowsHtml` 超过 `LONG`（120）行时只放一个 `.rows-long`，`fillRows` 按滚动位置画出看得见的行和前后各 `AROUND` 行，其余用内边距撑开。每一行必须一样高。`.rows-long` 要保留 `overflow-anchor: none`，否则 61 版的 WebView 一滚动就跳回顶部。每秒的刷新只能改真正变了的地方，用 `setHtml`、`setText`、`setClass`；`verify_long.mjs` 会检查静止 3 秒内页面一处都不变。
+- **市场不限制内容**（用户 2026-12-25 决定）：包里在文件夹中的任何文件都会安装，音源也是普通插件（`package_of` 打包时去掉 `import_source.url`）。不要加回类型、域名或功能的限制，要拦的只有技术问题：覆盖别人的文件、改内置插件、名字在 Windows 上会变成另一个文件（结尾的点和空格、`~1` 短名）。自带程序的内容算进授权的封签，换了程序要重新同意。
+- **同步的失败次数**只算输错连接码的，用户按「换一个」才清零（自动换码不清，否则可以慢慢猜）。跨网络来的设备地址都是 127.0.0.1，所以不能按地址拦已配对的设备。
 - **旧浏览器缺的接口**：加了新的浏览器接口以后，要确认 `old/old.js` 有没有补上。2026-12 漏过 `Blob.text()`，结果旧车机导入不了音源。
 - **真实点按**：`verify_taps.mjs` 在安卓模拟器里用手指点按打开每个页面、设置分类、下拉框、播放列表和歌词，分平板、车机、车机大字三种界面。发安卓包前在安卓 8.1（自带 WebView 61）和新系统上各跑一遍。
 - 应用只有一层薄壳：`lx_mobile::start` 启动播放器和只在本机可见的网页（随机端口和口令），应用用 WebView 打开它。`state` 等到有变化才返回，应用据此更新锁屏卡片、悬浮歌词和常亮；`act`、`play`、`browse` 处理按键、语音和汽车屏幕上的列表。安卓经 JNI（`android.rs` ↔ `Core.java`），iOS 经 C（`ios.rs` ↔ `Core.h`）。
@@ -164,7 +168,7 @@ Windows 版用 `stable-x86_64-pc-windows-gnullvm` 与 LLVM-MinGW 编译，需要
 ```bash
 export PATH="/path/to/llvm-mingw-ucrt-x86_64/bin:$HOME/.cargo/bin:$PATH"
 export RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnullvm CARGO_BUILD_JOBS=2
-export CARGO_BUILD_RUSTFLAGS="-Lnative=$(cygpath -m "$PWD")/target/unwind"
+export CARGO_BUILD_RUSTFLAGS="-Lnative=$(cygpath -m "$PWD")/target/unwind -Clink-arg=-Wl,--exclude-all-symbols"
 cargo build --offline --locked --release -p lx-harness
 cargo test --offline --workspace
 for f in verify_*.mjs; do node "$f"; done
@@ -184,6 +188,10 @@ for f in verify_*.mjs; do node "$f"; done
 2026-12-22 在 QEMU 的 Debian 12 里装 Docker 实际构建并运行过，镜像压缩后约 42 MB。测过网页、搜索、MCP、保存、重启恢复和健康检查，空闲 CPU 约 0.25%。没有在真正的 NAS 上运行过，也没有做 ARM 镜像。
 
 2026-12-24 的版本又测过一次：程序用 `cargo-zigbuild` 在 Windows 上交叉编译（只用 Docker 实际会拿到的文件），放进 `Dockerfile` 的第二阶段，用 `docker-compose` 启动。网页、手机、车机界面，浏览器播放，六个平台搜索，MCP，健康检查，重建容器后歌单还在，都正常；镜像压缩后 43 MB，空闲内存 6–15 MB。第一阶段（在镜像里编译）这次没有运行。
+
+2026-12-25 的版本（预览版 5 的代码）用同样的办法又测过：手机、网页、车机界面没有报错也没有超出屏幕，导入挂载文件夹里的歌、浏览器播放、下一首、音量、全网搜索、插件市场、MCP、重建容器后歌单还在，都正常；内存约 18 MB。
+
+在 Mac 上跑检查脚本时不要改 `HOME`：脚本开的临时 Chrome 会找不到钥匙串，弹出系统窗口问用户。脚本里的 Chrome 都带 `--use-mock-keychain`。
 
 - `.dockerignore` 排除了 `*.md`，但 `PLUGINS.zh-CN.md` 是编译进程序的，必须保留 `!PLUGINS.zh-CN.md`。
 - 依赖 `ogg_pager` 要求 Rust 1.89 以上，镜像用 1.99。
@@ -214,7 +222,7 @@ for f in verify_*.mjs; do node "$f"; done
 - zig 只带 `libSystem`，没有苹果的 SDK，所以要自己做一个只供链接的目录，用 `SDKROOT` 指向它：`usr/lib/libSystem.tbd` 从 `ziglang/lib/libc/darwin` 复制，再给 `libobjc`、`AudioToolbox`、`CoreAudio`、`CoreFoundation`、`Foundation` 各写一个 `.tbd`。
 - `.tbd` 里列出链接时报缺少的符号：`AudioObject*` 属于 CoreAudio，其余 `Audio*` 属于 AudioToolbox，`CF*` 属于 CoreFoundation。现在一共 17 个，升级 `cpal` 后可能变化。`mac.rs` 另外需要 `libobjc` 的 `objc_*`、`class_add*`、`sel_registerName`；AppKit 和 WebKit 在运行时用 `dlopen` 载入，不用链接。
 - 另外设置 `MACOSX_DEPLOYMENT_TARGET=11.0`，`--sysroot` 指向解开的 `rust-std-*-apple-darwin`，其余与 Linux 相同。
-- `vendor/cpal` 是 cpal 0.16.0 加两处修复，升级 rodio 到 0.22 以上后可以删掉：一、不改的话，优化过的程序在 macOS 上列出声音设备时会崩溃，调试版没有这个问题。二、不改的话，列出设备时会给每个设备建一个 audio unit，设备同时能录音（多数声卡、虚拟声卡）时 macOS 就询问麦克风，程序一启动就卡住，直到有人回答。
+- `vendor/cpal` 是 cpal 0.16.0 加两处修复和一处增加。升级 rodio 到 0.22 以上后，两处修复可以删掉，`plain_input` 要另外搬过去（Windows 录音时让麦克风绕开系统的通话降噪，打不开就照旧）。两处修复：一、不改的话，优化过的程序在 macOS 上列出声音设备时会崩溃，调试版没有这个问题。二、不改的话，列出设备时会给每个设备建一个 audio unit，设备同时能录音（多数声卡、虚拟声卡）时 macOS 就询问麦克风，程序一启动就卡住，直到有人回答。
 - 播放时的那一次询问避不开：macOS 27.4 上，只要输出设备带录音输入，AUHAL、AudioQueue、直接用 IOProc，甚至系统自带的 `afplay`，都会让 `coreaudiod` 询问麦克风（2026-12-23 用探针逐步测过，关掉输入端也一样，换 `coreaudio-rs` 0.14 先设好再初始化也一样）。按系统的规则，不允许只影响录音，播放照常（没有实测过拒绝）。`verify_microphone.mjs` 在 Mac 上从系统日志里数询问次数，启动和列设备时必须是 0。从终端或其他程序启动时，询问算在那个程序头上，看不到弹框不等于没有询问。
 - 2026-12-22 在 Apple Silicon（macOS 27.4）上测过：启动约 0.3 秒，内存约 31 MB，CoreAudio 播放正常，24 个 `verify_*.mjs` 通过；Intel 版在 Rosetta 下测了 6 个。没有测 `verify_folia`（要 Folia 仓库）、`verify_sync`（要原版源码）、MPV、VST3 和视频。
 - 录音（听歌识曲）在 `lx-runtime/src/recognize/tap.rs`。macOS 按“是谁启动了这个程序”来问权限，从终端或别的工具启动时常常问不出来，所以录音放在子进程里（`lx-harness --listen system|microphone`），用 `responsibility_spawnattrs_setdisclaim` 让它以自己的名义申请。电脑声音用 Core Audio 的 process tap，要 macOS 14.2；新函数都用 `dlsym` 查找，旧系统照样能启动。说明文字在 `apps/lx-harness/Info.plist`，应用包和程序里的 `__info_plist` 段用同一份。
@@ -247,12 +255,16 @@ for f in verify_*.mjs; do node "$f"; done
 
 有意不做：
 
-- 自动检查更新：预览版要自己到 Releases 页面看，「设置 → 连接与备份 → 关于」里有入口。发布时用 `v版本-native.序号` 这样的标签，标成预发布，不要标成 Latest：原版的更新器会跳过带自定义标记的预发布版，写成别的样子会让旧版用户误更新。
+- 每次发布：先把 `RELEASE` 加一，上传安装包，确认下载地址可用以后，再生成 `update.json` 提交到市场仓库。顺序反了，用户会下载失败。发布时用 `v版本-native.序号` 这样的标签，标成预发布，不要标成 Latest：原版的更新器会跳过带自定义标记的预发布版，写成别的样子会让旧版用户误更新。
 - 咪咕排行榜的网页链接：原版的这个链接也已失效。
 - 播放栏进度条样式、窗口大小档位、平台别名：由布局插件和自由调整窗口代替。
 - 原版的自定义主题不会导入，官方主题会对应到同名主题。
 - 默认的 GitCode 仓库已不存在，歌曲索引不预填地址。
 - 汽水音乐是新加的平台，原版没有。同步到手机时不发送它的歌。
+- 扫码和跨网络同步在 `lx-runtime/src/sync/far.rs`：只是一条加密管道（iroh，QUIC），服务端一头接本机的同步端口，客户端一头是只有本机能连的端口，同步协议本身没有改动，所以与原版兼容。二维码是 `lxmusic://sync/join?` 链接，里面有局域网地址、服务标识、一次性连接码，开了「不同网络也能连接」时还有设备公钥和中转地址。客户端每次先找局域网，找不到才走管道。没打开时不启动 tokio 和 iroh。外来链接只放进 `asked`，用户确认才连接，MCP 不能代答。`verify_join.mjs` 覆盖这些，跨网络部分需要能上网。
+- iroh 自己还会生成一个动态库，用 windows-gnullvm 编译时符号超过上限，要加 `-Clink-arg=-Wl,--exclude-all-symbols`；其他平台不需要。
+- 设备同步的音源和插件部分（`lx-runtime/src/sync/extras.rs`）只在两台原生版之间进行：握手时双方报告 `extra`，原版不认识就不会收到。每台只取自己缺的，所以两边代码相同；用配对密钥加 AES-256-GCM 加密。`devices/*-source.gz` 和 `*-plugin.gz` 记录双方上次一致时的内容，用来区分「对方新增」和「这里删过」。内核安装时不改当前优先音源，也不换主题。歌单和不喜欢的歌曲关掉后重新握手，不向对方报告这一部分。
+- **同步方向与设置**在 `lx-runtime/src/sync/copying.rs`：握手时双方在 `copy` 里报告自己的名字、类型和想要的方向（`take`/`give`/`both`，从自己这边看），服务端的意思优先。有方向时歌单直接用整体覆盖，不再提问，一边为空时仍然合并；音源、插件单向（给出的一方把对方的都记作“见过”，不会倒流）；设置最后取，因为可能用到刚装的主题。设备列表里的两个按钮就是带着方向重新见一次面。设置由插件宿主写出和放回（`runtime/moving.rs` 的 `for_another`/`from_another`，`common()` 去掉只属于本机的项，收的一方也会再去一遍），所以 `lx-runtime` 只搬运文字。`Kernel::poll_settings` 里的 `copying` 标记不能去掉：`snapshot()` 和每条命令都会再走到那里。检查：`verify_ways.mjs`。
 
 还没有做：
 

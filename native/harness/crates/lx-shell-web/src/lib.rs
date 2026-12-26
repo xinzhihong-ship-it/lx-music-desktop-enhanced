@@ -19,7 +19,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-const PAGES: &str = concat!(include_str!("lang.js"), include_str!("stage.js"), include_str!("sing.js"), include_str!("desk.js"), include_str!("pages.js"), "const EFFECT_KINDS = `", include_str!("../../lx-contract/assets/effect-kinds.tsv"), "`\n", include_str!("fuzzy.js"), "const MENU_TABLE = `", include_str!("../../lx-contract/assets/menu-icons.tsv"), "`\nconst STARTERS = `", include_str!("../../lx-contract/assets/starters.tsv"), "`\n", include_str!("menu.js"), include_str!("market.js"), include_str!("own.js"), include_str!("phone.js"));
+const PAGES: &str = concat!(include_str!("lang.js"), include_str!("stage.js"), include_str!("sing.js"), include_str!("desk.js"), include_str!("pages.js"), "const EFFECT_KINDS = `", include_str!("../../lx-contract/assets/effect-kinds.tsv"), "`\n", include_str!("fuzzy.js"), "const MENU_TABLE = `", include_str!("../../lx-contract/assets/menu-icons.tsv"), "`\nconst STARTERS = `", include_str!("../../lx-contract/assets/starters.tsv"), "`\n", include_str!("menu.js"), include_str!("market.js"), include_str!("join.js"), include_str!("own.js"), include_str!("phone.js"));
 const ICON: &[u8] = include_bytes!("../../../assets/icons/app.png");
 const TOUCH: &[u8] = include_bytes!("../../../assets/icons/full.png");
 /// Browsers keep the icon of an address for weeks, whatever the answer says. A new icon has a new address.
@@ -192,7 +192,7 @@ fn handle_client(
         return open_api::serve(&mut stream,kernel,platform_label,path,query,None);
     }
 
-    if method == "POST" && ["/api/import-list", "/api/upload-lx-source", "/api/upload-font", "/api/upload-plugin", "/api/command"].contains(&path) && content_length > body.len() {
+    if method == "POST" && ["/api/import-list", "/api/upload-lx-source", "/api/upload-font", "/api/upload-plugin", "/api/read-code", "/api/covers", "/api/command"].contains(&path) && content_length > body.len() {
         // Playlists of a whole library are large, and so are some scripts.
         let most = if path == "/api/upload-font" { 120 } else { 64 };
         if content_length > most * 1024 * 1024 {
@@ -454,6 +454,12 @@ fn handle_client(
             let open = kernel.lock().unwrap().sound(sound);
             sound::send(&mut stream, open, &range, method == "HEAD")
         }
+        ("POST", "/api/covers") => {
+            let wanted: Vec<String> = serde_json::from_slice(&body).unwrap_or_default();
+            let ask = kernel.lock().unwrap().find_covers();
+            let found = ask.map(|ask| ask(&wanted[..wanted.len().min(100)])).unwrap_or_default();
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &serde_json::to_vec(&found).unwrap_or_default())
+        }
         ("GET", "/api/fonts") => {
             let list = kernel.lock().unwrap().fonts();
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &serde_json::to_vec(&list()).unwrap_or_default())
@@ -473,6 +479,14 @@ fn handle_client(
             drop(guard);
             let _ = std::fs::remove_file(&path);
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &outcome(done, snap, &extract_query_param(query, "have").unwrap_or_default()))
+        }
+        // What a code to scan says, in a photo or a picture of the camera.
+        ("POST", "/api/read-code") => {
+            let read = kernel.lock().unwrap().code_reader();
+            match read.ok_or("没有可以识别二维码的功能".to_owned()).and_then(|read| read(&body)) {
+                Ok(text) => write_response(&mut stream, "200 OK", "text/plain; charset=utf-8", text.unwrap_or_default().as_bytes()),
+                Err(e) => write_response(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", e.as_bytes()),
+            }
         }
         ("POST", "/api/upload-plugin") => {
             let name = extract_query_param(query, "name").unwrap_or_default();

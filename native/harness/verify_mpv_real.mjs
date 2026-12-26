@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { copyFile, mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -45,7 +45,14 @@ try {
     console.log(`installed in ${((Date.now() - began) / 1000).toFixed(1)} s, engine changed`)
   }
   await command('activate-plugin', { plugin_id: 'audio.mpv-adapter' })
-  await command('lists', { action: { op: 'play', list_id: 'starter:samples' } })
+  const sound = Buffer.alloc(44 + 16000 * 14)
+  sound.write('RIFF', 0); sound.writeUInt32LE(sound.length - 8, 4); sound.write('WAVEfmt ', 8); sound.writeUInt32LE(16, 16); sound.writeUInt16LE(1, 20); sound.writeUInt16LE(1, 22)
+  sound.writeUInt32LE(8000, 24); sound.writeUInt32LE(16000, 28); sound.writeUInt16LE(2, 32); sound.writeUInt16LE(16, 34); sound.write('data', 36); sound.writeUInt32LE(16000 * 14, 40)
+  for (let i = 0; i < 8000 * 14; i++) sound.writeInt16LE(Math.round(8000 * Math.sin(i * 0.3)), 44 + i * 2)
+  await writeFile(join(root, 'song.wav'), sound)
+  await command('import-local-paths', { paths: [join(root, 'song.wav')] })
+  s = await until('the song', 10, s => s.tracks.length)
+  await command('play-track', { track_id: s.tracks[0].id })
   s = await until('plays', 40, s => s.playback.playing && s.playback.position_ms > 800)
   assert.equal(s.playback.engine_note, '')
   const running = windows ? '' : (await promisify(execFile)('/bin/ps', ['-axo', 'ppid=,command='])).stdout.split('\n').find(l => l.trim().startsWith(child.pid + ' ')) || ''

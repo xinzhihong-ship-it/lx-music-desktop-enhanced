@@ -287,21 +287,37 @@ fn song(info: &Value, requested: &str) -> Option<Song> {
         "id": format!("{id}_{hash}"), "source": "kg", "name": name,
         "singer": catalog::string(&info["author_name"]), "interval": catalog::clock(count(&audio["timelength"]) / 1000),
         "meta": {"songId":id,"songmid":id.to_string(),"hash":hash,"albumName":catalog::string(&info["album_info"]["album_name"]),
-            "albumId":text(&info["album_info"]["album_id"]),"picUrl":"","qualitys":types,"_qualitys":quality}
+            "albumId":text(&info["album_info"]["album_id"]),"picUrl":picture(info),"qualitys":types,"_qualitys":quality}
     }))
     .ok()
+}
+fn picture(info: &Value) -> String {
+    let album = text(&info["album_info"]["sizable_cover"]);
+    let url = if album.is_empty() { text(&info["audio_info"]["trans_param"]["union_cover"]) } else { album };
+    net::secure(&url.replace("{size}", "480"))
+}
+/// What Kugou knows about up to a hundred files, in order.
+fn about(hashes: &[&str]) -> Result<Vec<Value>> {
+    let body = json!({"area_code":"1","show_privilege":1,"show_album_info":"1","is_publish":"","appid":1005,"clientver":11451,
+        "mid":"1","dfid":"-","clienttime":now(),"key":ANDROID_KEY,
+        "fields":"album_info,author_name,audio_info,ori_audio_name,base,songname,classification",
+        "data":hashes.iter().map(|hash| json!({"hash":hash})).collect::<Vec<_>>()});
+    let head = "KG-THash: 13a3164\r\nKG-RC: 1\r\nKG-Fake: 0\r\nKG-RF: 00869891\r\nUser-Agent: Android712-AndroidPhone-11451-376-0-FeeCacheUpdate-wifi\r\nx-router: kmr.service.kugou.com\r\n".to_owned() + JSON;
+    let mut v = net::exchange(&format!("{GATEWAY}/v3/album_audio/audio"), "POST", &head, body.to_string().as_bytes(), LIMIT)?.json()?;
+    match v["data"].take() {
+        Value::Array(rows) => Ok(rows),
+        _ => Err("酷狗暂未返回歌曲资料".into()),
+    }
+}
+/// The hashes with the addresses of their covers.
+pub(super) fn covers(hashes: &[&str]) -> Result<Vec<(String, String)>> {
+    Ok(about(hashes)?.iter().zip(hashes).map(|(row, hash)| ((*hash).to_owned(), picture(&row[0]))).collect())
 }
 /// Details for `(hash, entry)` pairs, in order.
 fn details(entries: &[(String, String)]) -> Result<Vec<Song>> {
     let mut out = Vec::new();
     for part in entries.chunks(100) {
-        let body = json!({"area_code":"1","show_privilege":1,"show_album_info":"1","is_publish":"","appid":1005,"clientver":11451,
-            "mid":"1","dfid":"-","clienttime":now(),"key":ANDROID_KEY,
-            "fields":"album_info,author_name,audio_info,ori_audio_name,base,songname,classification",
-            "data":part.iter().map(|e| json!({"hash":e.0})).collect::<Vec<_>>()});
-        let head = "KG-THash: 13a3164\r\nKG-RC: 1\r\nKG-Fake: 0\r\nKG-RF: 00869891\r\nUser-Agent: Android712-AndroidPhone-11451-376-0-FeeCacheUpdate-wifi\r\nx-router: kmr.service.kugou.com\r\n".to_owned() + JSON;
-        let v = net::exchange(&format!("{GATEWAY}/v3/album_audio/audio"), "POST", &head, body.to_string().as_bytes(), LIMIT)?.json()?;
-        let rows = v["data"].as_array().ok_or("酷狗暂未返回歌曲资料")?;
+        let rows = about(&part.iter().map(|e| e.0.as_str()).collect::<Vec<_>>())?;
         for (row, (hash, entry)) in rows.iter().zip(part) {
             out.extend(song(&row[0], hash).and_then(|s| tagged(s, entry)));
         }
@@ -639,7 +655,7 @@ fn recommended(v: &Value) -> Option<Song> {
     let key = if id.is_empty() { hash.clone() } else { id };
     Song::from_info(json!({"id":format!("{key}_{hash}"),"source":"kg","name":name,"singer":singer,"interval":catalog::clock(seconds),
         "meta":{"songId":key,"songmid":key,"hash":hash,"albumId":first(v,&["album_id","AlbumID"]),"albumName":first(v,&["album_name","AlbumName"]),
-            "picUrl":"","qualitys":types,"_qualitys":quality}}))
+            "picUrl":net::secure(&first(&v["trans_param"], &["union_cover"]).replace("{size}", "480")),"qualitys":types,"_qualitys":quality}}))
     .ok()
 }
 pub(super) fn similar(hash: &str, id: &str) -> Result<Vec<Song>> {

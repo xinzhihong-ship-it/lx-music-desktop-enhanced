@@ -27,6 +27,9 @@ mod lyric_finder;
 mod sing;
 pub mod jobs;
 mod mpv;
+mod lines;
+mod update;
+pub use update::*;
 mod market;
 mod song_key;
 mod record;
@@ -80,6 +83,7 @@ pub use lyric_finder::*;
 pub use sing::*;
 pub use jobs::JobDto;
 pub use mpv::*;
+pub use lines::*;
 pub use market::*;
 pub use song_key::*;
 pub use record::*;
@@ -725,7 +729,7 @@ pub struct SidebarGroupSummary {
     /// Made by the user, who chose what is in it.
     #[serde(default)]
     pub own: bool,
-    /// The plugins of a group of the user.
+    /// The plugins that are shown in it.
     #[serde(default)]
     pub plugins: Vec<String>,
 }
@@ -750,6 +754,8 @@ pub enum CategoryAction {
     /// The plugins in it stay as they are.
     Remove { id: String },
     Put { id: String, plugin_id: String, on: bool },
+    /// Shows a plugin of the user in another group of the player. Empty for the one its author chose.
+    Move { plugin_id: String, to: String },
 }
 
 #[derive(Debug, Clone)]
@@ -777,6 +783,9 @@ pub struct KernelSnapshot {
     pub sidebar_groups: Shared<SidebarGroupSummary>,
     pub platforms: Vec<SourcePlatformDto>,
     pub plugins: Shared<PluginRecord>,
+    /// Official plugins the user uninstalled. The market offers them.
+    #[serde(default)]
+    pub uninstalled: Shared<PluginRecord>,
     pub playlists: Shared<PlaylistSummary>,
     pub active_playlist_id: String,
     pub active_playlist_title: String,
@@ -830,6 +839,8 @@ pub struct KernelSnapshot {
     pub original_dir: String,
     pub song_key: SongKeyDto,
     #[serde(default)]
+    pub update: UpdateDto,
+    #[serde(default)]
     pub mpv: MpvDto,
     #[serde(default)]
     pub market: MarketDto,
@@ -870,6 +881,7 @@ pub enum KernelCommand {
     Record { action: RecordAction },
     Mpv { action: MpvAction },
     Market { action: MarketAction },
+    Update { action: UpdateAction },
     Script { action: ScriptAction },
     Ui { action: UiAction },
     Video { action: VideoAction },
@@ -1084,6 +1096,7 @@ pub struct RuntimeProjection {
     pub effects: EffectsDto,
     pub comments: CommentsDto,
     pub song_key: SongKeyDto,
+    pub update: UpdateDto,
     pub mpv: MpvDto,
     pub jobs: Vec<JobDto>,
     pub sing: SingDto,
@@ -1195,6 +1208,22 @@ pub trait CapabilityRuntime: Send {
     fn take_sources(&mut self) -> Vec<FetchedSource> {
         Vec::new()
     }
+    /// Now and then while a connected device asks for the plugins of this one.
+    fn wants_plugins(&mut self) -> bool {
+        false
+    }
+    fn share_plugins(&mut self, _all: Vec<SharedPlugin>) {}
+    /// Plugins from connected devices, once.
+    fn take_plugins(&mut self) -> Vec<FetchedPlugin> {
+        Vec::new()
+    }
+    /// Settings go to a connected device or came from one.
+    fn wants_settings(&mut self) -> bool {
+        false
+    }
+    fn settings(&mut self, _now: &KernelSnapshot) -> Option<Moved> {
+        None
+    }
     /// Fetches in the background what the market needs.
     fn market_fetch(&mut self, _want: MarketWant) -> Result<(), String> {
         Err("这里不能下载插件".into())
@@ -1236,8 +1265,16 @@ pub trait CapabilityRuntime: Send {
     fn sound(&self, _sound: u64) -> Option<OpenSound> {
         None
     }
+    /// Reads what the first code to scan in a picture says.
+    fn code_reader(&self) -> Option<fn(&[u8]) -> Result<Option<String>, String>> {
+        None
+    }
     /// Lists the fonts of this computer.
     fn fonts(&self) -> Option<fn() -> Vec<FontDto>> {
+        None
+    }
+    /// Finds the covers behind `find:` addresses, in order and empty where there is none. Blocks.
+    fn find_covers(&self) -> Option<fn(&[String]) -> Vec<String>> {
         None
     }
     /// A font file the windows of this program may use, or let go.

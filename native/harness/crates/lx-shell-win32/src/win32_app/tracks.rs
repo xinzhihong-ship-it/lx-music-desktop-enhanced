@@ -24,7 +24,7 @@ pub(super) unsafe fn around(mut p: Pane, snap: &KernelSnapshot, head: i32, foot:
         let label = if snap.catalog_loading {
             "正在加载…"
         } else if snap.active_playlist_id.is_empty() {
-            &snap.active_playlist_title
+            snap.status_message.as_ref().unwrap_or(&snap.active_playlist_title)
         } else if !snap.playlist_filter.is_empty() {
             "没有符合筛选的歌曲"
         } else if snap.active_playlist_id == "native:favorites" {

@@ -29,7 +29,7 @@ try {
     const r = await (await fetch(web + '/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd, ...args }) })).json()
     assert.equal(r.ok, true, `${cmd} ${r.error}`); return r.snapshot
   }
-  browser = spawn(chrome, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'browser')}`, '--window-size=1280,800', '--no-first-run', 'about:blank'], { windowsHide: true })
+  browser = spawn(chrome, ['--headless=new', '--use-mock-keychain', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'browser')}`, '--window-size=1280,800', '--no-first-run', 'about:blank'], { windowsHide: true })
   const at = await new Promise((done, fail) => { let t = ''; browser.stderr.on('data', d => { t += d; const m = t.match(/ws:\/\/[^\s/]+/); if (m) done(m[0].replace('ws', 'http')) }); setTimeout(() => fail(Error('no browser')), 15000).unref() })
   const tab = (await (await fetch(at + '/json/list')).json()).find(t => t.type === 'page')
   const socket = new WebSocket(tab.webSocketDebuggerUrl); await once(socket, 'open')

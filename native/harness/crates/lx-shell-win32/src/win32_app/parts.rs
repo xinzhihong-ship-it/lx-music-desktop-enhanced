@@ -263,7 +263,8 @@ unsafe fn now(p: &mut Pane, snap: &KernelSnapshot, r: RECT) {
     let more = key::in_bar(p, snap, rc(cover.right, r.top, w - h, h - p.px(4)));
     let (x, w) = (cover.right + p.px(8), w - h - p.px(16) - more);
     let (title, sub) = if pb.loading {
-        (language::say("正在加载...").into_owned(), language::say(snap.status_message.as_deref().unwrap_or_default()).into_owned())
+        let title = pb.current_track.as_ref().map_or_else(|| "LX Music".into(), |t| t.title.clone());
+        (title, language::say(snap.status_message.as_deref().filter(|m| !m.is_empty()).unwrap_or("正在加载…")).into_owned())
     } else if let Some(t) = &pb.current_track {
         let artist = if t.artist == "未知歌手" { language::say("未知歌手").into_owned() } else { t.artist.clone() };
         let quality = match (pb.quality.as_str(), pb.quality_lowered) {
@@ -277,10 +278,10 @@ unsafe fn now(p: &mut Pane, snap: &KernelSnapshot, r: RECT) {
         let fits = typography::width(p.dc, p.st.fonts[CAPTION], &long) <= w;
         (t.title.clone(), if fits { long } else { at })
     } else {
-        ("LX Music".into(), language::say("点击左侧封面展开歌词舞台").into_owned())
+        ("LX Music".into(), language::say("还没有播放歌曲").into_owned())
     };
-    p.plain(BOLD, rc(x, r.top + p.px(2), w, p.px(17)), &title, &th.text_primary, DT_CENTER | DT_SINGLELINE);
-    p.plain(CAPTION, rc(x, r.top + p.px(18), w, p.px(15)), &sub, &th.text_muted, DT_CENTER | DT_SINGLELINE);
+    p.plain(BOLD, rc(x, r.top, w, p.px(18)), &title, &th.text_primary, DT_CENTER | DT_SINGLELINE);
+    p.plain(CAPTION, rc(x, r.top + p.px(19), w, p.px(15)), &sub, &th.text_muted, DT_CENTER | DT_SINGLELINE);
 }
 
 unsafe fn put(p: &mut Pane, snap: &KernelSnapshot, id: &str, r: RECT) {

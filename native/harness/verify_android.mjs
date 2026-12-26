@@ -27,7 +27,7 @@ const tone = (hz, seconds) => {
   for (let i = 0; i < rate * seconds; i++) { const v = Math.round(6000 * Math.sin(i / rate * hz * 2 * Math.PI)); wav.writeInt16LE(v, 44 + i * 4); wav.writeInt16LE(v, 46 + i * 4) }
   return wav
 }
-/** How much of a tone is in a WAV file, in the middle one of its tenths of a second and in the weakest but two. */
+/** How much of a tone is in a WAV file, in the middle one of its tenths of a second and in the weakest but one. */
 const strength = (wav, hz) => {
   let at = 12; while (wav.toString('latin1', at, at + 4) !== 'data') { assert.ok(at < 4000); at += 8 + wav.readUInt32LE(at + 4) }
   const rate = wav.readUInt32LE(24), channels = wav.readUInt16LE(22), bytes = wav.readUInt16LE(34) / 8, all = Math.floor((wav.length - at - 8) / channels / bytes)
@@ -38,7 +38,7 @@ const strength = (wav, hz) => {
     levels.push(2 * Math.hypot(re, im) / part)
   }
   levels.sort((a, b) => a - b)
-  return { level: levels[levels.length >> 1], least: levels[2], seconds: all / rate }
+  return { level: levels[levels.length >> 1], least: levels[1], seconds: all / rate }
 }
 
 let wire, port, resized = false

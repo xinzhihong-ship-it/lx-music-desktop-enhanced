@@ -123,7 +123,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     if !p.st.effects_vst {
         let r = rc(x - p.px(92), head.top + p.px(3), p.px(92), h);
         p.button(r, "恢复原声", Tone::Plain, Some(HitAction::Run(KernelCommand::Sound { action: lx_contract::SoundAction::Reset })));
-        sound::render(&mut p, &snap.sound);
+        sound::render(&mut p, snap);
         return;
     }
     if fx.enabled {

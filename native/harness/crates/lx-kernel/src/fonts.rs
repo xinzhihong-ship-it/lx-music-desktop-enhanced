@@ -52,6 +52,10 @@ impl Kernel {
             runtime.font_file(&path, false);
         }
     }
+    /// Takes a moment, so nothing should be locked while it reads.
+    pub fn code_reader(&self) -> Option<fn(&[u8]) -> Result<Option<String>, String>> {
+        self.runtime.as_ref()?.code_reader()
+    }
     /// Lists those of the system too. Takes a moment, so nothing should be locked meanwhile.
     pub fn fonts(&self) -> impl FnOnce() -> Vec<FontDto> {
         let (own, system) = (self.own_fonts(), self.runtime.as_ref().and_then(|r| r.fonts()));

@@ -612,7 +612,9 @@ impl Manager {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            if let Some(old) = known.get(&text).filter(|p| !full && p.stamp == stamp) {
+            // One that failed may work now, for example when what it needs is running. Only waiting for it again is too long.
+            let settled = |p: &&Found| p.usable() || p.error == host::SILENT;
+            if let Some(old) = known.get(&text).filter(|p| !full && p.stamp == stamp).filter(settled) {
                 found.push(old.clone());
                 continue;
             }

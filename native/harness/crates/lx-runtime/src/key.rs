@@ -64,6 +64,14 @@ impl Keys {
     pub fn is_own(&self) -> bool {
         self.origin == Origin::User || self.own.is_some()
     }
+    /// Only what the user chose, for all of the song and for its segments. Where one of them was never
+    /// set, it follows from the other and not from what was heard.
+    pub fn by_hand(&self) -> Self {
+        let mine = if self.origin == Origin::User { self.segments.clone() } else { Vec::new() };
+        let own = self.own.or_else(|| Self::new(Origin::User, mine.clone()).one());
+        let segments = if mine.is_empty() { own.into_iter().collect() } else { mine };
+        Self { own, united: self.united, ..Self::new(Origin::User, segments) }
+    }
     /// Without what the user chose. Without segments when nobody listened yet.
     pub fn automatic(&self, song: &Song) -> Self {
         let segments = if self.origin == Origin::User { self.found.clone() } else { self.segments.clone() };
@@ -282,13 +290,25 @@ fn name(song: &Song) -> String {
     };
     format!("{}__{}", plain(&song.name), plain(&song.artist))
 }
+/// The same for every platform, however it writes several singers.
+fn shared_name(song: &Song) -> String {
+    let all = name(song);
+    let Some((title, artists)) = all.split_once("__") else { return all };
+    let mut artists: Vec<_> = artists.split(['、', '/', '&', ',', '，', ';', '；', '|']).filter(|a| !a.is_empty()).collect();
+    artists.sort_unstable();
+    format!("{title}__{}", artists.join("、"))
+}
 fn db() -> Result<Store> {
     Store::open(&store::path()?)
 }
 
 /// What is known without listening: own choice, then the list of the original, then an earlier analysis.
 pub fn known(song: &Song) -> Option<Keys> {
-    let kept = db().ok().and_then(|db| db.song_key(&name(song)));
+    // Earlier versions kept it under the singers as the platform wrote them.
+    let kept = db().ok().and_then(|db| {
+        let (shared, old) = (db.song_key(&shared_name(song)), || db.song_key(&name(song)));
+        if shared.as_ref().is_some_and(Keys::is_own) { shared } else { old().filter(Keys::is_own).or(shared).or_else(old) }
+    });
     if kept.as_ref().is_some_and(Keys::is_own) {
         return kept;
     }
@@ -298,10 +318,16 @@ pub fn keep(song: &Song, keys: &Keys) -> Result<()> {
     if keys.origin == Origin::Analysis && keys.own.is_none() && keys.segments.iter().all(|s| s.sure < KEPT) {
         return Ok(());
     }
-    db()?.keep_song_key(&name(song), Some(keys))
+    let db = db()?;
+    if name(song) != shared_name(song) {
+        db.keep_song_key(&name(song), None)?;
+    }
+    db.keep_song_key(&shared_name(song), Some(keys))
 }
 pub fn forget(song: &Song) -> Result<()> {
-    db()?.keep_song_key(&name(song), None)
+    let db = db()?;
+    db.keep_song_key(&name(song), None)?;
+    db.keep_song_key(&shared_name(song), None)
 }
 
 const LISTED: [(&str, &str, u8, bool); 34] = [
@@ -490,6 +516,21 @@ fn reads_files_of_any_rate() {
     assert_eq!((keys.segments.len(), keys.segments[0].note, keys.segments[0].minor), (1, 2, false));
     assert!(of_file(&path, || true).unwrap().is_none());
     std::fs::remove_file(path).unwrap();
+}
+#[test]
+fn what_the_user_set_never_mixes_with_what_was_heard() {
+    let part = |at: f64, note: u8| Segment { at, note, minor: false, sure: 1. };
+    let heard = Keys { whole: Some(part(0., 7)), ..Keys::new(Origin::Analysis, vec![part(0., 7), part(50., 9)]) };
+    let one = Keys { own: Some(part(0., 4)), ..heard.clone() }.by_hand();
+    assert_eq!((one.one(), one.segments), (Some(part(0., 4)), vec![part(0., 4)]));
+    let parts = Keys { origin: Origin::User, segments: vec![part(0., 1), part(90., 2)], found: heard.segments.clone(), ..heard }.by_hand();
+    assert_eq!((parts.one(), parts.segments.len()), (Some(part(0., 1)), 2));
+}
+#[test]
+fn singers_are_the_same_on_every_platform() {
+    let named = |artist: &str| shared_name(&Song { name: "Song (Live)".into(), artist: artist.into(), ..Song::from_file("x".into()) });
+    assert_eq!(named("B、A"), "song__a、b");
+    assert!(["A/B", "A & B", "b; a", "A，B"].iter().all(|a| named(a) == named("B、A")));
 }
 #[test]
 fn own_segments_are_put_in_order() {

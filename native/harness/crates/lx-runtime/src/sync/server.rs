@@ -2,7 +2,7 @@
 use super::data::now_ms;
 use super::session::Session;
 use super::wire::{self, Head, Peer, Plain};
-use super::{computer_name, lock, Core, Device};
+use super::{lock, Core, Device};
 use crate::{secret, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
@@ -25,7 +25,7 @@ fn addresses() -> Vec<String> {
             all.extend(socket.local_addr().map(|a| a.ip()));
         }
     }
-    all.extend((computer_name().as_str(), 0).to_socket_addrs().into_iter().flatten().map(|a| a.ip()));
+    all.extend((super::copying::system_name().unwrap_or_default(), 0).to_socket_addrs().into_iter().flatten().map(|a| a.ip()));
     let mut out = Vec::new();
     for ip in all {
         if let IpAddr::V4(v4) = ip {
@@ -38,7 +38,9 @@ fn addresses() -> Vec<String> {
 }
 
 struct Guard {
-    failures: Mutex<HashMap<IpAddr, u32>>,
+    /// Wrong codes, since the user last asked for a new one. Devices from other networks all have the address of
+    /// this computer, so those that are known already are never kept out for what others did.
+    failures: Mutex<(u64, HashMap<IpAddr, u32>)>,
     open: AtomicUsize,
 }
 
@@ -103,15 +105,19 @@ fn answer(core: &Arc<Core>, stop: &AtomicBool, guard: &Guard, mut stream: TcpStr
     let head = Head::read(&mut stream)?;
     let target = head.first.split(' ').nth(1).unwrap_or_default();
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let blocked = || lock(&guard.failures).get(&ip).is_some_and(|n| *n >= MAX_FAILURES);
-    let failed = || *lock(&guard.failures).entry(ip).or_default() += 1;
+    let failures = || {
+        let mut all = lock(&guard.failures);
+        let now = core.codes_asked.load(Ordering::Acquire);
+        if all.0 != now {
+            *all = (now, HashMap::new());
+        }
+        all
+    };
 
     if head.get("upgrade").eq_ignore_ascii_case("websocket") {
         let query: HashMap<&str, String> = query.split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (k, wire::unescape(v))).collect();
         let id = query.get("i").cloned().unwrap_or_default();
-        let device = if blocked() { None } else { device(core, &id) };
-        let Some(device) = device.filter(|d| query.get("t").and_then(|t| wire::decrypt(t, &secret::open(&d.key)).ok()).as_deref() == Some(wire::CONNECT)) else {
-            failed();
+        let Some(device) = device(core, &id).filter(|d| query.get("t").and_then(|t| wire::decrypt(t, &secret::open(&d.key)).ok()).as_deref() == Some(wire::CONNECT)) else {
             write!(stream, "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")?;
             return Ok(());
         };
@@ -122,14 +128,16 @@ fn answer(core: &Arc<Core>, stop: &AtomicBool, guard: &Guard, mut stream: TcpStr
         let (status, text) = match path.rsplit('/').next().unwrap_or_default() {
             "hello" => ("200 OK", wire::HELLO.to_owned()),
             "id" => ("200 OK", format!("{}{}", wire::ID_PREFIX, lock(&core.config).server_id)),
-            "ah" if blocked() => ("403 Forbidden", wire::BLOCKED.into()),
+            "ah" if head.get("i").is_empty() && failures().1.get(&ip).is_some_and(|n| *n >= MAX_FAILURES) => ("403 Forbidden", wire::BLOCKED.into()),
             "ah" => {
                 let (id, sealed) = (head.get("i"), head.get("m"));
                 let reply = if id.is_empty() { by_code(core, sealed) } else { by_key(core, id, sealed) };
                 match reply {
                     Some(text) => ("200 OK", text),
                     None => {
-                        failed();
+                        if id.is_empty() {
+                            *failures().1.entry(ip).or_default() += 1;
+                        }
                         ("401 Unauthorized", wire::AUTH_FAILED.into())
                     }
                 }
@@ -154,9 +162,9 @@ fn by_code(core: &Core, sealed: &str) -> Option<String> {
     let name = lines.next().filter(|n| !n.is_empty()).unwrap_or("未知设备");
     let mobile = lines.next() == Some("lx_music_mobile");
     let (id, key) = (STANDARD.encode(wire::random::<16>()), STANDARD.encode(wire::random::<16>()));
-    let reply = json!({ "clientId": id, "key": key, "serverName": computer_name() });
+    let reply = json!({ "clientId": id, "key": key, "serverName": core.name() });
     let reply = wire::seal_for(public, reply.to_string().as_bytes()).ok()?;
-    let device = Device { name: name.chars().take(80).collect(), mobile, key: secret::seal(&key).ok()?, last: now_ms() };
+    let device = Device { name: name.chars().take(80).collect(), mobile, kind: String::new(), key: secret::seal(&key).ok()?, last: now_ms() };
     core.configure(|c| c.devices.insert(id, device));
     // A code lets one device in.
     lock(&core.status).code = wire::new_code();
@@ -184,7 +192,7 @@ fn serve(core: &Arc<Core>, stop: &AtomicBool, id: String, device: Device, stream
         }
     });
     let peer = Peer::new(Box::new(Plain::new(stream, false)?));
-    let session = Session::new(id, device.name, device.mobile, peer.clone());
+    let session = Session::new(id, device.name, device.mobile, secret::open(&device.key), peer.clone());
     for old in lock(&core.sessions).iter().filter(|s| s.id == session.id) {
         old.peer.close(wire::NORMAL);
     }

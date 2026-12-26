@@ -9,7 +9,7 @@ pub(super) struct Mpv {
     ready: bool,
 }
 impl Mpv {
-    pub fn apply(&mut self, action: &MpvAction, gate: &dyn PluginGate) -> Result<String, String> {
+    pub fn apply(&mut self, action: &MpvAction, gate: &dyn PluginGate, options: &lx_contract::OptionsDto) -> Result<String, String> {
         let MpvAction::Install { then_use } = action else {
             install::stop();
             return Ok("已取消安装 MPV".into());
@@ -22,7 +22,7 @@ impl Mpv {
         if install::size().is_none() {
             return Err(dto().offer);
         }
-        install::start().map_err(|e| e.to_string())?;
+        install::start(|url| lx_contract::Lines::of(options).to(url, "").into_iter().map(|w| w.1).collect()).map_err(|e| e.to_string())?;
         self.then = then.or(self.then.take());
         Ok(if self.then.is_some() { "正在下载 MPV，装好后自动切换" } else { "正在下载 MPV" }.into())
     }

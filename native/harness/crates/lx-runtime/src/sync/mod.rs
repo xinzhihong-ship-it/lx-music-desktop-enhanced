@@ -2,14 +2,20 @@
 //! versions of LX Music. One computer serves, the others connect to it.
 mod client;
 mod cloud;
+mod copying;
 pub mod data;
 mod part;
 mod server;
 mod session;
+mod extras;
+mod far;
 pub mod wire;
 
 use crate::{dislike::Rules, secret, store::{revision, writing, Store}, Result};
 pub use cloud::{Cloud, CloudView, SourceScript};
+pub use copying::{NewSettings, SETTINGS};
+pub use extras::{NewThing, Thing, PLUGIN, SOURCE};
+pub use far::Invite;
 use data::{now_ms, Lists, Mode};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use part::Part;
@@ -46,6 +52,8 @@ pub enum Role {
 struct Device {
     name: String,
     mobile: bool,
+    /// As it says itself: computer, phone, car or mobile. Empty for the original player.
+    kind: String,
     key: String,
     last: u64,
 }
@@ -55,14 +63,17 @@ struct Known {
     client_id: String,
     key: String,
     name: String,
+    kind: String,
 }
-/// A copy of the lists from before a merge.
+/// A copy of the lists from before a merge, or of the settings from before others took their place.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Kept {
     pub id: u64,
     pub reason: String,
     pub lists: usize,
     pub songs: usize,
+    #[serde(default)]
+    pub settings: bool,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -75,6 +86,17 @@ struct Config {
     servers: BTreeMap<String, Known>,
     history: Vec<Kept>,
     last_sync: u64,
+    kinds: extras::Kinds,
+    /// Settings are copied unless this is set, also after an update from a version without them.
+    no_settings: bool,
+    left_out: std::collections::BTreeSet<String>,
+    /// Devices in other networks may come too.
+    remote: bool,
+    /// Own relay for that; empty for the public ones.
+    relay: String,
+    far_key: String,
+    /// What other devices call this one, if the user chose a name.
+    name: String,
 }
 #[derive(Default)]
 struct Status {
@@ -85,6 +107,19 @@ struct Status {
     needs_code: bool,
     /// Name of the server this computer is connected to.
     server: String,
+    /// For other networks: starting, on, offline or what went wrong, then the key and the relay to find this one.
+    far: String,
+    far_id: String,
+    relay: String,
+    /// How this client reaches its server.
+    way: Way,
+}
+/// Direct in the own network, or through a tunnel that knows whether it needs the relay.
+#[derive(Default)]
+enum Way {
+    #[default]
+    Near,
+    Far(Arc<std::sync::atomic::AtomicU8>),
 }
 struct Choice {
     device: String,
@@ -104,8 +139,22 @@ struct Core {
     turn: Mutex<()>,
     choice: Mutex<Option<Choice>>,
     generation: AtomicU64,
+    /// The sources and plugins of this device while a connected one asks for them, and those that came.
+    things: Mutex<Option<Vec<Thing>>>,
+    new_things: Mutex<Vec<NewThing>>,
+    things_changed: AtomicU64,
+    /// How often the user asked for a new code.
+    codes_asked: AtomicU64,
+    /// Which way everything goes at the next meeting with a device.
+    wishes: Mutex<BTreeMap<String, copying::Toward>>,
+    settings: Mutex<copying::Settings>,
+    kind: Mutex<&'static str>,
     /// Stops the current server or client.
     stop: Mutex<Arc<AtomicBool>>,
+    /// Ends what waits for other networks.
+    far: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// The invitation that was drawn last, and its picture.
+    drawn: Mutex<(String, String)>,
 }
 
 impl Core {
@@ -187,7 +236,7 @@ impl Core {
         self.open(self.snapshot(id, T::NAME)).ok().map(|v| T::from_remote(&v))
     }
     fn forget(&self, id: &str) {
-        for part in [Lists::NAME, Rules::NAME] {
+        for part in [Lists::NAME, Rules::NAME, SOURCE, PLUGIN] {
             let _ = std::fs::remove_file(self.snapshot(id, part));
         }
     }
@@ -197,11 +246,13 @@ impl Core {
     }
     fn keep(&self, db: &Store, reason: &str) -> Result<()> {
         let (lists, rules) = (Lists::load(db)?, Rules::load(db));
-        let mut id = now_ms();
+        let entry = Kept { reason: reason.into(), lists: lists.user.len() + 2, songs: lists.songs(), ..Default::default() };
+        self.record(&json!({ "lists": lists.to_value(), "rules": rules.text() }), entry)
+    }
+    fn record(&self, saved: &Value, mut entry: Kept) -> Result<()> {
         let taken = lock(&self.config).history.last().map_or(0, |k| k.id);
-        id = id.max(taken + 1);
-        self.write(self.kept(id), &json!({ "lists": lists.to_value(), "rules": rules.text() }))?;
-        let entry = Kept { id, reason: reason.into(), lists: lists.user.len() + 2, songs: lists.songs() };
+        entry.id = now_ms().max(taken + 1);
+        self.write(self.kept(entry.id), saved)?;
         let old = self.configure(|c| {
             c.history.push(entry);
             let extra = c.history.len().saturating_sub(KEPT);
@@ -270,18 +321,15 @@ fn tick(core: &Core, stop: &AtomicBool, server: bool) {
     }
 }
 
-fn computer_name() -> String {
-    let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default();
-    let name = if name.is_empty() { std::fs::read_to_string("/etc/hostname").unwrap_or_default() } else { name };
-    Some(name.trim()).filter(|n| !n.is_empty()).unwrap_or("LX Music").replace('\n', " ")
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct DeviceView {
     pub id: String,
     pub name: String,
-    pub mobile: bool,
+    /// computer, phone, car, or mobile for one of the last two.
+    pub kind: String,
     pub connected: bool,
+    /// Settings can be copied from and to it.
+    pub copies: bool,
     pub last: u64,
 }
 #[derive(Clone, Debug, Default)]
@@ -299,6 +347,13 @@ pub struct View {
     pub choice: Option<(String, &'static str)>,
     pub history: Vec<Kept>,
     pub last_sync: u64,
+    /// Devices from other networks may come, see `Status::far` for how that goes.
+    pub remote: bool,
+    pub far: String,
+    /// The own relay.
+    pub relay: String,
+    /// near, direct or relay, once a client is connected.
+    pub way: &'static str,
 }
 
 pub struct Sync {
@@ -320,7 +375,16 @@ impl Sync {
             turn: Mutex::default(),
             choice: Mutex::default(),
             generation: AtomicU64::new(0),
+            things: Mutex::default(),
+            new_things: Mutex::default(),
+            things_changed: AtomicU64::new(0),
+            codes_asked: AtomicU64::new(0),
+            wishes: Mutex::default(),
+            settings: Mutex::default(),
+            kind: Mutex::new("computer"),
             stop: Mutex::default(),
+            far: Mutex::default(),
+            drawn: Mutex::default(),
         });
         let this = Self { cloud: cloud.then(|| Cloud::open(core.clone())), core };
         if devices {
@@ -342,13 +406,80 @@ impl Sync {
             Role::Server => drop(std::thread::spawn(move || server::run(&core, &stop, if port == 0 { PORT } else { port }))),
             Role::Client => drop(std::thread::spawn(move || client::run(&core, &stop, &host, code))),
         }
+        self.start_far();
         let (core, stop) = (self.core.clone(), lock(&self.core.stop).clone());
         std::thread::spawn(move || tick(&core, &stop, role == Role::Server));
+    }
+    /// Waits for devices from other networks, if this is a server and the user wants them.
+    fn start_far(&self) {
+        let core = &self.core;
+        if let Some(old) = lock(&core.far).take() {
+            old.notify_one();
+        }
+        {
+            let mut status = lock(&core.status);
+            (status.far, status.far_id, status.relay) = Default::default();
+        }
+        let port = self.port();
+        let c = lock(&core.config);
+        if c.role != Role::Server || !c.remote {
+            return;
+        }
+        drop(c);
+        let end = Arc::new(tokio::sync::Notify::new());
+        *lock(&core.far) = Some(end.clone());
+        let (core, stop) = (core.clone(), lock(&core.stop).clone());
+        std::thread::spawn(move || far::serve(&core, &stop, &end, port));
+    }
+    /// Whether devices from other networks may come, and over which relay. `None` keeps the relay.
+    pub fn remote(&self, on: bool, relay: Option<&str>) -> Result<()> {
+        let relay = relay.map(str::trim);
+        if let Some(url) = relay.filter(|r| !r.is_empty()) {
+            far::relay(url)?;
+        }
+        let changed = self.core.configure(|c| {
+            let before = (c.remote, c.relay.clone());
+            c.remote = on;
+            if let Some(url) = relay {
+                c.relay = url.into();
+            }
+            before != (c.remote, c.relay.clone())
+        });
+        if changed {
+            self.start_far();
+        }
+        Ok(())
+    }
+    /// What the code to scan says while this is a server.
+    fn invite(&self) -> Option<Invite> {
+        let (port, name) = (self.port(), self.core.name());
+        let status = lock(&self.core.status);
+        let config = lock(&self.core.config);
+        (status.running && config.role == Role::Server).then(|| Invite {
+            name,
+            server: config.server_id.clone(),
+            code: status.code.clone(),
+            near: status.addresses.iter().take(3).map(|a| format!("{a}:{port}")).collect(),
+            far: status.far_id.clone(),
+            relay: status.relay.clone(),
+        })
+    }
+    /// The invitation as a link, and as a code to scan (`qr::rows`).
+    pub fn invitation(&self) -> (String, String) {
+        let Some(text) = self.invite().map(|i| i.text()) else { return Default::default() };
+        let mut drawn = lock(&self.core.drawn);
+        if drawn.0 != text {
+            *drawn = (text.clone(), crate::qr::rows(&text).unwrap_or_default());
+        }
+        drawn.clone()
     }
     /// Ends every connection. What each device has stays on disk for the next one.
     pub fn stop(&self) {
         let core = &self.core;
         lock(&core.stop).store(true, Ordering::Release);
+        if let Some(far) = lock(&core.far).take() {
+            far.notify_one();
+        }
         *lock(&core.choice) = None;
         for session in lock(&core.sessions).clone() {
             session.save(core);
@@ -388,14 +519,27 @@ impl Sync {
         self.core.configure(|c| c.port = port);
         Ok(())
     }
-    pub fn connect(&self, host: &str, code: &str) -> Result<()> {
-        let address = wire::Address::parse(host)?;
+    /// `way` is take, give or both: whether this device becomes like the other one, or the other way round. `None` asks
+    /// if both have something.
+    pub fn connect(&self, host: &str, code: &str, way: Option<&str>) -> Result<()> {
+        let mut code = code.trim().to_owned();
+        let host = match Invite::read(host) {
+            Some(invite) => {
+                if code.is_empty() {
+                    code = invite.code.clone();
+                }
+                // The code lets in once. Later the key is enough.
+                Invite { code: String::new(), ..invite }.text()
+            }
+            None => wire::Address::parse(host)?.url(""),
+        };
+        self.aim("", way)?;
         self.stop();
         self.core.configure(|c| {
             c.role = Role::Client;
-            c.host = address.url("");
+            c.host = host;
         });
-        self.start(Some(code.trim().to_owned()).filter(|c| !c.is_empty()));
+        self.start(Some(code).filter(|c| !c.is_empty()));
         Ok(())
     }
     pub fn disconnect(&self) {
@@ -408,6 +552,7 @@ impl Sync {
             return Err("同步服务没有运行".into());
         }
         status.code = wire::new_code();
+        self.core.codes_asked.fetch_add(1, Ordering::AcqRel);
         Ok(())
     }
     pub fn remove(&self, id: &str) -> Result<()> {
@@ -428,10 +573,11 @@ impl Sync {
     /// Bring back the lists of an earlier moment, here and on every connected device.
     pub fn restore(&self, id: u64) -> Result<()> {
         let core = &self.core;
-        if !lock(&core.config).history.iter().any(|k| k.id == id) {
-            return Err("找不到该备份".into());
-        }
+        let entry = lock(&core.config).history.iter().find(|k| k.id == id).cloned().ok_or("找不到该备份")?;
         let saved = core.open(core.kept(id))?;
+        if entry.settings {
+            return self.restore_settings(&saved);
+        }
         {
             let _writing = writing();
             core.keep(&Store::open(&core.db)?, "恢复备份前")?;
@@ -444,15 +590,21 @@ impl Sync {
         self.core.generation.load(Ordering::Acquire)
     }
     pub fn view(&self) -> View {
-        let sessions: Vec<_> = lock(&self.core.sessions).iter().filter(|s| s.ready.load(Ordering::Acquire) && !s.peer.is_closed()).map(|s| s.id.clone()).collect();
+        let sessions: Vec<_> = lock(&self.core.sessions).iter().filter(|s| s.ready.load(Ordering::Acquire) && !s.peer.is_closed()).map(|s| (s.id.clone(), s.copies.load(Ordering::Acquire))).collect();
         let choice = lock(&self.core.choice).as_ref().map(|c| (c.device.clone(), c.kind));
         let status = lock(&self.core.status);
         let config = lock(&self.core.config);
-        let mut devices: Vec<_> = config
-            .devices
-            .iter()
-            .map(|(id, d)| DeviceView { id: id.clone(), name: d.name.clone(), mobile: d.mobile, connected: sessions.contains(id), last: d.last })
-            .collect();
+        let view = |id: &str, name: &str, kind: &str, last| {
+            let session = sessions.iter().find(|s| s.0 == id);
+            DeviceView { id: id.into(), name: name.into(), kind: kind.into(), connected: session.is_some(), copies: session.is_some_and(|s| s.1), last }
+        };
+        let kind = |d: &Device| if !d.kind.is_empty() { d.kind.clone() } else if d.mobile { "phone".into() } else { "computer".into() };
+        // A client only knows the one it is connected to.
+        let mut devices: Vec<_> = if config.role == Role::Client {
+            sessions.iter().filter_map(|(id, _)| config.servers.get(id.strip_prefix("server:")?).map(|s| view(id, &s.name, if s.kind.is_empty() { "computer" } else { &s.kind }, config.last_sync))).collect()
+        } else {
+            config.devices.iter().map(|(id, d)| view(id, &d.name, &kind(d), d.last)).collect()
+        };
         devices.sort_by_key(|d| (!d.connected, std::cmp::Reverse(d.last)));
         View {
             role: config.role,
@@ -468,6 +620,14 @@ impl Sync {
             choice,
             history: config.history.iter().rev().cloned().collect(),
             last_sync: config.last_sync,
+            remote: config.remote,
+            far: status.far.clone(),
+            relay: config.relay.clone(),
+            way: match &status.way {
+                _ if config.role != Role::Client || !status.running => "",
+                Way::Near => "near",
+                Way::Far(way) => ["", "direct", "relay"][usize::from(way.load(Ordering::Acquire)).min(2)],
+            },
         }
     }
 }

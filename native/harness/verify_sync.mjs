@@ -182,7 +182,9 @@ async function nativeServes() {
   await assert.rejects(old.run('connect', host, snap.sync.code === '000000' ? '111111' : '000000'))
   await old.run('connect', host, snap.sync.code)
   snap = await until('choice', async() => { const s = await app.state(); return s.sync.choice && s })
-  assert.deepEqual(snap.sync.choice, { device: '原版电脑', kind: 'list' })
+  // The original asks macOS itself for the name.
+  const named = process.platform === 'darwin' ? snap.sync.choice.device : '原版电脑'
+  assert.ok(named); assert.deepEqual(snap.sync.choice, { device: named, kind: 'list' })
   await app.sync('choose', { mode: 'merge_local_remote' })
   await until('original is connected', async() => (await old.run('status')).status)
   await same('first merge', app, old, x => x.love.length === 3 && x.user.length === 2 && x.rules === '噪音@某人')
@@ -224,7 +226,7 @@ async function originalServes() {
   await app.sync('connect', { host: `127.0.0.1:${port}`, code })
   await until('original asks', () => old.events.some(e => e.event === 'ask' && e.name === '原生电脑'))
   await old.run('choose', 'merge_remote_local')
-  await until('connected', async() => { const s = (await app.state()).sync; return s.running && !s.message && s.server === '原版电脑' })
+  await until('connected', async() => { const s = (await app.state()).sync; return s.running && !s.message && s.server && (process.platform === 'darwin' || s.server === '原版电脑') })
   await same('first merge', app, old, x => x.love.length === 3 && x.user.length === 2 && x.rules === '噪音@某人')
   await live(app, old)
 
@@ -302,8 +304,71 @@ async function cloud() {
   } finally { server.close() }
 }
 
+/** Custom sources between two native computers. Both keep what they removed or prefer. */
+async function sources() {
+  const [a, b] = [await native(join(root, 'e')), await native(join(root, 'f'))]
+  const add = async(app, folder, name, version, more = '') => {
+    const file = join(root, `${folder}-${name}.js`)
+    await writeFile(file, `/**\n * @name ${name}\n * @version ${version}\n */\n// ${more}\nglobalThis.lx && lx.on('request', () => {})\n`)
+    await app.command('import-lx-source-script', { path: file })
+  }
+  const list = async app => Object.fromEntries((await app.state()).plugins.filter(p => p.manifest.id.startsWith('user.source.')).map(p => [p.manifest.name, p.manifest.version]))
+  const has = (hint, app, want) => until(hint, async() => { try { assert.deepEqual(await list(app), want); return true } catch { return false } }).catch(async() => assert.deepEqual(await list(app), want, hint))
+  await add(a, 'e', '甲音源', '1.0.0', 'key-of-the-user')
+  await add(a, 'e', '共有音源', '1.9.0')
+  await add(b, 'f', '共有音源', '1.10.0')
+  await add(b, 'f', '乙音源', '2.0.0')
+  const first = (await b.state()).active_lx_source
+  const port = await freePort()
+  await a.sync('serve', { enabled: true, port })
+  const { code } = (await until('server runs', async() => { const s = await a.state(); return s.sync.running && s })).sync
+  await b.sync('connect', { host: `127.0.0.1:${port}`, code })
+  const all = { 甲音源: '1.0.0', 共有音源: '1.10.0', 乙音源: '2.0.0' }
+  await has('a gets what it lacks', a, all).catch(async error => {
+    for (const app of [a, b]) { const s = await app.state(); console.error(s.status_message, JSON.stringify({ ...s.sync, qr: '' })) }
+    throw error
+  })
+  await has('b gets what it lacks', b, all)
+  const said = await b.state()
+  assert.equal(said.active_lx_source, first, 'the preferred source stays')
+  assert.deepEqual(said.sync.kinds, ['dislike', 'list', 'source', 'settings'])
+  assert.equal(said.sync.message, '')
+
+  // Removed on one computer only, and it does not come back.
+  const gone = (await a.state()).plugins.find(p => p.manifest.name === '乙音源').manifest.id
+  await a.command('remove-user-plugin', { plugin_id: gone })
+  await add(a, 'e', '甲音源', '1.0.1', 'key-of-the-user')
+  await has('an update follows', b, { ...all, 甲音源: '1.0.1' })
+  await sleep(3000)
+  await has('it stays removed', a, { 甲音源: '1.0.1', 共有音源: '1.10.0' })
+  await b.sync('share', { kind: 'source', enabled: false })
+  await add(a, 'e', '丙音源', '1.0.0')
+  await sleep(4000)
+  await has('nothing moves while it is off', b, { ...all, 甲音源: '1.0.1' })
+  await b.sync('share', { kind: 'source', enabled: true })
+  await has('on again', b, { ...all, 甲音源: '1.0.1', 丙音源: '1.0.0' })
+  // Plugins only when both want them, and not the one that was left out. A theme arrives, but is not put on.
+  const theme = (id, name) => writeFile(join(root, 'e/plugins/themes', id + '.plugin.json'), JSON.stringify({ id: 'user.theme.' + id, name, version: '1.0.0', group: 'theme', runtime: 'declarative-file', author: 'x', description: '主题', provides: ['ui.theme'], permissions: [{ kind: 'pure' }], platforms: ['web'], editable: true, config: { accent: '#123456' } }))
+  await mkdir(join(root, 'e/plugins/themes'), { recursive: true })
+  await theme('sea', '海蓝'); await theme('own', '不分享')
+  await a.command('reload-user-plugins')
+  await a.sync('pick', { one: 'plugin:user.theme.own', enabled: false })
+  await a.sync('share', { kind: 'plugin', enabled: true })
+  await a.sync('share', { kind: 'songs', enabled: true }, false)
+  await sleep(2500)
+  const themes = async() => (await b.state()).plugins.filter(p => /^user\.theme\.(sea|own)$/.test(p.manifest.id)).map(p => [p.manifest.name, p.active])
+  assert.deepEqual(await themes(), [])
+  await b.sync('share', { kind: 'plugin', enabled: true })
+  await until('the theme', async() => (await themes()).length)
+  await sleep(2500)
+  assert.deepEqual(await themes(), [['海蓝', false]])
+  await a.sync('pick', { one: 'plugin:user.theme.own', enabled: true })
+  await until('the other theme', async() => (await themes()).length === 2)
+  console.log('custom sources and plugins: ok')
+}
+
 try {
-  const results = await Promise.allSettled([nativeServes(), originalServes(), cloud()])
+  const results = await Promise.allSettled([nativeServes(), originalServes(), cloud(), sources()])
   for (const r of results) if (r.status === 'rejected') console.error(r.reason)
   assert.ok(results.every(r => r.status === 'fulfilled'))
   assert.ok((await readdir(root)).length)

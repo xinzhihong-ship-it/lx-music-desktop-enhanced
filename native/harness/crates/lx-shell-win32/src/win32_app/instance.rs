@@ -75,7 +75,11 @@ pub(super) unsafe fn received(h: HWND, data: isize) -> bool {
 pub fn bring() -> bool {
     unsafe { window().is_some_and(|h| PostMessageW(h, EVENT, 1, 0) != 0) }
 }
-/// With 1 only the window is wanted.
+/// The program shall end.
+pub fn end() {
+    unsafe { _ = window().is_some_and(|h| PostMessageW(h, EVENT, 2, 0) != 0) }
+}
+/// With 1 only the window is wanted, with 2 its end.
 pub(super) const EVENT: u32 = WM_APP + 7;
 thread_local! {static WAITING: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };}
 pub(super) unsafe fn arrived(h: HWND) {

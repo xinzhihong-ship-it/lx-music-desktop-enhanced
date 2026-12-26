@@ -19,7 +19,7 @@ use lx_shell_web::{run_web_shell_blocking, spawn_open_api, spawn_web_shell};
 use lx_shell_win32::{hand_over, run_win32_shell, Win32LaunchOptions};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 fn default_plugins_dir() -> PathBuf {
@@ -45,6 +45,7 @@ static CLOSING: AtomicBool = AtomicBool::new(false);
 
 /// Playback, sync and Folia go on while no window or browser looks at the player.
 fn keep_running(kernel: Arc<Mutex<Kernel>>) {
+    let whole = kernel.clone();
     std::thread::spawn(move || {
         let mut seen = 0;
         loop {
@@ -54,16 +55,55 @@ fn keep_running(kernel: Arc<Mutex<Kernel>>) {
                 return;
             }
             kernel.poll_runtime();
+            drop(kernel);
+            if lx_runtime::update::wanted() {
+                return leave(&whole);
+            }
         }
     });
 }
 
+/// Ends the window, which ends the program, in its own thread.
+static WINDOW_ENDS: OnceLock<fn()> = OnceLock::new();
+/// A new version waits to take the place of this one.
+fn leave(kernel: &Mutex<Kernel>) {
+    journal::note("退出，换上新版本");
+    if let Some(end) = WINDOW_ENDS.get() {
+        end();
+        // A window that shows a question does not end by itself.
+        std::thread::sleep(Duration::from_secs(8));
+    }
+    shut_down(kernel);
+    std::process::exit(0);
+}
+
 fn shut_down(kernel: &Mutex<Kernel>) {
     CLOSING.store(true, Ordering::Release);
-    kernel
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .shutdown();
+    let start_in = {
+        let mut kernel = kernel.lock().unwrap_or_else(|e| e.into_inner());
+        let start_in = if lx_runtime::update::wanted() { kernel.snapshot("").options.start_in.clone() } else { String::new() };
+        kernel.shutdown();
+        start_in
+    };
+    if let Err(e) = lx_runtime::update::finish(&next_start(&start_in)) {
+        journal::note(&format!("更新没有装上: {e}"));
+    }
+}
+/// How this start was asked for, without what it was to open. A window does not ask again how to begin.
+fn next_start(start_in: &str) -> Vec<String> {
+    let mut args = std::env::args().skip(1);
+    let mut next = Vec::new();
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--web" | "--headless" | "--window" | "--browser" | "--hidden" | "-hidden" | "--app" => next.push(a),
+            "--bind" | "--plugins-dir" => next.extend([Some(a), args.next()].into_iter().flatten()),
+            _ => {}
+        }
+    }
+    if start_in.is_empty() && !next.iter().any(|a| ["--headless", "--window", "--browser"].contains(&a.as_str())) {
+        next.push("--window".into());
+    }
+    next
 }
 
 /// Keeps the place in the song and everything else when `docker stop` or Ctrl+C ends the server.
@@ -149,6 +189,10 @@ fn main() {
     #[cfg(windows)]
     console::join();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The version before this one started it and is on its way out.
+    if let Some(before) = args.iter().position(|a| a == "--after").and_then(|i| args.get(i + 1)?.parse().ok()) {
+        lx_runtime::update::after(before);
+    }
     // A window of its own when it lies in `LX Music.app`.
     #[cfg(target_os = "macos")]
     if mac::is_app(&args) {
@@ -189,6 +233,7 @@ fn main() {
                 plugins_dir = PathBuf::from(&args[i + 1]);
                 i += 1;
             }
+            "--after" => i += 1,
             "--window" => start_in = Some("window"),
             "--browser" => start_in = Some("browser"),
             "--view" if i + 1 < args.len() => {
@@ -260,6 +305,9 @@ fn main() {
     }
 
     journal::catch_panics();
+    if mcp_stdio {
+        lx_runtime::update::aside();
+    }
     let mut kernel = Kernel::new(plugins_dir);
     kernel.mount_bundle(&OfficialPresetBundle);
     kernel.mount_runtime(Box::new(OfficialRuntime::new()));
@@ -335,6 +383,7 @@ fn main() {
     #[cfg(windows)]
     if !headless {
         lx_shell_web::window_does(|what| what.is_empty() && lx_shell_win32::bring());
+        let _ = WINDOW_ENDS.set(lx_shell_win32::quit);
     }
     // The app connects to this server.
     #[cfg(target_os = "macos")]

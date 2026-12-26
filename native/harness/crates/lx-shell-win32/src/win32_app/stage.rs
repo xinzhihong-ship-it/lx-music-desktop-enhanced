@@ -346,13 +346,18 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
         let w = (language::width(p.dc, p.st.fonts[kit::CAPTION], &label) * 96 / p.st.dpi + 24).min(160);
         buttons.push((label, w, false, action));
     }
-    for (label, w, on, action) in buttons {
+    // The widths are made for Chinese; other languages say it longer. All of them move closer before one is left out.
+    let texts: Vec<i32> = buttons.iter().map(|b| language::width(p.dc, p.st.fonts[kit::CAPTION], &b.0) * 96 / p.st.dpi).collect();
+    let wide = |i: usize, w: i32| w.max((texts[i] + 20).min(180));
+    let tight = p.px(buttons.iter().enumerate().map(|(i, b)| wide(i, b.1) + 8).sum()) > right - a.left - pad - p.px(72);
+    for (i, (label, w, on, action)) in buttons.into_iter().enumerate() {
+        let w = if tight { (texts[i] + 10).min(170) } else { wide(i, w) };
         if right - p.px(w) < a.left + pad + p.px(72) {
             break;
         }
         let r = rc(right - p.px(w), bar, p.px(w), p.px(26));
         pill(p, r, &label, on, action);
-        right = r.left - p.px(8);
+        right = r.left - p.px(if tight { 4 } else { 8 });
     }
 
     let top = bar + p.px(40);

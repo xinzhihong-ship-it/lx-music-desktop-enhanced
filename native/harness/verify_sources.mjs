@@ -154,7 +154,12 @@ await run(async ({ web, state, command, ok, until }) => {
   await ok('remove-user-plugin', { plugin_id: 'user.source.mine' })
   assert.deepEqual(names(await state()), ['乙源', '甲源'])
   assert.equal((await readdir(join(plugins, '.removed'))).length, 2)
-  assert.equal((await command('remove-user-plugin', { plugin_id: 'source.lx-sandbox' })).ok, false)
+  // An official plugin goes without leaving a file behind, and the imported sources stay for when it is back.
+  await ok('remove-user-plugin', { plugin_id: 'source.lx-sandbox' })
+  assert.equal((await readdir(join(plugins, '.removed'))).length, 2)
+  assert.ok(!(await state()).plugins.some(p => p.manifest.id === 'source.lx-sandbox'))
+  await ok('market', { action: { op: 'install', id: 'source.lx-sandbox' } })
+  await until('official one is back', s => s.plugins.some(p => p.manifest.id === 'source.lx-sandbox') && names(s).length === 2)
   console.log('MCP, template and removal ok')
 })
 await run(async ({ state }) => {

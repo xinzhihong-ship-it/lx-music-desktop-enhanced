@@ -118,6 +118,10 @@ pub(crate) fn encode(s: &str) -> String {
     out
 }
 pub(crate) fn secure(url: &str) -> String {
+    // These pictures of Kuwo lie on servers whose certificate only fits the shorter name.
+    if url.contains(".kwcdn.kuwo.cn/") {
+        return secure(&url.replacen(".kwcdn.kuwo.cn/", ".kuwo.cn/", 1));
+    }
     if let Some(rest) = url.strip_prefix("http://") {
         format!("https://{rest}")
     } else {
@@ -146,7 +150,10 @@ pub(crate) struct Answer {
 }
 impl Reply {
     pub fn json(&self) -> Result<serde_json::Value> {
-        serde_json::from_slice(&self.body).map_err(|_| format!("平台返回的资料无法读取（HTTP {}）", self.status).into())
+        serde_json::from_slice(&self.body).map_err(|_| match self.status {
+            200..=299 => "平台返回的资料无法读取".into(),
+            status => format!("平台没有接受这次请求（HTTP {status}），请稍后再试").into(),
+        })
     }
 }
 
@@ -209,15 +216,18 @@ pub(crate) fn request_ex(url: &str, method: &str, headers: &str, data: &[u8], al
 }
 /// Reading again is harmless, so a dropped connection gets one more try. Anything else is sent once.
 fn request_within(url: &str, method: &str, headers: &str, data: &[u8], allow_http: bool, patience: i32) -> Result<Response> {
-    let first = attempt(url, method, headers, data, allow_http, patience);
+    patiently(method, &[300], || attempt(url, method, headers, data, allow_http, patience))
+}
+/// Does it once more after each of these milliseconds, as long as the connection is dropped.
+fn patiently<T>(method: &str, waits: &[u64], work: impl Fn() -> Result<T>) -> Result<T> {
     let dropped = |e: &Box<dyn std::error::Error>| e.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::ConnectionReset);
-    match first {
-        Err(e) if method == "GET" && dropped(&e) => {
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            attempt(url, method, headers, data, allow_http, patience)
+    for wait in waits {
+        match work() {
+            Err(e) if method == "GET" && dropped(&e) => std::thread::sleep(std::time::Duration::from_millis(*wait)),
+            other => return other,
         }
-        other => other,
     }
+    work()
 }
 pub(crate) fn request(url: &str, method: &str, headers: &str, data: &[u8]) -> Result<Response> {
     request_ex(url, method, headers, data, false)
@@ -236,15 +246,17 @@ pub(crate) fn exchange(url: &str, method: &str, headers: &str, body: &[u8], limi
 
 /// A request of a custom source: any server, plain http too, no redirects.
 pub(crate) fn ask_any(url: &str, method: &str, headers: &str, body: &[u8], patience: u32, limit: usize) -> Result<Answer> {
-    let r = request_within(url, method, headers, body, true, patience.clamp(1000, 60_000) as i32)?;
-    let (reason, headers) = (r.reason.clone(), r.headers.clone());
-    let status = r.status;
-    let mut out = Vec::new();
-    r.take(limit as u64 + 1).read_to_end(&mut out)?;
-    if out.len() > limit {
-        return Err("响应过大".into());
-    }
-    Ok(Answer { status, reason, headers, body: out })
+    // Proxies drop a connection now and then, sometimes in the middle of an answer. A song should not fail for that.
+    patiently(method, &[300, 1000, 2000], || {
+        let r = attempt(url, method, headers, body, true, patience.clamp(1000, 60_000) as i32)?;
+        let (status, reason, headers) = (r.status, r.reason.clone(), r.headers.clone());
+        let mut out = Vec::new();
+        r.take(limit as u64 + 1).read_to_end(&mut out)?;
+        if out.len() > limit {
+            return Err("响应过大".into());
+        }
+        Ok(Answer { status, reason, headers, body: out })
+    })
 }
 
 pub(crate) fn catalog_fetch(
@@ -396,13 +408,13 @@ fn url_safety() {
 
 #[cfg(test)]
 #[test]
-fn a_dropped_connection_is_tried_once_more() -> Result<()> {
+fn a_dropped_connection_is_tried_again() -> Result<()> {
     use std::{io::BufRead, io::Write, net::TcpListener};
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let url = format!("http://{}/", listener.local_addr()?);
-    // Garbage, then a real answer; later garbage for a POST, which must not be repeated.
+    // Garbage, half an answer, then a real one; later garbage for a POST, which must not be repeated.
     let server = std::thread::spawn(move || {
-        for reply in ["what?\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok", "what?\r\n\r\n"] {
+        for reply in ["what?\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\nhalf", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok", "what?\r\n\r\n"] {
             let (mut conn, _) = listener.accept().unwrap();
             let lines = std::io::BufReader::new(&conn).lines().map_while(|l| l.ok()).take_while(|l| !l.is_empty()).count();
             assert!(lines > 0);

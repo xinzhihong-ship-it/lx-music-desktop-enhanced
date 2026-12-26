@@ -70,6 +70,7 @@ pub fn default_presets() -> Vec<PresetConfig> {
         "integration.tray-hotkeys".into(),
         "integration.links".into(),
         "integration.plugin-market".into(),
+        "integration.updater".into(),
         "integration.car".into(),
     ];
 
@@ -117,6 +118,7 @@ pub fn default_presets() -> Vec<PresetConfig> {
                 "integration.webdav-sync".into(),
                 "integration.platform-accounts".into(),
                 "integration.plugin-market".into(),
+                "integration.updater".into(),
             ],
         },
     ]

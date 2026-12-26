@@ -39,10 +39,13 @@ const plugin = (slug, version, { hosts = ['a.example'], ...more } = {}) => ({
   [`scripts/${slug}.js`]: `console.log('${slug} ${version}')`,
 })
 const theme = (id, name, accent) => ({ id, name, version: '1.0.0', group: 'theme', runtime: 'declarative-file', author: 'x', description: '主题', provides: ['ui.theme'], permissions: [{ kind: 'pure' }], platforms: ['web'], editable: true, config: { accent } })
+const SOURCE = name => `/*\n * @name ${name}\n * @version 1.0.0\n */\nglobalThis.lx.send('inited', { sources: { wy: { name: 'wy', type: 'music', actions: ['musicUrl'], qualitys: ['128k'] } } })\n`
 const packed = {
-  'one-1.lxplugin': zip({ ...plugin('one', '1.0.0'), 'one/pic.svg': '<svg/>', 'readme.md': 'x' }),
+  'one-1.lxplugin': zip({ ...plugin('one', '1.0.0'), 'one/pic.svg': '<svg/>', 'readme.md': 'x', 'one/tool.bin': 'any kind of file' }),
   'one-2.lxplugin': zip(plugin('one', '1.1.0', { hosts: ['a.example', 'b.example'] })),
   'two.lxplugin': zip(plugin('two', '1.0.0')),
+  'source.lxplugin': zip({ 'sources/gift.plugin.json': JSON.stringify({ ...theme('user.source.gift', '市场音源', '#fff'), group: 'source', runtime: 'sandboxed-script', provides: ['media.source.lx'], permissions: [{ kind: 'net-domains', scope: ['a.example'] }], config: { script_file: 'sources/gift.js' } }), 'sources/gift.js': SOURCE('市场音源') }),
+  ...Object.fromEntries([['calm', '1.0.0'], ['calm', '1.2.0'], ['calm', '1.3.0'], ['eager', '1.0.0'], ['eager', '2.0.0', { hosts: ['a.example', 'c.example'] }]].map(([slug, version, more]) => [`${slug}-${version}`, zip(plugin(slug, version, more))])),
   'wide.lxplugin': zip(plugin('wide', '1.0.0', { hosts: ['*'] })),
 }
 const entry = (slug, version, file, more = {}) => ({ id: `user.integration.${slug}`, name: `市场 ${slug}`, version, author: '测试', description: '说明', group: 'integration', file, sha256: createHash('sha256').update(packed[file]).digest('hex'), size: packed[file].length, hosts: ['a.example'], ...more })
@@ -61,8 +64,8 @@ const site = `http://127.0.0.1:${server.address().port}/m`
 index = { format: 1, name: '测试市场', submit: 'https://example.com/upload', plugins: [entry('one', '1.0.0', 'one-1.lxplugin'), entry('two', '1.0.0', 'two.lxplugin', { sha256: 'ab'.repeat(32) }), entry('wide', '1.0.0', 'wide.lxplugin'), entry('future', '1.0.0', 'two.lxplugin', { player: '99.0' }), entry('other', '1.0.0', 'two.lxplugin'), { ...entry('two', '3', 'two.lxplugin'), id: 'integration.car' }] }
 
 let child, web
-const start = async() => {
-  child = spawn(exe, ['--headless', '--web', '--bind', '127.0.0.1:0', '--plugins-dir', plugins], { env: { ...process.env, LX_NATIVE_DATA_DIR: root, APPDATA: root, LX_NULL_AUDIO: '1' }, windowsHide: true })
+const start = async(more = {}) => {
+  child = spawn(exe, ['--headless', '--web', '--bind', '127.0.0.1:0', '--plugins-dir', plugins], { env: { ...process.env, LX_NATIVE_DATA_DIR: root, APPDATA: root, LX_NULL_AUDIO: '1', ...more }, windowsHide: true })
   const [line] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(15000) })
   web = line.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0]
 }
@@ -103,13 +106,14 @@ try {
   await mcp({ op: 'cancel' }); assert.equal((await state()).market.waiting, null)
   await get('one'); await ok(market('confirm'))
   s = await until('the script', s => s.scripts.some(x => x.id.endsWith('.one') && x.log.join().includes('one 1.0.0')))
-  assert.ok(find(s, 'one').enabled && existsSync(join(plugins, 'one/pic.svg')) && !existsSync(join(plugins, 'readme.md')))
+  assert.ok(find(s, 'one').enabled && existsSync(join(plugins, 'one/pic.svg')) && existsSync(join(plugins, 'one/tool.bin')) && !existsSync(join(plugins, 'readme.md')))
   assert.equal(item(s, 'one').installed, '1.0.0')
 
   // What does not fit is refused with a reason.
   s = await get('two'); assert.equal(s.market.waiting, null); assert.match(s.status_message, /登记的不一致/)
   s = await get('other'); assert.equal(s.market.waiting, null); assert.match(s.status_message, /登记的不一致/)
-  s = await get('wide'); assert.equal(s.market.waiting, null); assert.match(s.status_message, /安全检查/)
+  // Every server at once is allowed, and said.
+  s = await get('wide'); assert.deepEqual(s.market.waiting.plugins[0].hosts, ['*']); await ok(market('cancel'))
   await fails(market('install', { id: 'user.integration.future' }), /99\.0/)
   await fails(market('install', { id: 'none' }), /没有这个插件/)
 
@@ -155,6 +159,49 @@ try {
   assert.match(await readFile(join(plugins, 'scripts/one.js'), 'utf8'), /1\.1\.0/)
   await ok(market('pack', { plugin_id: 'user.integration.two', target_path: join(root, 'two.lxplugin') }))
   assert.ok((await readFile(join(root, 'two.lxplugin'))).length > 200)
+
+  // Sources are plugins like all others: from the market, as a script, packed, removed and back.
+  index.plugins.push({ ...entry('gift', '1.0.0', 'source.lxplugin'), id: 'user.source.gift', group: 'source' })
+  await ok(market('refresh')); await until('the source in the list', s => s.market.items.some(p => p.id === 'user.source.gift' && p.kind === '音源'))
+  await ok(market('install', { id: 'user.source.gift' }))
+  s = await until('the source', s => s.market.waiting)
+  assert.deepEqual(s.market.waiting.plugins[0].hosts, ['*'], 'a source may ask everybody, whatever it says')
+  await ok(market('confirm'))
+  await until('the source runs', s => s.sources.scripts.some(x => x.name === '市场音源' && x.enabled && x.platforms.length === 1) && s.playback.active_lx_source === 'user.source.gift')
+  await ok(upload('mine.js', SOURCE('我的源')))
+  s = await until('the second source', s => s.sources.scripts.length === 2)
+  assert.equal(s.market.waiting, null)
+  const mine = s.sources.scripts.find(x => x.name === '我的源').id
+  const own = await fetch(web + '/api/plugin-package?id=' + mine)
+  assert.equal(own.status, 200)
+  const gift = Buffer.from(await own.arrayBuffer())
+  await ok(command('remove-user-plugin', { plugin_id: mine }))
+  await ok(upload('mine.lxplugin', gift)); await ok(market('confirm'))
+  await until('the packed source', s => s.sources.scripts.some(x => x.name === '我的源' && x.enabled))
+
+  // New versions: found on request, installed together. One that wants more is asked about.
+  const offer = (...all) => { index.plugins = all.map(([slug, version]) => entry(slug, version, `${slug}-${version}`)) }
+  offer(['calm', '1.0.0'], ['eager', '1.0.0'])
+  await ok(market('check')); await until('nothing new', s => /都是最新/.test(s.status_message))
+  for (const slug of ['calm', 'eager']) { await get(slug); await ok(market('confirm')) }
+  assert.match((await ok(market('update-all'))).message, /都是最新/)
+  offer(['calm', '1.2.0'], ['eager', '2.0.0'])
+  await ok(market('check')); s = await until('both are new', s => s.market.updates === 2 && /「市场 calm」「市场 eager」有新版本/.test(s.status_message))
+  await ok(market('update-all'))
+  s = await until('the question', s => s.market.waiting)
+  assert.deepEqual([find(s, 'calm').manifest.version, find(s, 'eager').manifest.version, s.market.waiting.plugins[0].new_hosts, s.market.updating], ['1.2.0', '1.0.0', ['c.example'], 1])
+  await ok(market('cancel')); s = await until('the end', s => !s.market.updating && /已更新「市场 calm」$/.test(s.status_message))
+  assert.equal(s.market.updates, 1, 'the one that was refused stays as it was')
+  // By itself after the start, but never one that wants more.
+  await ok(command('options', { action: { op: 'set', settings: { plugin_update: 'auto' } } }))
+  offer(['calm', '1.3.0'], ['eager', '2.0.0'])
+  await sleep(1500); await stop(); await start({ LX_UPDATE_SOON: '1' })
+  s = await until('new versions by themselves', s => find(s, 'calm').manifest.version === '1.3.0' && !s.market.updating)
+  assert.ok(find(s, 'eager').manifest.version === '1.0.0' && !s.market.waiting && s.market.updates === 1)
+  assert.match(s.status_message, /已更新「市场 calm」；「市场 eager」的新版本要更多权限/)
+  await ok(command('options', { action: { op: 'set', settings: { plugin_update: 'off' } } }))
+  await sleep(1500); await stop(); const quiet = asked.length; await start({ LX_UPDATE_SOON: '1' }); await state(); await sleep(1200); await state(); await sleep(300)
+  assert.equal(asked.length, quiet, 'nothing is asked when it is off')
 
   // Off: no network. Files still work. All of it is there after the next start.
   await ok(command('toggle-plugin', { plugin_id: 'integration.plugin-market' }))

@@ -134,8 +134,6 @@ Stdio 命令	Stdio command
 Symphonia + Rodio 解码、设备枚举、5 种播放模式、倍速与实时进度。	Decodes with Symphonia, plays with Rodio. Output devices, five play modes and speed.
 VST3 处理失败	VST3 processing failed
 VST3 宿主启动超时	The VST3 host took too long to start
-VST3 宿主已断开: {}	The VST3 host disconnected: {}
-VST3 宿主已退出，插件可能崩溃	The VST3 host quit. An effect may have crashed
 VST3 宿主提前退出 ({})	The VST3 host quit early ({})
 VST3 宿主校验失败	The VST3 host could not be verified
 VST3 宿主返回无效结果	Invalid answer from the VST3 host
@@ -269,7 +267,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 一个音源没有找到时，最多问几个	How many are asked when one does not find the song
 一次可以转换 1 到 1000 个文件	Convert 1 to 1000 files at a time
 一首快放完时提前缓冲下一首	Buffer the next song before this one ends
-三段均衡器测试音轨 (44.1kHz WAV)	44.1 kHz WAV
 上一级	Up
 上一首	Previous
 上一首键	Previous key
@@ -530,7 +527,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 内容太多，只显示一部分。可以直接输入路径。	Too much to show all of it. You can type the path.
 内置原生	Built in
 内置插件的 id 不能改	The id of a built-in plugin cannot be changed
-内置无损试音	Built-in samples
 内置音效	Built-in
 写入失败: {}	Can't write: {}
 写在 strings 里的译文优先，其余沿用 base 指定的语言。	Texts in strings come first, the rest follow the language in base.
@@ -630,7 +626,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 原生曲库插件已停用	The library plugin is off
 原生曲库插件已停用，请在插件中心启用	The library plugin is off. Turn it on in Plugins
 原生曲库未就绪	The library is not ready
-原生音频引擎演示 (44.1kHz WAV)	44.1 kHz WAV
 原调	Original
 双行	Double
 反馈弹簧	Feedback Spring
@@ -854,7 +849,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 多声道音频只能转换为 WAV、MP3 或 AAC	Sound with more channels can only become WAV, MP3 or AAC
 多少分钟后停止	Stop after minutes
 多少分钟后停止播放（1 到 1440）	Stop playing after minutes (1 to 1440)
-多次验证失败，本机已被拒绝。请在服务端重新开启同步	Too many failed attempts. Restart sync on the server
+多次验证失败，本机已被拒绝。请在服务端换一个连接码	Too many failed attempts. Ask for a new code on the server
 多首同时下载，支持暂停、断点续传、自动重试与重启恢复；可选目录、命名方式、音质，写入标签、封面与歌词，并能在完成后自动转换格式。	Several downloads at a time with pause, resume and retry. Choose folder, names and quality; writes tags, covers and lyrics and can convert when done.
 大	Large
 大厅	Hall
@@ -1060,8 +1055,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 已恢复到该备份	Restored from the backup
 已恢复官方默认实现: {}	Restored: {}
 已恢复自动歌词	Using the original lyrics again
-已打开内置无损试音	Opened the samples
-已打开内置无损试音，可用来试听音效和倍速	Opened the samples, for trying effects and speed
 已打开应用窗口	Opened the app window
 已打开歌单「{}」（{} 首）	Opened "{}" ({} songs)
 已扫描导入 {} 首本地歌曲	Imported {} local songs
@@ -1161,7 +1154,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 开发插件	Develop plugins
 开发文档	Developer guide
 开发说明	Developer guide
-开启	on
+开启	On
 开启同步	Turn on sync
 开启环绕	Turn the sound around you
 开启自动同步	Turn on automatic sync
@@ -1260,7 +1253,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 我喜欢的歌曲	Liked songs
 我的主题 {}	My Theme {}
 我的布局	My layout
-我的插件	My plugin
+我的插件	My Plugins
 我的收藏	Favorites
 我的曲库	My library
 我的歌单	My playlists
@@ -1337,7 +1330,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 把当前预设恢复成最初的样子？	Reset this preset to how it came?
 把本地或已下载的歌曲转换为 FLAC、ALAC、WAV、MP3（320 kbps）或 AAC，保留标签与封面；使用系统自带的编码器，找到 MPV 或 ffmpeg 时还支持 WavPack，在 macOS 上还支持 MP3。	Converts songs to FLAC, ALAC, WAV, MP3 (320 kbps) or AAC and keeps tags and covers. With MPV or ffmpeg also WavPack, and MP3 on macOS.
 把本机歌单恢复到 {} 的状态？已连接的设备也会随之更改。当前内容会先备份。	Restore the playlists of {}? Connected devices change too. The current ones are backed up first.
-把歌单保存在自己的网盘或 NAS，不需要两台设备同时在线	Keeps playlists in your own cloud or NAS. Devices need not be on at the same time
+歌单存在自己的网盘或 NAS，不用两台同时在线	Keeps playlists in your own cloud or NAS. Devices need not be on at the same time
 把正在唱的一句放在系统显示歌名的地方，用蓝牙连接的汽车和手表也能看到	Puts the sung line where the system shows the song name, also for cars and watches connected by Bluetooth
 把正在播放的歌曲、封面和逐字歌词推送到 Folia 的歌词舞台。	Sends the song, its cover and lyrics to the lyric stage of Folia.
 把正在播放的歌曲推送到 Folia 的歌词舞台	Send the playing song to Folia's lyrics stage
@@ -1632,10 +1625,8 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 显示歌词岛	Show Lyric Island
 显示热门搜索	Show popular searches
 显示繁体字	Traditional characters
-晨曦钢琴 · 无损试音	Morning Piano
 暂停	Pause
 暂停时变淡	Fade when paused
-暂无匹配曲目	No matching songs
 暂无同步歌词	No synced lyrics
 曲库	Library
 曲库不可用	The library is not available
@@ -1886,7 +1877,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 正在加载…	Loading…
 正在加载「{}」…	Loading "{}"…
 正在加载分类…	Loading categories…
-正在加载并播放「{}」…	Loading "{}"…
 正在加载效果链…	Loading effects…
 正在加载曲目…	Loading songs…
 正在加载更多…	Loading more…
@@ -1911,7 +1901,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 正在搜索…	Searching…
 正在搜索歌单…	Searching playlists…
 正在播放	Now playing
-正在播放「{}」{}	Playing "{}"{}
 正在播放的列表	What is playing
 正在更新 {} 个歌单…	Updating {} playlists…
 正在更新…	Updating…
@@ -2131,9 +2120,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 灰常美丽	Gray
 点一下开始出声	Tap once for sound
 点击专辑封面展开/收起歌词舞台	Click the cover for lyrics
-点击封面查看歌词，右键曲目可管理歌单。	Click the cover for lyrics. Right-click songs for more.
 点击展开/收起歌词舞台	Click for lyrics
-点击左侧封面展开歌词舞台	Click the cover for lyrics
 点击歌曲来选择	Click songs to select them
 点击网页里的链接时搜索、打开歌单或播放	Links on web pages search, open playlists or play
 点按上面的按键框，再按下新的按键。Delete 清除，Esc 取消。	Click a shortcut above and press new keys. Delete clears, Esc cancels.
@@ -2473,7 +2460,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 解锁歌词	Unlock the lyrics
 订阅 QQ 音乐扫码状态失败	Can't watch the QQ Music scan
 让 AI 助手搜歌、播放和修改设置	Lets AI assistants search, play and change settings
-让其他设备连接本机	Let other devices connect to this one
+让其他设备连接本机	Let other devices connect
 让本机的 Folia 搜歌、读取我的列表并控制播放，播放仍由本软件完成。只在本机开放，凭令牌访问。	Lets Folia on this computer search, read your lists and control playback. LX Music plays the sound. Needs a token.
 记住多少条搜索，0 为不记录	How many searches to remember, 0 for none
 记住播放进度	Remember the position
@@ -2739,7 +2726,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 连接方式	Connections
 连接码	Code
 连接码已更换	New code
-连接码无效或已过期，请重新输入	The code is wrong or expired
+连接码已经用过或过期，请重新扫码或输入新的连接码	This code was used or has expired. Scan again or enter the new one
 连接码是 6 位数字	The code has 6 digits
 连接码，每台设备只需输入一次	Code, entered once on each device
 连接码，每台设备只需输入一次。数据以明文传输，请只在可信的网络中开启。	Code, entered once on each device. Data is not encrypted. Only use it in networks you trust.
@@ -2864,7 +2851,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 需要导入音源	Needs a source
 需要访问令牌，请打开 /?token=你的令牌	An access token is needed. Open /?token=your token
 青出于黑	Indigo
-静夜和弦 · 立体声试音	Quiet Chords
 静音	Mute
 非官方的个人分支，与 LX Music 原作者无关。播放器本身不提供音频、歌词和封面，代码由 AI 编程助手完成。	An unofficial personal fork, not affiliated with the author of LX Music. The player itself provides no audio, lyrics or cover art. The code was written by AI coding assistants.
 靠右	Right
@@ -2968,7 +2954,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 （{} 首无法读取）	 ({} unreadable)
 （优先）	 (first)
 （低于请求）	 (lower than asked)
-（原平台无音源，已换用{}的「{} - {}」）	 (played from {}: "{} - {}")
+原平台无音源，已换用{}的「{} - {}」	Not available there, played from {}: "{} - {}"
 （正在播放）	 (playing)
 ，{} 无结果	, {} without a result
 ，{} 首已经有了	, {} were already there
@@ -2997,7 +2983,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 正在读取插件市场…	Loading the plugin market…
 插件市场还没有开放，或者暂时连不上	The plugin market isn't open yet, or can't be reached right now
 连不上这个插件市场	Can't reach this plugin market
-这个市场里还没有插件	This market has no plugins yet
 安装前会写明插件访问哪些网站、要不要运行程序。插件运行在播放器的沙盒里，接触不到文件和系统	Before you install a plugin you see which websites it uses and whether it runs programs. Plugins run in a sandbox without access to files or the system
 播放器版本太旧	Needs a newer player
 已安装	Installed
@@ -3024,7 +3009,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 导入插件	Import a plugin
 从文件…	From a file…
 从网址…	From a link…
-插件包的网址	Link to the plugin package
 从网址导入插件	Import a plugin from a link
 下载后会先写明它能做什么，确认以后才安装。	After the download you see what it can do. Nothing is installed until you agree.
 选择插件包	Choose a plugin package
@@ -3059,13 +3043,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 已打包「{}」	“{}” was packed
 插件没有安装：{}	The plugin was not installed: {}
 还没有可以提交的插件	No plugin to submit yet
-先在插件中心新建一个插件，或者导入一个。	Make a plugin in Plugins first, or import one.
 把「{}」提交到插件市场	Submit “{}” to the plugin market
 点「下载插件包」，得到一个 .lxplugin 文件	Choose “Download the package” to get a .lxplugin file
 在打开的 GitHub 页面登录，把文件拖进去，填一句说明，点 Propose changes	Sign in on the GitHub page that opens, drop the file there, add a short note and choose Propose changes
 自动检查通过、有人看过之后就会上架	It is listed after an automatic check and a review
 这个市场没有开放提交，可以把文件直接发给别人，用「导入」安装	This market takes no submissions. You can send the file to others, who install it with Import
-插件包里是脚本和清单，不含你的设置和账号。脚本里如果写了密钥，请先删掉。	The package has the script and its manifest, not your settings or accounts. Remove any keys written in the script first.
 先保存插件包，得到一个 .lxplugin 文件	Save the package as a .lxplugin file
 文件太大或无法读取	The file is too large or can't be read
 没有等待安装的插件	No plugin is waiting to be installed
@@ -3090,3 +3072,358 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 内置插件不用打包，每个播放器都有	Built-in plugins need no package. Every player has them
 音源脚本请在「音源」页导出	Export source scripts on the Sources page
 浏览、安装和更新别人做的插件。安装前会写明插件访问哪些网站、要不要运行程序。只在打开市场时联网，可以换成自己的市场地址。	Browse, install and update plugins made by others. Before installing you see which websites a plugin uses and whether it runs programs. It only goes online when you open the market, and you can use a market of your own.
+退出，换上新版本	Closing to switch to the new version
+更新没有装上: {}	The update was not installed: {}
+请允许 LX Music 安装应用，再点一次「安装」	Allow LX Music to install apps, then tap Install again
+内置插件和音源留在原来的分类里	Built-in plugins and sources stay in their own group
+不能移到这个分类	It cannot be moved to this group
+「{}」已移到「{}」	“{}” moved to “{}”
+浏览、安装和更新别人做的插件。安装前会写明插件访问哪些网站、要不要运行程序。只在打开市场时联网，连不上 GitHub 时自动换镜像，可以添加自己的线路和市场地址。	Browse, install and update plugins made by others. Before installing you see which websites a plugin uses and whether it runs programs. It only goes online when you open the market and uses mirrors when GitHub is out of reach. You can add mirrors and a market of your own.
+软件更新	Updates
+每天看两次有没有新版本，下载好以后在退出时换上。走和插件市场一样的线路，国内国外都能下。安装包要对得上发布时的签名和校验值才会装。	Looks for a new version twice a day and installs it when you quit. It uses the same mirrors as the plugin market. A package is only installed if its signature and checksum match the release.
+最多添加 {} 条线路	You can add at most {} mirrors
+移动到分类	Move to group
+手动设置…	Set by hand…
+自动识别。不准的话可以手动改，改过的会记住	Detected automatically. If it is wrong, set it by hand and it is remembered
+播放歌曲后自动识别，也可以手动设置	Detected while a song plays. You can also set it by hand
+不等识别也可以在下面手动设置	You can set it below without waiting
+手动设置	Set by hand
+点一个音名，再选大调或小调	Choose a note, then major or minor
+手动设置：点一个音名，再选大调或小调	Set by hand: choose a note, then major or minor
+歌曲调性…	Song key…
+打开发布页	Open release page
+检查更新	Check for updates
+正在检查…	Checking…
+{} · 已经是最新版本	{} · Up to date
+有新版本：{}	New version: {}
+正在下载 {} · {}%	Downloading {} · {}%
+{} 已经下载好	{} is ready
+重启并更新	Restart and update
+有新版本时	When there is a new version
+自动下载，退出时装好	Download, install when quitting
+只提醒	Only tell me
+不检查	Do not check
+自动下载	Download
+提醒我	Tell me
+安装包走插件市场的下载线路，国内国外都能下。核对过签名和校验值才会安装	Packages use the mirrors of the plugin market. They are only installed if signature and checksum match
+自动下载的在退出时装好。走插件市场的线路，国内国外都能下，核对过签名和校验值才会安装	Downloads are installed when you quit. They use the mirrors of the plugin market and must match signature and checksum
+下载线路	Mirrors
+管理…	Manage…
+GitHub 连不上时换用的镜像站，可以自己添加和测速	Mirrors used when GitHub is out of reach. You can add and test them
+重启并更新？播放会停几秒，歌单和设置都保留。	Restart and update? Playback stops for a few seconds. Playlists and settings are kept.
+正在更新，马上回来…	Updating, back in a moment…
+没有装上新版本	The new version was not installed
+没有装上新版本：{}	The new version was not installed: {}
+GitHub 直连	GitHub direct
+GH-Proxy 备用	GH-Proxy backup
+请输入镜像地址	Enter the address of a mirror
+镜像地址无效，要像 https://example.com 这样	Not a valid address. It should look like https://example.com
+没有这条线路	There is no such mirror
+地址无效	The address is not valid
+已经有「{}」这条线路了	The mirror “{}” is there already
+已添加线路「{}」	Mirror “{}” added
+内置的线路不能删除，可以停用	Built-in mirrors can be turned off but not removed
+至少要留一条线路	At least one mirror has to stay
+已删除线路「{}」	Mirror “{}” removed
+下载线路改为自动选择	Mirrors are chosen automatically
+以后先走「{}」，连不上时自动换其他线路	“{}” is used first, others when it is out of reach
+市场登记的文件地址无效	The market names a file with an invalid address
+包里有两个「{}」	The package has two of “{}”
+包里有两个 {}	The package has two of {}
+写入失败：{}	Could not write: {}
+写入失败：{}，原来的插件没有改动	Could not write: {}. The plugin was not changed
+已安装「{}」，在「{}」分类里	“{}” installed in the group “{}”
+已安装「{}」，在「{}」分类里，选用后生效	“{}” installed in the group “{}”. Choose it to use it
+读取 {} 失败：{}	Could not read {}: {}
+读取失败：{}	Could not read: {}
+保存失败：{}	Could not save: {}
+没有下载地址	There is no address to download from
+{} 条线路都没有连上：{}	None of {} mirrors could be reached: {}
+{} 已经下载好，在设置的「关于」里安装	{} is ready. Install it in Settings under About
+{} 已经下载好，退出时自动装上	{} is ready and is installed when you quit
+{} 已经下载好，重启就能用	{} is ready. Restart to use it
+有新版本：{}，在设置的「关于」里更新	New version: {}. Update in Settings under About
+软件更新已停用，请在插件中心启用	Updates are turned off. Turn them on under Plugins
+这里不能自己更新，请到发布页下载	It cannot update itself here. Download it from the release page
+没有新版本	There is no new version
+这个版本没有适合这台设备的安装包，请到发布页看看	This version has no package for this device. See the release page
+新版本还没有下载好	The new version is not downloaded yet
+请在装着播放器的设备上点「安装」	Tap Install on the device with the player
+正在重启…	Restarting…
+预览版 {}	Preview {}
+下载的文件和登记的校验值不一致	The file does not match its checksum
+转到其他地址的次数过多	Too many redirects
+服务器没有从中断的地方继续	The server did not go on where it stopped
+服务器返回 HTTP {}	The server answered HTTP {}
+服务器给的不是这个文件	The server sent something else
+这条线路太慢	This mirror is too slow
+文件比预期的大	The file is larger than expected
+连接中断	The connection broke
+更新信息的格式不对	The update information has the wrong format
+校验更新用的公钥无效	The key for checking updates is not valid
+更新信息的签名不对，没有采用	The signature of the update information is wrong. It was not used
+找不到程序的文件夹	The folder of the program was not found
+程序的文件夹不能写入：{}。可以把播放器移到自己的文件夹里，或者手动更新	The folder of the program cannot be written: {}. Move the player to a folder of your own, or update by hand
+无法解开更新	Could not unpack the update
+无法解开更新：{}	Could not unpack the update: {}
+更新包里没有播放器	The package has no player in it
+找不到程序	The program was not found
+新版本无法启动：{}	The new version does not start: {}
+新版本无法在这个系统上运行（{}）	The new version does not run on this system ({})
+新版本没有反应	The new version does not respond
+无法替换原来的文件：{}	The old files could not be replaced: {}
+所在分类	Group
+打开这个分类	Open this group
+移动到…	Move to…
+下载插件走哪条线路	Which mirror plugins come from
+换线路…	Mirrors…
+正在测试…	Testing…
+{} 毫秒	{} ms
+总是先试这一条	Always try this one first
+优先	First
+使用这条线路	Use this mirror
+添加线路…	Add mirror…
+正在测速…	Testing…
+测速	Test speed
+现在走「{}」	Now using “{}”
+我添加的	Mine
+镜像站由别人运营，随时可能失效。插件列表也从线路上读取，所以只添加你信任的镜像站。	Mirrors are run by others and may stop at any time. The list of plugins comes from them too, so only add those you trust.
+镜像站由别人运营，随时可能失效。插件列表也从线路上读取，所以只添加你信任的镜像站	Mirrors are run by others and may stop at any time. The list of plugins comes from them too, so only add those you trust
+删除这条线路？	Remove this mirror?
+添加线路	Add mirror
+镜像站的网址	Address of the mirror
+下载线路…	Mirrors…
+线路…	Mirrors…
+插件市场放在 GitHub 上。连不上时自动换下面的镜像站，哪条先通就用哪条	The market lies on GitHub. When it is out of reach the mirrors below are used, whichever answers first
+删除线路	Remove mirror
+删除线路「{}」？	Remove the mirror “{}”?
+正在使用	In use
+粘贴 GitHub 镜像站的网址就行，例如 https://ghproxy.net 或 https://cdn.jsdmirror.com/gh。也可以用 {}，或者 {}、{} 和 {} 写出地址的样子。	Paste the address of a GitHub mirror, such as https://ghproxy.net or https://cdn.jsdmirror.com/gh. You can also describe the address with {}, or with {}, {} and {}.
+镜像地址里只能写 {}，或者 {}、{} 和 {}	A mirror address can only use {}, or {}, {} and {}
+{} 有错，{}	{} has an error, {}
+{} 的 id 或名称无效	The id or name in {} is not valid
+插件包超过 {} MB	The package is larger than {} MB
+文件超过 {} MB	The file is larger than {} MB
+插件文件有错：{}	The plugin file has an error: {}
+这个插件还要用到 {}，请选择打包好的 .{} 文件	This plugin also needs {}. Choose the packed .{} file
+这不是插件包，插件包是 .{} 或 .zip 文件	This is not a plugin package. Packages are .{} or .zip files
+打包后超过 {} MB	The package would be larger than {} MB
+包里的文件太多	There are too many files in the package
+压缩包已损坏	The archive is damaged
+内容过大	The content is too large
+不支持这种压缩方式	This kind of compression is not supported
+线路	Mirrors
+内置	Built in
+可信度 {}%	{}% certain
+歌单不存在	There is no such playlist
+录的是原始声音，不降噪，也不加效果。外放时麦克风会把歌再录一遍，戴耳机唱最清楚	The sound is recorded as it is, without noise reduction or effects. With loudspeakers the microphone records the song a second time, so singing with headphones is clearest
+录音已保存到 {}，但是麦克风只给了通话音质，多半是蓝牙耳机的麦克风，换成有线耳机或自带的麦克风会清楚很多	Recording saved in {}, but the microphone only gave the quality of a phone call, probably because it belongs to a Bluetooth headset. A wired headset or the built-in microphone is much clearer
+连接超时	The connection timed out
+服务器没有正常回应	The server gave a bad answer
+歌单以明文传输，请只在可信的网络中开启	Playlists are not encrypted. Only use it in networks you trust
+连接码，每台设备只需输入一次。歌单以明文传输，请只在可信的网络中开启。	Code, entered once on each device. Playlists are not encrypted. Only use it in networks you trust.
+系统麦克风	System microphone
+与「{}」同步音源失败：{}	Syncing sources with "{}" failed: {}
+已从「{}」同步音源「{}」	Synced the source "{1}" from "{0}"
+在设备之间保持一致，内容可以自己选	Kept the same on your devices. You choose what
+同步内容	What to Sync
+自己安装的插件	Plugins you installed
+互相补上缺少的音源和新版本	Both sides get the sources and versions they lack
+主题、布局、字体和脚本插件	Themes, layouts, fonts and scripts
+音源和插件加密传输，只在新版播放器之间同步，两台都要打开。一台上删除，不影响另一台。	Sources and plugins are encrypted and only sync between new players. Switch them on on both. Removing one here does not remove it there.
+音源和插件加密传输，只在新版播放器之间同步，两台都要打开。在一台上删除，不影响另一台	Encrypted, only between new players with this on. Removing one here keeps it there
+同步哪些音源	Which sources to sync
+同步哪些插件	Which plugins to sync
+还没有可以选择的内容	Nothing to choose yet
+导入音源或安装插件以后，可以在这里挑选要同步的。	Import sources or install plugins, then choose here which ones to sync.
+同步内容已更改	Changed what is synced
+没有这种同步内容	There is nothing of this kind to sync
+无法加密同步内容	The content could not be encrypted
+与「{}」同步插件失败：{}	Syncing plugins with "{}" failed: {}
+已从「{}」同步插件「{}」	Synced the plugin "{1}" from "{0}"
+插件「{}」未能同步：{}	Plugin "{}" was not synced: {}
+内容与名称不符	The content does not match the name
+插件太大	The plugin is too large
+未安装	Not Installed
+可更新	Update Available
+安装情况	Installed or not
+社区插件	Community
+官方插件	Official
+由用户制作和提交，审核后上架	Made by users, listed after a review
+自己新建或导入的，只在这台设备上	Made or imported by you, only on this device
+随播放器提供，跟着播放器一起更新，可以卸载和装回	Come with the player and update with it. Can be uninstalled and put back
+作者：	By 
+市场里的插件都已经安装了	Everything in the market is installed
+已记住，以后播放这首歌都用你设置的调，Auto-Tune 也用它	Saved. This song always plays with your key, and Auto-Tune gets it too
+我的调	My key
+改成手动	Set by hand
+我的调：点一个音名，再选大调或小调	My key: choose a note, then major or minor
+改成手动：点一个音名，再选大调或小调	Set by hand: choose a note, then major or minor
+还没有识别出调性，直接点一个音名就是手动设置	No key found yet. Choose a note to set it by hand
+同步二维码	Sync code
+正在准备，几秒后就能在其他网络里扫码	Getting ready. In a few seconds the code also works in other networks
+两台设备会尽量直连，连不通时经过中转，内容全程加密	The devices connect directly when they can, otherwise over a relay. Always encrypted end to end
+尽量直连，连不通时经过中转，内容全程加密	Direct when possible, otherwise over a relay. Encrypted end to end
+连不上中转服务器，现在只有同一个网络里的设备能连接	No relay can be reached. Only devices in the same network can connect now
+连不上中转服务器，现在只有同一个网络能连接	No relay can be reached. Only the same network works now
+两边都有内容时，会先问你怎么合并。不认识这台设备就不要连接。	If both sides have content, you choose how to merge it. Don't connect to a device you don't know.
+现在的同步连接会断开，改为连接它。不认识这台设备就不要连接。	This ends the current sync connection. Don't connect to a device you don't know.
+和「{}」同步吗？	Sync with "{}"?
+不连接	Don't connect
+不同网络也能连接	Also from other networks
+比如家里的电脑和外面的手机。两台设备自己找到对方，不用登录账号	Such as a computer at home and a phone outside. The devices find each other, no account needed
+中转服务器…	Relay…
+中转…	Relay…
+中转服务器	Relay
+用另一台设备扫一扫	Scan with the other device
+手机也可以用系统相机扫	The camera app of a phone works too
+在它的「设备同步」里点「扫描二维码」，手机也可以用系统相机扫。只在你自己的设备上使用，二维码几分钟换一次。	Choose "Scan code" in its Device sync, or use the camera app of a phone. Only for your own devices. The code changes every few minutes.
+换一个	New code
+每台设备只需输入一次。在同一个网络里，歌单以明文传输，请只在可信的网络中开启。	Each device needs it only once. In the same network playlists travel unencrypted, so use it only where you trust the network.
+这台设备显示二维码，另一台扫一下就连上，不在同一个网络也可以	This device shows a code and the other one scans it. They can be in different networks
+显示二维码，另一台设备扫一下就连上，不在同一个网络也可以	Show a code to scan. Other networks work too
+显示二维码	Show code
+只在同一个网络里连接	Only in the same network
+同一个网络	Same network
+不同网络，直接连接	Different networks, direct
+不同网络，经过中转	Different networks, over a relay
+扫描二维码	Scan code
+从图片识别	From a picture
+从图片识别二维码…	Read a code from a picture…
+输入地址或链接	Enter an address or link
+地址或链接	Address or link
+链接已复制，请只发给自己的设备	Link copied. Send it only to your own devices
+同步链接	Sync link
+平时用 iroh 的公共服务器，在国外，免费但不保证一直可用。可以换成自己架设的 iroh-relay，留空恢复公共服务器。它只转发加密后的数据。	Normally the public servers of iroh are used. They are free, but not guaranteed to be up. You can use your own iroh-relay instead. Leave it empty for the public ones. A relay only passes on encrypted data.
+这不是播放器的同步二维码	This is not a sync code of the player
+图片里没有找到二维码	No code found in the picture
+这个浏览器不能在这里使用相机，请选择二维码的截图	This browser cannot use the camera here. Choose a picture of the code
+对准另一台设备上的二维码	Point it at the code on the other device
+没有使用相机的权限，请在系统设置里允许，或者选择二维码的截图	The camera is not allowed. Allow it in the system settings, or choose a picture of the code
+没有找到相机，请选择二维码的截图	No camera found. Choose a picture of the code
+或者输入地址和连接码	Or enter address and code
+现在只有同一个网络里的设备能连接，歌单以明文传输	Only devices in the same network can connect. Playlists travel unencrypted
+粘贴另一台设备的同步链接，或者输入它的地址和连接码	Paste its sync link, or enter its address and code
+扫码连接	Connected by code
+同步链接，或者地址，例如 http://192.168.1.10:23332	Sync link, or an address such as http://192.168.1.10:23332
+在另一台设备的「设备同步」里查看。用链接，或者以前连接过的设备，可以不填连接码。	Shown in Device sync on the other device. With a link, or a device you connected before, no code is needed.
+选择二维码的图片	Choose a picture of the code
+地址以 https:// 开头，留空恢复公共服务器	The address begins with https://. Leave it empty for the public servers
+地址，例如 https://relay.example.com	Address, such as https://relay.example.com
+中转服务器的地址以 https:// 开头	The address of a relay begins with https://
+中转服务器的地址无效	The address of the relay is not valid
+其他网络里的设备也可以扫码连接	Devices in other networks can join with the code too
+只有同一个网络里的设备可以连接	Only devices in the same network can connect
+没有等待确认的邀请	No invitation is waiting
+没有连接	Not connected
+这个同步链接无效	This sync link is not valid
+「{}」邀请这台设备同步，请在「设备同步」里确认	"{}" invites this device to sync. Confirm it in Device sync
+在当前网络里找不到「{}」。要在不同网络之间同步，请在那台设备上打开「不同网络也能连接」，再扫一次	"{}" was not found in this network. To sync between networks, switch on "Also from other networks" there and scan again
+连不上「{}」：{}	Cannot reach "{}": {}
+对方没有响应	The other device does not answer
+其他连接方式	Other ways to connect
+用地址和连接码连接，原版播放器也可以	With address and code. This works with the original player too
+任何网站	Any website
+插件包或音源脚本的网址	Address of a plugin package or source script
+先在插件中心新建一个插件，或者导入一个插件、音源。	Make a plugin in the plugin centre first, or import a plugin or a source.
+插件、音源、主题，什么都可以提交。插件包里是脚本和清单，不含你的设置和账号。上架后所有人都能看到脚本，里面如果有只属于你的密钥，先删掉再交。	Plugins, sources, themes: anything can be handed in. The package has the script and its manifest, not your settings or accounts. Once it is listed everybody can read the script, so take out keys that are yours alone first.
+例如：晴天 - 周杰伦.flac	For example: 晴天 - 周杰伦.flac
+例如：周杰伦 - 晴天.flac	For example: 周杰伦 - 晴天.flac
+例如：晴天.flac	For example: 晴天.flac
+无法连接其他网络：{}	Can't reach other networks: {}
+二维码里的设备编号无效	The device number in the QR code is not valid
+连接已取消	Connection canceled
+与「{}」同步{}失败：{}	Sync of {1} with "{0}" failed: {2}
+已更新{}	Updated {}
+已安装{}{}	Installed {}{}
+已安装{}{}，选用后生效	Installed {}{}. It applies when you choose it
+，在「{}」分类里	, in the group "{}"
+录音文件不对	The recording file is damaged
+视频流已断开	The video stream was cut off
+没有可以识别二维码的功能	Nothing here can read QR codes
+无法读取图片：{}	Can't read the image: {}
+响应过大	The answer is too large
+网站地址写得不对: {}	The website address is not right: {}
+脚本用不到这个权限，要用系统的功能请写 programs: {}	Scripts have no use for this permission. Write programs to use the system: {}
+「{}」的运行方式播放器不认识。脚本写 sandboxed-script，要启动程序就在 permissions 里写 programs	The player does not know how to run "{}". Use sandboxed-script for scripts, and programs under permissions to start programs
+压缩包里有中文文件名，编码不是 UTF-8。请改成英文文件名再打包	The archive has file names that are not in UTF-8. Use English file names and pack it again
+点「连接」以后可以选从哪台同步到哪台。不认识这台设备就不要连接。	After “Connect” you choose which device copies to which. Don't connect to a device you don't know.
+选一个方向就开始连接，被替换的内容会先备份。不认识这台设备就不要连接。	Choose a direction to connect. What is replaced is backed up first. Don't connect to a device you don't know.
+设备	Devices
+这台设备	This device
+改名	Rename
+手机或车机	Phone or car
+已连接 · 只能同步歌单	Connected · playlists only
+已连接  ·  只能同步歌单	Connected  ·  playlists only
+同步到本机	Copy to this device
+本机同步到它	Copy to it
+它同步到本机	Copy to this device
+同步到那台设备	Copy to that device
+同步	Sync
+两边合并	Merge both
+把「{}」的内容同步到这台设备？设置、音源会换成它的，原来的设置会先备份。歌单一直是两边相同的。	Copy "{}" to this device? Settings and sources are replaced by its own, and the old settings are backed up first. Playlists are always the same on both.
+把这台设备的内容同步到「{}」？它的设置、音源会换成这台设备的，原来的设置会先备份。歌单一直是两边相同的。	Copy this device to "{}"? Its settings and sources are replaced by those of this device, and its old settings are backed up first. Playlists are always the same on both.
+连接以后，对方会出现在这里，随时可以选从哪台同步到哪台	Once connected, the other device appears here, and you can choose which copies to which at any time
+这台设备。连接以后，对方会出现在这里，随时可以选从哪台同步到哪台	This device. Once connected, the other one appears here, and you can choose which copies to which
+这台设备的名称	Name of this device
+名称已更改，其他设备下次连接时会看到	Name changed. Other devices see it the next time they connect
+和「{}」怎么同步？	How to sync with "{}"?
+怎么同步？	How to sync?
+「{}」 → 这台设备	"{}" → this device
+这台设备 → 「{}」	This device → "{}"
+对方 → 这台设备	Other device → this one
+这台设备 → 对方	This device → other one
+这台设备的歌单、设置和音源改成和它一样	Playlists, settings and sources here become like there
+它的歌单、设置和音源改成和这台设备一样	Playlists, settings and sources there become like here
+歌单合在一起，音源互相补上，设置各用各的	Playlists are joined, missing sources added, each keeps its settings
+只同步「同步内容」里打开的，替换前会先备份。	Only what is switched on under “What to sync”. What is replaced is backed up first.
+对方 → 本机：本机改成和它一样	Other device → this one: becomes like it
+本机 → 对方：它改成和本机一样	This device → other one: becomes like this
+两边合并，设置各用各的	Merge both, each keeps its settings
+选方向同步时才复制，之后两台各用各的	Only copied when you choose a direction. Afterwards each device keeps its own
+设置、音源和插件加密传输，只在新版播放器之间同步，两台都要打开。一台上删除，不影响另一台。	Settings, sources and plugins are encrypted and only sync between new versions, if switched on on both. Removing one here keeps it there.
+设置只在选了从哪台同步到哪台时复制。音源和插件只在新版播放器之间同步，在一台上删除，不影响另一台	Settings are only copied when you choose a direction. Sources and plugins only sync between new versions; removing one here keeps it there
+恢复这份设置？只改这台设备，当前设置会先备份。	Restore these settings? Only this device changes. The current settings are backed up first.
+{}  ·  设置	{}  ·  Settings
+把本机设置恢复到 {} 的状态？只改这台设备。当前设置会先备份。	Restore the settings here to those of {}? Only this device changes. The current settings are backed up first.
+与「{}」同步设置前	Before copying settings from "{}"
+设置已恢复到备份时的状态	Settings restored from the backup
+已换成「{}」的设置，原来的可以在「设备同步」里恢复	Now using the settings of "{}". The old ones can be restored in Device sync
+设置没有同步：{}	Settings were not copied: {}
+「{}」已换成这台设备的{}	"{}" now uses from this device: {}
+「{}」没有打开「设置」的同步，只同步了其他内容	"{}" does not share its settings, so only the rest was copied
+没有取得「{}」的设置：{}	Could not get the settings of "{}": {}
+这台设备现在没有连接	This device is not connected now
+这台设备上的播放器只能同步歌单	The player on that device can only sync playlists
+只能选择从那台设备同步到本机（take），或者从本机同步到它（give）	Choose to copy from that device to this one (take) or from this one to it (give)
+平板	Tablet
+卸载插件	Uninstall Plugin
+卸载插件…	Uninstall…
+卸载「{}」？它的功能会停用，设置会保留，在插件市场里可以随时装回来。	Uninstall "{}"? What it does stops, its settings are kept, and it can be put back from the plugin market at any time.
+已卸载「{}」，在插件市场里可以随时装回来	Uninstalled "{}". It can be put back from the plugin market at any time
+「{}」要留着，没有它播放器就没有声音	"{}" has to stay. Without it the player has no sound
+「{}」分类里至少要留一个插件	At least one plugin has to stay in "{}"
+已安装「{}」，选用后生效	Installed "{}". It works once you choose it
+这个官方插件已经安装了	This official plugin is already installed
+插件自己中止了：{}	The plugin gave up: {}
+插件崩溃了	The plugin crashed
+{} · 还没有发布可以自动更新的版本	{} · No version to update to has been published yet
+线路连得上，但上面没有这个文件，可能还没有发布	The mirrors answer, but the file is not there. It may not be published yet
+没有查到插件的新版本：{}	Could not look for new versions of plugins: {}
+插件都是最新的	All plugins are up to date
+{}有新版本，可以在插件市场更新	New version of {}. Update it in the plugin market
+正在更新 {} 个插件	Updating {} plugins
+{}的新版本要更多权限，请在插件市场确认	The new version of {} wants more permissions. Confirm it in the plugin market
+没有更新{}	Not updated: {}
+自动更新	Update automatically
+正在更新插件，还剩 {} 个	Updating plugins, {} left
+{} 个插件有新版本	{} plugins have a new version
+全部更新	Update all
+插件有新版本时…	When a plugin has a new version…
+插件有新版本时	When a plugin has a new version
+每 12 小时在插件市场查一次。新版本要更多权限时，总会先问你	The market is asked every 12 hours. You are always asked first when a new version wants more permissions
+{} 个更新	{} updates
+没有加载成功	Could not be loaded
+平台没有接受这次请求（HTTP {}），请稍后再试	The platform refused this request (HTTP {}). Try again later
+平台返回的资料无法读取	The answer of the platform cannot be read
+检查	Check

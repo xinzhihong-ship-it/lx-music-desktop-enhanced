@@ -75,6 +75,7 @@ pub enum SongKeyAction {
     /// that were changed by hand.
     Whole { on: bool },
     /// The key the user chose for this song, or the one that was found. The choice is kept either way.
+    /// Without a choice yet, what was found becomes it.
     Use { own: bool },
     /// Which segment the next changes are about.
     Select { index: usize },

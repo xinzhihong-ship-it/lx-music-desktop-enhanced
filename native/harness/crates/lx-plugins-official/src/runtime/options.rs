@@ -49,6 +49,14 @@ pub(super) fn change(all: &mut OptionsDto, action: &OptionsAction) -> Result<Opt
             if !new.market.trim().is_empty() && new.market != all.market {
                 lx_runtime::market::check(new.market.trim()).map_err(|e| e.to_string())?;
             }
+            for line in &mut new.lines {
+                *line = lx_contract::line_address(line)?;
+                let sample = lx_contract::GitFile::of("https://github.com/a/b/blob/main/index.json").and_then(|f| f.on(line)).unwrap_or_default();
+                lx_runtime::market::check(&sample).map_err(|e| e.to_string())?;
+            }
+            if new.lines.len() > lx_contract::OWN_LINES {
+                return Err(format!("最多添加 {} 条线路", lx_contract::OWN_LINES));
+            }
             if new.mpv_path != all.mpv_path {
                 lx_runtime::mpv::check_path(&new.mpv_path)?;
             }
@@ -81,6 +89,22 @@ pub(super) fn change(all: &mut OptionsDto, action: &OptionsAction) -> Result<Opt
 fn tidy(all: &mut OptionsDto) {
     all.proxy = lx_runtime::net::tidy_proxy(&all.proxy).unwrap_or_default();
     all.market = all.market.trim().to_owned();
+    let usual = |l: &String| lx_contract::LINES.iter().any(|u| u.1 == l);
+    let mut had = Vec::new();
+    all.lines.retain(|l| !usual(l) && !had.contains(l) && { had.push(l.clone()); true });
+    let known = |l: &String| usual(l) || had.contains(l);
+    all.lines_off.retain(known);
+    all.lines_off.sort();
+    all.lines_off.dedup();
+    if !known(&all.line_first) {
+        all.line_first.clear();
+    }
+    if !["auto", "tell", "off"].contains(&all.plugin_update.as_str()) {
+        all.plugin_update = OptionsDto::default().plugin_update;
+    }
+    if !["auto", "tell", "off"].contains(&all.update.as_str()) {
+        all.update = OptionsDto::default().update;
+    }
     all.mpv_args = lx_runtime::mpv::check_args(&all.mpv_args).unwrap_or_default();
     all.mpv_rate = if all.mpv_rate == 0 { 0 } else { all.mpv_rate.clamp(8000, 768_000) };
     all.retries = all.retries.min(5);

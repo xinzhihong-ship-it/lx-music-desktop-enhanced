@@ -336,12 +336,14 @@ impl Output for Speaker {
 enum Track {
     File(File),
     Growing(crate::transfer::Growing),
+    Online(Box<crate::video::Online>),
 }
 impl Read for Track {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         match self {
             Self::File(f) => f.read(buf),
             Self::Growing(f) => f.read(buf),
+            Self::Online(f) => f.read(buf),
         }
     }
 }
@@ -350,21 +352,26 @@ impl Seek for Track {
         match self {
             Self::File(f) => f.seek(to),
             Self::Growing(f) => f.seek(to),
+            Self::Online(f) => f.seek(to),
         }
     }
 }
 pub(crate) struct AudioFile {
     path: std::path::PathBuf,
     _buffer: Option<crate::transfer::Buffer>,
+    online: Option<String>,
 }
+type Decoded = Decoder<std::io::BufReader<crate::video::SoundOnly<Track>>>;
 impl AudioFile {
     fn local(path: std::path::PathBuf) -> Self {
         Self {
             path,
             _buffer: None,
+            online: None,
         }
     }
     fn spec(&self) -> Option<crate::quality::Spec> {
+        if self.online.is_some() { return None }
         let file = File::open(&self.path).ok()?;
         let length = file.metadata().ok()?.len();
         let length = self._buffer.as_ref().and_then(|b| b.flow.look().total).unwrap_or(length);
@@ -372,6 +379,7 @@ impl AudioFile {
     }
     /// For a browser, complete or not.
     pub fn bytes(&self) -> Result<crate::browser::Sound> {
+        if let Some(url) = &self.online { return crate::video::online_sound(url) }
         let mime = crate::browser::mime(&self.path);
         if let Some((track, length)) = self._buffer.as_ref().map(|b| b.growing()).transpose()?.flatten() {
             return Ok(crate::browser::Sound { bytes: Box::new(track), length, mime });
@@ -380,12 +388,18 @@ impl AudioFile {
         Ok(crate::browser::Sound { length: file.metadata()?.len(), bytes: Box::new(file), mime })
     }
     pub fn whole(&self) -> Option<std::path::PathBuf> {
-        if self._buffer.as_ref().is_some_and(|b| !b.arrived()) {
+        if self.online.is_some() || self._buffer.as_ref().is_some_and(|b| !b.arrived()) {
             return None;
         }
         Some(self.path.clone())
     }
-    fn decoder(&self) -> Result<Decoder<std::io::BufReader<crate::video::SoundOnly<Track>>>> {
+    fn decoder(&self) -> Result<Decoded> {
+        if let Some(url) = &self.online {
+            let remote = crate::video::Online::open(url)?;
+            let size = remote.length;
+            let sound = crate::video::SoundOnly::new(Track::Online(Box::new(remote)))?;
+            return Ok(Decoder::builder().with_data(std::io::BufReader::new(sound)).with_byte_len(size).with_seekable(true).build()?);
+        }
         if let Some((track, size)) = self._buffer.as_ref().map(|b| b.growing()).transpose()?.flatten() {
             return Ok(Decoder::builder().with_data(std::io::BufReader::new(crate::video::SoundOnly::new(Track::Growing(track))?)).with_byte_len(size).with_seekable(true).build()?);
         }
@@ -564,7 +578,7 @@ impl Web {
             return Ok(());
         }
         if report.failed {
-            if self.samples {
+            if self.samples || self.file.online.is_some() {
                 return Err("浏览器无法播放这首歌".into());
             }
             self.position = self.position();
@@ -666,6 +680,7 @@ impl Drop for Own {
 }
 enum Request {
     Sound(crate::transfer::Pending),
+    Online(Receiver<std::result::Result<(AudioFile, Decoded), String>>),
     Picture(Receiver<std::result::Result<crate::video::Stream, String>>),
 }
 enum Player<O> {
@@ -707,6 +722,20 @@ impl<O: Output> Player<O> {
             if let Some(path) = crate::download::saved(&song) {
                 return self.play_file(view, index, song, AudioFile::local(path), settings);
             }
+        }
+        if let Some(url) = crate::video::mp4_link(&song) {
+            if let Self::Remote(b) = self { b.control("pause", None)? }
+            let file = AudioFile { online: Some(url), ..AudioFile::local(Default::default()) };
+            if settings.web || settings.mpv || settings.own.is_some() {
+                return self.play_file(view, index, song, file, settings);
+            }
+            let (tx, result) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(file.decoder().map(|decoder| (file, decoder)).map_err(|e| e.to_string()));
+                crate::pulse::wake();
+            });
+            *self = Self::Loading { request: Request::Online(result), view, index, song: Box::new(song), paused: false, seek: settings.from };
+            return Ok(());
         }
         let direct = matches!(&song.source,Origin::Online(v) if v["source"]=="https");
         if !direct && (full || (settings.folia && !settings.whole() && !settings.web && !crate::lx_source::has_active_scripts())) {
@@ -783,7 +812,9 @@ impl<O: Output> Player<O> {
         if settings.web {
             // The page knows the length later, and may read files that this program cannot.
             let clock = || song.length.split(':').try_fold(0., |sum, part| Some(sum * 60. + part.trim().parse::<f64>().ok()?));
-            let duration = file.decoder().ok().and_then(|d| d.total_duration()).map(|d| d.as_secs_f64()).or_else(clock).unwrap_or_default();
+            let duration = if file.online.is_some() { clock().unwrap_or_default() } else {
+                file.decoder().ok().and_then(|d| d.total_duration()).map(|d| d.as_secs_f64()).or_else(clock).unwrap_or_default()
+            };
             if let Self::Remote(bridge) = self {
                 bridge.control("pause", None)?
             }
@@ -807,6 +838,7 @@ impl<O: Output> Player<O> {
             return Ok(());
         }
         if let Some(plugin) = settings.own.clone() {
+            if file.online.is_some() { return Err("此引擎需要本地文件，请切换到内置引擎或 MPV 在线播放视频".into()) }
             if !crate::foreign::wait(&plugin) {
                 return Err("这个播放引擎插件没有运行，请在插件中心查看原因".into());
             }
@@ -827,14 +859,18 @@ impl<O: Output> Player<O> {
         let film = crate::video::is_video(&file.path);
         if settings.mpv || film && crate::mpv::installed() {
             self.release();
-            let mut session = crate::mpv::Session::open(crate::mpv::Input::Sound(&file.path), settings.from, settings.volume, settings.speed, &settings.device)?;
+            let input = file.online.as_deref().map(crate::mpv::Input::Online).unwrap_or(crate::mpv::Input::Sound(&file.path));
+            let mut session = crate::mpv::Session::open(input, settings.from, settings.volume, settings.speed, &settings.device)?;
             session.sound(&settings.sound.config())?;
             *self = Self::Mpv(Box::new(External{session,_file:Some(file),video:None,spec,view,index,song:std::sync::Arc::new(song)}));
             return Ok(());
         }
+        let decoder = file.decoder().map_err(|e| if film { crate::mpv::missing().into() } else { e })?;
+        self.play_native(view, index, song, file, decoder, spec, settings)
+    }
+    fn play_native(&mut self, view: View, index: usize, song: Song, file: AudioFile, decoder: Decoded, spec: Option<crate::quality::Spec>, settings: &Settings) -> Result<()> {
         let volume = settings.volume;
         let speed = settings.speed as f32 / 100.;
-        let decoder = file.decoder().map_err(|e| if film { crate::mpv::missing().into() } else { e })?;
         let duration = decoder
             .total_duration()
             .map(|t| t.as_secs_f64())
@@ -906,11 +942,11 @@ impl<O: Output> Player<O> {
     fn reload(&mut self, cfg: &Settings, all: bool) -> Result<()> {
         {
             let (view, index, at, stopped) = match self {
-                Self::Local(p) if all || p.file._buffer.is_some() => {
+                Self::Local(p) if all || p.file.online.is_some() || p.file._buffer.is_some() => {
                     (p.view.clone(), p.index, p.position(), p.paused)
                 }
-                Self::Mpv(p) if all || p.video.is_some() || p._file.as_ref().is_some_and(|f| f._buffer.is_some()) => (p.view.clone(), p.index, p.session.position, p.session.paused),
-                Self::Web(p) if all || p.file._buffer.is_some() => (p.view.clone(), p.index, p.position(), p.paused),
+                Self::Mpv(p) if all || p.video.is_some() || p._file.as_ref().is_some_and(|f| f.online.is_some() || f._buffer.is_some()) => (p.view.clone(), p.index, p.session.position, p.session.paused),
+                Self::Web(p) if all || p.file.online.is_some() || p.file._buffer.is_some() => (p.view.clone(), p.index, p.position(), p.paused),
                 Self::Own(p) if all || p.file._buffer.is_some() => (p.view.clone(), p.index, p.position(), p.paused),
                 Self::Loading { view, index, seek, paused, .. } => (view.clone(), *index, *seek, *paused),
                 _ => return Ok(()),
@@ -1006,6 +1042,10 @@ impl<O: Output> Player<O> {
                 return self.reload(cfg, false);
             }
             Prepare(song) => {
+                if crate::video::mp4_link(&song).is_some() {
+                    cfg.ready().take();
+                    return Ok(());
+                }
                 let key = song.key();
                 if song.is_local() || crate::download::saved(&song).is_some() || cfg.ready().as_ref().is_some_and(|r| r.0 == key) {
                     return Ok(());
@@ -1155,7 +1195,7 @@ impl<O: Output> Player<O> {
                 index: Some(*index),
                 name: match request {
                     Request::Sound(r) => format!("缓冲 {}% · {}", r.percent.load(std::sync::atomic::Ordering::Relaxed), song.name),
-                    Request::Picture(_) => format!("正在打开视频 · {}", song.name),
+                    Request::Picture(_) | Request::Online(_) => format!("正在打开视频 · {}", song.name),
                 },
                 ..Status::default()
             },
@@ -1266,10 +1306,12 @@ impl<O: Output> Player<O> {
         if let Self::Loading { request, .. } = self {
             enum Arrived {
                 Sound(crate::transfer::Buffer),
+                Online(AudioFile, Decoded),
                 Picture(crate::video::Stream),
             }
             let result = match request {
                 Request::Sound(r) => r.take().map(|v| v.map(Arrived::Sound)),
+                Request::Online(r) => r.try_recv().map(|v| v.map(|(file, decoder)| Arrived::Online(file, decoder))),
                 Request::Picture(r) => r.try_recv().map(|v| v.map(Arrived::Picture)),
             };
             let result = match result {
@@ -1296,9 +1338,11 @@ impl<O: Output> Player<O> {
                     let file = AudioFile {
                         path: buffer.path.clone(),
                         _buffer: Some(buffer),
+                        online: None,
                     };
                     self.play_file(view, index, *song, file, &from)
                 }
+                Arrived::Online(file, decoder) => self.play_native(view, index, *song, file, decoder, None, &from),
                 Arrived::Picture(stream) => {
                     let screen = crate::video::screen().ok_or("视频窗口已关闭")?;
                     self.release();
@@ -1459,6 +1503,25 @@ mod tests {
     // Exercise the production decoder, sink, queue and gain path without
     // requiring a speaker or writing samples to the system audio device.
     struct Offline(Mixer, MixerSource);
+    #[test]
+    fn browser_does_not_prefetch_or_convert_a_direct_movie_to_a_file() {
+        let mut player = Player::<Offline>::Idle;
+        let mut cfg = Settings { web: true, ..Settings::default() };
+        // No origin is available: prepare and play must not start a transfer.
+        let song = crate::transfer::direct("https://example.invalid/movie.mp4").unwrap();
+        player.command(Command::Prepare(Box::new(song.clone())), &mut cfg).unwrap();
+        assert!(cfg.ready().is_none());
+        let view = Library::Songs(Arc::new(vec![song])).search("").unwrap();
+        player.command(Command::Play(view, 0, false), &mut cfg).unwrap();
+        let Player::Web(web) = &mut player else { panic!("expected immediate web playback") };
+        let sound = web.task.sound;
+        assert!(web.file.whole().is_none() && web.file._buffer.is_none());
+        assert!(web.hear(&crate::browser::Report { sound, failed: true, ..Default::default() }).is_err());
+        assert!(!web.samples);
+        drop(player);
+        assert!(crate::browser::find(sound).is_none());
+    }
+
     impl Output for Offline {
         fn open(_: &str) -> Result<Self> {
             let (m, s) = mixer(1, 8000);
@@ -1522,7 +1585,7 @@ mod tests {
             // The next song is here already, and takes over an output that rests.
             let next = Library::Songs(Arc::new(vec![song(wave())])).search("").unwrap();
             let file = crate::transfer::buffer(&next.song(0).unwrap(), None, true).unwrap().wait(Duration::from_secs(5)).unwrap();
-            let file = AudioFile { path: file.path.clone(), _buffer: Some(file) };
+            let file = AudioFile { path: file.path.clone(), _buffer: Some(file), online: None };
             p.play_file(next.clone(), 0, next.song(0).unwrap(), file, &cfg).unwrap();
             std::thread::sleep(Duration::from_millis(60));
             assert!(p.status(70).unwrap().position > 0., "the next song does not start");
