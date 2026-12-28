@@ -37,6 +37,9 @@ pub struct OptionsDto {
     pub lyric_size: u16,
     pub lyric_align: String,
     pub lyric_words: bool,
+    /// Singing along: the words below the notes and the room of the notes, per cent of the usual.
+    pub sing_words: u16,
+    pub sing_band: u16,
     /// Which platform a song in a list is from.
     pub show_platform: bool,
     /// How many searches are remembered, 0 for none.
@@ -72,6 +75,8 @@ pub struct OptionsDto {
     pub update: String,
     /// The same for plugins of the market.
     pub plugin_update: String,
+    /// The same for sources that were imported from an address.
+    pub source_update: String,
     /// Pages glide and fade.
     pub animations: bool,
     /// The MPV to use instead of the one beside this program. Names a program that is started, so only
@@ -128,6 +133,8 @@ impl Default for OptionsDto {
             lyric_size: 100,
             lyric_align: "left".into(),
             lyric_words: true,
+            sing_words: 100,
+            sing_band: 100,
             show_platform: true,
             history: 12,
             clear_search: false,
@@ -149,6 +156,8 @@ impl Default for OptionsDto {
             line_first: String::new(),
             // Phones and cars pay for what they fetch.
             plugin_update: "tell".into(),
+            // A script is small, and the servers of the authors refuse old ones.
+            source_update: "auto".into(),
             update: if cfg!(any(target_os = "android", target_os = "ios")) { "tell" } else { "auto" }.into(),
             animations: true,
             mpv_path: String::new(),

@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src https:; frame-src 'self' about:; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<style>html,body{margin:0;height:100%;background:transparent;overflow:hidden;font:13px "Segoe UI","Microsoft YaHei UI",sans-serif}#film{height:100%;box-sizing:border-box}</style><style id="look"></style>
+<body><div id="film"></div><script>
+'use strict'
+__FILM__
+document.getElementById('look').textContent = LX_FILM_CSS + '.lx-film{border-radius:0}'
+const words = __WORDS__
+const host = window.chrome.webview, asked = new Map()
+let count = 0
+const film = lxFilm(document.getElementById('film'), {
+  native: __NATIVE__ ? order => new Promise(done => { const n = ++count; asked.set(n, done); host.postMessage({ film: order, n }) }) : null,
+  say: text => words[text] || text,
+  send: value => host.postMessage({ value }),
+  full: on => host.postMessage({ full: on }),
+  quiet: () => host.postMessage({ quiet: true }),
+  // Whoever opened this page has clicked, but not in this view.
+  allow: () => host.postMessage({ allow: true }),
+  mpv: {
+    look: () => new Promise(done => { const n = ++count; asked.set(n, done); host.postMessage({ mpv: 'look', n }) }),
+    install: () => host.postMessage({ mpv: 'install' }), stop: () => host.postMessage({ mpv: 'stop' }),
+    choose: load => host.postMessage({ mpv: load ? 'choose-install' : 'choose' }),
+  },
+})
+host.addEventListener('message', ({ data }) => {
+  if (data.answer) { const done = asked.get(data.answer); asked.delete(data.answer); if (done) done(data.state) }
+  else if (data.pointer) film.pointer(data.pointer)
+  else if (data.chosen) { film.use(data.chosen); film.wear(data.player) }
+  else if (data.left) film.left()
+  else if (data.pause) film.pause()
+  else film.update(data)
+})
+host.postMessage({ ready: true })
+</script>

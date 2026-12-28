@@ -7,6 +7,8 @@
 //! - Stdio JSON-RPC 2.0: `lx-harness --mcp`
 #![recursion_limit = "256"]
 
+mod develop;
+
 use lx_contract::KernelCommand;
 use lx_kernel::Kernel;
 use serde_json::{json, Value};
@@ -54,7 +56,7 @@ pub fn handle_mcp_request(kernel: &Arc<Mutex<Kernel>>, raw_json: &str) -> Option
                     "name": "lx-music-harness-mcp",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": "Control LX Music playback, 3-band EQ, online search, layout customization, and live plugin source editing."
+                "instructions": format!("Control LX Music: playback, sound, online search, lists, looks and plugins. {}", develop::STEPS)
             }
         }),
         "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
@@ -79,6 +81,12 @@ pub fn handle_mcp_request(kernel: &Arc<Mutex<Kernel>>, raw_json: &str) -> Option
                         "name": "LX Music Plugin Registry",
                         "description": "All installed built-in and user-editable plugins with security audit.",
                         "mimeType": "application/json"
+                    },
+                    {
+                        "uri": "lx://plugin-guide",
+                        "name": "LX Music Plugin Guide",
+                        "description": "How plugins are written, in Chinese. Read it before making one.",
+                        "mimeType": "text/markdown"
                     }
                 ]
             }
@@ -89,6 +97,7 @@ pub fn handle_mcp_request(kernel: &Arc<Mutex<Kernel>>, raw_json: &str) -> Option
             let text = match uri {
                 "lx://state" => serde_json::to_string_pretty(&snap).unwrap_or_default(),
                 "lx://plugins" => serde_json::to_string_pretty(&snap.plugins).unwrap_or_default(),
+                "lx://plugin-guide" => lx_contract::PLUGIN_GUIDE.to_owned(),
                 _ => return Some(json!({
                     "jsonrpc": "2.0", "id": id,
                     "error": { "code": -32602, "message": format!("Unknown resource URI: {}", uri) }
@@ -98,7 +107,7 @@ pub fn handle_mcp_request(kernel: &Arc<Mutex<Kernel>>, raw_json: &str) -> Option
                 "jsonrpc": "2.0",
                 "id": id,
                 "result": {
-                    "contents": [{ "uri": uri, "mimeType": "application/json", "text": text }]
+                    "contents": [{ "uri": uri, "mimeType": if uri == "lx://plugin-guide" { "text/markdown" } else { "application/json" }, "text": text }]
                 }
             })
         }
@@ -461,6 +470,14 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
             }
             serde_json::to_value(k.snapshot("MCP").record).map_err(|e| e.to_string())
         }
+        "lx_sing" => {
+            if args.get("op").and_then(|v| v.as_str()).is_some_and(|op| op != "status") {
+                let action = serde_json::from_value(args.clone()).map_err(|e| format!("参数无效: {e}"))?;
+                k.execute(KernelCommand::Sing { action })?;
+            }
+            let snap = k.snapshot("MCP");
+            Ok(json!({ "voice": snap.sing.voice, "plugins": snap.effects.plugins.iter().filter(|p| p.error.is_empty()).map(|p| json!({ "name": p.name, "vendor": p.vendor, "path": p.path })).collect::<Vec<_>>() }))
+        }
         "lx_downloads" => {
             let mut message = None;
             if args.get("op").and_then(|v| v.as_str()).is_some_and(|op| op != "status") {
@@ -535,10 +552,15 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
             let plugin_id = args.get("plugin_id").and_then(|v| v.as_str()).ok_or("缺少 plugin_id")?.to_string();
             let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("activate");
             let cmd = if mode == "install" {
-                if plugin_id != lx_contract::MPV_ENGINE {
-                    return Err("只有 MPV 引擎需要另外安装程序".into());
+                match plugin_id.as_str() {
+                    lx_contract::MPV_ENGINE => KernelCommand::Mpv { action: lx_contract::MpvAction::Install { then_use: true } },
+                    // The engine of the music stays as it is.
+                    lx_contract::MPV_VIDEO => {
+                        k.execute(KernelCommand::ActivatePlugin { plugin_id })?;
+                        KernelCommand::Mpv { action: lx_contract::MpvAction::Install { then_use: false } }
+                    }
+                    _ => return Err("只有 MPV 引擎需要另外安装程序".into()),
                 }
-                KernelCommand::Mpv { action: lx_contract::MpvAction::Install { then_use: true } }
             } else if mode == "toggle" {
                 KernelCommand::TogglePlugin { plugin_id }
             } else {
@@ -698,6 +720,7 @@ fn own_tools(kernel: &Arc<Mutex<Kernel>>) -> Vec<(String, String)> {
 fn all_tools(kernel: &Arc<Mutex<Kernel>>) -> Value {
     let mut all = tool_definitions();
     if let Some(all) = all.as_array_mut() {
+        all.push(develop::definition());
         for (name, about) in own_tools(kernel) {
             if !all.iter().any(|t| t["name"] == name) {
                 all.push(json!({ "name": name, "description": about, "inputSchema": { "type": "object", "additionalProperties": true } }));
@@ -717,6 +740,9 @@ fn tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Result<Value, 
             Some(name) => ask(name, args.get("args").cloned().unwrap_or_else(|| json!({}))),
             None => Ok(json!({ "interfaces": kernel.lock().unwrap().interfaces() })),
         };
+    }
+    if name == "lx_plugin_dev" {
+        return develop::run(kernel, args);
     }
     if !name.starts_with("lx_") && own_tools(kernel).iter().any(|t| t.0 == name) {
         let mut args = if args.is_object() { args.clone() } else { json!({}) };
@@ -738,7 +764,7 @@ fn tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "group": { "type": "string", "description": "Optional group filter: theme, layout, library, audio-engine, audio-dsp, source, lyrics, integration" }
+                    "group": { "type": "string", "description": "Optional group filter: theme, layout, library, audio-engine, video-engine, video-player, audio-dsp, source, lyrics, integration" }
                 }
             }
         },
@@ -811,7 +837,7 @@ fn tool_definitions() -> Value {
                     "one": { "type": "string", "description": "pick: source:<name> or plugin:<id>" },
                     "port": { "type": "integer", "description": "serve: default 23332" },
                     "host": { "type": "string", "description": "connect: address such as http://192.168.1.10:23332, or an invite link" },
-                    "code": { "type": "string", "description": "connect: code shown by the other computer; leave out to reconnect" },
+                    "code": { "type": "string", "description": "connect: code shown by the other computer, or the password of a sync server of its own; leave out to reconnect" },
                     "way": { "type": "string", "enum": ["take", "give", "both"], "description": "connect and copy: which way everything goes, seen from this device; copy knows take and give" },
                     "name": { "type": "string", "description": "name: how other devices call this one, empty for the name of the system" },
                     "mode": { "type": "string", "enum": ["merge_local_remote", "merge_remote_local", "overwrite_local_remote", "overwrite_remote_local", "overwrite_local_remote_full", "overwrite_remote_local_full", "cancel"] },
@@ -931,12 +957,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_sources",
-            "description": "Custom music source scripts: state, supported platforms and qualities, order (asked from first to last), and the quality test. test searches one song per platform, asks for every quality and reads the files that come back; poll status until test.running is false. Use lx_import_lx_source to add one and the toggle-plugin command to switch one on or off. Ask the user before remove.",
+            "description": "Custom music source scripts: state, supported platforms and qualities, order (asked from first to last), and the quality test. test searches one song per platform, asks for every quality and reads the files that come back; poll status until test.running is false. check looks for new versions at the address a script was imported from (without an id: of all), update puts one in place, address sets where to look; note and remedy of a script say when it is too old for its server. By default (lx_options source_update auto) this happens by itself twice a day. Use lx_import_lx_source to add one and the toggle-plugin command to switch one on or off. Ask the user before remove.",
             "inputSchema": {
                 "type": "object",
                 "required": ["op"],
                 "properties": {
-                    "op": { "type": "string", "enum": ["status", "start", "move", "alerts", "prefer", "test", "stop-test", "remove"] },
+                    "op": { "type": "string", "enum": ["status", "start", "move", "alerts", "prefer", "check", "update", "address", "test", "stop-test", "remove"] },
+                    "url": { "type": "string", "description": "address: where new versions of the script come from, empty for the address it was imported from" },
                     "id": { "type": "string", "description": "Source id. prefer: also auto (in order) or public (no scripts)" },
                     "delta": { "type": "integer", "description": "move: -1 is one place earlier" },
                     "enabled": { "type": "boolean", "description": "alerts: announce new versions" },
@@ -947,7 +974,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_options",
-            "description": "Choices about playing and the window. op=status shows them, op=set changes any: keep_position (go on where the last song was after a restart), keep_awake, stop_on_unplug, finish_song (the sleep timer lets the song end), fresh_shuffle, prepare_next, retries (0-5), scripts (custom sources asked per song, 0 for all), steps (what changes first when a song has no address: script, quality, platform), lyric_step (milliseconds the buttons move the lyrics), strict_quality (a file below the quality it was asked for counts as failed, so the next step is taken), swap_lyrics, traditional, show_platform, history (remembered searches), clear_search, close_to_tray, start_in (how the program opens: window, browser, or empty to ask), tray_icon (app, origin, white, black, auto), taskbar_progress, media_card, links (lxmusic:// links open this program), proxy (HTTP proxy as host:port) and proxy_on. start_full (lyrics fill the screen after the start), hot_search, focus_search, island_open (the island above the desktop stays open; turn it on with plugin lyrics.island). api_on, api_port and api_lan open the interface of the original player on a port of its own, which any web page can use. For the MPV engine: mpv_pure (no effects, no replay gain), mpv_exclusive (the output device for itself), mpv_rate (Hz, 0 for that of the file), mpv_args (list of sound and cache arguments such as --audio-buffer=0.5). animations. lyric_view (how the lyrics page plays: scroll, flow, steps, tilt, or sing, which shows the pitch of every word and when the next line starts; needs plugin lyrics.sing). op=index sets song_index, the address of a JSON list of the user's own songs (title, artist, album, relative_path or download_url, duration, quality, img, lyrics), which is then searched and played as source git; token is for a private server and never shown again.",
+            "description": "Choices about playing and the window. op=status shows them, op=set changes any: keep_position (go on where the last song was after a restart), keep_awake, stop_on_unplug, finish_song (the sleep timer lets the song end), fresh_shuffle, prepare_next, retries (0-5), source_update (new versions of custom sources: auto, tell, off), scripts (custom sources asked per song, 0 for all), steps (what changes first when a song has no address: script, quality, platform), lyric_step (milliseconds the buttons move the lyrics), sing_words and sing_band (size of the words and height of the bars in karaoke, per cent), strict_quality (a file below the quality it was asked for counts as failed, so the next step is taken), swap_lyrics, traditional, show_platform, history (remembered searches), clear_search, close_to_tray, start_in (how the program opens: window, browser, or empty to ask), tray_icon (app, origin, white, black, auto), taskbar_progress, media_card, links (lxmusic:// links open this program), proxy (HTTP proxy as host:port) and proxy_on. start_full (lyrics fill the screen after the start), hot_search, focus_search, island_open (the island above the desktop stays open; turn it on with plugin lyrics.island). api_on, api_port and api_lan open the interface of the original player on a port of its own, which any web page can use. For the MPV engine: mpv_pure (no effects, no replay gain), mpv_exclusive (the output device for itself), mpv_rate (Hz, 0 for that of the file), mpv_args (list of sound and cache arguments such as --audio-buffer=0.5). animations. lyric_view (how the lyrics page plays: scroll, flow, steps, tilt, or sing, which shows the pitch of every word and when the next line starts; needs plugin lyrics.sing). op=index sets song_index, the address of a JSON list of the user's own songs (title, artist, album, relative_path or download_url, duration, quality, img, lyrics), which is then searched and played as source git; token is for a private server and never shown again.",
             "inputSchema": {
                 "type": "object",
                 "required": ["op"],
@@ -1017,6 +1044,20 @@ fn tool_definitions() -> Value {
                 "properties": {
                     "op": { "type": "string", "enum": ["status", "start", "stop", "toggle", "set", "devices", "reveal"] },
                     "settings": { "type": "object", "description": "set: only the fields to change" }
+                }
+            }
+        },
+        {
+            "name": "lx_sing",
+            "description": "Karaoke without the original singer: a VST3 plugin of the user takes the voice out of the song, and the pitch bars come from what it took. op=status shows the choice, its state and all scanned plugins (scan with lx_effects). op=plugin chooses one by path, op=voice with on turns it on or off, op=gives says what the plugin puts out (auto, band, voice), op=again listens to the song anew, op=editor opens the window of the plugin on the user's screen, where everything else is set. It works on the lyrics page in karaoke mode and in live desktop lyrics.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["op"],
+                "properties": {
+                    "op": { "type": "string", "enum": ["status", "plugin", "voice", "gives", "again", "editor"] },
+                    "path": { "type": "string", "description": "plugin: one of the scanned paths, empty for none" },
+                    "on": { "type": "boolean", "description": "voice" },
+                    "what": { "type": "string", "enum": ["auto", "band", "voice"], "description": "gives" }
                 }
             }
         },
@@ -1163,7 +1204,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_switch_plugin",
-            "description": "Activate (for exclusive slots like theme/layout/audio-engine) or toggle (for chain slots) any plugin live.",
+            "description": "Activate (for exclusive slots like theme/layout/audio-engine/video-engine/video-player) or toggle (for chain slots) any plugin live.",
             "inputSchema": {
                 "type": "object",
                 "required": ["plugin_id"],
@@ -1184,7 +1225,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_edit_plugin_source",
-            "description": "Write the manifest of a plugin (by plugin_id or relative_path) or its code (relative_path = script_path). It takes effect at once.",
+            "description": "Write the manifest of a plugin (by plugin_id or relative_path) or its code (relative_path = script_path). It takes effect at once. Then see lx_plugin_dev op=check.",
             "inputSchema": {
                 "type": "object",
                 "required": ["content"],
@@ -1197,15 +1238,15 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_create_plugin",
-            "description": "Create and enable a new plugin of the user. theme and layout are JSON files, source is an LX source script, every other group is a JavaScript plugin that hears the player (lx.on track/state/line), runs player commands (lx.run), offers actions, keeps data and may fetch from servers named in the manifest's permissions. The template it starts from explains the whole API: read it with lx_read_plugin_source, save a new script with lx_edit_plugin_source to script_path, then look at lx_scripts for its log and errors. starter picks what a script begins with: page (a page of its own), change (changes the interface), platform (a music platform), mode (a play mode), command (takes over player commands). audio-engine makes a playback engine that works through another program; it runs only after the user has allowed it in the player.",
+            "description": "Create and enable a new plugin of the user. Read lx_plugin_dev op=guide first. theme, layout, language and font are JSON files, source is an LX source script, every other group is a JavaScript plugin that hears the player (lx.on track/state/line), runs player commands (lx.run), offers actions, keeps data and may fetch from servers named in the manifest's permissions. A plugin is only a manifest and one small script run by the player (QuickJS: no Node.js, no DOM, no npm, no server or program of its own); pages are made of the blocks of lx.page and sound is played by the player. The template it starts from explains the whole API: read it with lx_read_plugin_source, save a new script with lx_edit_plugin_source to script_path, then look at lx_scripts for its log and errors. starter picks what a script begins with: page (a page of its own), shelf (a library: search, a wall of covers, details, people and episodes the player goes through by itself), change (changes the interface), platform (a music platform), mode (a play mode), command (takes over player commands). audio-engine makes a playback engine that works through another program; it runs only after the user has allowed it in the player.",
             "inputSchema": {
                 "type": "object",
                 "required": ["group_id", "slug"],
                 "properties": {
-                    "group_id": { "type": "string", "enum": ["theme", "layout", "source", "audio-engine", "audio-dsp", "lyrics", "library", "integration"] },
+                    "group_id": { "type": "string", "enum": ["theme", "layout", "language", "font", "source", "audio-engine", "video-engine", "video-player", "audio-dsp", "lyrics", "library", "integration"] },
                     "slug": { "type": "string" },
                     "name": { "type": "string" },
-                    "starter": { "type": "string", "enum": ["", "page", "change", "platform", "mode", "command"] }
+                    "starter": { "type": "string", "enum": ["", "page", "shelf", "change", "platform", "mode", "command"] }
                 }
             }
         },

@@ -57,6 +57,10 @@ struct Group {
     title: &'static str,
     lines: Vec<Line>,
 }
+/// The name of the plugin in use where there is only one at a time.
+fn active(snap: &KernelSnapshot, group: &str) -> String {
+    snap.plugins.iter().find(|p| p.active && p.manifest.group.id() == group).map(|p| p.manifest.name.clone()).unwrap_or_default()
+}
 fn plugin(snap: &KernelSnapshot, id: &str) -> bool {
     tray::enabled(snap, id)
 }
@@ -355,6 +359,13 @@ fn play(snap: &KernelSnapshot) -> Vec<Group> {
             ],
         },
         Group {
+            title: "视频",
+            lines: vec![
+                line("视频引擎", Control::List(active(snap, "video-engine"), ActivePopover::SettingsVideo("video-engine"))).note("由谁解码插件里的视频。画面都在播放器的窗口里"),
+                line("视频播放器", Control::List(active(snap, "video-player"), ActivePopover::SettingsVideo("video-player"))).note("视频下方的控制条"),
+            ],
+        },
+        Group {
             title: "播放",
             lines: vec![
                 line("播放模式", Control::List(mode, ActivePopover::SettingsMode)),
@@ -446,6 +457,7 @@ fn look(snap: &KernelSnapshot, width: i32) -> Vec<Group> {
         let control = button(if preset.id == snap.active_preset { "恢复" } else { "应用" }, HitAction::ApplyPreset(preset.id.clone()));
         line(&preset.name, control).note(&preset.description)
     });
+    let percent = |key: &str, now: u16, all: &[u16]| Control::Choice(all.iter().map(|n| (format!("{n}%"), *n == now, run(tray::options(json!({ key: n }))))).collect());
     groups.extend([
         Group { title: "文字", lines: vec![
             line("界面语言", Control::Choice(snap.plugins.iter().filter(|p| p.manifest.group.id() == "language").map(|p| (p.manifest.name.clone(), p.active, run(KernelCommand::ActivatePlugin { plugin_id: p.manifest.id.clone() }))).collect())),
@@ -456,6 +468,8 @@ fn look(snap: &KernelSnapshot, width: i32) -> Vec<Group> {
             line("歌词页字号", Control::Choice([70u16, 85, 100, 120, 140, 170, 200].map(|n| (format!("{n}%"), n == snap.options.lyric_size, run(tray::options(json!({ "lyric_size": n }))))).into())),
             line("显示方式", choose("lyric_view", &snap.options.lyric_view, &views)).note("滚动显示整首歌词，流动、阶梯、倾诉每次演一句，K 歌显示音高和下一句的开始时间"),
             flag("火花", "lyric_sparks", snap.options.lyric_sparks).note("每个字唱出时向四周散开，滚动时不显示"),
+            line("K 歌下方的字", percent("sing_words", snap.options.sing_words, &[60, 80, 100, 125, 150, 200, 250])).note("音高条下面那排字，直播歌词也用这个大小"),
+            line("音高区高度", percent("sing_band", snap.options.sing_band, &[40, 60, 80, 100, 125, 150, 200])).note("K 歌和直播歌词里音高条占的高度"),
             line("对齐", choose("lyric_align", &snap.options.lyric_align, &[("left", "靠左"), ("center", "居中"), ("right", "靠右")])),
             flag("逐字点亮", "lyric_words", snap.options.lyric_words).note("关闭后整行一起点亮"),
             line("歌词时间每次移动", button(&format!("{} 秒", lx_contract::seconds(snap.options.lyric_step.into(), false)), HitAction::Later(PostAction::LyricSteps))).note("歌词页调整时间的菜单每按一次，歌词提前或延后多少"),
@@ -841,7 +855,7 @@ fn mpv_wanted(m: &lx_contract::MpvDto) -> Option<Line> {
     })
 }
 /// Its engine was chosen and there is no MPV.
-pub(super) unsafe fn install_mpv(h: HWND) {
+pub(super) unsafe fn install_mpv(h: HWND, then_use: bool) {
     let Some(m) = picked::state().map(|snap| snap.mpv) else { return };
     if m.installing {
         return;
@@ -849,7 +863,7 @@ pub(super) unsafe fn install_mpv(h: HWND) {
     if m.megabytes == 0 {
         form::show(h, "没有找到 MPV", &m.offer, "好", vec![], &|_| Result::Ok(()));
     } else if form::show(h, "没有找到 MPV，要现在安装吗？", &m.offer, "下载安装", vec![], &|_| Result::Ok(())).is_some() {
-        tray::run(h, KernelCommand::Mpv { action: lx_contract::MpvAction::Install { then_use: true } });
+        tray::run(h, KernelCommand::Mpv { action: lx_contract::MpvAction::Install { then_use } });
     }
 }
 /// Only while MPV is the engine, others have nothing to set.
@@ -965,6 +979,9 @@ fn updates(snap: &KernelSnapshot) -> Vec<Line> {
     }
     let ways = [("auto", "自动下载"), ("tell", "只提醒"), ("off", "不检查")];
     lines.push(line("有新版本时", Control::Choice(ways.iter().map(|(id, name)| (name.to_string(), *id == snap.options.update, HitAction::Run(tray::options(json!({ "update": id }))))).collect())).note("自动下载的在退出时装好。走插件市场的线路，国内国外都能下，核对过签名和校验值才会安装"));
+    if plugin(snap, "source.lx-sandbox") {
+        lines.push(line("音源有新版本时", Control::Choice(market::NEWS.iter().map(|(id, name)| (name.to_string(), *id == snap.options.source_update, HitAction::Run(tray::options(json!({ "source_update": id }))))).collect())).note("每 12 小时到导入音源的网址查一次。音源的服务器说脚本太旧时，马上查"));
+    }
     if plugin(snap, lx_contract::MARKET) {
         lines.push(line("插件有新版本时", Control::Choice(market::NEWS.iter().map(|(id, name)| (name.to_string(), *id == snap.options.plugin_update, HitAction::Run(tray::options(json!({ "plugin_update": id }))))).collect())).note("每 12 小时在插件市场查一次。新版本要更多权限时，总会先问你"));
         lines.push(line("下载线路", Control::Buttons(vec![("管理…".into(), market::later(market::Do::OpenLines))])).note("GitHub 连不上时换用的镜像站，可以自己添加和测速"));

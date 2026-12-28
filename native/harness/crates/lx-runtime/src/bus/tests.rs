@@ -95,3 +95,44 @@ fn plugins_answer_for_the_player() {
     until("nothing is left", || platform("demo").is_none() && !takes("tips", &json!({})));
     let _ = std::fs::remove_dir_all(dir);
 }
+/// A video tells its plugin that the next episode began while the page is drawn again: that must not get lost.
+#[test]
+fn a_video_is_heard_while_its_page_changes() {
+    let _turn = crate::scripts::TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("lx-bus-film-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("v");
+    std::fs::write(&path, r#"
+        let heard = []
+        lx.page({ id: 'film', name: '片', show: ({ of }) => [
+            { button: true, name: '点', do: () => 'pressed' },
+            { video: ['https://a.example/1.mp4'], do: e => { heard.push((of || '') + e.type) } },
+            { video: ['https://a.example/2.mp4'], do: e => { heard.push('second ' + e.type) } },
+        ] })
+        lx.provide('heard', () => heard)
+    "#).unwrap();
+    let script = Script { id: "user.bus.v".into(), name: "v".into(), version: "1".into(), path, domains: vec![], commands: vec![], programs: vec![], seal: String::new(), home: Default::default() };
+    let mut host = Host::default();
+    host.sync(&[script], &dir);
+    until("it runs", || takes("heard", &json!({})));
+    let runs = |args: Value| -> Vec<String> {
+        let page = call("page:user.bus.v/film", args).unwrap().to_string();
+        page.split("\"run\":\"").skip(1).map(|t| t.split('"').next().unwrap().to_owned()).collect()
+    };
+    let (first, other) = (runs(json!({})), runs(json!({ "of": "other " })));
+    for _ in 0..5 {
+        let now = runs(json!({}));
+        assert_eq!(now[1..], first[1..]);
+        assert_ne!(now[0], first[0]);
+    }
+    assert!(first[1] != first[2] && !other.contains(&first[1]));
+    let press = |run: &str, kind: &str| call("press:user.bus.v", json!({ "run": run.split_once('#').unwrap().1, "value": { "type": kind } }));
+    press(&first[1], "play").unwrap();
+    press(&first[2], "play").unwrap();
+    press(&other[1], "ended").unwrap();
+    assert!(press(&first[0], "").is_err());
+    assert_eq!(call("heard", json!({})).unwrap(), json!(["play", "second play", "other ended"]));
+    host.sync(&[], &dir);
+    until("nothing is left", || !takes("heard", &json!({})));
+    let _ = std::fs::remove_dir_all(dir);
+}

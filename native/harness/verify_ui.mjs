@@ -193,16 +193,83 @@ try {
       lx.add('设置 › 播放 › 播放', { name: '插件的开关', switch: true, do: v => { console.log('switch ' + v) } })
       lx.change('command:next-track', { do: () => { console.log('mine') } })
       let n = 1
-      lx.page({ id: 'web', name: '网页', at: '左下角', show: () => ({ html: '<p id=a></p><script>lx.on(d=>lx.send("got "+d))</' + 'script>', data: n, do: v => { console.log(v); if (n < 2) { n++; lx.refresh() } } }) })`)
+      lx.page({ id: 'web', name: '网页', at: '侧栏', icon: 'M3 5h18v14H3zM10 9v6l5-3z', show: () => ({
+        html: '<button style="width:100%;height:100vh">全屏</button><script>lx.on(d=>lx.send("got "+d));document.querySelector("button").onclick=()=>document.fullscreenElement?document.exitFullscreen():document.body.requestFullscreen()</' + 'script>',
+        data: n, do: v => { console.log(v); if (n < 2) { n++; lx.refresh() } }
+      }) })`)
     const heard = text => until(text, s => s.scripts.find(x => x.id === ID).log.includes(text))
     await run(`await load(); setPage('settings'); settingsTab = 'look'; render(); let pick; for (let i = 0; i < 50 && !pick; i++) { pick = [...document.querySelectorAll('.s-row')].find(r => r.textContent.includes('歌词页字号'))?.querySelector('[data-own] select'); if (!pick) { await new Promise(done => setTimeout(done, 100)); await load(); render() } } pick.value = '140'; pick.dispatchEvent(new Event('change', { bubbles: true }))`)
     await until('the new control sets the old thing', s => s.options.lyric_size === 140)
     await run(`setPage('settings'); settingsTab = 'play'; render(); const row = [...document.querySelectorAll('[data-own-entry]')].find(r => r.textContent.includes('插件的开关')); if (row.closest('.s-card').previousElementSibling.textContent.trim() !== '播放') throw Error('in the wrong group'); row.querySelector('input').click()`)
     await heard('switch false')
-    await run(`document.querySelector('[data-own-act*="/web"]').click()`)
+    const sidebarIcon = await run(`const row = document.querySelector('[data-own-act*="/web"]')
+      const svg = row.querySelector('.nav-left svg')
+      row.click()
+      return ['width', 'height', 'stroke', 'stroke-width', 'fill'].map(k => svg.getAttribute(k))`)
+    assert.deepEqual(sidebarIcon, ['17', '17', 'var(--accent)', '1.7', 'none'])
     await heard('got 1'); await heard('got 2')
-    const frame = await run(`const f = document.querySelector('.own-frame iframe'); return [f.getAttribute('sandbox'), f.srcdoc.includes("default-src 'none'")]`)
-    assert.deepEqual(frame, ['allow-scripts', true])
+    // Use a detached stage to exercise pending states without replacing the live video.
+    const loading = await run(`const box = document.createElement('div'), saved = snap.ui.pages, original = page
+      const id = page.slice(4), pending = { id, args: {}, loading: true, blocks: [], tabs: [] }
+      try {
+        snap.ui.pages = []
+        Own.draw(box)
+        const first = box.querySelector('[role=status] .own-ghost')
+        snap.ui.pages = [pending]
+        Own.draw(box)
+        const stable = first && first === box.querySelector('.own-ghost')
+        pending.blocks = [{ kind: 'text', name: 'retained' }]
+        Own.draw(box)
+        const retained = !box.querySelector('.own-wait') && box.textContent.includes('retained')
+        pending.blocks = []; pending.error = 'failure'
+        Own.draw(box)
+        const failed = !box.querySelector('.own-wait') && box.textContent.includes('failure')
+        page = original + '-detail'
+        Own.draw(box)
+        const pulse = box.querySelectorAll('.own-pulse i').length
+        pending.tabs = [[id, 'A'], [page.slice(4), 'B']]
+        Own.draw(box)
+        return [stable, retained, failed, pulse, box.querySelector('.own-tabs .on')?.textContent]
+      } finally { page = original; snap.ui.pages = saved }`)
+    assert.deepEqual(loading, [true, true, true, 5, 'B'])
+    console.log('plugin loading: stable grid, existing content, errors, detail, tab selection')
+    const marketRanks = await run(`const saved = marketOrder, prev = hubText, scope = marketShow
+      try {
+        hubText = ''; marketShow = 'all'
+        const items = [[30,1,'07'],[14,10,'08'],[null,null,'09']].map(([downloads,downloads_7d,day],i)=>({
+          downloads,downloads_7d,updated:'2026-01-'+day,id:'demo'+i,name:'demo'+i,kind:'功能',size:1000,programs:[],installed:''
+        }))
+        const s = {...snap, market:{...snap.market,state:'ready',items,local_stats:false}}
+        return ['downloads_7d','downloads','updated'].map(key=>{
+          marketOrder=key
+          const box=document.createElement('div');box.innerHTML=marketPage(s)
+          return [[...box.querySelectorAll('.p-head strong')].slice(0,3).map(e=>e.textContent),box.querySelectorAll('.market-rank').length]
+        })
+      } finally { marketOrder = saved; hubText = prev; marketShow = scope }`)
+    assert.deepEqual(marketRanks, [[['demo1','demo0','demo2'],2],[['demo0','demo1','demo2'],2],[['demo2','demo1','demo0'],0]])
+    console.log('market order: weekly downloads, lifetime downloads, date and missing counts')
+    const frame = await run(`const f = document.querySelector('.own-frame iframe'); return [f.getAttribute('sandbox'), f.srcdoc.includes("default-src 'none'"), f.contentDocument === null]`)
+    assert.deepEqual(frame, ['allow-scripts', true, true])
+    // A real user gesture, from inside the sandbox. The lyrics renderer must not cancel it.
+    await call('Page.bringToFront')
+    await call('Emulation.setFocusEmulationEnabled', { enabled: true })
+    const clickFrame = async () => {
+      await sleep(500)
+      const [x, y] = await run(`const f = document.querySelector('.own-frame iframe'), r = f.getBoundingClientRect()
+        const x = r.left + r.width/2, y = r.top + r.height/2
+        if (document.elementFromPoint(x,y) !== f) throw Error('iframe covered by ' + document.elementFromPoint(x,y)?.outerHTML.slice(0,150))
+        return [x, y]`)
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+      for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+    }
+    await clickFrame()
+    await until('plugin enters fullscreen', () => run(`return document.fullscreenElement === document.querySelector('.own-frame iframe') && !!document.fullscreenElement`))
+    await run('await load(); render(); fullDraw()')
+    await sleep(750)
+    assert.equal(await run(`const f = document.fullscreenElement; return !!f && f.matches('.own-frame iframe') && f.clientWidth === innerWidth && f.clientHeight === innerHeight && !full.on && fullBar().hidden`), true)
+    await clickFrame()
+    await until('plugin exits fullscreen', () => run('return !document.fullscreenElement'))
+    console.log('sandboxed plugin fullscreen: enter, redraw, fill viewport, exit')
     assert.deepEqual(broken, [], 'errors of the page')
     console.log('controls, groups and own pages in the browser')
   }
@@ -214,7 +281,19 @@ try {
   const started = Object.fromEntries(starters.map(x => [x, s.scripts.find(p => p.id === 'user.integration.from-' + x)]))
   for (const [x, p] of Object.entries(started)) assert.deepEqual(p.log.filter(l => /没有|出错|rror/.test(l)), [], x)
   assert.ok(s.ui.entries.some(e => e.name === `它's "page"`))
-  for (const [x, what] of [['page', /新页面/], ['change', /改动界面/], ['platform', /新平台/], ['mode', /新播放模式/], ['command', /接管操作 2/]]) assert.match(started[x].does, what)
+  for (const [x, what] of [['page', /新页面/], ['shelf', /新页面 2/], ['change', /改动界面/], ['platform', /新平台/], ['mode', /新播放模式/], ['command', /接管操作 2/]]) assert.match(started[x].does, what)
+  // The library of content: looking for something, more of it, everything about one, and episodes the player can take.
+  const SHELF = 'user.integration.from-shelf', seen = async (id, args, test) => { await ui({ op: 'look', page: `${SHELF}/${id}`, args }); const s = await until(id, s => s.ui.pages.some(p => p.id === `${SHELF}/${id}` && !p.loading && !p.error && p.blocks.length && test(p))); return s.ui.pages.find(p => p.id === `${SHELF}/${id}` && test(p)) }
+  const tiles = p => p.blocks.find(b => b.kind === 'tiles')?.items.length || 0
+  p = await seen('main', {}, p => tiles(p) === 12)
+  await press(p.blocks.at(-1).controls[0].act, null); p = await seen('main', {}, p => tiles(p) === 24)
+  await press(p.blocks.at(-1).controls[0].act, null); p = await seen('main', {}, p => tiles(p) === 30 && p.blocks.at(-1).kind === 'tiles')
+  await press(p.blocks[0].controls[0].act, ' 示例节目 7 '); p = await seen('main', {}, p => tiles(p) === 1)
+  const { page: deep, args: about } = p.blocks[1].items[0].act; assert.equal(deep, SHELF + '/one')
+  p = await seen('one', about, p => p.args.id === '7')
+  assert.deepEqual([p.blocks.find(b => b.kind === 'songs').songs.length, p.blocks.at(-1).items.length, p.blocks.at(-1).name], [24, 14, '人物 14'])
+  await ui({ op: 'songs', title: '示例节目 7', songs: p.blocks.find(b => b.kind === 'songs').songs })
+  await until('the episodes are songs of the player', s => s.tracks.length === 24 && s.tracks[1].title === '第 2 集')
   for (const x of starters) await cmd('remove-user-plugin', { plugin_id: 'user.integration.from-' + x })
   console.log(starters.length, 'beginnings for new plugins')
 
@@ -223,9 +302,9 @@ try {
   const examples = [...doc.slice(doc.indexOf('## 加页面、按钮和菜单')).matchAll(/```js\n([^]*?)```/g)].map(m => m[1])
   assert.ok(examples.length >= 7)
   await plugin(`const errors = e => console.log('wrong: ' + e.message);\n` + examples.map(c => `(async () => {${c}})().catch(errors)`).join('\n;'))
-  s = await until('the examples work', s => s.playback_modes.includes('隔一首') && s.charts.some(c => c.name === '新歌榜') && s.ui.entries.length === 4)
+  s = await until('the examples work', s => s.playback_modes.includes('隔一首') && s.charts.some(c => c.name === '新歌榜') && s.ui.entries.length === 5)
   assert.deepEqual(s.scripts.find(x => x.id === ID).log.filter(l => /wrong|没有/.test(l) && !l.includes('programs/tool.exe')), [])
-  assert.deepEqual(s.ui.entries.map(e => e.name), ['我的工具', '复制歌名', '随便听听', '我的开关'])
+  assert.deepEqual(s.ui.entries.map(e => e.name), ['我的工具', '复制歌名', '随便听听', '我的开关', '看视频'])
   assert.equal(s.ui.changes.length, 6)
   for (const name of ['复制歌名', '随便听听']) {
     const e = s.ui.entries.find(e => e.name === name)

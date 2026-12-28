@@ -112,6 +112,10 @@ pub enum PluginGroup {
     Layout,
     Library,
     AudioEngine,
+    /// What decodes the videos of plugins.
+    VideoEngine,
+    /// The controls below them.
+    VideoPlayer,
     AudioDsp,
     Source,
     Lyrics,
@@ -128,6 +132,8 @@ impl PluginGroup {
             PluginGroup::Layout,
             PluginGroup::Library,
             PluginGroup::AudioEngine,
+            PluginGroup::VideoEngine,
+            PluginGroup::VideoPlayer,
             PluginGroup::AudioDsp,
             PluginGroup::Source,
             PluginGroup::Lyrics,
@@ -143,6 +149,8 @@ impl PluginGroup {
             PluginGroup::Layout => "layout".into(),
             PluginGroup::Library => "library".into(),
             PluginGroup::AudioEngine => "audio-engine".into(),
+            PluginGroup::VideoEngine => "video-engine".into(),
+            PluginGroup::VideoPlayer => "video-player".into(),
             PluginGroup::AudioDsp => "audio-dsp".into(),
             PluginGroup::Source => "source".into(),
             PluginGroup::Lyrics => "lyrics".into(),
@@ -159,6 +167,8 @@ impl PluginGroup {
             "layout" => PluginGroup::Layout,
             "library" => PluginGroup::Library,
             "audio-engine" => PluginGroup::AudioEngine,
+            "video-engine" => PluginGroup::VideoEngine,
+            "video-player" => PluginGroup::VideoPlayer,
             "audio-dsp" => PluginGroup::AudioDsp,
             "source" => PluginGroup::Source,
             "lyrics" => PluginGroup::Lyrics,
@@ -177,6 +187,8 @@ impl PluginGroup {
             PluginGroup::Layout => "界面与布局".into(),
             PluginGroup::Library => "曲库与列表".into(),
             PluginGroup::AudioEngine => "播放引擎".into(),
+            PluginGroup::VideoEngine => "视频引擎".into(),
+            PluginGroup::VideoPlayer => "视频播放器".into(),
             PluginGroup::AudioDsp => "音效与音频处理".into(),
             PluginGroup::Source => "音源".into(),
             PluginGroup::Lyrics => "歌词引擎".into(),
@@ -193,6 +205,8 @@ impl PluginGroup {
             PluginGroup::Layout => "布局".into(),
             PluginGroup::Library => "列表".into(),
             PluginGroup::AudioEngine => "播放引擎".into(),
+            PluginGroup::VideoEngine => "视频引擎".into(),
+            PluginGroup::VideoPlayer => "视频播放器".into(),
             PluginGroup::AudioDsp => "音频处理".into(),
             PluginGroup::Source => "落雪源".into(),
             PluginGroup::Lyrics => "歌词".into(),
@@ -206,7 +220,7 @@ impl PluginGroup {
     pub fn is_exclusive(&self) -> bool {
         matches!(
             self,
-            PluginGroup::Theme | PluginGroup::Layout | PluginGroup::AudioEngine | PluginGroup::Language | PluginGroup::Font
+            PluginGroup::Theme | PluginGroup::Layout | PluginGroup::AudioEngine | PluginGroup::VideoEngine | PluginGroup::VideoPlayer | PluginGroup::Language | PluginGroup::Font
         )
     }
 }
@@ -707,6 +721,8 @@ pub trait SoundBytes: std::io::Read + std::io::Seek + Send {}
 impl<T: std::io::Read + std::io::Seek + Send + ?Sized> SoundBytes for T {}
 /// Opens it. May take a while, so nothing should be locked meanwhile.
 pub type OpenSound = Box<dyn FnOnce() -> Result<SoundFile, String> + Send>;
+/// The same, or nothing if the file can be used as it is.
+pub type OpenEpisode = Box<dyn FnOnce() -> Result<Option<SoundFile>, String> + Send>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PresetConfig {
@@ -879,6 +895,7 @@ pub enum KernelCommand {
     LyricFinder { action: LyricFinderAction },
     SongKey { action: SongKeyAction },
     Record { action: RecordAction },
+    Sing { action: SingAction },
     Mpv { action: MpvAction },
     Market { action: MarketAction },
     Update { action: UpdateAction },
@@ -1281,6 +1298,10 @@ pub trait CapabilityRuntime: Send {
     fn font_file(&self, _path: &std::path::Path, _on: bool) {}
     /// The picture of the song that plays, for a browser.
     fn film(&self, _song: &str) -> Option<OpenSound> {
+        None
+    }
+    /// A video a plugin shows, under the name the decoder of Apple knows for its pictures.
+    fn episode(&self, _url: &str) -> Option<OpenEpisode> {
         None
     }
     /// Does its part of moving in and says what the plugin host has to do.

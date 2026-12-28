@@ -27,6 +27,7 @@ pub enum Button {
     Smaller,
     Larger,
     Color,
+    Time,
     Turn,
     Lock,
     More,
@@ -35,9 +36,9 @@ pub enum Button {
 /// The buttons that fit side by side. Narrow windows leave out what the menu has as well.
 pub fn buttons(room: usize, record: bool) -> Vec<Button> {
     use Button::*;
-    let mut all = vec![Prev, Play, Next, Record, Mode, Smaller, Larger, Color, Turn, Lock, More, Close];
+    let mut all = vec![Prev, Play, Next, Record, Mode, Smaller, Larger, Color, Time, Turn, Lock, More, Close];
     all.retain(|b| record || *b != Record);
-    for spare in [Turn, Prev, Next, Color, Mode, Smaller, Larger] {
+    for spare in [Turn, Prev, Next, Color, Mode, Time, Smaller, Larger] {
         if all.len() > room {
             all.retain(|b| *b != spare);
         }
@@ -76,6 +77,7 @@ pub fn hint(button: Button, now: &Now, say: &dyn Fn(&str) -> String) -> String {
         Button::Smaller => "缩小字号",
         Button::Larger => "放大字号",
         Button::Color => "已唱部分的颜色",
+        Button::Time => return format!("{} {} · {}", say("歌词时间"), say(&format!("{} 秒", crate::seconds(now.shift, true))), say("单击填写，双击复原，滚轮调整")),
         Button::Turn if now.upright => "改成横排",
         Button::Turn => "改成竖排",
         Button::Lock if now.locked => "解锁歌词",
@@ -168,6 +170,8 @@ pub struct Now<'a> {
     pub played: &'a str,
     /// How long it has been recording.
     pub record: Option<&'a str>,
+    /// Milliseconds that the lyrics are moved.
+    pub shift: i32,
 }
 pub fn icon(pen: &mut dyn Pen, button: Button, now: &Now) {
     match button {
@@ -234,6 +238,13 @@ pub fn icon(pen: &mut dyn Pen, button: Button, now: &Now) {
         Button::Color => {
             pen.dot(0., 0., 6.5, None);
             pen.dot(0., 0., 5., Some(now.played));
+        }
+        Button::Time => {
+            pen.frame([-7., -7., 7., 7.], 7.);
+            pen.line(&[(0., -4.), (0., 0.5), (3.2, 2.2)]);
+            if now.shift != 0 {
+                pen.dot(6., -6., 2.4, Some(now.played));
+            }
         }
         Button::Turn if now.upright => {
             pen.line(&[(-6., -4.5), (6., -4.5)]);
@@ -406,7 +417,7 @@ mod tests {
 
     #[test]
     fn narrow_windows_keep_the_important_buttons() {
-        assert_eq!(buttons(20, false).len(), 11);
+        assert_eq!(buttons(20, false).len(), 12);
         assert_eq!(buttons(5, true), [Button::Play, Button::Record, Button::Lock, Button::More, Button::Close]);
         assert_eq!(buttons(4, false), [Button::Play, Button::Lock, Button::More, Button::Close]);
     }

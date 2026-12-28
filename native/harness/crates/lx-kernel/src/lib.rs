@@ -11,6 +11,7 @@ mod market;
 mod official;
 mod reveal;
 mod themes;
+mod weigh;
 pub use reveal::show as show_file;
 pub use user_plugins::GUIDE_FILE;
 use lx_contract::{
@@ -62,6 +63,7 @@ impl<'a> PluginGate for GateView<'a> {
                 author: m.author.clone(),
                 description: m.description.clone(),
                 url: m.config["import_source"]["url"].as_str().unwrap_or_default().into(),
+                seal: m.config["import_source"]["sha256"].as_str().unwrap_or_default().into(),
                 enabled: rec.enabled && !matches!(rec.security, SecurityLevel::Blocked(_)) && path.is_file(),
                 path,
             })
@@ -158,6 +160,8 @@ struct PluginChoices {
     packages: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     uninstalled: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    market_downloads: BTreeMap<String, market::Downloads>,
 }
 
 /// The copy of an official plugin the user edits holds its settings and texts. What the plugin can do
@@ -190,6 +194,7 @@ impl Kernel {
         self.agreed = choices.agreed;
         self.allowed = choices.allowed;
         self.packages = choices.packages;
+        self.market.downloads = choices.market_downloads;
         for id in &choices.uninstalled {
             if self.can_go(id).is_ok() {
                 self.put_away(id);
@@ -217,6 +222,7 @@ impl Kernel {
     fn write_choices(&mut self) {
         let Some(preset)=self.presets.iter().find(|p|p.id==self.active_preset) else {return};
         let mut choices = PluginChoices { preset:self.active_preset.clone(), themes:self.halves.clone(), font:self.system_font.clone(), categories:self.categories.to_vec(), places:self.places.clone(), agreed:self.agreed.clone(), allowed:self.allowed.clone(), packages:self.packages.clone(), uninstalled:self.uninstalled.keys().cloned().collect(), ..Default::default() };
+        choices.market_downloads = self.market.downloads.clone();
         for (id,record) in self.records.iter() {
             if matches!(record.security, SecurityLevel::Blocked(_)) {continue;}
             let exclusive=record.manifest.group.is_exclusive();
@@ -357,8 +363,10 @@ impl Kernel {
         let Some(rt) = self.runtime.as_mut() else { return };
         let engine = rt.take_engine();
         let mut shared: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for FetchedSource { name, text, url, from } in rt.take_sources() {
-            let result = if url.is_empty() || !from.is_empty() {
+        for FetchedSource { name, text, url, from, renews } in rt.take_sources() {
+            let result = if !renews.is_empty() {
+                self.renew_source(&renews, &url, &text)
+            } else if url.is_empty() || !from.is_empty() {
                 let mut hash = std::collections::hash_map::DefaultHasher::new();
                 std::hash::Hash::hash(&name, &mut hash);
                 let stem = format!("cloud-{:08x}", std::hash::Hasher::finish(&hash) as u32);
@@ -402,6 +410,9 @@ impl Kernel {
     }
     pub fn film(&self, song: &str) -> Option<lx_contract::OpenSound> {
         self.runtime.as_ref()?.film(song)
+    }
+    pub fn episode(&self, url: &str) -> Option<lx_contract::OpenEpisode> {
+        self.runtime.as_ref()?.episode(url)
     }
 
     pub fn queue(&self, first: Option<usize>, count: usize) -> lx_contract::PlayQueueDto {
@@ -1033,9 +1044,13 @@ impl Kernel {
                 let rec = self.records.get(&plugin_id).ok_or("插件不存在")?;
                 let name = rec.manifest.name.clone();
                 let files = [rec.manifest.source_path.clone(), rec.manifest.config["script_file"].as_str().map(String::from), rec.manifest.config["font_file"].as_str().map(String::from)];
+                let own = self.only_its(&rec.manifest);
                 self.hide_font(&plugin_id);
                 for rel in files.into_iter().flatten().chain(self.forget_package(&plugin_id)) {
                     user_plugins::remove_user_plugin_file(&self.plugins_dir, &rel)?;
+                }
+                for rel in own.iter().filter(|rel| self.plugins_dir.join(rel).is_file()) {
+                    let _ = user_plugins::remove_user_plugin_file(&self.plugins_dir, rel);
                 }
                 self.reload_user_plugins();
                 self.save_choices();
@@ -1108,6 +1123,37 @@ impl Kernel {
         self.install_lx_source_content(raw, stem, Some(trimmed), true)
     }
 
+    /// A new version in the place of the old one: its order, its switch and its id stay. The old text is kept once.
+    fn renew_source(&mut self, id: &str, url: &str, text: &str) -> Result<String, String> {
+        let about = user_plugins::script_header(text)?;
+        let rec = self.records.get(id).filter(|r| r.manifest.group == PluginGroup::Source && !r.built_in).ok_or("音源不存在")?;
+        let (mut m, was) = (rec.manifest.clone(), rec.manifest.version.clone());
+        let script = m.config["script_file"].as_str().filter(|rel| security::is_safe_plugin_relpath(rel)).ok_or("音源不存在")?.to_owned();
+        let manifest = m.source_path.clone().ok_or("音源不存在")?;
+        let bin = self.plugins_dir.join(".removed");
+        let name = script.rsplit(['/', '\\']).next().unwrap_or("source.js");
+        std::fs::create_dir_all(&bin).and_then(|_| std::fs::copy(self.plugins_dir.join(&script), bin.join(format!("last-{name}.bak")))).map_err(|e| e.to_string())?;
+        for (key, value) in about {
+            match key.as_str() {
+                "name" => m.name = value,
+                "version" => m.version = value,
+                "author" => m.author = value,
+                "description" => m.description = value,
+                _ => m.config["homepage"] = value.into(),
+            }
+        }
+        m.config["import_source"] = serde_json::json!({ "type": "online", "url": url, "sha256": lx_contract::seal_of(text.as_bytes()) });
+        user_plugins::write_user_plugin_file(&self.plugins_dir, &script, text)?;
+        user_plugins::write_user_plugin_file(&self.plugins_dir, &manifest, &serde_json::to_string_pretty(&m).map_err(|e| e.to_string())?)?;
+        self.reload_user_plugins();
+        self.poll_runtime();
+        // One that is switched off only learns that it is new.
+        let _ = self.execute(KernelCommand::Sources { action: lx_contract::SourceAction::Start { id: id.into() } });
+        let news = if m.version.is_empty() || m.version == was { format!("已更新音源「{}」", m.name) } else { format!("已更新音源「{}」到 {}", m.name, m.version) };
+        self.set_notice(news.clone());
+        Ok(news)
+    }
+
     fn install_lx_source_content(
         &mut self,
         raw: &str,
@@ -1165,7 +1211,7 @@ impl Kernel {
                 "script_file": js_rel,
                 "homepage": field("homepage").unwrap_or_default(),
                 "import_source": match online_url {
-                    Some(u) => serde_json::json!({ "type": "online", "url": u }),
+                    Some(u) => serde_json::json!({ "type": "online", "url": u, "sha256": lx_contract::seal_of(raw.as_bytes()) }),
                     None => serde_json::json!({ "type": "local" }),
                 },
             }),
@@ -1242,8 +1288,7 @@ impl Kernel {
                 let id = match known {
                     Some(id) => id,
                     None => {
-                        let slug = (1..).map(|n| format!("my-{n}")).find(|s| !self.records.contains_key(&format!("user.layout.{s}")) && !self.plugins_dir.join(format!("layouts/{s}.plugin.json")).exists()).expect("a free number");
-                        let (id, _) = user_plugins::scaffold_user_plugin(&self.plugins_dir, "layout", &slug, &name, "")?;
+                        let (id, _) = user_plugins::scaffold_user_plugin(&self.plugins_dir, "layout", "", &name, "")?;
                         self.reload_user_plugins();
                         id
                     }

@@ -12,6 +12,8 @@ pub struct ScriptInfo {
     pub description: String,
     /// Where it was imported from, empty for a file.
     pub url: String,
+    /// `seal_of` the text that came from there. Another one now means the user changed the script.
+    pub seal: String,
     pub path: std::path::PathBuf,
     pub enabled: bool,
 }
@@ -44,6 +46,9 @@ pub struct SourceScriptDto {
     pub update_url: String,
     /// Whether to say so.
     pub alerts: bool,
+    /// What there is to say about its version, and what helps: `update`, `check`, `address`, `open` or nothing.
+    pub note: String,
+    pub remedy: String,
     /// Its engine is in memory now.
     pub running: bool,
     pub memory_kb: usize,
@@ -98,6 +103,15 @@ pub enum SourceAction {
     /// Earlier or later in the order.
     Move { id: String, delta: i32 },
     Alerts { id: String, enabled: bool },
+    /// Look for a new version where it came from. Without an id: of all of them.
+    Check {
+        #[serde(default)]
+        id: String,
+    },
+    /// Put the new version in its place.
+    Update { id: String },
+    /// Where new versions come from, empty for the address it was imported from.
+    Address { id: String, url: String },
     /// Ask for every quality of the platforms with words, and look at the files.
     Test {
         #[serde(default)]
@@ -117,6 +131,12 @@ pub struct FetchedSource {
     pub url: String,
     /// The connected device that shared it.
     pub from: String,
+    /// The id of the source it is a new version of.
+    pub renews: String,
+}
+pub fn seal_of(text: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A plugin of the user, for other devices.

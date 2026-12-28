@@ -1,0 +1,12 @@
+{
+  "name": "lx-video-worker",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test.mjs && node test-ios.mjs"
+  },
+  "dependencies": {
+    "@hevcjs/core": "1.9.3",
+    "esbuild": "0.25.12"
+  }
+}

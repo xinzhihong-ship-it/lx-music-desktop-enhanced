@@ -11,6 +11,8 @@ lx-kernel = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 lx-runtime = { workspace = true }
 serde_json = { workspace = true }
+webview2-com = "0.39.1"
+wv-windows = { package = "windows", version = "0.62", features = ["Win32_Foundation"] }
 # The version the audio library uses anyway.
 windows = { version = "0.54", features = [
     "Foundation",

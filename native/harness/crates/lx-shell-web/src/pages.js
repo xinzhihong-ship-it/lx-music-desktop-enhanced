@@ -148,13 +148,14 @@ const pluginState = (rec, script) => {
   if (rec.problem) return ['文件有错：' + rec.problem, true]
   if (m.id === MPV && snap.mpv.note) return [snap.mpv.note, snap.mpv.failed]
   if (rec.active && m.group === 'audio-engine' && snap.playback.engine_note) return [snap.playback.engine_note, true]
+  if (m.id === MPV_VIDEO && !snap.mpv.found) return [snap.mpv.note || (snap.mpv.megabytes ? '还没有安装 MPV，先用系统解码' : '没有找到 MPV，先用系统解码'), snap.mpv.failed]
   if (rec.asks.length) return [`要运行 ${rec.asks.join('、')}，还没有允许`, rec.active || rec.enabled]
   if (own && !m.config?.script_file) return ['没有脚本，启用后不起作用', true]
   if (own && !script) return ['脚本插件 · 未启用', false]
   if (own) return script.state === 'failed' ? ['已停止：' + script.error, true] : [script.does || script.log.at(-1) || '正在运行', false]
   return [`${{ 'native-builtin': '内置原生', 'declarative-file': '配置文件', 'sandboxed-script': '沙箱脚本' }[m.runtime] || '独立进程'} · v${m.version}`, false]
 }
-const MPV = 'audio.mpv-adapter'
+const MPV = 'audio.mpv-adapter', MPV_VIDEO = 'video.mpv'
 const mpvCmd = (op, more = {}) => sendCmd({ cmd: 'mpv', action: { op, ...more } })
 const askMpv = () => question(`<strong>没有找到 MPV，要现在安装吗？</strong><p class="p-note">${html(snap.mpv.offer)}</p>${ends('下载安装')}`, () => true)
 // The card with what is being downloaded, on every page.
@@ -166,7 +167,7 @@ function drawJobs(jobs = []) {
   if (box.dataset.shape !== shape) {
     box.dataset.shape = shape
     const fold = title => `<button class="icon-mini" title="${title}" onclick="jobsSmall=!jobsSmall;drawJobs(snap.jobs)">▾</button>`
-    const ends = j => j.state === 'failed' ? `<button class="btn" onclick="mpvCmd('stop')">关闭</button><button class="btn btn-accent" onclick="mpvCmd('install',{then_use:true})">重试</button>`
+    const ends = j => j.state === 'failed' ? `<button class="btn" onclick="mpvCmd('stop')">关闭</button><button class="btn btn-accent" onclick="mpvCmd('again')">重试</button>`
       : j.id === 'mpv' ? `<button class="btn" onclick="mpvCmd('stop')">取消</button>` : `<button class="btn" onclick="setPage('downloads')">查看</button>`
     box.innerHTML = small ? '<button class="job-small" title="显示下载进度" onclick="jobsSmall=false;drawJobs(snap.jobs)"></button>' : all.map((j, i) => `<div class="job ${j.state}" role="status">
       <div class="job-head"><strong></strong>${j.state === 'running' ? '<b></b>' + (i ? '' : fold('收起')) : ''}</div>
@@ -197,6 +198,7 @@ async function usePlugin(id) {
   const rec = snap.plugins.find(p => p.manifest.id === id), one = snap.sidebar_groups.find(g => g.id === rec.manifest.group)?.exclusive, on = rec.active || rec.enabled
   if (rec.asks.length && (!await allowPrograms(id) || on)) return
   if (rec.manifest.group === 'audio-engine') return useEngine(id)
+  if (rec.manifest.group === 'video-engine') return useVideo(id)
   await sendCmd({ cmd: one ? 'activate-plugin' : 'toggle-plugin', plugin_id: id })
 }
 /** Changes the engine. Without an MPV it is offered first, and the engine changes when it is there. */
@@ -214,6 +216,15 @@ async function useEngine(id, box) {
   if (snap.mpv.found) return sendCmd({ cmd: 'activate-plugin', plugin_id: id })
   if (!snap.mpv.megabytes) return showText('没有找到 MPV', snap.mpv.offer)
   if (await askMpv()) await mpvCmd('install', { then_use: true })
+}
+/** Changes what decodes videos. The engine of the music stays, also when an MPV is fetched for it. */
+async function useVideo(id, box) {
+  if (box) box.blur()
+  if (snap.plugins.find(p => p.manifest.id === id)?.asks.length && !await allowPrograms(id)) return load()
+  await sendCmd({ cmd: 'activate-plugin', plugin_id: id })
+  if (id !== MPV_VIDEO || snap.mpv.found || snap.mpv.installing) return
+  if (!snap.mpv.megabytes) return showText('没有找到 MPV', snap.mpv.offer)
+  if (await askMpv()) await mpvCmd('install', { then_use: false })
 }
 const mpvRow = m => m.found ? '' : m.installing ? row('MPV', `<progress max="100" value="${m.percent}"></progress><button class="btn" onclick="mpvCmd('stop')">取消</button>`, m.note)
   : row('MPV', m.megabytes ? `<button class="btn" onclick="useEngine(MPV)">${m.failed ? '重试' : '下载安装…'}</button>` : '', m.note || (m.megabytes ? '另一个播放引擎，能独占输出设备和指定采样率。这台电脑还没有安装' : m.offer))
@@ -238,7 +249,7 @@ function pluginMenu(id) {
   if (!onPhone()) items.push(null, ['打开所在位置', () => revealPlugin(id)])
   if (!rec.asks.length && rec.manifest.permissions.some(p => p.kind === 'programs')) items.push(['不再允许运行程序', () => sendCmd({ cmd: 'allow-program', plugin_id: id, allow: false })])
   items.push(placeItem(id), null)
-  if (canPack(rec)) items.push(['打包成文件', () => savePlugin(id)], ['提交到插件市场…', () => marketSubmit(id)])
+  if (canPack(rec)) items.push(['检查插件…', () => checkPlugin(id)], ...(groupOf(rec.manifest) === 'source' ? [] : [['插件资料…', () => pluginInfo(id)]]), ['打包成文件', () => savePlugin(id)], ['提交到插件市场…', () => marketSubmit(id)])
   if (rec.manifest.config?.script_file) items.push(['编辑清单', () => editPluginById(id, true)])
   if (rec.is_overridden || rec.built_in && rec.problem) items.push(['恢复默认', async () => { if (await sure(`把「${rec.manifest.name}」恢复成默认？名称、说明和它的设置都会还原。`)) sendCmd({ cmd: 'reset-plugin-override', plugin_id: id }) }])
   else if (!rec.built_in) items.push(['删除插件', async () => { if (await sure(`删除「${rec.manifest.name}」？文件会移到插件目录的 .removed 文件夹。`)) sendCmd({ cmd: 'remove-user-plugin', plugin_id: id }) }])
@@ -293,7 +304,30 @@ async function openGuide() {
   page = 'plugins'; hubText = ''; render()
   document.querySelector('.hub-main').scrollTop = 0
 }
-const guidePage = () => `<div class="guide" data-raw>${guideHtml(hubGuide)}</div>`
+// All of it at once, for an AI that is to write a plugin.
+const copyGuide = async () => { try { await navigator.clipboard.writeText(hubGuide); toast('已复制全文，可以直接交给 AI') } catch { showText('插件开发说明', hubGuide) } }
+// Whoever has only the player finds everything for making a plugin here.
+const mcpAddress = () => location.origin + '/mcp'
+/** What to say to an AI: it stands in the guide, with the address of this player. */
+const aiRequest = () => (hubGuide.split('### 让 AI 来写')[1]?.match(/```text\n([^]*?)```/)?.[1] || '').replace(onPhone() ? /先连上播放器的 MCP[^]*?连不上的话先告诉我，并/ : /$^/, '播放器在手机上，不能直接连。先').replaceAll('http://127.0.0.1:19520/mcp', mcpAddress())
+const copyRequest = async () => { try { await navigator.clipboard.writeText(aiRequest()); toast('已复制，粘贴给 AI，在最后写上你要的功能') } catch { showText('粘贴给 AI，在最后写上你要的功能', aiRequest()) } }
+const ownPlugins = () => snap.plugins.filter(canPack)
+function pickOwn(title, then) {
+  const own = ownPlugins()
+  own.length ? menu(title, own.map(p => [p.manifest.name, () => then(p.manifest.id)])) : showText('还没有自己的插件', '先新建一个插件，或者导入一个插件、音源。')
+}
+const sourceFrom = x => `<button class="btn" onclick="sourceAddress(${html(JSON.stringify(x.id))})">更新网址…</button>`
+async function sourceAddress(id) {
+  const x = snap.sources.scripts.find(x => x.id === id)
+  const url = await ask('从哪个网址更新这个音源', x.url)
+  if (url != null && url.trim() !== x.url) sendCmd({ cmd: 'sources', action: { op: 'address', id, url } })
+}
+const guideTools = () => `<div class="s-card dev-tools">${row('自己写', '<button class="btn btn-accent" onclick="openCreate()">新建插件</button>', '从模板开始，马上能运行，在播放器里改完就生效')}${
+  row('让 AI 来写', '<button class="btn" onclick="copyRequest()">复制给 AI 的话</button>', '粘贴给 AI，在最后写上你要的功能')}${
+  onPhone() ? '' : snap.mcp_enabled ? row('AI 连接地址（MCP）', `<code data-raw>${html(mcpAddress())}</code>`, '填进 AI 工具的 MCP 设置，它就能自己新建、修改、检查和打包') : row('AI 连接地址（MCP）', button('开启', { cmd: 'toggle-plugin', plugin_id: 'integration.mcp-server' }), 'MCP 已停用，开启后 AI 才能直接在播放器里做插件')}${
+  row('检查', `<button class="btn" onclick="pickOwn('检查哪个插件',checkPlugin)">检查插件…</button>`, '看看能不能正常运行，适不适合发给别人')}${
+  row('发给别人', `<button class="btn" onclick="pickOwn('打包哪个插件',savePlugin)">打包…</button> <button class="btn" onclick="marketSubmit()">提交到插件市场…</button>`, '打包成一个文件，或者提交到插件市场')}</div>`
+const guidePage = () => `<div class="page-h1"><span>开发插件</span></div><p class="p-note" style="margin:-4px 0 16px">只要有播放器就能做，不需要源码，也不用装开发工具</p>${guideTools()}<div class="guide"><button class="btn guide-all" onclick="copyGuide()">复制全文</button><div data-raw>${guideHtml(hubGuide)}</div></div>`
 // Headings, lists, tables, code and emphasis are all this guide uses.
 const guideHtml = text => {
   const inline = t => html(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
@@ -314,7 +348,7 @@ const hubHtml = (s, group) => {
   const found = s.plugins.filter(p => [p.manifest.name, p.manifest.description, p.manifest.id, kind(p)?.label].join(' ').toLowerCase().includes(words))
   if (group.own && hubPick) {
     const order = Object.keys(kinds), at = p => order.indexOf(groupOf(p.manifest))
-    return `<div class="page-h1"><span data-raw>${html(group.label)}</span><span class="p-actions"><button class="btn btn-accent" onclick="hubPick=false;hubText='';render()">完成</button></span></div>
+    return `<div class="page-h1"><span data-raw>${html(group.label)}</span><span class="p-actions"><button class="btn" title="插件包、插件文件或音源脚本" onclick="pluginFile(${html(JSON.stringify(group.id))})">本地导入</button><button class="btn btn-accent" onclick="hubPick=false;hubText='';render()">完成</button></span></div>
       <p class="p-note" style="margin:-4px 0 16px">选择要放进这个分类的插件，可以在左边查找。插件仍在原来的分组，用法不变</p>
       <div class="p-pick">${found.sort((a, b) => at(a) - at(b)).map(p => { const on = group.plugins.includes(p.manifest.id)
         return `<button class="p-row ${on ? 'on' : ''}" aria-pressed="${on}" onclick="categoryCmd('put',${html(JSON.stringify({ id: group.id, plugin_id: p.manifest.id, on: !on }))})"><i>${on ? line('<path d="m5 12.500 4.500 4.500L19 7.500"/>') : ''}</i><span class="p-main"><strong>${html(p.manifest.name)}</strong><small>${html(placesOf(p.manifest.id)[0]?.label || '')}</small></span></button>` }).join('') || '<p class="p-note">没有找到这样的插件</p>'}</div>`
@@ -322,9 +356,10 @@ const hubHtml = (s, group) => {
   if (words) {
     return `<div class="page-h1"><span>查找插件</span></div><p class="p-note" style="margin:-4px 0 16px">${found.length ? `找到 ${found.length} 个插件` : '没有找到这样的插件'}</p><div class="p-grid">${found.map(rec => pluginCard(s, rec, kind(rec)?.exclusive)).join('')}</div>`
   }
-  const note = group.own ? '自己建的分类。插件同时也在原来的分组里，用法不变' : { source: '各平台可以逐个开关，音源脚本在「管理音源」里排序和测试', theme: '同一时间使用其中一个。编辑后保存，立即生效', font: '整个界面的字体，同一时间使用其中一个。导入的字体文件会成为这里的插件，也能用在桌面歌词上', language: '同一时间使用其中一个。编辑后保存，立即生效；没有译文的内容保持原样', layout: '同一时间使用其中一个。编辑后保存，立即生效', 'audio-engine': '同一时间使用其中一个' }[group.id] || '可以用 JavaScript 开发自己的插件。编辑后保存，立即生效'
+  const note = group.own ? '自己建的分类。插件同时也在原来的分组里，用法不变' : { source: '各平台可以逐个开关，音源脚本在「管理音源」里排序和测试', theme: '同一时间使用其中一个。编辑后保存，立即生效', font: '整个界面的字体，同一时间使用其中一个。导入的字体文件会成为这里的插件，也能用在桌面歌词上', language: '同一时间使用其中一个。编辑后保存，立即生效；没有译文的内容保持原样', layout: '同一时间使用其中一个。编辑后保存，立即生效', 'audio-engine': '同一时间使用其中一个', 'video-engine': '由谁解码插件里的视频，同一时间使用其中一个。浏览器里打开的网页始终由浏览器自己解码', 'video-player': '视频下方的控制条，同一时间使用其中一个。编辑后保存，正在放的视频立即换上' }[group.id] || '可以用 JavaScript 开发自己的插件。编辑后保存，立即生效'
   const members = s.plugins.filter(p => group.plugins.includes(p.manifest.id)).sort((a, b) => a.built_in - b.built_in)
-  const make = group.id === 'source' ? `<button class="btn btn-accent" onclick="setPage('sources')">管理音源</button>` : group.own ? `<button class="btn btn-accent" onclick="hubPick=true;render()">添加插件…</button><button class="btn" onclick="openCreate()">新建插件</button><button class="btn" title="更多" onclick="categoryMenu('${group.id}')">更多</button>` : group.id === 'font' ? '<button class="btn btn-accent" onclick="pickFont()">选择字体…</button><button class="btn" onclick="openGuide()">开发文档</button>' : '<button class="btn btn-accent" onclick="openCreate()">新建插件</button><button class="btn" onclick="openGuide()">开发文档</button>'
+  const local = `<button class="btn" title="插件包、插件文件或音源脚本" onclick="pluginFile(${html(JSON.stringify(group.id))})">本地导入</button>`
+  const make = group.id === 'source' ? `<button class="btn btn-accent" onclick="setPage('sources')">管理音源</button>${local}` : group.own ? `<button class="btn btn-accent" onclick="hubPick=true;render()">添加插件…</button><button class="btn" onclick="openCreate()">新建插件</button>${local}<button class="btn" title="更多" onclick="categoryMenu('${group.id}')">更多</button>` : group.id === 'font' ? `<button class="btn btn-accent" onclick="pickFont()">选择字体…</button>${local}<button class="btn" onclick="openGuide()">开发文档</button>` : `<button class="btn btn-accent" onclick="openCreate()">新建插件</button>${local}<button class="btn" onclick="openGuide()">开发文档</button>`
   return `<div class="page-h1"><span ${group.own ? 'data-raw' : ''}>${html(group.label)}</span><span class="p-actions">${make}${button('刷新', { cmd: 'reload-user-plugins' })}</span></div><p class="p-note" style="margin:-4px 0 16px">${note}</p>
     <div class="p-grid">${members.map(rec => pluginCard(s, rec, kind(rec)?.exclusive)).join('') || '<p class="p-note">这个分类里还没有插件</p>'}</div>`
 }
@@ -602,13 +637,68 @@ function lyricSteps() {
 function lyricTimes() {
   const at = snap.playback.lyric_offset_ms || 0, step = snap.options.lyric_step
   return [[`歌词提前 ${secs(step)} 秒`, () => moveLyric({ delta_ms: step })], [`歌词延后 ${secs(step)} 秒`, () => moveLyric({ delta_ms: -step })],
-    ['填写秒数…', async () => { const ms = typedSecs(await ask('歌词提前多少秒，延后填负数', secs(at), 'inputmode="decimal"')); if (ms !== null) moveLyric({ to_ms: ms }) }],
+    ['填写秒数…', typeLyricTime],
     ['恢复原来的时间', at ? () => moveLyric({ reset: true }) : null], null, ['每次移动多少', lyricSteps()]]
 }
-function lyricTimeMenu() {
+// On the time itself: one click types it, two put it back, the wheel moves it, the right button has the rest.
+async function typeLyricTime() {
+  const ms = typedSecs(await ask('歌词提前多少秒，延后填负数', secs(snap.playback.lyric_offset_ms || 0), 'inputmode="decimal"'))
+  if (ms !== null) moveLyric({ to_ms: ms })
+}
+let timeClick = 0, timeWheel = 0
+function lyricTimeClick() {
+  if (timeClick) { clearTimeout(timeClick); timeClick = 0; return moveLyric({ reset: true }) }
+  timeClick = setTimeout(() => { timeClick = 0; typeLyricTime() }, 280)
+}
+document.addEventListener('wheel', e => {
+  if (!e.target.closest?.('[data-lyric-time]') || !e.deltaY) return
+  e.preventDefault()
+  // Fingers send many small steps.
+  timeWheel = timeWheel * e.deltaY < 0 ? e.deltaY : timeWheel + e.deltaY * (e.deltaMode ? 40 : 1)
+  if (Math.abs(timeWheel) < 40) return
+  moveLyric({ delta_ms: Math.sign(-timeWheel) * snap.options.lyric_step }); timeWheel = 0
+}, { passive: false })
+document.addEventListener('contextmenu', e => {
+  if (!e.target.closest?.('[data-lyric-time]')) return
+  e.preventDefault()
   const at = snap.playback.lyric_offset_ms || 0
   menu(at ? `现在 ${secs(at, true)} 秒` : '歌词时间', lyricTimes(), { plain: true })
+})
+// The sizes of what runs by while singing along.
+function singSizes() {
+  const o = snap.options, sizes = (key, all) => [...new Set([...all, o[key]])].sort((a, b) => a - b).map(n => [n + '%', () => sendCmd(options({ [key]: n })), n === o[key]])
+  menu('大小', [['下方的字', sizes('sing_words', [60, 80, 100, 125, 150, 200, 250])], ['音高区高度', sizes('sing_band', [40, 60, 80, 100, 125, 150, 200])], ['上方的歌词', sizes('lyric_size', [70, 85, 100, 120, 140])]], { plain: true })
 }
+// Taking the voice out with a plugin of the user.
+const voiceAct = (op, args = {}) => ({ cmd: 'sing', action: { op, ...args } })
+const voicePlugin = path => sendCmd(voiceAct('plugin', { path }))
+const voiceScan = ['扫描电脑上的插件', () => sendCmd({ cmd: 'vst3', action: { op: 'scan' } })]
+function voiceMenu() {
+  const v = snap.sing.voice, any = snap.effects.plugins.some(p => !p.error)
+  if (!any) return menu(snap.effects.scanning ? '正在扫描插件…' : '还没有扫描过插件', snap.effects.scanning ? [] : [voiceScan], { plain: true })
+  if (!v.path) return pickVoice()
+  menu(v.name, [micHere() && ['打开插件界面', () => sendCmd(voiceAct('editor'))], ['换一个插件…', pickVoice], ['不用插件', () => voicePlugin('')], null, voiceScan].filter(it => it !== false), { plain: true })
+}
+/** All plugins, with a field to find one. */
+function pickVoice() {
+  const box = document.createElement('dialog')
+  box.className = 'pick ask'
+  box.innerHTML = `<form method="dialog"><strong>选一个能去掉人声的插件</strong><input class="p-input" autocomplete="off" placeholder="搜索名称、缩写、厂商或类型"><div class="pick-list"></div><div class="pick-end"><button class="btn" value="scan">重新扫描</button><button class="btn" value="">取消</button></div></form>`
+  const input = box.querySelector('input'), list = box.querySelector('.pick-list')
+  const show = () => {
+    const text = input.value.trim()
+    const found = snap.effects.plugins.filter(p => !p.error).map(p => [text ? fuzzy(text, p.name, p.vendor, p.category) : 0, p]).filter(([n]) => n < Infinity).sort((a, b) => a[0] - b[0])
+    list.innerHTML = found.map(([, p]) => `<button type="button" class="${p.path === snap.sing.voice.path ? 'on' : ''}" data-path="${html(p.path)}" data-raw><span>${html(p.name)}</span><small>${html(p.vendor)}</small></button>`).join('') || `<p class="p-note">${html(say('没有找到这样的插件'))}</p>`
+  }
+  input.oninput = show
+  input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); list.querySelector('button')?.click() } }
+  list.onclick = e => { const one = e.target.closest('button'); if (one) { box.close(); voicePlugin(one.dataset.path) } }
+  box.onclick = e => { if (e.target === box) box.close() }
+  box.onclose = () => { box.remove(); if (box.returnValue === 'scan') voiceScan[1]() }
+  document.body.append(box); show(); box.showModal(); if (!small()) input.focus()
+}
+const voiceKeys = v => !v.enabled ? '' : !v.path ? '<button class="btn" title="用 VST3 插件去掉原唱，音高也听得更准" onclick="voiceMenu()">消音 ▾</button>'
+  : `<button class="btn ${v.on ? 'on' : ''}" title="去掉原唱，只留伴奏" data-cmd="${html(JSON.stringify(voiceAct('voice', { on: !v.on })))}">消音</button><button class="btn voice-pick" title="插件界面、换插件" onclick="voiceMenu()"><span data-raw>${html(v.name)}</span> ▾</button>`
 const recordTime = r => {
   const t = r.started ? Math.max(0, Math.floor((Date.now() - r.started) / 1000)) : 0, two = n => String(n).padStart(2, '0')
   return t < 3600 ? `${Math.floor(t / 60)}:${two(t % 60)}` : `${Math.floor(t / 3600)}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`
@@ -647,9 +737,9 @@ const singKeys = s => {
   const mic = `<button class="btn ${Voice.on() ? 'on' : ''}" title="把你唱的音高画在下方，不会录音" onclick="${Voice.on() ? 'Voice.stop();render()' : 'Voice.start().then(render)'}">麦克风音高</button>${s.record.enabled && micHere() ? '' : Voice.on() ? `<button class="btn mic-pick" title="选择麦克风" aria-label="选择麦克风" onclick="Voice.pick()">${micMeter}<span>▾</span></button>` : ''}`
   // One microphone for both, so its name is always there.
   const which = !s.record.enabled || !micHere() ? '' : `<button class="btn mic-pick" title="麦克风：录音和音高都用这一个" onclick="micMenu()">${micMeter}<span data-raw>${html(micName(s.record))}</span> ▾</button>`
-  const state = s.sing.busy ? '正在听音高…' : s.sing.error || (s.sing.heard ? '音高由程序听出，仅供参考' : s.sing.lines.length ? '歌曲缓冲完后显示音高' : '')
+  const v = s.sing.voice, state = s.effects.scanning && !v.path ? `正在扫描插件 ${s.effects.scanning}` : v.on && v.state ? v.state : s.sing.busy ? '正在听音高…' : s.sing.error || (s.sing.heard ? '音高由程序听出，仅供参考' : s.sing.lines.length ? '歌曲缓冲完后显示音高' : '')
   const tape = !s.record.enabled ? '' : `<button class="btn ${s.record.on ? 'on' : ''}" title="在运行播放器的设备上录音，保存位置在「设置」里" data-cmd="${html(JSON.stringify(recordAct('toggle')))}">${s.record.on ? `<span>停止</span> <span data-recording data-raw>${recordTime(s.record)}</span>` : '录音'}</button>${s.record.on ? '' : `<button class="btn" title="选择录什么" onclick="recordMenu()">${RECORDS.find(r => r[0] === s.record.settings.what)?.[1] || ''} ▾</button>`}`
-  return `<div class="sing-keys">${tune}${which}${mic}${tape}${s.playback.current_track ? '<button class="btn" onclick="findBacking()">找伴奏</button>' : ''}<small>${html(state)}</small></div>`
+  return `<div class="sing-keys">${tune}${voiceKeys(v)}${which}${mic}${tape}${s.playback.current_track ? '<button class="btn" onclick="findBacking()">找伴奏</button>' : ''}<button class="btn" title="字和音高区的大小" onclick="singSizes()">大小 ▾</button><small class="${v.on && v.trouble ? 'trouble' : ''}">${html(state)}</small></div>`
 }
 // The lyrics page on the whole screen. All of the page goes there, so that messages, the list and the
 // menus are seen as well, with a bar of its own for the player: the user may have taken parts out of the other.
@@ -657,7 +747,7 @@ const full = { on: false, wide: false, moved: 0, left: 0, held: null, sought: 0,
 const fullBar = () => document.getElementById('fullBar')
 const fullLyrics = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => toast('无法全屏'))
 document.addEventListener('fullscreenchange', () => {
-  const on = !!document.fullscreenElement && page === 'lyrics'
+  const on = document.fullscreenElement === document.documentElement && page === 'lyrics'
   if (on === full.on || !snap) return
   // A picture fills the screen at first, the lyrics can be put beside it.
   if (on) { full.wide = film.wide; film.wide = true } else { film.wide = full.wide; full.left = performance.now() }
@@ -691,7 +781,8 @@ const speedItems = () => [...new Set([50, 75, 100, 110, 125, 150, 175, 200, snap
 const fullSpeeds = () => menu('播放速度', speedItems())
 const fullModes = () => menu('播放模式', snap.playback_modes.map((m, i) => [m, () => sendCmd({ cmd: 'set-playback-mode', index: i }), i === snap.playback.active_mode_idx]))
 function fullDraw() {
-  if (document.fullscreenElement && page !== 'lyrics') return void document.exitFullscreen().catch(() => {})
+  // Lyrics own the document element. A plugin iframe controls its own fullscreen session.
+  if (document.fullscreenElement === document.documentElement && page !== 'lyrics') return void document.exitFullscreen().catch(() => {})
   const bar = fullBar()
   if (bar.hidden === full.on) bar.hidden = !full.on
   if (!full.on) return
@@ -757,7 +848,7 @@ function playFrame() {
   const o = snap.options, at = lyricTime(), lines = snap.lyrics_lines, p = snap.playback
   if (viewNow() === 'sing') {
     const score = Voice.score()
-    const { wait } = Sing.draw(canvas, snap.sing.lines, lines, { at, scale: Math.min(1.4, o.lyric_size / 100), accent: lightAccent(), still: !o.animations, voice: Voice.on() ? Voice.trace : null, note: score === null ? '' : say(`音准 ${score}%`) })
+    const { wait } = Sing.draw(canvas, snap.sing.lines, lines, { at, scale: Math.min(1.4, o.lyric_size / 100), accent: lightAccent(), still: !o.animations, words: o.sing_words / 100, tall: o.sing_band / 100, voice: Voice.on() ? Voice.trace : null, note: score === null ? '' : say(`音准 ${score}%`) })
     if (p.playing) playTimer = wait ? setTimeout(playFrame, wait) : requestAnimationFrame(playFrame)
     return
   }
@@ -1475,7 +1566,9 @@ const SETTINGS = {
   play(s) {
     const p = s.playback, scripts = s.sources.scripts, o = s.options, flag = optionFlag(s)
     const number = (key, items) => choose(o[key], items, options(), 'action.settings.' + key).replace('data-send', 'data-number data-send')
-    const engines = s.plugins.filter(x => x.manifest.group === 'audio-engine' && (!x.manifest.platforms?.length || x.manifest.platforms.includes(s.system)))
+    const of = group => s.plugins.filter(x => x.manifest.group === group && (!x.manifest.platforms?.length || x.manifest.platforms.includes(s.system)))
+    const engines = of('audio-engine'), videos = of('video-engine'), players = of('video-player')
+    const pick = (all, use) => `<select class="tb-select" onchange="${use}(this.value,this)">${all.map(x => `<option value="${html(x.manifest.id)}" ${x.active ? 'selected' : ''}>${html(x.manifest.name)}</option>`).join('')}</select>`
     return group('声音', [
       row('播放引擎', `<select class="tb-select" onchange="useEngine(this.value,this)">${engines.map(x => `<option value="${html(x.manifest.id)}" ${x.active ? 'selected' : ''}>${html(x.manifest.name)}</option>`).join('')}</select>`),
       !onPhone() && mpvRow(s.mpv),
@@ -1490,6 +1583,9 @@ const SETTINGS = {
       row('启动参数', entry(o.mpv_args.join(' '), '--audio-buffer=0.5', options(), 'action.settings.mpv_args').replace('data-send', 'data-words data-send'), '用空格分开，只接受声音输出和缓冲相关的参数'),
       inApp ? row('程序位置', (o.mpv_path ? button('自动查找', options({ mpv_path: '' })) : '') + '<button class="btn" onclick="findMpv()">选择…</button>', o.mpv_path || p.engine_note || '自动找到的 MPV')
         : row('程序位置', `<span class="p-note">${html(o.mpv_path || '自动查找')}</span>`, '为了安全，只能在运行 LX Music 的电脑的应用窗口里选择'),
+    ]) : '') + (videos.length + players.length > 2 ? group('视频', [
+      videos.length > 1 && row('视频引擎', pick(videos, 'useVideo'), '由谁解码插件里的视频。画面都在播放器的窗口里'),
+      players.length > 1 && row('视频播放器', pick(players, 'usePlugin'), '视频下方的控制条'),
     ]) : '') + group('播放', [
       row('播放模式', choose(p.active_mode_idx, s.playback_modes.map((m, i) => [i, m]), { cmd: 'set-playback-mode' }, 'index').replace('data-send', 'data-number data-send')),
       row('播放速度', `<select class="tb-select" onchange="setSpeedWebAware(+this.value)">${[...new Set([50, 75, 100, 110, 125, 150, 175, 200, p.speed_percent])].sort((a, b) => a - b).map(v => `<option value="${v}" ${v === p.speed_percent ? 'selected' : ''}>${(v / 100).toFixed(2)}x</option>`).join('')}</select>`),
@@ -1512,7 +1608,7 @@ const SETTINGS = {
   look(s) {
     const flag = optionFlag(s)
     const spoken = s.plugins.filter(p => p.manifest.group === 'language')
-    return themeSettings(s) + phoneSettings(s) + (onPhone() ? '' : group('布局', [row('调整布局', '<button class="btn" onclick="toggleArrange()">开始</button>', '拖动界面上的部件，松开就保存。可以存成多套预设')])) + group('文字', [row('字体', fontButton(s.theme.font), '可以选已安装的任意字体，也可以导入字体文件，导入的字体是插件'), row('界面语言', choose(spoken.find(p => p.active)?.manifest.id, spoken.map(p => [p.manifest.id, p.manifest.name]), { cmd: 'activate-plugin' }, 'plugin_id')), flag('动画', 'animations', '关闭后页面直接到位，也更省电')]) + group('歌词', [row('歌词页字号', range(s.options.lyric_size, 70, 200, '%', options(), 'action.settings.lyric_size')), row('显示方式', choose(s.options.lyric_view, VIEWS, options(), 'action.settings.lyric_view'), '滚动显示整首歌词，其余三种每次演一句'), flag('火花', 'lyric_sparks', '每个字唱出时向四周散开，滚动时不显示'), row('对齐', choose(s.options.lyric_align, [['left', '靠左'], ['center', '居中'], ['right', '靠右']], options(), 'action.settings.lyric_align')), flag('逐字点亮', 'lyric_words', '关闭后整行一起点亮'), row('歌词时间每次移动', `<button class="btn" onclick="menu('每次移动多少', lyricSteps(), { plain: true })">${secs(s.options.lyric_step)} 秒</button>`, '歌词页调整时间的按钮每按一次，歌词提前或延后多少'), flag('显示繁体字', 'traditional'), flag('罗马音放在译文上方', 'swap_lyrics'),
+    return themeSettings(s) + phoneSettings(s) + (onPhone() ? '' : group('布局', [row('调整布局', '<button class="btn" onclick="toggleArrange()">开始</button>', '拖动界面上的部件，松开就保存。可以存成多套预设')])) + group('文字', [row('字体', fontButton(s.theme.font), '可以选已安装的任意字体，也可以导入字体文件，导入的字体是插件'), row('界面语言', choose(spoken.find(p => p.active)?.manifest.id, spoken.map(p => [p.manifest.id, p.manifest.name]), { cmd: 'activate-plugin' }, 'plugin_id')), flag('动画', 'animations', '关闭后页面直接到位，也更省电')]) + group('歌词', [row('歌词页字号', range(s.options.lyric_size, 70, 200, '%', options(), 'action.settings.lyric_size')), row('显示方式', choose(s.options.lyric_view, VIEWS, options(), 'action.settings.lyric_view'), '滚动显示整首歌词，其余三种每次演一句'), flag('火花', 'lyric_sparks', '每个字唱出时向四周散开，滚动时不显示'), row('K 歌下方的字', range(s.options.sing_words, 60, 250, '%', options(), 'action.settings.sing_words'), '音高条下面那排字，直播歌词也用这个大小'), row('音高区高度', range(s.options.sing_band, 40, 200, '%', options(), 'action.settings.sing_band'), 'K 歌和直播歌词里音高条占的高度'), row('对齐', choose(s.options.lyric_align, [['left', '靠左'], ['center', '居中'], ['right', '靠右']], options(), 'action.settings.lyric_align')), flag('逐字点亮', 'lyric_words', '关闭后整行一起点亮'), row('歌词时间每次移动', `<button class="btn" onclick="menu('每次移动多少', lyricSteps(), { plain: true })">${secs(s.options.lyric_step)} 秒</button>`, '歌词页调整时间的按钮每按一次，歌词提前或延后多少'), flag('显示繁体字', 'traditional'), flag('罗马音放在译文上方', 'swap_lyrics'),
       row('频谱', toggle(pluginOn('lyrics.visualizer'), { cmd: 'toggle-plugin', plugin_id: 'lyrics.visualizer' }, 'on'), '在歌词页随音乐起伏')])
       + (!hasWindow() ? '' : group('Windows 窗口', [startIn(s), flag('启动时全屏显示歌词', 'start_full'), flag('关闭窗口时收到托盘', 'close_to_tray', '继续在后台播放，从托盘图标打开或退出'), row('托盘图标', choose(s.options.tray_icon, [['app', '软件图标'], ['origin', '原版绿色'], ['white', '白色'], ['black', '黑色'], ['auto', '跟随系统深浅']], options(), 'action.settings.tray_icon')), flag('在任务栏图标上显示进度', 'taskbar_progress'), flag('在系统媒体面板中显示', 'media_card')]))
       + (s.system !== 'macos' ? '' : !hasDesk() ? group('启动', [startIn(s)]) : group('Mac 应用', [startIn(s), flag('启动时全屏显示歌词', 'start_full', '用应用窗口启动时'),
@@ -1542,6 +1638,7 @@ const SETTINGS = {
       row('字号', range(d.size, 12, 96, '', ...set('size'))), row('行距', range(d.gap, 0, 80, '', ...set('gap'))), row('不透明度', range(d.opacity, 10, 100, '%', ...set('opacity'))),
       color('已唱颜色', 'played'), color('未唱颜色', 'color'), color('阴影颜色', 'shadow'),
     ]) + group('直播', [
+      row('下方的字', range(s.options.sing_words, 60, 250, '%', options(), 'action.settings.sing_words'), '音高条下面那排字'), row('音高区高度', range(s.options.sing_band, 40, 200, '%', options(), 'action.settings.sing_band')),
       row('背景', choose(back, [...BACKDROPS, [ready ? '#202020' : back, '自定义']], ...set('backdrop')) + (ready ? '' : `<input type="color" value="${back}" ${send(...set('backdrop'))}>`), '录屏软件抠像时选一种纯色。显示方式选「直播」时，窗口可以被录屏软件找到'),
       row('OBS 浏览器源', `<button class="btn" onclick="copyLive()">复制地址</button>`, '在 OBS 里添加「浏览器」来源并填入地址，背景透明，不用显示歌词窗口。字体、字号和颜色跟随上面的设置'),
     ]) + recordGroup(s) + group('窗口', [
@@ -1631,6 +1728,7 @@ function updateRows(s) {
     row('软件更新', act, note), ['found', 'loading', 'ready'].includes(u.state) && u.notes && row('更新内容', '', u.notes.replace(/\n/g, ' · ')),
     row('有新版本时', choose(s.options.update, u.kind && u.kind !== 'android' ? [['auto', '自动下载，退出时装好'], ['tell', '只提醒'], ['off', '不检查']] : [...(u.kind ? [['auto', '自动下载']] : []), ['tell', '提醒我'], ['off', '不检查']], options(), 'action.settings.update'), '安装包走插件市场的下载线路，国内国外都能下。核对过签名和校验值才会安装'),
     pluginOn('integration.plugin-market') && row('插件有新版本时', button('检查', { cmd: 'market', action: { op: 'check' } }) + choose(s.options.plugin_update, PLUGIN_NEWS, options(), 'action.settings.plugin_update'), '每 12 小时在插件市场查一次。新版本要更多权限时，总会先问你'),
+    pluginOn('source.lx-sandbox') && row('音源有新版本时', button('检查', { cmd: 'sources', action: { op: 'check' } }) + choose(s.options.source_update, PLUGIN_NEWS, options(), 'action.settings.source_update'), '每 12 小时到导入音源的网址查一次。音源的服务器说脚本太旧时，马上查'),
     pluginOn('integration.plugin-market') && row('下载线路', '<button class="btn" onclick="openLines()">管理…</button>', 'GitHub 连不上时换用的镜像站，可以自己添加和测速'),
   ]
 }
@@ -1739,7 +1837,7 @@ const PAGES = {
     const i = cur ? Math.max(0, s.tracks.findIndex(t => t.id === cur.id)) : 0
     const art = playingArt(cur, i)
     const on = (label, state, cmd) => button(label, cmd, { cls: state ? 'on' : '' })
-    const step = s.options.lyric_step, move = (label, delta_ms) => button(label, { cmd: 'adjust-lyric-offset', delta_ms }, { cls: `join ${delta_ms < 0 ? 'first' : 'last'}` })
+    const step = s.options.lyric_step, move = (label, delta_ms) => button(label, { cmd: 'adjust-lyric-offset', delta_ms }, { cls: `join ${delta_ms < 0 ? 'first' : 'last'}` }).replace('<button', `<button data-lyric-time title="${delta_ms < 0 ? '歌词延后' : '歌词提前'}，也可以滚动滚轮"`)
     const talk = s.comments
     const lines = s.lyrics_lines.map(l => `<div class="lyr-line" data-cmd="${html(JSON.stringify({ cmd: 'seek-ms', position_ms: Math.max(0, l.time_ms - p.lyric_offset_ms) }))}">${lyricWords(l)}${
       (s.options.swap_lyrics ? ['roman', 'translation'] : ['translation', 'roman']).map(k => p['show_' + k] && l[k] ? `<small>${html(l[k])}</small>` : '').join('')}</div>`).join('')
@@ -1751,7 +1849,7 @@ const PAGES = {
       <div class="lyr-top">${compact() ? `<button class="lyr-icon" aria-label="收起" onclick="toggleLyricsStage()">${line('<path d="m5.500 9 6.500 6.500L18.500 9"/>')}</button><span></span>${
         talk.open ? button('完成', { cmd: 'comments', action: { op: 'close' } }) : keyTag(s.song_key, 'lyr-tune')}<button class="lyr-icon" aria-label="更多" onclick="playingMenu()">${line('<path d="M5 12h.01M12 12h.01M19 12h.01"/>')}</button>` : `<button class="btn" title="收起" aria-label="收起" onclick="toggleLyricsStage()" style="width:34px;padding:0;display:grid;place-items:center">${line('<path d="m5.500 9 6.500 6.500L18.500 9"/>')}</button><span></span>
         ${talk.enabled ? on('评论', talk.open, { cmd: 'comments', action: { op: talk.open ? 'close' : 'open' } }) : ''}${picture && s.video.qualities.length > 1 ? `<button class="btn" title="画质" onclick="filmQuality()">${html(s.video.quality || '画质')}</button>` : ''}${s.video.enabled && s.video.available ? `<button class="btn ${picture ? 'on' : ''}" title="${picture ? '只听声音' : '看这首歌的视频，声音不会断'}" onclick="showFilm(${!picture})">视频</button>` : ''}${cur && find.enabled ? on('换歌词', find.open && !talk.open, finderAct(find.open ? 'close' : 'open')) : ''}${choose(view, views(), options(), 'action.settings.lyric_view').replace('<select', '<select aria-label="显示方式"')}${on('译文', p.show_translation, { cmd: 'toggle-lyric-translation' })}${on('罗马音', p.show_roman, { cmd: 'toggle-lyric-roman' })}
-        ${move('-' + secs(step), -step)}<button class="btn join ${p.lyric_offset_ms ? 'on' : ''}" title="歌词时间：填写秒数，或选择每次移动多少" onclick="lyricTimeMenu()">${p.lyric_offset_ms ? secs(p.lyric_offset_ms, true) + ' 秒' : '时间'}</button>${move('+' + secs(step), step)}${document.fullscreenEnabled ? '<button class="btn" onclick="fullLyrics()">' + (full.on ? '退出全屏' : '全屏') + '</button>' : ''}`}</div>
+        ${move('-' + secs(step), -step)}<button class="btn join ${p.lyric_offset_ms ? 'on' : ''}" data-lyric-time title="单击填写秒数，双击复原，滚轮调整，右键选择每次移动多少" onclick="lyricTimeClick()">${p.lyric_offset_ms ? secs(p.lyric_offset_ms, true) + ' 秒' : '时间'}</button>${move('+' + secs(step), step)}${document.fullscreenEnabled ? '<button class="btn" onclick="fullLyrics()">' + (full.on ? '退出全屏' : '全屏') + '</button>' : ''}`}</div>
       <div class="lyr-body"><div class="lyr-song">${picture ? `<div class="lyr-film" style="background:${html(art)};aspect-ratio:${film.ratio || 16 / 9}" title="${full.on ? '' : film.wide ? '显示歌词' : '放大画面'}" onclick="filmClick(event)"></div>` : `<div class="lyr-art" aria-label="封面" style="background:${html(art)}" onclick="toggleLyricsStage()"></div>`}
         <strong>${html(cur ? cur.title : 'LX Music')}</strong><small>${html(cur ? [cur.artist, cur.album].filter(Boolean).join(' — ') : '还没有播放歌曲')}</small>${compact() ? '' : keyTag(s.song_key)}${pluginOn('lyrics.visualizer') ? '<canvas class="lyr-bars"></canvas>' : ''}</div>${right}${nowKeys(p)}</div></div>`
   },
@@ -1770,17 +1868,18 @@ const PAGES = {
         ${button(x.enabled ? '停用' : '启用', { cmd: 'toggle-plugin', plugin_id: x.id }, { cls: x.enabled ? '' : 'btn-accent' })}</div></div>
       ${x.platforms.length || x.local ? `<div class="p-actions">${x.platforms.map(p => `<span class="p-chip" title="${html(p.qualities.join('、'))}">${html(p.label)} <b>${html(p.qualities[0])}</b></span>`).join('')}${x.local ? '<span class="p-chip">本地歌曲 <b>歌词封面</b></span>' : ''}</div>`
         : `<span class="p-note">${html(x.description)}</span>`}
-      ${x.update !== null ? `<div class="set-row"><span style="color:var(--accent)">新版本：${html(x.update || '作者发布了新版本')}</span>${/^https?:/.test(x.update_url) ? `<a class="btn" href="${html(x.update_url)}" target="_blank" rel="noreferrer noopener">打开链接</a>` : ''}</div>` : ''}
+      ${x.note ? `<div class="set-row"><span style="color:var(--accent)">${html(x.note)}</span>${{ update: button('更新', act('update', { id: x.id }), { cls: 'btn-accent' }), check: button('检查更新', act('check', { id: x.id })), address: sourceFrom(x),
+        open: `<a class="btn" href="${html(x.update_url)}" target="_blank" rel="noreferrer noopener">打开链接</a>` }[x.remedy] || ''}</div>` : ''}
       <details><summary class="p-note">更多</summary><div class="p-actions" style="margin-top:8px">
         ${x.enabled ? button(x.id === first ? '不再优先使用' : '优先使用', { cmd: 'set-active-lx-source', source_id: x.id === first ? 'auto' : x.id }) + button('立即启动', act('start', { id: x.id })) : ''}
         ${button(x.alerts ? '不再提醒新版本' : '有新版本时提醒', act('alerts', { id: x.id, enabled: !x.alerts }))}
         <button class="btn" onclick="saveFile('what=source&id=${encodeURIComponent(x.id)}')">导出脚本…</button>
         <button class="btn" onclick="savePlugin(${html(JSON.stringify(x.id))})">打包成文件</button><button class="btn" onclick="marketSubmit(${html(JSON.stringify(x.id))})">提交到插件市场…</button>
-        ${x.url ? button('重新下载', { cmd: 'import-lx-source-online', url: x.url }) : ''}
+        ${x.url && x.remedy !== 'check' ? button('检查更新', act('check', { id: x.id })) : ''}${x.remedy === 'address' ? '' : sourceFrom(x)}
         ${onPhone() ? '' : button('打开所在位置', { cmd: 'reveal-plugin', plugin_id: x.id })}
         ${button('删除', { cmd: 'remove-user-plugin', plugin_id: x.id }, { ask: `删除音源「${x.name}」？脚本会移到插件目录的 .removed 文件夹。` })}</div></details></div>`
     const imports = '<button class="btn btn-accent" onclick="openOnlineModal()">从链接导入</button><button class="btn" onclick="triggerPickLxJs()">从文件导入</button>'
-    const top = heading('音源', '从上往下依次询问，用第一个给出地址的', imports)
+    const top = heading('音源', '从上往下依次询问，用第一个给出地址的', (d.scripts.some(x => x.url && x.enabled) ? button('检查更新', act('check')) : '') + imports)
     if (!d.scripts.length) return top + '<div class="set-card p-hero"><strong>还没有自定义音源</strong><span class="p-note">导入落雪音源脚本（.js）后，可以播放各平台的完整歌曲。没有音源时只能播放免费歌曲和本地音乐。</span></div>'
     const t = d.test
     sourceWords ??= { ...t.words }

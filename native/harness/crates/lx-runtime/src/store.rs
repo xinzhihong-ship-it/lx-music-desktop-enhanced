@@ -2,10 +2,11 @@ use crate::{
     library::{List, Song, Source},
     Result,
 };
-use crate::lists::{info_of, same_origin, Origin};
+use crate::lists::{info_of, same_origin, same_song, Origin};
 use crate::sync::data::{track_id, Lists, Track, UserList};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -16,6 +17,8 @@ pub const HISTORY: &str = "history";
 pub const QUEUE: &str = "queue";
 /// "试听列表" of the original application.
 pub const TRIAL: &str = "default";
+/// Lists that fill themselves while listening. A song of one platform is in them once, whatever ids it has there.
+const ONCE: [&str; 2] = [TRIAL, HISTORY];
 const SYSTEM: [&str; 4] = [LOVE, HISTORY, QUEUE, TRIAL];
 
 pub fn is_system(id: &str) -> bool {
@@ -133,6 +136,7 @@ impl Store {
        validator TEXT,filename TEXT,note TEXT NOT NULL DEFAULT '');")?;
         upgrade(&db)?;
         repair_ids(&db)?;
+        join_doubles(&db)?;
         // After the ids, which the first of these columns repeats.
         if db.prepare("SELECT track FROM transfers").is_err() {
             db.execute_batch("ALTER TABLE transfers ADD COLUMN track TEXT NOT NULL DEFAULT '';
@@ -209,7 +213,8 @@ impl Store {
     pub fn place(&self, id: &str, songs: &[Song], first: bool) -> Result<usize> {
         let lock = writing();
         let tx = self.change()?;
-        let mut n = 0;
+        let (mut n, mut joined) = (0, false);
+        let mut there = if ONCE.contains(&id) { same_songs(&tx, id)? } else { HashMap::new() };
         let lowest: i64 = tx.query_row("SELECT coalesce(min(seq),1) FROM tracks", [], |r| r.get(0))?;
         for (i, song) in songs.iter().enumerate() {
             let mut s = song.clone();
@@ -227,14 +232,34 @@ impl Store {
                     params![id, s.key()],
                 )?;
             }
+            let mark = same_song(&s).filter(|_| ONCE.contains(&id));
+            if let Some(mut rows) = mark.as_ref().and_then(|m| there.remove(m)) {
+                // The newest entry of a song is the one to keep: in the place of the earlier one, or on top of the played ones.
+                let stays = rows.iter().position(|r| r.1 == s.key()).unwrap_or(0);
+                let (place, key) = rows.remove(stays);
+                for (seq, _) in &rows {
+                    joined |= tx.execute("DELETE FROM tracks WHERE seq=?1", [seq])? > 0;
+                }
+                if id == HISTORY {
+                    tx.execute("DELETE FROM tracks WHERE seq=?1", [place])?;
+                } else {
+                    if key != s.key() {
+                        tx.execute("UPDATE tracks SET identity=?2,song=?3,info=NULL WHERE seq=?1", params![place, s.key(), serde_json::to_string(&s)?])?;
+                        joined = true;
+                    }
+                    there.extend(mark.map(|m| (m, vec![(place, s.key())])));
+                    continue;
+                }
+            }
             let seq = first.then(|| lowest - (songs.len() - i) as i64);
             n+=tx.execute("INSERT INTO tracks(seq,album,identity,song) VALUES(?4,?1,?2,?3) ON CONFLICT(album,identity) DO NOTHING",params![id,s.key(),serde_json::to_string(&s)?,seq])?;
+            there.extend(mark.map(|m| (m, vec![(tx.last_insert_rowid(), s.key())])));
         }
         if id == HISTORY {
             tx.execute("DELETE FROM tracks WHERE album=?1 AND seq IN (SELECT seq FROM tracks WHERE album=?1 ORDER BY seq DESC LIMIT -1 OFFSET 1000)",[id])?;
         }
         tx.commit()?;
-        if n > 0 {
+        if n > 0 || joined {
             lock.touched(id);
         }
         Ok(n)
@@ -529,6 +554,39 @@ fn repair_ids(db: &Connection) -> Result<()> {
     tx.commit()?;
     Ok(())
 }
+/// The entries of every song in a list, by what is the same for them: place and key, from the top of the table.
+fn same_songs(db: &Connection, id: &str) -> Result<HashMap<String, Vec<(i64, String)>>> {
+    let mut stmt = db.prepare("SELECT seq,identity,song FROM tracks WHERE album=?1 ORDER BY seq")?;
+    let mut rows = stmt.query([id])?;
+    let mut all: HashMap<String, Vec<(i64, String)>> = HashMap::new();
+    while let Some(r) = rows.next()? {
+        if let Some(mark) = serde_json::from_str(&r.get::<_, String>(2)?).ok().as_ref().and_then(same_song) {
+            all.entry(mark).or_default().push((r.get(0)?, r.get(1)?));
+        }
+    }
+    Ok(all)
+}
+/// Once per library: earlier versions kept every id of a song in the lists that should have it once.
+fn join_doubles(db: &Connection) -> Result<()> {
+    if db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? >= 2 {
+        return Ok(());
+    }
+    let tx = change(db)?;
+    for id in ONCE {
+        for mut rows in same_songs(&tx, id)?.into_values() {
+            // What stands first on the screen stays. The played songs are shown from the end.
+            if id == HISTORY {
+                rows.reverse();
+            }
+            for (seq, _) in &rows[1..] {
+                tx.execute("DELETE FROM tracks WHERE seq=?1", [seq])?;
+            }
+        }
+    }
+    tx.pragma_update(None, "user_version", 2)?;
+    tx.commit()?;
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
@@ -634,6 +692,41 @@ mod tests {
         assert_eq!(ids(&id), [1, 2]);
         assert_eq!(db.remove_keys(&id, &["id:wy_1".into()]).unwrap(), 1);
         assert_eq!(ids(&id), [2]);
+    }
+    #[test]
+    fn one_song_of_a_platform_is_there_once() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        let song = |id: &str, name: &str, singer: &str| Song::from_info(json!({"id":id,"name":name,"singer":singer,"source":&id[..2],"meta":{"songId":&id[3..]}})).unwrap();
+        let ids = |list: &str| db.entries(list).unwrap().iter().map(|e| track_id(&e.2).to_string()).collect::<Vec<_>>();
+        let (first, second) = (song("kg_1", "折枝花满衣", "泽典"), song("kg_2", "折枝花满衣 ", "泽典"));
+        let rest = [song("tx_1", "折枝花满衣", "泽典"), song("kg_3", "折枝花满衣 (Live)", "泽典"), song("kg_4", "折枝花满衣", "别人")];
+        db.set("add_first", "false").unwrap();
+        // Other platforms, versions and singers are other songs. The newer entry takes the place of the earlier one.
+        assert_eq!(db.add(TRIAL, &[&[first.clone()], &rest[..]].concat()).unwrap(), 4);
+        let before = revision();
+        assert_eq!(db.add(TRIAL, std::slice::from_ref(&second)).unwrap(), 0);
+        assert!(revision() > before);
+        assert_eq!(ids(TRIAL), ["kg_2", "tx_1", "kg_3", "kg_4"]);
+        assert_eq!(db.add(TRIAL, std::slice::from_ref(&second)).unwrap(), 0);
+        assert_eq!(db.keys(TRIAL, "").unwrap().len(), 4);
+        for s in [&first, &rest[0], &second, &rest[0]] {
+            db.add(HISTORY, std::slice::from_ref(s)).unwrap();
+        }
+        assert_eq!(db.keys(HISTORY, "").unwrap(), ["id:tx_1", "id:kg_2"]);
+        // Without a singer nobody knows whether it is the same.
+        assert_eq!(db.add(TRIAL, &[song("kg_8", "无题", ""), song("kg_9", "无题", "")]).unwrap(), 2);
+        db.remove_keys(TRIAL, &["id:kg_8".into(), "id:kg_9".into()]).unwrap();
+        // In the lists somebody makes, both may stay.
+        assert_eq!(db.add(LOVE, &[first.clone(), second.clone()]).unwrap(), 2);
+        // A library of an earlier version.
+        for (list, s) in [(TRIAL, &first), (HISTORY, &first), (HISTORY, &rest[1])] {
+            db.0.execute("INSERT INTO tracks(album,identity,song) VALUES(?1,?2,?3)", params![list, s.key(), serde_json::to_string(s).unwrap()]).unwrap();
+        }
+        db.0.pragma_update(None, "user_version", 1).unwrap();
+        join_doubles(&db.0).unwrap();
+        assert_eq!(ids(TRIAL), ["kg_2", "tx_1", "kg_3", "kg_4"]);
+        assert_eq!(db.keys(HISTORY, "").unwrap(), ["id:kg_3", "id:kg_1", "id:tx_1"]);
+        assert_eq!(db.keys(LOVE, "").unwrap().len(), 2);
     }
     #[test]
     fn shared_lists_round_trip() {

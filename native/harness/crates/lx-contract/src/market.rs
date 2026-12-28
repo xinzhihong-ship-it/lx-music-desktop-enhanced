@@ -22,6 +22,9 @@ pub struct MarketItem {
     pub size: u64,
     /// The day of this version.
     pub updated: String,
+    /// Optional marketplace-wide package counts. Missing is distinct from zero.
+    pub downloads: Option<u64>,
+    pub downloads_7d: Option<u64>,
     /// What is new in it.
     pub news: String,
     pub homepage: String,
@@ -85,6 +88,21 @@ pub struct ArrivedDto {
     pub size: u64,
     pub files: usize,
     pub plugins: Vec<ArrivedPluginDto>,
+    /// What is unusual about it, such as a whole program inside.
+    #[serde(default)]
+    pub notes: Vec<String>,
+}
+/// What the maker of a plugin should know before it is given to others.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PluginCheck {
+    /// It does not work like this.
+    pub problems: Vec<String>,
+    /// It works, but it could be better.
+    pub advice: Vec<String>,
+    pub active: bool,
+    /// Bytes of all files, and how many there are.
+    pub size: u64,
+    pub files: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -98,6 +116,8 @@ pub struct MarketDto {
     pub state: String,
     pub error: String,
     pub items: Shared<MarketEntryDto>,
+    /// A market without counters uses only downloads verified on this device.
+    pub local_stats: bool,
     pub updates: usize,
     /// The plugin that is fetched now, or the address of a package.
     pub busy: String,

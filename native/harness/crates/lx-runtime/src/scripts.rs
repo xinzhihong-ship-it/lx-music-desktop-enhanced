@@ -85,11 +85,11 @@ pub fn is_secret(cmd: &Value) -> bool {
     }
 }
 /// Playing, lists and lyrics. Nothing here reads or writes files the user did not name.
-const USUAL: [&str; 40] = [
+const USUAL: [&str; 41] = [
     "toggle-play", "play-all", "next-track", "prev-track", "seek", "seek-ms", "set-volume", "set-muted", "set-playback-mode", "set-speed", "set-sleep-timer",
     "play-track", "search-online", "open-playlist", "open-chart", "open-songlist", "load-related", "toggle-like", "add-to-play-queue", "add-track-to-playlist",
     "create-playlist", "toggle-lyric-translation", "toggle-lyric-roman", "toggle-desktop-lyrics", "adjust-lyric-offset", "set-eq-preset", "lists", "sound",
-    "queue", "plaza", "comments", "lyric-finder", "song-key", "desktop-lyric", "search", "video", "filter-current-playlist", "set-preferred-quality", "open-link", "recognize",
+    "queue", "plaza", "comments", "lyric-finder", "song-key", "desktop-lyric", "search", "video", "filter-current-playlist", "set-preferred-quality", "open-link", "recognize", "sing",
 ];
 /// Whether a script may give this command. `more`: what its manifest names.
 pub fn may_run(cmd: &Value, more: &[String]) -> std::result::Result<(), String> {
@@ -103,6 +103,20 @@ pub fn may_run(cmd: &Value, more: &[String]) -> std::result::Result<(), String> 
     }
     let what = format!("插件不能执行「{name}{}{op}」", if op.is_empty() { "" } else { " " });
     Err(if closed || name.is_empty() { what } else { format!("{what}，要用就把「{name}」写进插件清单的 permissions：{{ \"kind\": \"commands\", \"scope\": [\"{name}\"] }}") })
+}
+/// The servers every script may ask.
+static REACH: Mutex<Vec<(String, Vec<String>)>> = Mutex::new(Vec::new());
+/// Whether a video of this plugin may come from there: encrypted, and from a server its manifest names.
+pub fn may_show(plugin: &str, url: &str) -> std::result::Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("视频地址要以 https:// 开头".into());
+    }
+    let reach = REACH.lock().unwrap_or_else(|e| e.into_inner());
+    let own = reach.iter().find(|r| r.0 == plugin).map(|r| r.1.as_slice()).unwrap_or_default();
+    match crate::lx_source::engine::servers(own) {
+        Some(own) => crate::lx_source::engine::among(&own, url).map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
 }
 /// A command on its way to the player.
 pub struct Order {
@@ -207,6 +221,7 @@ impl Host {
                 ended.insert(id, session);
             }
         }
+        *REACH.lock().unwrap_or_else(|e| e.into_inner()) = scripts.iter().map(|s| (s.id.clone(), s.domains.clone())).collect();
         for script in scripts {
             if self.sessions.contains_key(&script.id) {
                 continue;
@@ -297,8 +312,9 @@ fn open(script: &Script, data: &Path, before: Option<std::thread::JoinHandle<()>
         crate::foreign::withdraw(&own.id);
         // Another run of it has its own say.
         if let (Err(e), false) = (end, ending.load(Ordering::Relaxed)) {
+            let e = advised(&e.to_string());
             say(&board, &own.id, &format!("已停止：{e}"));
-            edit(&board, &own.id, |s| (s.phase, s.actions) = (Phase::Failed(e.to_string()), vec![]));
+            edit(&board, &own.id, |s| (s.phase, s.actions) = (Phase::Failed(e), vec![]));
         }
     });
     let thread = match thread {
@@ -320,6 +336,29 @@ impl Starting {
 impl Drop for Starting {
     fn drop(&mut self) {
         bus::STARTING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+/// What to take in place of something that only Node.js or a browser has: said where its author looks first.
+fn advised(error: &str) -> String {
+    const ELSEWHERE: &[(&str, &str)] = &[
+        ("require", "把需要的代码写进这一个文件，或用 esbuild 打成一个文件"),
+        ("module", "插件是一个文件，直接写在最外层，不用导出"),
+        ("exports", "插件是一个文件，直接写在最外层，不用导出"),
+        ("process", "设置用 lx.store，运行程序用 lx.program"),
+        ("fetch", "用 lx.fetch"),
+        ("XMLHttpRequest", "用 lx.fetch"),
+        ("WebSocket", "用 lx.fetch 定时去问"),
+        ("localStorage", "用 lx.store"),
+        ("document", "界面用 lx.page 和 lx.add"),
+        ("navigator", "这里没有浏览器"),
+        ("alert", "用 lx.notice"),
+        ("Worker", "把工作分成几段，中间用 await 让一让"),
+        ("WebAssembly", "用 JavaScript 来写"),
+    ];
+    let what = error.split(" is not defined").next().filter(|w| w.len() < error.len()).map(|w| w.rsplit(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty()).unwrap_or_default());
+    match ELSEWHERE.iter().find(|(name, _)| Some(*name) == what) {
+        Some((name, instead)) => format!("{error}。插件不在 Node.js 或浏览器里运行，没有 {name}：{instead}"),
+        None => error.to_owned(),
     }
 }
 fn serve(script: &Script, kept: &Path, send: mpsc::Sender<Msg>, receive: &mpsc::Receiver<Msg>, closing: Arc<AtomicBool>, board: &Board) -> Result<()> {
@@ -365,7 +404,13 @@ fn serve(script: &Script, kept: &Path, send: mpsc::Sender<Msg>, receive: &mpsc::
         })
     })?;
     engine.only(script.domains.clone());
-    engine.run(code.trim_start_matches('\u{feff}'))?;
+    engine.run(code.trim_start_matches('\u{feff}')).map_err(|e| -> Box<dyn std::error::Error> {
+        // The engine only says that it did not expect the word that follows.
+        match code.lines().map(str::trim_start).find(|l| l.starts_with("import ") || l.starts_with("export ")) {
+            Some(line) => format!("{e}。插件是一个文件，不能用 import 和 export：{}", line.chars().take(60).collect::<String>()).into(),
+            None => e,
+        }
+    })?;
     edit(board, &script.id, |s| s.phase = Phase::Running);
     loop {
         let mut store = None;
@@ -391,7 +436,7 @@ fn serve(script: &Script, kept: &Path, send: mpsc::Sender<Msg>, receive: &mpsc::
                 Some("reply") => {
                     if let Some((_, call)) = event["of"].as_u64().and_then(|of| asked.remove(&of)) {
                         call.answer(match event["error"].as_str() {
-                            Some(e) => Said::Answer(Err(e.to_owned())),
+                            Some(e) => Said::Answer(Err(advised(e))),
                             None if event["pass"] == true => Said::Pass,
                             None => Said::Answer(Ok(event["value"].clone())),
                         });
@@ -447,7 +492,12 @@ fn serve(script: &Script, kept: &Path, send: mpsc::Sender<Msg>, receive: &mpsc::
                         say(board, &script.id, &format!("没有使用 lx.style：{e}"));
                         style.clear();
                     }
-                    bus::ui::set(bus::ui::Part { plugin: script.id.clone(), entries: event["entries"].clone(), changes: event["changes"].clone(), style });
+                    let mut player = event["player"].clone();
+                    if player["html"].as_str().is_some_and(|html| html.len() > 1_000_000) {
+                        say(board, &script.id, "没有使用 lx.videoPlayer：网页太大，最多 1 MB");
+                        player = Value::Null;
+                    }
+                    bus::ui::set(bus::ui::Part { plugin: script.id.clone(), entries: event["entries"].clone(), changes: event["changes"].clone(), style, player });
                 }
                 Some("engine") => {
                     let back = Mutex::new(own.clone());
@@ -493,7 +543,7 @@ fn serve(script: &Script, kept: &Path, send: mpsc::Sender<Msg>, receive: &mpsc::
                     pulse::wake();
                 }
                 Some("log") => say(board, &script.id, text()),
-                Some("error") => say(board, &script.id, &format!("出错：{}", event["message"].as_str().unwrap_or_default())),
+                Some("error") => say(board, &script.id, &format!("出错：{}", advised(event["message"].as_str().unwrap_or_default()))),
                 Some("actions") => {
                     let names = event["names"].as_array().into_iter().flatten().filter_map(Value::as_str).take(12);
                     let names = names.map(|n| n.chars().take(30).collect()).collect();
@@ -561,6 +611,31 @@ mod tests {
             }
             assert!(Instant::now() < end, "{what}");
             std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    #[test]
+    fn what_other_surroundings_have_is_explained() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(advised("ReferenceError: require is not defined").ends_with("esbuild 打成一个文件"));
+        assert_eq!(advised("song is not defined"), "song is not defined");
+        let dir = folder("elsewhere");
+        for (n, code, says) in [
+            (0, "const http = require('http')", "没有 require"),
+            (1, "import fs from 'fs'", "不能用 import"),
+            (4, "const a = 1\nexport default a", "不能用 import"),
+            (5, "import { b } from './b.js'", "不能用 import"),
+            (2, "setTimeout(() => localStorage.setItem('a', 1))", "用 lx.store"),
+            (3, "for (const n of ['Buffer', 'URL', 'URLSearchParams', 'TextEncoder', 'TextDecoder', 'atob', 'btoa', 'crypto', 'setTimeout', 'setInterval', 'console']) if (typeof globalThis[n] === 'undefined') throw new Error('missing ' + n)\nfor (const n of ['require', 'process', 'document', 'fetch', 'XMLHttpRequest', 'WebSocket', 'localStorage', 'Worker', 'WebAssembly']) if (typeof globalThis[n] !== 'undefined') throw new Error('has ' + n)\nconsole.log('as the guide says')", "as the guide says"),
+        ] {
+            let path = dir.join(format!("{n}.js"));
+            std::fs::write(&path, code).unwrap();
+            let id = format!("user.elsewhere{n}");
+            let script = Script { id: id.clone(), name: "甲".into(), version: "1".into(), path, domains: vec![], commands: vec![], programs: vec![], seal: String::new(), home: PathBuf::new() };
+            let mut host = Host::default();
+            host.sync(&[script], &dir);
+            let log = until("the script says something", || host.status().remove(&id).map(|s| s.log).filter(|l| !l.is_empty()));
+            println!("{log:?}");
+            assert!(log.iter().any(|l| l.contains(says)), "{log:?}");
         }
     }
     #[test]

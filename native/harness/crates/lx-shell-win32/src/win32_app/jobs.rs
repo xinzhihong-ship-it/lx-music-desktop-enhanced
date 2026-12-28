@@ -72,7 +72,7 @@ unsafe fn one(p: &mut Pane, r: RECT, job: &JobDto, first: bool) {
         "failed" => {
             p.text(CAPTION, rc(x, r.top + p.px(33), w, p.px(40)), &job.detail, &th.text_secondary, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
             let mut right = x + w;
-            for (label, tone, action) in [("重试", Tone::Primary, run(MpvAction::Install { then_use: true })), ("关闭", Tone::Plain, run(MpvAction::Stop))] {
+            for (label, tone, action) in [("重试", Tone::Primary, run(MpvAction::Again)), ("关闭", Tone::Plain, run(MpvAction::Stop))] {
                 let side = p.chip_width(label);
                 right -= side;
                 p.button(rc(right, r.bottom - p.px(36), side, p.px(26)), label, tone, Some(action));

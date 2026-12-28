@@ -152,9 +152,9 @@ impl Kernel {
             }
             AppearanceAction::New { name } => {
                 let config = simple(&self.active_theme(), self.theme(&active).map_or(&Value::Null, |r| &r.manifest.config));
-                let n = (1..).find(|n| !self.records.contains_key(&format!("user.theme.my-{n}"))).unwrap_or(1);
+                let n = self.records.values().filter(|r| r.manifest.id.starts_with("user.theme.my-")).count() + 1;
                 let name = Some(name.trim()).filter(|n| !n.is_empty()).map_or_else(|| format!("我的主题 {n}"), |n| n.chars().take(24).collect());
-                let (id, _) = user_plugins::scaffold_user_plugin(&self.plugins_dir, "theme", &format!("my-{n}"), &name, "")?;
+                let (id, _) = user_plugins::scaffold_user_plugin(&self.plugins_dir, "theme", "", &name, "")?;
                 self.reload_user_plugins();
                 self.write_theme(&id, |m| {
                     m.config = config;

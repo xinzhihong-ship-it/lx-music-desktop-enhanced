@@ -234,6 +234,7 @@ pub(super) unsafe fn cross(g: *mut GpGraphics, code: u32, cx: f32, cy: f32, dpi:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::Graphics::Gdi::GetPixel;
 
     #[test]
     fn the_button_under_the_mouse_shows_it() {

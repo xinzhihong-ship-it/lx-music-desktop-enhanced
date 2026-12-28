@@ -14,6 +14,8 @@ pub struct Part {
     pub entries: Value,
     pub changes: Value,
     pub style: String,
+    /// `html` and `height` of its controls for videos.
+    pub player: Value,
 }
 #[derive(Clone, Debug)]
 pub struct Page {
@@ -26,7 +28,7 @@ pub struct Page {
     looked: Instant,
     asked: Instant,
     /// It has changed since it was asked for.
-    old: bool,
+    pub old: bool,
 }
 #[derive(Default)]
 struct Shown {
@@ -170,12 +172,15 @@ pub fn look(id: &str, args: &Value) {
 }
 /// The pages of a plugin have something new: all of them, or the one with this id.
 pub fn refresh(plugin: &str, id: &str) {
-    let mut now = Vec::new();
+    let (mut now, mut known) = (Vec::new(), true);
     for page in shown().pages.iter_mut().filter(|p| owner(&p.id) == plugin && (id.is_empty() || p.id == id)) {
-        page.old = true;
+        known &= std::mem::replace(&mut page.old, true) || page.loading;
         if page.looked.elapsed() < WATCHED {
             now.push((page.id.clone(), page.args.clone(), page.looked));
         }
+    }
+    if !known {
+        change(|_| ());
     }
     for (id, args, looked) in now {
         look(&id, &args);
@@ -193,8 +198,14 @@ pub fn press(run: &str, mut args: Value) -> std::result::Result<(), String> {
     if !takes(&name, &args) {
         return Err("提供它的插件没有运行".into());
     }
+    // They reach the plugin in the order in which they were pressed.
+    let (begun, begins) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        match ask(&name, &args, PATIENCE) {
+        let _ = begun.send(());
+        let said = ask(&name, &args, PATIENCE);
+        // First of all: a page it leads to may still show what was before.
+        refresh(&plugin, "");
+        match said {
             Some(Ok(said)) => {
                 if let Some(text) = said["text"].as_str().filter(|t| !t.trim().is_empty()) {
                     crate::scripts::tell_user(text);
@@ -206,7 +217,7 @@ pub fn press(run: &str, mut args: Value) -> std::result::Result<(), String> {
             Some(Err(e)) => crate::scripts::tell_user(e.trim_start_matches(super::SETTLED)),
             None => {}
         }
-        refresh(&plugin, "");
     });
+    let _ = begins.recv();
     Ok(())
 }

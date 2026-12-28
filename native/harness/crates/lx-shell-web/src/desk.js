@@ -400,6 +400,9 @@ function fitBar() {
   const now = [bar.clientWidth, document.querySelector('.shell').className, ...[...bar.querySelectorAll('.part, .own-in')].map(p => `${p.dataset.part}${p.dataset.part === 'now' ? '' : p.querySelector('select') ? p.querySelector('select').value : p.textContent}`)].join()
   if (now === barFits) return
   barFits = now
+  // WebKit before 16 keeps the width a part had while its slider floated. Another kind of box makes it measure anew.
+  cut(0); const inner = [bar, ...bar.querySelectorAll('.zone, .part')].map(el => [el, el.style.display]).filter(([, was]) => was !== 'none')
+  for (const anew of [true, false]) { for (const [el, was] of inner) el.style.display = anew ? 'block' : was; bar.offsetWidth }
   for (let n = 0; n <= 6; n++) { cut(n); if (bar.scrollWidth <= bar.clientWidth) return }
   // More parts than any width has room for: two lines after all.
   cut(-1)

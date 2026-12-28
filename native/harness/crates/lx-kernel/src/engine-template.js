@@ -14,7 +14,7 @@
  * lx.program(名称, 参数)   启动程序，参数里的 $pipe 换成一条管道的地址
  *   .send(内容)  .write(文字)  .stop()  .on('line' 管道 | 'output' | 'error' | 'exit', 函数)
  */
-let mpv = null, told = 0
+let mpv = null, at = 0, due = 0
 const say = (...command) => mpv?.send({ command })
 
 function open() {
@@ -28,16 +28,18 @@ function open() {
     else if (e.event !== 'property-change' || e.data === undefined || e.data === null) return
     else if (e.name === 'duration') lx.playing({ duration: e.data })
     else if (e.name === 'pause') lx.playing({ paused: e.data })
-    // 每秒说四次就够了
-    else if (e.name === 'time-pos' && Date.now() - told > 250) { told = Date.now(); lx.playing({ position: e.data }) }
+    // 每秒说四次就够了。最后一次不能漏，不然拖动后马上暂停，显示的还是原来的位置
+    else if (e.name === 'time-pos') { at = e.data; due ||= setTimeout(() => { due = 0; if (mpv) lx.playing({ position: at }) }, 250) }
   })
-  mpv.on('exit', (code, why) => { mpv = null; lx.playing({ error: why || 'MPV 已退出' }) })
+  const mine = mpv
+  mpv.on('exit', (code, why) => { if (mpv !== mine) return; mpv = null; lx.playing({ error: why || 'MPV 已退出' }) })
   for (const name of ['time-pos', 'duration', 'pause']) say('observe_property', 1, name)
 }
 
 lx.engine({
   load({ path, position, volume, speed }) {
     open()
+    clearTimeout(due); due = 0
     say('set_property', 'start', String(position))
     say('set_property', 'volume', volume)
     say('set_property', 'speed', speed)

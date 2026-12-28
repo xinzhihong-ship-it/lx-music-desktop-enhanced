@@ -3,6 +3,8 @@
 //! Zero heavy web framework dependencies: runs on Windows, macOS, Linux, and Docker
 //! with ~2–4 MiB overhead, serving the exact same `lx-kernel` plugin tree over HTTP/JSON.
 
+#[cfg(any(target_os="android", windows, target_os="linux"))]
+mod clip_mpv;
 mod folders;
 mod guard;
 mod lean;
@@ -19,7 +21,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-const PAGES: &str = concat!(include_str!("lang.js"), include_str!("stage.js"), include_str!("sing.js"), include_str!("desk.js"), include_str!("pages.js"), "const EFFECT_KINDS = `", include_str!("../../lx-contract/assets/effect-kinds.tsv"), "`\n", include_str!("fuzzy.js"), "const MENU_TABLE = `", include_str!("../../lx-contract/assets/menu-icons.tsv"), "`\nconst STARTERS = `", include_str!("../../lx-contract/assets/starters.tsv"), "`\n", include_str!("menu.js"), include_str!("market.js"), include_str!("join.js"), include_str!("own.js"), include_str!("phone.js"));
+const PAGES: &str = concat!(include_str!("lang.js"), include_str!("stage.js"), include_str!("sing.js"), include_str!("film.js"), include_str!("desk.js"), include_str!("pages.js"), "const EFFECT_KINDS = `", include_str!("../../lx-contract/assets/effect-kinds.tsv"), "`\n", include_str!("fuzzy.js"), "const MENU_TABLE = `", include_str!("../../lx-contract/assets/menu-icons.tsv"), "`\nconst STARTERS = `", include_str!("../../lx-contract/assets/starters.tsv"), "`\n", include_str!("menu.js"), include_str!("market.js"), include_str!("join.js"), include_str!("../../../assets/hevc/bridge.js"), "\n", include_str!("../../../assets/hevc/ios-frame.js"), "\n", include_str!("own.js"), include_str!("phone.js"));
 const ICON: &[u8] = include_bytes!("../../../assets/icons/app.png");
 const TOUCH: &[u8] = include_bytes!("../../../assets/icons/full.png");
 /// Browsers keep the icon of an address for weeks, whatever the answer says. A new icon has a new address.
@@ -33,14 +35,32 @@ const UI_HTML: &str = include_str!("ui.html");
 /// The same page in the script and styles of 2017, packed. `old/make.mjs` writes it. Boxes in cars have a web
 /// view of that time, which nobody can update.
 const OLD_PAGE: &[u8] = include_bytes!("old.html.gz");
+/// The same for iPhones and iPads that stay on iOS 15, whose Safari cannot be updated by itself either.
+const MID_PAGE: &[u8] = include_bytes!("mid.html.gz");
 fn is_old(browser: &str) -> bool {
     let version = browser.split("Chrome/").nth(1).and_then(|v| v.split('.').next()?.parse::<u32>().ok());
     version.is_some_and(|v| v < 105)
+}
+/// Safari before 16.4, and every browser on an iPhone of that time. A page in an app says `Version/` only
+/// because our apps put it there: an iPad calls itself a Mac.
+fn is_mid(browser: &str) -> bool {
+    if browser.contains("Chrome/") || !browser.contains("AppleWebKit/") {
+        return false;
+    }
+    let after = |mark: &str| browser.split(mark).nth(1).and_then(|v| {
+        let mut parts = v.split(|c: char| !c.is_ascii_digit());
+        Some((parts.next()?.parse::<u32>().ok()?, parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0)))
+    });
+    after("iPhone OS ").or_else(|| after("CPU OS ")).or_else(|| after("Version/")).is_some_and(|v| v < (16, 4))
 }
 #[test]
 fn old_browsers_have_a_page_of_their_own() {
     assert!(is_old("Mozilla/5.0 (Linux; Android 8.1.0; car Build/OPM1; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/61.0.3163.98 Safari/537.36"));
     assert!(!is_old("Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36") && !is_old("Version/18.0 Safari/605.1.15") && !is_old(""));
+    let app = |system: &str| format!("Mozilla/5.0 (iPhone; CPU iPhone OS {system} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 LXMusicApp/0.1.0");
+    let pad = |version: &str| format!("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{version} LXMusicApp/0.1.0");
+    assert!(is_mid(&app("15_0")) && is_mid(&app("15_8_3")) && is_mid(&app("16_3")) && is_mid(&app("15")) && is_mid(&pad("15.6")) && is_mid(&pad("16.3.1")));
+    assert!(!is_mid(&app("16_4")) && !is_mid(&app("27_3_1")) && !is_mid(&pad("16.4")) && !is_mid(&pad("27.3")) && !is_mid("Mozilla/5.0 (Linux; Android 8.1.0; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/61.0.3163.98 Safari/537.36") && !is_mid("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) LXMusicApp") && !is_mid(""));
     let now: Vec<u8> = UI_HTML.bytes().chain(PAGES.bytes()).filter(|b| *b != b'\r').collect();
     assert_eq!(format!("{:08x}", mark(&now)), include_str!("old.mark").trim(), "the page changed: run node crates/lx-shell-web/old/make.mjs");
 }
@@ -56,6 +76,13 @@ static WINDOW: std::sync::OnceLock<Window> = std::sync::OnceLock::new();
 /// says (`min`, `toggle-hide`…). `act` says whether it could.
 pub fn window_does(act: impl Fn(&str) -> bool + Send + Sync + 'static) {
     let _ = WINDOW.set(Box::new(act));
+}
+
+type Film = Box<dyn Fn(&serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync>;
+static FILM: std::sync::OnceLock<Film> = std::sync::OnceLock::new();
+/// The window around the page can show videos by itself. `act` does what the page asks and says how it goes.
+pub fn film_does(act: impl Fn(&serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync + 'static) {
+    let _ = FILM.set(Box::new(act));
 }
 
 /// Spawn the Web/Docker Shell plugin on a background thread.
@@ -144,6 +171,7 @@ fn handle_client(
     let method = parts[0];
     let target = parts[1];
 
+    let mut video_header = false;
     let mut caller = guard::Caller::default();
     let mut content_length: usize = 0;
     let mut range = String::new();
@@ -155,6 +183,7 @@ fn handle_client(
         }
         if let Some((k, v)) = line.split_once(':') {
             caller.header(k, v.trim());
+            if k.eq_ignore_ascii_case("x-lx-video") && v.trim()=="1" { video_header = true; }
             if k.eq_ignore_ascii_case("content-length") {
                 content_length = v.trim().parse().unwrap_or(0);
             } else if k.eq_ignore_ascii_case("range") {
@@ -165,6 +194,17 @@ fn handle_client(
         }
     }
 
+    #[cfg(any(target_os="android", windows, target_os="linux"))]
+    if let Some(spec) = target.strip_prefix("/api/video/frames?") {
+        let enabled = cfg!(target_os="android") || std::env::var("LX_NATIVE_MPV").as_deref()==Ok("1");
+        if !enabled || method!="POST" || !video_header || !caller.at_home(stream.peer_addr().ok().map(|a|a.ip()))
+            || !matches!(caller.check(method, "/api/video/frames", spec), guard::Verdict::Allow)
+            || !(32..=8*1024*1024).contains(&content_length) {
+            return write_response(&mut stream, "403 Forbidden", "text/plain", b"Local video only");
+        }
+        return clip_mpv::serve(&mut stream,&mut reader,spec,content_length);
+    }
+    let _ = video_header;
     let mut body = vec![0u8; content_length.min(1024 * 1024)];
     if content_length > 0 && content_length <= 1024 * 1024 {
         reader.read_exact(&mut body)?;
@@ -254,10 +294,41 @@ fn handle_client(
         ("GET", "/") | ("GET", "/index.html") if is_old(&browser) => {
             write_response(&mut stream, "200 OK", "text/html; charset=utf-8\r\nContent-Encoding: gzip", OLD_PAGE)
         }
-        ("GET", "/") | ("GET", "/index.html") => {
-            write_response(&mut stream, "200 OK", "text/html; charset=utf-8", with_icons(UI_HTML).replacen("/*PAGES*/", PAGES, 1).as_bytes())
+        ("GET", "/") | ("GET", "/index.html") if is_mid(&browser) => {
+            write_response(&mut stream, "200 OK", "text/html; charset=utf-8\r\nContent-Encoding: gzip", MID_PAGE)
         }
+        ("GET", "/") | ("GET", "/index.html") => {
+            #[cfg(target_os = "ios")]
+            let scripts = format!("{}\nlxVideoFrame = lxDirectFrame;", PAGES);
+            #[cfg(not(target_os = "ios"))]
+            let scripts = PAGES;
+            #[cfg(target_os = "linux")]
+            let (gtk, windowed);
+            // Only the page in our own window has a picture behind it.
+            #[cfg(target_os = "linux")]
+            let scripts = if FILM.get().is_some() && query.split('&').any(|q| q == "lx-window" || q == "lx-gtk-canvas") {
+                windowed = format!("{scripts}\nconst lxOwnScreen = true;");
+                windowed.as_str()
+            } else {
+                scripts
+            };
+            #[cfg(target_os = "linux")]
+            let scripts = if query.split('&').any(|q| q == "lx-gtk-canvas") {
+                gtk = format!("{}\n{}", scripts, include_str!("../../../assets/hevc/gtk.js"));
+                gtk.as_str()
+            } else {
+                scripts
+            };
+            write_response(&mut stream, "200 OK", "text/html; charset=utf-8", with_icons(UI_HTML).replacen("/*PAGES*/", &scripts, 1).as_bytes())
+        }
+        #[cfg(target_os = "linux")]
+        ("GET", "/lx-gtk-hevc.js") => write_response(&mut stream, "200 OK", "application/javascript", include_bytes!("../../../assets/hevc/ios-worker.min.js")),
+        ("GET", "/lx-mpv.js") => write_response(&mut stream, "200 OK", "application/javascript", include_bytes!("../../../assets/hevc/mpv-worker.js")),
         ("GET", "/icon.png" | "/favicon.ico") => write_response(&mut stream, "200 OK", "image/png", ICON),
+        #[cfg(target_os = "ios")]
+        ("GET", "/lx-hevc.js") => write_response(&mut stream, "200 OK", "application/javascript", include_bytes!("../../../assets/hevc/ios-worker.min.js")),
+        #[cfg(not(target_os = "ios"))]
+        ("GET", "/lx-hevc.js") => write_response(&mut stream, "200 OK", "application/javascript", include_bytes!("../../../assets/hevc/worker.min.js")),
         ("GET", "/touch.png") => write_response(&mut stream, "200 OK", "image/png", TOUCH),
         // What the tab of a page says that nobody looks at.
         ("GET", "/api/title") => {
@@ -374,6 +445,13 @@ fn handle_client(
                     write_response(&mut stream, "400 Bad Request", "application/json; charset=utf-8", &payload)
                 }
             }
+        }
+        // The video of a plugin, in the window on this computer. Pages elsewhere show it themselves.
+        ("POST", "/api/screen") => {
+            let film = FILM.get().filter(|_| stream.peer_addr().is_ok_and(|a| a.ip().to_canonical().is_loopback()));
+            let asked = serde_json::from_slice(&body).unwrap_or_default();
+            let said = film.map_or_else(|| Err("这里没有播放窗口".to_owned()), |act| act(&asked)).unwrap_or_else(|e| serde_json::json!({ "open": false, "error": e }));
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", said.to_string().as_bytes())
         }
         // Only for who sits in front of this computer: others would not see the window.
         ("GET" | "POST", "/api/window") => {
@@ -496,6 +574,14 @@ fn handle_client(
             drop(guard);
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &outcome(done, snap, &extract_query_param(query, "have").unwrap_or_default()))
         }
+        ("GET", "/api/plugin-check") => {
+            let checked = kernel.lock().unwrap().check_plugin(&extract_query_param(query, "id").unwrap_or_default());
+            let told = match checked {
+                Ok(check) => serde_json::json!({ "ok": true, "check": check }),
+                Err(error) => serde_json::json!({ "ok": false, "error": error }),
+            };
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", told.to_string().as_bytes())
+        }
         ("GET", "/api/plugin-package") => {
             let id = extract_query_param(query, "id").unwrap_or_default();
             let guard = kernel.lock().unwrap();
@@ -504,6 +590,20 @@ fn handle_client(
             match made {
                 Ok((_, data)) => write_response(&mut stream, "200 OK", &format!("application/octet-stream\r\nContent-Disposition: attachment; filename=\"{name}\""), &data),
                 Err(e) => write_response(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", e.as_bytes()),
+            }
+        }
+        // A plugin's video under the name the decoder of Apple knows, for the app on this device.
+        ("GET" | "HEAD", "/api/episode") => {
+            let url = extract_query_param(query, "url").unwrap_or_default();
+            if !stream.peer_addr().is_ok_and(|a| a.ip().to_canonical().is_loopback()) {
+                return write_response(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"");
+            }
+            let open = kernel.lock().unwrap().episode(&url);
+            match open.map_or(Ok(None), |open| open()) {
+                Ok(Some(film)) => sound::send(&mut stream, Some(Box::new(move || Ok(film))), &range, method == "HEAD"),
+                // It is fine as it is.
+                Ok(None) => write_response(&mut stream, "302 Found", &format!("text/plain\r\nCache-Control: no-store\r\nLocation: {url}"), b""),
+                Err(e) => write_response(&mut stream, "502 Bad Gateway", "text/plain; charset=utf-8", e.as_bytes()),
             }
         }
         ("GET" | "HEAD", "/api/film") => {

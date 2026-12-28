@@ -52,9 +52,49 @@ pub struct SingDto {
     pub error: String,
     /// The lyrics know when every word is sung.
     pub by_word: bool,
+    #[serde(default)]
+    pub voice: SingVoiceDto,
     pub lines: Shared<SingLineDto>,
 }
 
+/// Taking the voice out with a VST3 plugin of the user, to sing over the band and to hear the notes better.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SingVoiceDto {
+    /// This device can run such plugins.
+    pub enabled: bool,
+    pub on: bool,
+    /// The chosen plugin, empty for none.
+    pub path: String,
+    pub name: String,
+    /// What the plugin gives: `band`, `voice`, or `auto` to find out. `found` is what it is taken for now.
+    pub gives: String,
+    pub found: String,
+    /// The song is heard without the voice now.
+    pub playing: bool,
+    /// The notes are heard from the voice alone. Percent while that is not done.
+    pub clean: bool,
+    pub percent: Option<u8>,
+    /// Milliseconds that the plugin holds the sound back, which is made up for, and how much of the time it needs.
+    pub latency_ms: f32,
+    pub load: u32,
+    /// What it does now, or why it does not work, for the user.
+    pub state: String,
+    pub trouble: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case")]
+pub enum SingAction {
+    /// Take the voice out or leave it in.
+    Voice { on: bool },
+    /// Use this VST3 plugin for it, one of those in the list of effects. Empty for none.
+    Plugin { path: String },
+    /// `auto`, `band` or `voice`.
+    Gives { what: String },
+    /// Opens the window of the plugin on the computer that plays.
+    Editor,
+    /// Listens to the song once more.
+    Again,
+}
 /// Who wrote and recorded a song stands before its lyrics, timed like lines of them.
 fn credit(text: &str) -> bool {
     const BY: [&str; 45] = [

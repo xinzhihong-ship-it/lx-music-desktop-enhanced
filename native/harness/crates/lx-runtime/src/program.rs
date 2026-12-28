@@ -140,6 +140,11 @@ impl Program {
             Some(at) => a.replace(PIPE, &at.path.to_string_lossy()),
             None => a.clone(),
         }));
+        // One that is to draw into our window would rather have its own on Wayland.
+        #[cfg(target_os = "linux")]
+        if crate::film::is_lent(args) {
+            cmd.env_remove("WAYLAND_DISPLAY");
+        }
         let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("无法启动「{name}」：{e}"))?;
         #[cfg(windows)]
         let job = match process::Job::attach(&child) {
@@ -168,7 +173,8 @@ impl Program {
                     None => return,
                 },
                 Some(address) => {
-                    let end = Instant::now() + Duration::from_secs(10);
+                    // Right after the computer was switched on a program may need long. One that has ended is not waited for.
+                    let end = Instant::now() + Duration::from_secs(60);
                     let wire = loop {
                         if let Ok(wire) = address.connect() {
                             break wire;

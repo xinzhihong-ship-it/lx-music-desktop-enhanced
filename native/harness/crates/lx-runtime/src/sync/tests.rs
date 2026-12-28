@@ -21,8 +21,12 @@ impl Place {
     }
     fn names(&self, id: &str) -> Vec<String> {
         let db = self.store();
-        let keys = db.keys(id, "").unwrap();
-        db.fetch(id, keys.iter()).unwrap().into_iter().map(|s| s.name).collect()
+        // A song may go between the two steps while the devices talk. Then it is read again.
+        let songs = (0..50).find_map(|_| {
+            let keys = db.keys(id, "").unwrap();
+            db.fetch(id, keys.iter()).ok()
+        });
+        songs.unwrap().into_iter().map(|s| s.name).collect()
     }
     fn add(&self, list: &str, names: &[&str]) {
         self.store().add(list, &names.iter().map(|n| song(n)).collect::<Vec<_>>()).unwrap();

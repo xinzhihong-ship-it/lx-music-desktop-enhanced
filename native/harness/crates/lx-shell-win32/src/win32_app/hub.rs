@@ -93,7 +93,7 @@ pub(super) unsafe fn card(p: &mut Pane, snap: &KernelSnapshot, rec: &PluginRecor
     let (about, colour) = why.map_or((&m.description, &th.text_secondary), |why| (why, &th.accent));
     p.text(SMALL, rc(x, r.top + p.px(36), w, p.px(42)), about, colour, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
     let script = snap.scripts.iter().find(|s| s.id == m.id);
-    let (note, bad) = if rec.problem.is_empty() && m.id == lx_contract::MPV_ENGINE && !snap.mpv.note.is_empty() { (snap.mpv.note.clone(), snap.mpv.failed) } else { state(rec, script) };
+    let (note, bad) = if rec.problem.is_empty() && [lx_contract::MPV_ENGINE, lx_contract::MPV_VIDEO].contains(&m.id.as_str()) && !snap.mpv.note.is_empty() { (snap.mpv.note.clone(), snap.mpv.failed) } else if m.id == lx_contract::MPV_VIDEO && !snap.mpv.found { ("还没有安装 MPV，先用系统解码".into(), false) } else { state(rec, script) };
     let note = if here && !bad && !m.author.is_empty() { format!("{}{}  ·  {}", language::say("作者："), m.author, language::say(&note)) } else { note };
     p.text(CAPTION, rc(x, r.top + p.px(82), w, p.px(18)), &note, if bad { &th.accent } else { &th.text_muted }, LEFT);
 
@@ -186,7 +186,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     }
 
     y += p.px(8);
-    for (label, action) in [("+ 新建分类", PostAction::NewCategory(None)), ("查找插件…", PostAction::FindPlugin), ("开发说明", PostAction::PluginGuide)] {
+    for (label, action) in [("+ 新建分类", PostAction::NewCategory(None)), ("查找插件…", PostAction::FindPlugin), ("开发插件…", PostAction::PluginGuide)] {
         let r = rc(all.left + p.px(10), y, p.px(SIDE - 20), p.px(32));
         if p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
             let fill = p.tint(false);
@@ -212,14 +212,15 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     let mut x = right;
     let mut buttons = vec![("刷新", Tone::Plain, HitAction::ReloadPlugins), ("打开目录", Tone::Plain, HitAction::OpenPluginsFolder)];
     match group.as_str() {
-        _ if picking.is_some() => buttons = vec![("完成", Tone::Primary, HitAction::Later(PostAction::PickPlugins(String::new())))],
+        _ if picking.is_some() => buttons = vec![("完成", Tone::Primary, HitAction::Later(PostAction::PickPlugins(String::new()))), ("本地导入", Tone::Plain, market::later(market::Do::File(group.clone())))],
         _ if own.is_some() => buttons = vec![
             ("更多", Tone::Plain, HitAction::Later(PostAction::CategoryMenu(group.clone()))),
+            ("本地导入", Tone::Plain, market::later(market::Do::File(group.clone()))),
             ("新建插件", Tone::Plain, HitAction::Later(PostAction::NewPlugin(group.clone()))),
             ("添加插件…", Tone::Primary, HitAction::Later(PostAction::PickPlugins(group.clone()))),
         ],
-        "source" => buttons.push(("管理音源", Tone::Primary, HitAction::SwitchPage("sources".into()))),
-        _ => buttons.push(("新建插件", Tone::Primary, HitAction::Later(PostAction::NewPlugin(group.clone())))),
+        "source" => buttons.extend([("本地导入", Tone::Plain, market::later(market::Do::File(String::new()))), ("管理音源", Tone::Primary, HitAction::SwitchPage("sources".into()))]),
+        _ => buttons.extend([("本地导入", Tone::Plain, market::later(market::Do::File(String::new()))), ("新建插件", Tone::Primary, HitAction::Later(PostAction::NewPlugin(group.clone())))]),
     }
     for (label, tone, action) in buttons {
         let w = p.chip_width(label);
@@ -236,6 +237,8 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
         _ if !query.is_empty() => "全部插件里名称或说明符合的",
         "source" => "各平台可以逐个开关，音源脚本在「管理音源」里排序和测试",
         "language" => "同一时间使用其中一个。编辑后保存，立即生效；没有译文的内容保持原样",
+        "video-engine" => "由谁解码插件里的视频，同一时间使用其中一个。浏览器里打开的网页始终由浏览器自己解码",
+        "video-player" => "视频下方的控制条，同一时间使用其中一个。编辑后保存，正在放的视频立即换上",
         "theme" | "layout" | "audio-engine" => "同一时间使用其中一个。编辑后保存，立即生效",
         _ => "可以用 JavaScript 开发自己的插件。编辑后保存，立即生效",
     };
@@ -384,11 +387,25 @@ pub(super) unsafe fn find(h: HWND) {
     STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() { (st.plugin_query, st.scroll_y) = (query.trim().into(), 0) });
     InvalidateRect(h, null(), 0);
 }
-/// The guide lies beside the plugins as a text.
+/// Everything for making a plugin, for whoever has only the player. The guide lies beside the plugins as a text.
 pub(super) unsafe fn guide(h: HWND) {
-    if let Some(snap) = picked::state() {
-        run_post_action(h, PostAction::OpenInEditor(Path::new(&snap.plugins_dir).join(lx_kernel::GUIDE_FILE)));
+    use tray::Item::*;
+    let Some(snap) = picked::state() else { return };
+    let group = STATE.with(|c| c.borrow().as_ref().map(|st| st.plugin_group.clone())).unwrap_or_default();
+    let own: Vec<_> = snap.plugins.iter().filter(|r| market::can_pack(r)).collect();
+    let each = |what: fn(String) -> market::Do| own.iter().map(|r| Do(r.manifest.name.clone(), market::later(what(r.manifest.id.clone())))).collect::<Vec<_>>();
+    let mut items = vec![
+        Do("新建插件…".into(), HitAction::Later(PostAction::NewPlugin(if group == market::GROUP || group == "source" { "integration".into() } else { group }))),
+        Do("打开开发说明".into(), HitAction::Later(PostAction::OpenInEditor(Path::new(&snap.plugins_dir).join(lx_kernel::GUIDE_FILE)))),
+        Line,
+        Do("复制给 AI 的话".into(), market::later(market::Do::ForAi)),
+        Do("复制 AI 连接地址（MCP）".into(), market::later(market::Do::McpAddress)),
+        Do("复制说明全文".into(), market::later(market::Do::WholeGuide)),
+    ];
+    if !own.is_empty() {
+        items.extend([Line, Sub("检查插件".into(), each(market::Do::Check)), Sub("打包成文件".into(), each(market::Do::Pack)), Sub("提交到插件市场".into(), each(market::Do::HandIn))]);
     }
+    tray::choose(h, items);
 }
 
 /// The groups a plugin is shown in: one of the player, then those of the user.
@@ -436,6 +453,10 @@ pub(super) unsafe fn menu(h: HWND, id: &str) {
     items.push(Sub(if movable(rec) { "移动到分类" } else { "放进分类" }.into(), place_items(&snap, id)));
     items.push(Line);
     if market::can_pack(rec) {
+        items.push(Do("检查插件…".into(), market::later(market::Do::Check(id.into()))));
+        if rec.manifest.group != lx_contract::PluginGroup::Source {
+            items.push(Do("插件资料…".into(), market::later(market::Do::Facts(id.into()))));
+        }
         items.push(Do("打包成文件…".into(), market::later(market::Do::Pack(id.into()))));
         items.push(Do("提交到插件市场…".into(), market::later(market::Do::HandIn(id.into()))));
     }
@@ -498,16 +519,11 @@ pub(super) unsafe fn starters(h: HWND, group: &str) {
 }
 /// Asks for a name and makes a plugin that already does something.
 pub(super) unsafe fn create(h: HWND, group: &str, starter: &str) {
-    let Some(snap) = picked::state() else { return };
     let field = form::Field::new("名称", "我的插件", form::Kind::Text);
     let about = lx_contract::STARTERS.lines().find(|l| l.split('\t').next() == Some(starter)).and_then(|l| l.split('\t').nth(2)).filter(|_| lx_contract::has_starters(group));
     let note = &about.map_or_else(|| "会生成一个可以直接运行的模板，点「编辑」修改".to_owned(), |a| format!("{}\n\n{}", language::say(a), language::say("会生成一个可以直接运行的模板，点「编辑」修改")));
     let check = |v: &[String]| if v[0].trim().is_empty() { Err("请填写名称".to_string()) } else { Result::Ok(()) };
     let Some(name) = form::show(h, "新建插件", note, "新建", vec![field], &check).and_then(|mut v| v.pop()) else { return };
-    let free = |n: &u32| {
-        let end = format!(".my-{n}");
-        !snap.plugins.iter().any(|r| r.manifest.id.ends_with(&end))
-    };
-    let slug = format!("my-{}", (1..).find(free).unwrap_or(1));
-    tray::run(h, KernelCommand::CreateUserPlugin { group_id: group.into(), slug, name: name.trim().into(), starter: starter.into() });
+    // The kernel gives it a name nobody else has.
+    tray::run(h, KernelCommand::CreateUserPlugin { group_id: group.into(), slug: String::new(), name: name.trim().into(), starter: starter.into() });
 }

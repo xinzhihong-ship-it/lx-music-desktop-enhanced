@@ -72,6 +72,26 @@ pub struct Order<'a> {
     /// Stands there while there are no lyrics.
     pub title: &'a str,
     pub say: &'a dyn Fn(&str) -> String,
+    /// What the user chose for the words below the notes and for the room of the notes, 1 for what fits.
+    pub words: f64,
+    pub tall: f64,
+}
+
+/// Room above the notes for the seconds until a line begins, and between them and the words.
+const HEAD: f64 = 22.;
+const REST: f64 = 6.;
+/// Letters of the words below the notes, their room, and that of the notes.
+fn below(o: &Order) -> (f64, f64, f64) {
+    let ((w, h), base) = (o.size, if o.letters > 0. { (o.letters * 0.5).clamp(17., 40.) } else { 0. });
+    let size = ((w * 0.02).clamp(17., 22.).max(base) * o.words).min(h * 0.16);
+    let foot = size * 1.7;
+    (size, foot, ((h * 0.2).clamp(50., 112.) * o.tall).min(h * 0.6 - HEAD - REST - foot).max(24.))
+}
+/// The size at which most words of a line fit in front of the next, from the room each has and its width at size 1.
+fn fitting(all: &[(f64, f64)], size: f64) -> f64 {
+    let mut fits: Vec<f64> = all.iter().map(|(room, wide)| (room - 4.) / wide.max(0.01)).collect();
+    fits.sort_by(f64::total_cmp);
+    fits.get(fits.len() / 5).map_or(size, |v| v.clamp(size * 0.62, size))
 }
 
 /// The range of the notes. A few wrong ones far away would press the others together.
@@ -139,7 +159,8 @@ impl Board {
             Some(step) if !o.still && far.abs() <= 2. && far.abs() > 0.004 => self.shown + far * (1. - (-step.min(0.1) * 9.).exp()),
             _ => now as f64,
         };
-        let band = (h * 0.4).min(230.);
+        let (_, foot, field) = below(o);
+        let band = HEAD + field + REST + foot;
         self.words(pen, o, now, h - band - 14.);
         self.band(pen, o, h - band, band);
     }
@@ -206,9 +227,8 @@ impl Board {
     }
     fn band<P: Pen>(&self, pen: &mut P, o: &Order, top: f64, band: f64) {
         let ((w, h), at) = (o.size, o.at);
-        let (head, foot) = (22., 24.);
-        let floor = h - foot - 6.;
-        let field = floor - top - head;
+        let ((letters, foot, field), head) = (below(o), HEAD);
+        let floor = h - foot - REST;
         let scale = w / (BEFORE + AFTER);
         let start = w * 0.27;
         let place = |t: f64| start + (t - at) * scale;
@@ -243,28 +263,38 @@ impl Board {
                 }
             }
             let flat = (self.low + self.high) / 2.;
+            // As long as the notes are not known, thin lines only show how long the words are.
+            let (bold, seen) = if line.notes.is_empty() { (2., 0.55) } else { (thick, 1.) };
             let blank: Vec<_> = if line.notes.is_empty() { line.words.iter().map(|q| (q.at, q.len, flat)).collect() } else { vec![] };
             for (from, len, pitch) in line.notes.iter().chain(&blank).copied() {
-                let (x, y, wide) = (place(from), height(pitch), (len * scale - 2.).max(thick));
+                let (x, y, wide) = (place(from), height(pitch) + (thick - bold) / 2., (len * scale - 2.).max(bold));
                 if x > w || x + wide < 0. {
                     continue;
                 }
                 let part = unit((at - from) / len);
                 let (color, alpha) = if part >= 1. { (o.accent, 0.34) } else { (WHITE, 0.62) };
-                pen.bar([x, y, wide, thick], thick / 2., color, alpha * level);
+                pen.bar([x, y, wide, bold], bold / 2., color, alpha * seen * level);
                 if part > 0. && part < 1. {
-                    pen.within([x, y, start - x, thick], |pen| pen.bar([x, y, wide, thick], thick / 2., o.accent, level));
+                    pen.within([x, y, start - x, bold], |pen| pen.bar([x, y, wide, bold], bold / 2., o.accent, seen * level));
                 }
             }
-            for q in &line.words {
-                let x = place(q.at);
-                if x < free.max(-30.) || x > w || q.bare.is_empty() {
+            let wide: Vec<f64> = line.words.iter().map(|q| pen.width(Cut::Usual, &q.bare)).collect();
+            let rooms: Vec<_> = line.words.iter().zip(&wide).enumerate().filter(|(_, p)| *p.1 > 0.)
+                .map(|(i, (q, wide))| (line.words.get(i + 1).map_or(q.len, |n| (n.at - q.at).max(q.len)) * scale, *wide)).collect();
+            let size = fitting(&rooms, letters);
+            for (q, wide) in line.words.iter().zip(&wide) {
+                // A word that has no room moves on a little; none is left out.
+                let x = place(q.at).max(free);
+                if x + wide * size < 0. || x > w || q.bare.is_empty() {
+                    if !q.bare.is_empty() {
+                        free = x + wide * size + 3.;
+                    }
                     continue;
                 }
                 let sung = at >= q.at && at < q.at + q.len;
                 let (color, alpha) = if sung { (o.accent, 1.) } else { (WHITE, if at >= q.at { 0.35 } else { 0.72 }) };
-                pen.text(Cut::Usual, 12.5, x, h - foot / 2. - 1., &q.bare, color, alpha * level);
-                free = x + pen.width(Cut::Usual, &q.bare) * 12.5 + 3.;
+                pen.text(if sung { Cut::Heavy } else { Cut::Usual }, size, x, h - foot / 2. - 1., &q.bare, color, alpha * level);
+                free = x + wide * size + 3.;
             }
         }
         // What the singer sang.
@@ -297,6 +327,22 @@ mod tests {
         all.push(20.);
         assert_eq!(range(all), (58.5, 73.5));
         assert_eq!(range(vec![]), (52.5, 67.5));
+    }
+    #[test]
+    fn the_words_have_more_room_than_before() {
+        let order = |size, letters, words, tall| Order { size, at: 0., still: true, letters, scale: 1., ink: WHITE, accent: WHITE, level: 1., ground: 0.2, voice: &[], note: "", title: "", say: &|t| t.into(), words, tall };
+        let (size, foot, field) = below(&order((1069., 700.), 0., 1., 1.));
+        assert!(size > 21. && HEAD + field + REST + foot < 185., "{size} {foot} {field}");
+        for (size, letters) in [((380., 420.), 0.), ((900., 288.), 32.), ((2400., 640.), 96.)] {
+            for (words, tall) in [(0.6, 0.4), (1., 1.), (2.5, 2.)] {
+                let (letters, foot, field) = below(&order(size, letters, words, tall));
+                assert!(letters >= 10. && field >= 24. && HEAD + field + REST + foot <= size.1 * 0.62, "{size:?} {words} {tall}: {letters} {foot} {field}");
+            }
+        }
+        assert_eq!(fitting(&[(100., 1.); 5], 22.), 22.);
+        assert_eq!(fitting(&[(20., 1.); 5], 22.), 16.);
+        assert_eq!(fitting(&[(1., 1.); 5], 20.), 12.4);
+        assert_eq!(fitting(&[], 20.), 20.);
     }
     #[test]
     fn turns_to_the_next_line_when_one_is_over() {

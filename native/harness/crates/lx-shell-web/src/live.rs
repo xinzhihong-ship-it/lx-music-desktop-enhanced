@@ -28,6 +28,7 @@ pub(crate) fn state(snap: &KernelSnapshot, have: &str, locale: &str) -> Value {
         "at": p.position_ms.saturating_add_signed(p.lyric_offset_ms as i64),
         "playing": p.playing && !p.loading,
         "speed": p.speed_percent,
+        "words": snap.options.sing_words, "tall": snap.options.sing_band,
         "size": d.size, "opacity": d.opacity,
         "color": d.color, "shadow": d.shadow,
         "played": if d.played.is_empty() { &snap.theme.accent } else { &d.played },

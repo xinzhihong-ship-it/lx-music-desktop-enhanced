@@ -145,6 +145,14 @@ try {
     await run('phoneEdges(30,0,20,0)')
     assert.deepEqual(await run(`const c=getComputedStyle(html0);return ['top','bottom'].map(s=>c.getPropertyValue('--safe-'+s))`), ['30px', '20px'])
     await fits('with a hole at the top')
+    // The keyboard: the bars give their place to what is typed into, and come back.
+    await run(`setPage('sync')`); await sleep(500)
+    const field = () => run(`const e=document.getElementById('sync-code'),r=e.getBoundingClientRect(),at=y=>document.elementFromPoint(r.left+r.width/2,y)===e;return at(r.top+3)&&at(r.bottom-3)`)
+    const bars = () => run(`return ['.topbar','.tabs'].map(q=>getComputedStyle(document.querySelector('.shell '+q)).display!=='none')`)
+    await run(`document.querySelectorAll('details').forEach(d=>{d.open=true});document.getElementById('sync-code').focus({preventScroll:true});phoneEdges(30,0,0,0,300)`); await size(390, 440); await sleep(400)
+    assert.deepEqual([await field(), await bars()], [true, [false, false]])
+    await run('phoneEdges(30,0,20,0,0)'); await size(390, 844); await sleep(300)
+    assert.deepEqual(await bars(), [true, true]); await run('document.activeElement.blur()')
     console.log('permissions and edges ok')
 
     // Settings: nothing that only a computer has.

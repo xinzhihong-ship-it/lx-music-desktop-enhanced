@@ -1,0 +1,12 @@
+{
+  "id": "user.integration.film-test",
+  "name": "视频测试",
+  "version": "1.0.0",
+  "group": "integration",
+  "runtime": "sandboxed-script",
+  "author": "LX",
+  "description": "用开放授权的动画剧集检查视频内容块",
+  "provides": ["player.script"],
+  "permissions": [{ "kind": "net-domains", "scope": ["archive.org", "test-videos.co.uk", "repo.jellyfin.org", "upload.wikimedia.org"] }],
+  "config": { "script_file": "scripts/film-test.js" }
+}

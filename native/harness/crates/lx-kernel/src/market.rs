@@ -34,7 +34,28 @@ pub(super) struct Market {
     wanted: Option<MarketItem>,
     waiting: Option<Waiting>,
     upkeep: upkeep::Upkeep,
-    entries: Memo<(u64, u64), Shared<MarketEntryDto>>,
+    entries: Memo<(u64, u64, u64), Shared<MarketEntryDto>>,
+    pub(super) downloads: BTreeMap<String, Downloads>,
+}
+// Counts stay on the device. Retain at most seven UTC day buckets per plugin.
+#[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(super) struct Downloads {
+    total: u64,
+    daily: BTreeMap<u64, u64>,
+}
+fn today() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() / 86400
+}
+impl Downloads {
+    fn record(&mut self, day: u64) {
+        self.total = self.total.saturating_add(1);
+        self.daily.retain(|&d, _| d <= day && day - d < 7);
+        let count = self.daily.entry(day).or_default();
+        *count = count.saturating_add(1);
+    }
+    fn week(&self, day: u64) -> u64 {
+        self.daily.range(day.saturating_sub(6)..=day).fold(0u64, |n, (_, &v)| n.saturating_add(v))
+    }
 }
 struct Waiting {
     shown: ArrivedDto,
@@ -93,8 +114,16 @@ impl Kernel {
         let address = options.market.as_str();
         // Another address was written into the settings meanwhile.
         let known = m.asked == address;
-        let items = m.entries.get((m.turn, self.records.version()), || {
+        let day = today();
+        let local_stats = known && !m.index.plugins.iter().any(|i| i.downloads.is_some() || i.downloads_7d.is_some());
+        let items = m.entries.get((m.turn, self.records.version(), day), || {
             let of = |item: &MarketItem| {
+                let mut item = item.clone();
+                if local_stats {
+                    let counts = m.downloads.get(&item.id);
+                    item.downloads = counts.map(|c| c.total);
+                    item.downloads_7d = counts.map(|c| c.week(day));
+                }
                 let installed = self.records.get(&item.id).filter(|r| !r.built_in).map(|r| r.manifest.version.clone());
                 let update = installed.as_ref().is_some_and(|v| newer(&item.version, v));
                 MarketEntryDto {
@@ -102,7 +131,7 @@ impl Kernel {
                     installed: installed.map(|v| if v.is_empty() { "?".into() } else { v }).unwrap_or_default(),
                     update,
                     too_old: newer(&item.player, env!("CARGO_PKG_VERSION")),
-                    item: item.clone(),
+                    item,
                 }
             };
             Arc::new(m.index.plugins.iter().map(of).collect())
@@ -115,6 +144,7 @@ impl Kernel {
             error: if known { m.error.clone() } else { String::new() },
             updates: if known { items.iter().filter(|i| i.update && !i.too_old).count() } else { 0 },
             items: if known { items } else { Default::default() },
+            local_stats,
             busy: m.busy.clone(),
             updating: self.updating(),
             waiting: m.waiting.as_ref().map(|w| w.shown.clone()),
@@ -373,6 +403,13 @@ impl Kernel {
                         continue;
                     }
                     let result = got.and_then(|files| self.look_into(files, &shown, item.as_ref()));
+                    // Count one verified market download, never a local import, failed
+                    // integrity check, relay retry, confirmation or activation.
+                    if let (Ok(_), Some(offered)) = (&result, &item) {
+                        self.market.downloads.entry(offered.id.clone()).or_default().record(today());
+                        self.market.turn += 1;
+                        self.write_choices();
+                    }
                     match self.update_came(item.as_ref(), result) {
                         Some(Ok(waiting)) => self.market.waiting = Some(waiting),
                         Some(Err(e)) => self.set_notice(format!("插件没有安装：{e}")),
@@ -457,7 +494,42 @@ impl Kernel {
     /// All files of a plugin that is here.
     fn files_of(&self, m: &PluginManifest) -> Vec<String> {
         let more = self.packages.get(&m.id).into_iter().flatten().cloned();
-        m.source_path.iter().cloned().chain(named(m)).chain(more).collect()
+        let programs = programs(m).into_iter().filter_map(|name| {
+            let path = lx_contract::brought(&name, &self.plugins_dir).filter(|p| p.is_file())?;
+            Some(path.strip_prefix(&self.plugins_dir).ok()?.to_string_lossy().replace('\\', "/"))
+        });
+        let mut all: Vec<String> = Vec::new();
+        for rel in m.source_path.iter().cloned().chain(named(m)).chain(more).chain(programs).chain(self.beside_it(m)) {
+            if !all.iter().any(|a| same_path(a, &rel)) {
+                all.push(rel);
+            }
+        }
+        all
+    }
+    /// Whatever its maker put into the folder with its name: `scripts/shows/` beside `scripts/shows.plugin.json`.
+    fn beside_it(&self, m: &PluginManifest) -> Vec<String> {
+        let Some(own) = m.source_path.as_deref().and_then(|p| p.strip_suffix(".plugin.json")) else { return Vec::new() };
+        let (mut folders, mut all) = (vec![own.replace('\\', "/")], Vec::new());
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(self.plugins_dir.join(&folder)).into_iter().flatten().flatten() {
+                let Some(name) = entry.file_name().to_str().filter(|n| !n.starts_with('.')).map(|n| format!("{folder}/{n}")) else { continue };
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() && name.matches('/').count() < 12 => folders.push(name),
+                    Ok(kind) if kind.is_file() && !name.ends_with(".plugin.json") && all.len() < 4000 => all.push(name),
+                    _ => {}
+                }
+            }
+        }
+        all.sort();
+        all
+    }
+    pub(super) fn offered(&self, id: &str) -> Option<&MarketItem> {
+        self.market.index.plugins.iter().find(|i| i.id == id)
+    }
+    /// The files only this plugin uses.
+    pub(super) fn only_its(&self, m: &PluginManifest) -> Vec<String> {
+        let others: Vec<String> = self.records.values().filter(|r| !r.built_in && r.manifest.id != m.id).flat_map(|r| self.files_of(&r.manifest)).collect();
+        self.files_of(m).into_iter().filter(|f| !others.iter().any(|o| same_path(o, f))).collect()
     }
 
     fn look_into(&self, files: Vec<PackageFile>, from: &str, item: Option<&MarketItem>) -> Result<Waiting, String> {
@@ -530,7 +602,7 @@ impl Kernel {
                 chosen_later: m.group.is_exclusive(),
             }
         });
-        let shown = ArrivedDto { from: from.into(), checked: item.is_some(), size, files: files.len(), plugins: plugins.collect() };
+        let shown = ArrivedDto { from: from.into(), checked: item.is_some(), size, files: files.len(), plugins: plugins.collect(), notes: weigh::arrived(&files) };
         Ok(Waiting { shown, manifests, files })
     }
 
@@ -667,6 +739,11 @@ impl Kernel {
         if rec.built_in {
             return Err("内置插件不用打包，每个播放器都有".into());
         }
+        let raw = self.runtime.as_ref().ok_or("运行时未就绪")?.pack(&self.files_for(m)?)?;
+        Ok((m.name.clone(), raw))
+    }
+    /// Its files as others get them.
+    pub(super) fn files_for(&self, m: &PluginManifest) -> Result<Vec<PackageFile>, String> {
         let mut files: Vec<PackageFile> = Vec::new();
         for rel in self.files_of(m) {
             let rel = rel.replace('\\', "/");
@@ -679,8 +756,7 @@ impl Kernel {
             }
             files.push(PackageFile { path: rel, data });
         }
-        let raw = self.runtime.as_ref().ok_or("运行时未就绪")?.pack(&files)?;
-        Ok((m.name.clone(), raw))
+        Ok(files)
     }
     /// What the file of the package is called: the last part of the id and the version.
     pub fn package_name(&self, id: &str) -> String {
@@ -695,6 +771,17 @@ impl Kernel {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn counts_roll_over_without_losing_the_total() {
+        let mut c = Downloads::default();
+        for day in 1..=10 { c.record(day); }
+        c.record(10);
+        assert_eq!((c.total, c.daily.len(), c.week(10), c.week(11), c.week(17)), (11, 7, 8, 7, 0));
+        let old: MarketItem = serde_json::from_value(json!({"id":"user.a"})).unwrap();
+        let new: MarketItem = serde_json::from_value(json!({"id":"user.b","downloads":81,"downloads_7d":0})).unwrap();
+        assert_eq!((old.downloads, new.downloads, new.downloads_7d), (None, Some(81), Some(0)));
+    }
 
     fn kernel(name: &str) -> Kernel {
         let dir = std::env::temp_dir().join(format!("lx-market-{name}-{}", std::process::id()));
@@ -774,6 +861,29 @@ mod tests {
         assert!(k.look_into(with("user.b", own), "x", None).is_ok());
         let any = k.look_into(with("user.b", json!({ "permissions": [{ "kind": "net-domains", "scope": ["*"] }], "config": { "script_file": "scripts/b.js" } })), "x", None).unwrap();
         assert_eq!(any.shown.plugins[0].hosts, ["*"]);
+        std::fs::remove_dir_all(&k.plugins_dir).unwrap();
+    }
+
+    #[test]
+    fn what_the_maker_put_beside_it_goes_along() {
+        let mut k = kernel("own");
+        let new = |k: &mut Kernel| k.dispatch(KernelCommand::CreateUserPlugin { group_id: "integration".into(), slug: String::new(), name: "甲".into(), starter: String::new() }).unwrap();
+        let (one, two) = (new(&mut k), new(&mut k));
+        assert_ne!(one, two, "nobody else has the same name");
+        let folder = one.trim_end_matches(".plugin.json").to_owned();
+        let id = format!("user.integration.{}", folder.rsplit('/').next().unwrap());
+        assert!(id.contains(".my-") && k.records.contains_key(&id), "{id}");
+        std::fs::create_dir_all(k.plugins_dir.join(&folder).join("deep")).unwrap();
+        for name in ["a.png", "deep/b.txt", ".hidden"] {
+            std::fs::write(k.plugins_dir.join(&folder).join(name), name).unwrap();
+        }
+        let m = k.records[&id].manifest.clone();
+        let paths: Vec<String> = k.files_for(&m).unwrap().into_iter().map(|f| f.path).collect();
+        assert_eq!(paths, [one.clone(), format!("{folder}.js"), format!("{folder}/a.png"), format!("{folder}/deep/b.txt")]);
+        let checked = k.check_plugin(&id).unwrap();
+        assert!(checked.files == 4 && checked.advice.iter().any(|a| a.contains("作者")) && !checked.advice.iter().any(|a| a.contains("互相覆盖")), "{checked:?}");
+        k.dispatch(KernelCommand::RemoveUserPlugin { plugin_id: id }).unwrap();
+        assert!(!k.plugins_dir.join(&folder).join("deep/b.txt").exists() && k.plugins_dir.join(two).exists());
         std::fs::remove_dir_all(&k.plugins_dir).unwrap();
     }
 

@@ -4,6 +4,7 @@
 //! `Chain` (see `source`) renders audio through whichever chain is currently ready.
 mod host;
 mod source;
+pub mod voice;
 
 use crate::{process, Result};
 use host::Host;
@@ -36,7 +37,7 @@ pub struct Found {
     pub category: String,
     /// File size and modification time. Unchanged plugins are not probed again.
     #[serde(default)]
-    stamp: String,
+    pub(crate) stamp: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub error: String,
 }
@@ -96,6 +97,10 @@ pub struct View {
     pub rate: u32,
     pub latency: usize,
     pub error: Option<String>,
+    /// Changes with the knobs of the plugins, once they rest.
+    pub turned: u32,
+    /// The knobs are on disk, so that another helper can start with them.
+    pub kept: bool,
 }
 
 pub enum Action {
@@ -130,6 +135,8 @@ struct Shared {
     rate: AtomicU32,
     buffer: AtomicUsize,
     jobs: Mutex<Sender<Job>>,
+    /// Holds the one plugin that takes the voice out, and minds its knobs.
+    single: bool,
 }
 impl Shared {
     fn view(&self) -> MutexGuard<'_, View> {
@@ -224,10 +231,20 @@ pub struct Rack(Arc<Shared>);
 
 impl Rack {
     pub fn open(dir: PathBuf) -> Self {
-        let saved: Saved = std::fs::read(dir.join("rack.json"))
+        Self::start(dir, false)
+    }
+    pub(crate) fn single(dir: PathBuf) -> Self {
+        Self::start(dir, true)
+    }
+    fn start(dir: PathBuf, single: bool) -> Self {
+        let mut saved: Saved = std::fs::read(dir.join("rack.json"))
             .ok()
             .and_then(|raw| serde_json::from_slice(&raw).ok())
             .unwrap_or_default();
+        if single {
+            // Nobody wants to wonder after a start where the singer is.
+            saved.slots.iter_mut().for_each(|s| s.enabled = false);
+        }
         let (tx, rx) = mpsc::channel();
         let buffer = if BUFFERS.contains(&saved.buffer) {
             saved.buffer
@@ -247,6 +264,7 @@ impl Rack {
             rate: AtomicU32::new(0),
             buffer: AtomicUsize::new(buffer),
             jobs: Mutex::new(tx),
+            single,
         });
         let worker = shared.clone();
         let _ = std::thread::Builder::new()
@@ -266,6 +284,51 @@ impl Rack {
 
     pub(crate) fn processor(&self) -> Arc<dyn Processor> {
         self.0.clone()
+    }
+
+    /// The only plugin from now on. One that was here before has its knobs where they were.
+    pub(crate) fn choose(&self, plugin: Option<&Found>) -> Result<()> {
+        use std::hash::{Hash, Hasher};
+        let shared = &self.0;
+        let mut view = shared.view();
+        view.slots = plugin
+            .map(|p| {
+                let mut mark = std::hash::DefaultHasher::new();
+                p.path.hash(&mut mark);
+                Slot { id: format!("{:016x}", mark.finish()), path: p.path.clone(), name: p.name.clone(), vendor: p.vendor.clone(), enabled: true, latency: 0 }
+            })
+            .into_iter()
+            .collect();
+        (view.error, view.kept) = (None, false);
+        drop(view);
+        shared.persist()?;
+        self.awake();
+        Ok(())
+    }
+    /// Loads the plugin, or lets go of it.
+    pub(crate) fn switch(&self, on: bool) {
+        let mut view = self.0.view();
+        if view.slots.iter().all(|s| s.enabled == on) {
+            return;
+        }
+        view.slots.iter_mut().for_each(|s| s.enabled = on);
+        view.error = None;
+        drop(view);
+        self.awake();
+    }
+    fn awake(&self) {
+        // Its knobs are wanted before anything is played through it.
+        let _ = self.0.rate.compare_exchange(0, 48000, Ordering::Relaxed, Ordering::Relaxed);
+        self.0.send(Job::Configure);
+    }
+    pub(crate) fn buffer(&self, frames: usize) {
+        self.0.buffer.store(frames, Ordering::Relaxed);
+    }
+    /// The plugin and its knobs, for another helper.
+    pub(crate) fn copy(&self) -> Option<(String, Option<Value>)> {
+        let view = self.0.view();
+        let slot = view.slots.first().filter(|_| view.kept)?;
+        Some((slot.path.clone(), state_of(&self.0.dir, slot)))
     }
 
     pub fn close(&self) {
@@ -390,6 +453,15 @@ struct Manager {
     shared: Arc<Shared>,
     states: BTreeMap<String, Value>,
     edited: bool,
+    /// When a window of a plugin was opened last.
+    opened: Option<Instant>,
+    /// Knobs that may still be turning.
+    turning: Option<Value>,
+}
+fn state_of(dir: &Path, slot: &Slot) -> Option<Value> {
+    let raw = std::fs::read(dir.join(format!("{}.json", slot.id))).ok()?;
+    let mut saved: Value = serde_json::from_slice(&raw).ok()?;
+    (saved["path"] == slot.path.as_str() && saved["state"].is_array()).then(|| saved["state"].take())
 }
 
 fn manage(shared: Arc<Shared>, jobs: mpsc::Receiver<Job>) {
@@ -397,11 +469,15 @@ fn manage(shared: Arc<Shared>, jobs: mpsc::Receiver<Job>) {
         shared,
         states: BTreeMap::new(),
         edited: false,
+        opened: None,
+        turning: None,
     };
     loop {
         // Closing a plugin window is not reported, so save regularly once one was opened.
         let job = if manager.edited {
-            match jobs.recv_timeout(Duration::from_secs(20)) {
+            // What the knobs do to the voice is wanted soon.
+            let soon = manager.shared.single && manager.opened.is_some_and(|t| t.elapsed() < Duration::from_secs(600));
+            match jobs.recv_timeout(Duration::from_secs(if soon { 2 } else { 20 })) {
                 Ok(job) => job,
                 Err(RecvTimeoutError::Timeout) => Job::Save,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -435,9 +511,9 @@ fn manage(shared: Arc<Shared>, jobs: mpsc::Receiver<Job>) {
                     view.error = Some(format!("扫描失败，{e}"));
                 }
             }
-            Job::Save => manager.save(),
+            Job::Save => manager.save(!manager.shared.single),
             Job::Stop(done) => {
-                manager.save();
+                manager.save(true);
                 *manager.shared.loaded() = None;
                 let mut view = manager.shared.view();
                 view.active = false;
@@ -451,11 +527,8 @@ fn manage(shared: Arc<Shared>, jobs: mpsc::Receiver<Job>) {
 }
 
 impl Manager {
-    fn state_file(&self, id: &str) -> PathBuf {
-        self.shared.dir.join(format!("{id}.json"))
-    }
-
-    fn save(&mut self) {
+    /// `now` also keeps knobs that may still be turning.
+    fn save(&mut self, now: bool) {
         let mut guard = self.shared.loaded();
         let Some(loaded) = guard.as_mut() else { return };
         let mut lost = None;
@@ -467,13 +540,22 @@ impl Manager {
                 Ok(Ok(mut reply)) => {
                     let state = reply["state"].take();
                     if self.states.get(&slot.id) == Some(&state) {
+                        self.turning = None;
                         continue;
                     }
+                    if !now && self.turning.as_ref() != Some(&state) {
+                        self.turning = Some(state);
+                        continue;
+                    }
+                    self.turning = None;
                     let data = json!({"path": slot.path, "state": state});
                     let file = self.shared.dir.join(format!("{}.json", slot.id));
                     let _ = std::fs::create_dir_all(&self.shared.dir);
                     if write_atomic(&file, data.to_string().as_bytes()).is_ok() {
-                        self.states.insert(slot.id.clone(), state);
+                        // The first time it is what the plugin started with.
+                        if self.states.insert(slot.id.clone(), state).is_some() {
+                            self.shared.view().turned += 1;
+                        }
                     }
                 }
                 // Some effects have no state to save.
@@ -492,10 +574,7 @@ impl Manager {
     }
 
     fn restore(&self, slot: &Slot) -> Option<Value> {
-        let raw = std::fs::read(self.state_file(&slot.id)).ok()?;
-        let mut saved: Value = serde_json::from_slice(&raw).ok()?;
-        (saved["path"] == slot.path.as_str() && saved["state"].is_array())
-            .then(|| saved["state"].take())
+        state_of(&self.shared.dir, slot)
     }
 
     fn configure(&mut self) -> Result<()> {
@@ -509,7 +588,7 @@ impl Manager {
             .cloned()
             .collect();
         if slots.is_empty() {
-            self.save();
+            self.save(true);
             *self.shared.loaded() = None;
             let mut view = self.shared.view();
             view.active = false;
@@ -529,7 +608,7 @@ impl Manager {
         }) {
             return Ok(());
         }
-        self.save();
+        self.save(true);
         let specs: Vec<Value> = slots
             .iter()
             .map(|s| {
@@ -544,6 +623,9 @@ impl Manager {
         let reply = host
             .request(&json!({"command": "load_chain", "plugins": specs}))?
             .map_err(|e| format!("加载效果链失败，{e}"))?;
+        if self.shared.single {
+            self.set_up(&mut host, &slots[0]);
+        }
         let mut latencies = BTreeMap::new();
         for plugin in reply["plugins"].as_array().into_iter().flatten() {
             if let Some(id) = plugin["id"].as_str() {
@@ -563,7 +645,30 @@ impl Manager {
         view.latency = latencies.values().sum();
         view.active = true;
         view.error = None;
+        drop(view);
+        if self.shared.single {
+            // What it says about its knobs right after the start is where changes are counted from.
+            self.states.clear();
+            self.save(true);
+            self.shared.view().kept = true;
+        }
         Ok(())
+    }
+
+    /// A plugin that is here for the first time leaves the voice in. Most have a switch for it.
+    fn set_up(&self, host: &mut Host, slot: &Slot) {
+        if self.restore(slot).is_some() {
+            return;
+        }
+        let Ok(Ok(all)) = host.request(&json!({"command": "parameters", "plugin_id": slot.id})) else { return };
+        for (id, value) in voice::knobs(&all) {
+            let _ = host.request(&json!({"command": "set_parameter", "plugin_id": slot.id, "id": id, "value": value}));
+        }
+        // They arrive with the next sound.
+        let mut nothing = vec![0f32; source::BLOCK * 2];
+        for _ in 0..4 {
+            let _ = host.process(&mut nothing, Duration::from_secs(5));
+        }
     }
 
     fn editor(&mut self, id: &str, open: bool) -> Result<()> {
@@ -576,6 +681,9 @@ impl Manager {
             Ok(result) => {
                 result?;
                 self.edited |= open;
+                if open {
+                    self.opened = Some(Instant::now());
+                }
             }
             Err(e) => {
                 *guard = None;
@@ -586,7 +694,7 @@ impl Manager {
         }
         drop(guard);
         if !open {
-            self.save();
+            self.save(true);
         }
         Ok(())
     }

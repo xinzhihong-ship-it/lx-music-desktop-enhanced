@@ -78,7 +78,7 @@ const syncClient = d => {
     ${on && !d.running && link ? button('重新连接', syncAct('connect', { host: d.host })) : ''}${on ? button('断开', syncAct('disconnect')) : ''}</div>
     <details ${on && !link || d.needs_code ? 'open' : ''}><summary class="p-note">输入地址或链接</summary><div class="p-actions" style="margin-top:8px">
       <input id="sync-host" class="p-input" aria-label="地址或链接" placeholder="http://192.168.1.10:23332" value="${html(d.host)}" style="flex:1 1 230px">
-      <input id="sync-code" class="p-input" style="flex:1 1 110px" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="连接码" placeholder="连接码">
+      <input id="sync-code" class="p-input" style="flex:1 1 110px" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="连接码或密码" placeholder="连接码或密码">
       <button class="btn" onclick="syncConnect()">连接</button></div></details></div>`
 }
 async function copyInvite() {

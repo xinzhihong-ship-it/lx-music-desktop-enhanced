@@ -302,9 +302,11 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
     pill(p, r, "收起", false, HitAction::ToggleLyricsStage);
     let mut right = a.right - pad;
     let offset = match play.lyric_offset_ms {
-        0 => "调整".to_string(),
+        0 => "时间".to_string(),
         ms => format!("{} 秒", lx_contract::seconds(ms, true)),
     };
+    let step = snap.options.lyric_step as i32;
+    let shift = |delta_ms: i32| (seconds(delta_ms, true), 40, false, HitAction::Run(KernelCommand::AdjustLyricOffset { delta_ms, reset: false, to_ms: None }));
     let talk = &snap.comments;
     let finding = snap.lyric_finder.open && !talk.open && !snap.video.showing;
     let tuning = snap.song_key.open && !talk.open && !finding && !snap.video.showing;
@@ -322,7 +324,10 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
     } else {
         buttons.extend([
             (style_name(snap).into(), 54, style_name(snap) != "滚动", HitAction::Later(PostAction::StageStyle)),
-            (offset, 64, play.lyric_offset_ms != 0, HitAction::Later(PostAction::StageMenu)),
+            ("调整".into(), 54, false, HitAction::Later(PostAction::StageMenu)),
+            shift(step),
+            (offset, 64, play.lyric_offset_ms != 0, HitAction::Later(PostAction::LyricClock)),
+            shift(-step),
         ]);
         if snap.lyric_finder.enabled && play.current_track.is_some() {
             let action = if finding { lx_contract::LyricFinderAction::Close } else { lx_contract::LyricFinderAction::Open };
@@ -722,6 +727,31 @@ pub(super) unsafe fn menu(h: HWND) {
         Item::Do("导出歌词文件…".into(), HitAction::Later(PostAction::ExportLrc)),
     ]);
     tray::choose(h, items);
+}
+/// One click on the time types it, two put it back.
+pub(super) unsafe fn clock_click(h: HWND) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+    thread_local!(static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) });
+    unsafe extern "system" fn single(h: HWND, _: u32, id: usize, _: u32) {
+        KillTimer(h, id);
+        if LAST.with(|l| l.take()).is_some() {
+            type_time(h);
+        }
+    }
+    const WAIT: usize = 0x4c43;
+    if LAST.with(|l| l.take()).is_some() {
+        KillTimer(h, WAIT);
+        return tray::run(h, KernelCommand::AdjustLyricOffset { delta_ms: 0, reset: true, to_ms: None });
+    }
+    LAST.with(|l| l.set(Some(std::time::Instant::now())));
+    SetTimer(h, WAIT, GetDoubleClickTime().min(400), Some(single));
+}
+/// The wheel over the time or the buttons beside it.
+pub(super) fn turns_clock(st: &UiState, x: i32, y: i32, delta: i32) -> Option<KernelCommand> {
+    let hit = st.hits.iter().rev().find(|h| pt_in(&h.rect, x, y))?;
+    let time = matches!(&hit.action, HitAction::Later(PostAction::LyricClock) | HitAction::Run(KernelCommand::AdjustLyricOffset { .. }));
+    let step = st.kernel.lock().unwrap().snapshot("Windows").options.lyric_step as i32;
+    time.then(|| KernelCommand::AdjustLyricOffset { delta_ms: step * delta.signum(), reset: false, to_ms: None })
 }
 /// By how much one press moves the lyrics.
 fn steps(snap: &KernelSnapshot) -> Vec<Item> {

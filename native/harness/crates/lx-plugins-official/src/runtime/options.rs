@@ -102,6 +102,9 @@ fn tidy(all: &mut OptionsDto) {
     if !["auto", "tell", "off"].contains(&all.plugin_update.as_str()) {
         all.plugin_update = OptionsDto::default().plugin_update;
     }
+    if !["auto", "tell", "off"].contains(&all.source_update.as_str()) {
+        all.source_update = OptionsDto::default().source_update;
+    }
     if !["auto", "tell", "off"].contains(&all.update.as_str()) {
         all.update = OptionsDto::default().update;
     }
@@ -110,6 +113,8 @@ fn tidy(all: &mut OptionsDto) {
     all.retries = all.retries.min(5);
     all.lyric_step = all.lyric_step.clamp(10, 10_000);
     all.lyric_size = all.lyric_size.clamp(70, 200);
+    all.sing_words = all.sing_words.clamp(60, 250);
+    all.sing_band = all.sing_band.clamp(40, 200);
     if !["left", "center", "right"].contains(&all.lyric_align.as_str()) {
         all.lyric_align = "left".into();
     }

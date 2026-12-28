@@ -20,11 +20,13 @@ pub(super) enum Do {
     NewLine,
     /// All plugins, those that are here, or those that are not.
     Show(u8),
+    Order(u8),
     /// Where a plugin is shown.
     Place(String),
     More,
     Import,
-    File,
+    /// From a file, into this category of the user or none.
+    File(String),
     Address,
     Another,
     Usual,
@@ -38,6 +40,13 @@ pub(super) enum Do {
     Ask,
     Submit,
     Pack(String),
+    /// Whether it is fit to be given to others.
+    Check(String),
+    /// Name, author, description and version.
+    Facts(String),
+    ForAi,
+    McpAddress,
+    WholeGuide,
     HandIn(String),
 }
 pub(super) const NEWS: [(&str, &str); 3] = [("auto", "自动更新"), ("tell", "只提醒"), ("off", "不检查")];
@@ -52,6 +61,7 @@ thread_local! {
     /// This window asked for a package and shows the question when it is there.
     static MINE: Cell<bool> = const { Cell::new(false) };
     static SHOW: Cell<u8> = const { Cell::new(0) };
+    static ORDER: Cell<u8> = const { Cell::new(0) };
     static LINES: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -111,7 +121,14 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, query: &str) {
     }
     let words = query.to_lowercase();
     let mut items: Vec<&MarketEntryDto> = m.items.iter().filter(|i| [&i.item.name, &i.item.description, &i.item.author, &i.item.id, &i.kind].iter().any(|t| t.to_lowercase().contains(&words))).collect();
-    items.sort_by_key(|i| (!i.update, !i.installed.is_empty()));
+    let order = ORDER.get();
+    let metric = |i: &MarketEntryDto| if order == 1 { i.item.downloads_7d } else { i.item.downloads };
+    match order {
+        1 | 2 => items.sort_by(|a, b| metric(b).cmp(&metric(a)).then_with(|| b.item.updated.cmp(&a.item.updated)).then_with(|| a.item.id.cmp(&b.item.id))),
+        3 => items.sort_by(|a, b| b.item.updated.cmp(&a.item.updated)),
+        4 => items.sort_by(|a, b| a.item.name.cmp(&b.item.name)),
+        _ => items.sort_by_key(|i| (!i.update, !i.installed.is_empty())),
+    }
     // Everything else that is here: what came with the player, and what the user made or brought.
     let group = |r: &lx_contract::PluginRecord| snap.sidebar_groups.iter().find(|g| g.id == r.manifest.group.id());
     let fits = |r: &&lx_contract::PluginRecord| {
@@ -120,7 +137,12 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, query: &str) {
     };
     let others: Vec<_> = snap.plugins.iter().filter(|r| !m.items.iter().any(|i| i.item.id == r.manifest.id)).filter(fits).collect();
     let away: Vec<_> = snap.uninstalled.iter().filter(fits).collect();
-    let (official, own): (Vec<_>, Vec<_>) = others.iter().copied().partition(|r| r.built_in);
+    let (mut official, mut own): (Vec<_>, Vec<_>) = others.iter().copied().partition(|r| r.built_in);
+    if order == 4 {
+        for group in [&mut official, &mut own] {
+            group.sort_by(|a, b| a.manifest.name.cmp(&b.manifest.name));
+        }
+    }
     let here = items.iter().filter(|i| !i.installed.is_empty()).count() + others.len();
     let all = items.len() + others.len() + away.len();
     let show = SHOW.get();
@@ -128,6 +150,15 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, query: &str) {
     p.segments(left, p.area.top, &tabs);
     p.area.top += p.px(42);
     items.retain(|i| show == 0 || i.installed.is_empty() == (show == 2));
+    let sorts: Vec<_> = ["默认", "近7天热门", "下载量", "更新", "名称"].into_iter().zip(0u8..).map(|(name, n)| (name.to_string(), order == n, later(Do::Order(n)))).collect();
+    p.segments(left, p.area.top, &sorts);
+    p.area.top += p.px(38);
+    if matches!(order, 1 | 2) {
+        let source = if m.local_stats { "本机统计，含更新" } else { "市场统计" };
+        let note = if items.iter().any(|i| metric(i).unwrap_or(0) > 0) { "仅统计社区插件" } else { "暂无可排名的下载记录" };
+        p.text(CAPTION, rc(left, p.area.top, right - left, p.px(20)), &format!("{source} · {note}"), &th.text_muted, LEFT);
+        p.area.top += p.px(24);
+    }
     let (official, own) = if show == 2 { Default::default() } else { (official, own) };
     let away = if show == 1 { Vec::new() } else { away };
     let parts = [
@@ -167,7 +198,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, query: &str) {
         for i in 0..count {
             let r = rc(left + i as i32 % columns * (wide + gap), y + i as i32 / columns * step, wide, tall);
             match n {
-                0 => card(&mut p, snap, items[i], r, m.busy == items[i].item.id),
+                0 => card(&mut p, snap, items[i], r, m.busy == items[i].item.id, i + 1),
                 2 if i < away.len() => hub::away(&mut p, away[i], group(away[i]).map_or("", |g| g.label.as_str()), r),
                 _ => {
                     let rec = if n == 1 { own[i] } else { official[i - away.len()] };
@@ -250,7 +281,7 @@ unsafe fn line_row(p: &mut Pane, l: &LineDto, r: RECT, used: bool) {
     p.plain(CAPTION, RECT { top: words.bottom - p.px(1), bottom: r.bottom - p.px(5), ..words }, &l.address, &th.text_muted, LEFT);
 }
 
-unsafe fn card(p: &mut Pane, snap: &KernelSnapshot, e: &MarketEntryDto, r: RECT, busy: bool) {
+unsafe fn card(p: &mut Pane, snap: &KernelSnapshot, e: &MarketEntryDto, r: RECT, busy: bool, rank: usize) {
     if !p.visible(&r) {
         return;
     }
@@ -264,7 +295,9 @@ unsafe fn card(p: &mut Pane, snap: &KernelSnapshot, e: &MarketEntryDto, r: RECT,
     let side = p.chip_width(kind) - p.px(8);
     let status = if e.update { "可更新" } else if e.installed.is_empty() { "未安装" } else { "已安装" };
     let state = hub::badge(p, r, status, !e.installed.is_empty());
-    p.plain(BOLD, rc(x, r.top + p.px(11), w - side - state - p.px(12), p.px(22)), &i.name, &th.text_primary, LEFT);
+    let metric = match ORDER.get() { 1 => i.downloads_7d, 2 => i.downloads, _ => None };
+    let name = if metric.unwrap_or(0) > 0 { format!("#{rank}  {}", i.name) } else { i.name.clone() };
+    p.plain(BOLD, rc(x, r.top + p.px(11), w - side - state - p.px(12), p.px(22)), &name, &th.text_primary, LEFT);
     let tag = rc(r.right - p.px(18) - state - side, r.top + p.px(12), side, p.px(20));
     let hover = place.is_some() && p.st.hover_pt.is_some_and(|(x, y)| pt_in(&tag, x, y));
     let fill = if hover { argb(&th.accent_soft, 255) } else { p.tint(false) };
@@ -275,7 +308,8 @@ unsafe fn card(p: &mut Pane, snap: &KernelSnapshot, e: &MarketEntryDto, r: RECT,
     }
     p.plain(SMALL, rc(x, r.top + p.px(36), w, p.px(42)), &i.description, &th.text_secondary, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
     let version = if e.update { format!("{} → {}", e.installed, i.version) } else { i.version.clone() };
-    let facts = [if busy { language::say("正在下载…").into_owned() } else { version }, if i.author.is_empty() { String::new() } else { format!("{}{}", language::say("作者："), i.author) }, size(i.size), i.updated.clone()];
+    let count = metric.map(|n| format!("{n} 次下载")).unwrap_or_default();
+    let facts = [count, if busy { language::say("正在下载…").into_owned() } else { version }, if i.author.is_empty() { String::new() } else { format!("{}{}", language::say("作者："), i.author) }, size(i.size), i.updated.clone()];
     p.plain(CAPTION, rc(x, r.top + p.px(82), w, p.px(18)), &facts.into_iter().filter(|f| !f.is_empty()).collect::<Vec<_>>().join(" · "), &th.text_muted, LEFT);
     let row = |p: &Pane, x: i32, w: i32| rc(x, r.bottom - p.px(38), w, p.px(26));
     let get = || Some(later(Do::Install(i.id.clone())));
@@ -313,6 +347,10 @@ pub(super) unsafe fn act(h: HWND, what: Do) {
                 run(MarketAction::TestLines);
             }
             InvalidateRect(h, null(), 0);
+        }
+        Do::Order(order) => {
+            ORDER.set(order);
+            act(h, Do::Show(SHOW.get()));
         }
         Do::Show(what) => {
             SHOW.set(what);
@@ -356,11 +394,18 @@ pub(super) unsafe fn act(h: HWND, what: Do) {
             }
             tray::choose(h, items);
         }
-        Do::Import => _ = tray::choose(h, vec![tray::Item::Do("从文件…".into(), later(Do::File)), tray::Item::Do("从网址…".into(), later(Do::Address))]),
-        Do::File => {
+        Do::Import => _ = tray::choose(h, vec![tray::Item::Do("从文件…".into(), later(Do::File(String::new()))), tray::Item::Do("从网址…".into(), later(Do::Address))]),
+        Do::File(group) => {
             if let Some(path) = pick_single_file(h, "选择插件包", FILTER, false, PACKAGE_ENDING) {
+                let ids = || picked::state().map(|s| s.plugins.iter().map(|p| p.manifest.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
+                let before = ids();
                 run(MarketAction::Import { url: String::new(), path });
-                ask(h);
+                let named = ask(h);
+                if !group.is_empty() {
+                    for plugin_id in ids().into_iter().filter(|id| !before.contains(id) || named.contains(id)) {
+                        tray::run(h, KernelCommand::Category { action: lx_contract::CategoryAction::Put { id: group.clone(), plugin_id, on: true } });
+                    }
+                }
             }
         }
         Do::Address => {
@@ -420,7 +465,7 @@ pub(super) unsafe fn act(h: HWND, what: Do) {
             }
             tray::choose(h, items);
         }
-        Do::Ask => ask(h),
+        Do::Ask => _ = ask(h),
         Do::Submit => {
             let Some(snap) = picked::state() else { return };
             let own: Vec<_> = snap.plugins.iter().filter(|r| can_pack(r)).map(|r| tray::Item::Do(r.manifest.name.clone(), later(Do::HandIn(r.manifest.id.clone())))).collect();
@@ -431,19 +476,108 @@ pub(super) unsafe fn act(h: HWND, what: Do) {
             tray::choose(h, own);
         }
         Do::Pack(id) => _ = pack(h, &id),
+        Do::Check(id) => {
+            let name = picked::state().and_then(|s| Some(s.plugins.iter().find(|r| r.manifest.id == id)?.manifest.name.clone())).unwrap_or_default();
+            if let Some(told) = checked(h, &id) {
+                form::show(h, &format!("检查「{name}」"), &told, "好", vec![], &|_| Result::Ok(()));
+            }
+        }
+        Do::Facts(id) => _ = facts_of(h, &id, "保存"),
+        Do::ForAi => {
+            let mcp = STATE.with(|c| c.borrow().as_ref().and_then(|st| st.web_url.clone())).map(|u| format!("{}/mcp", u.trim_end_matches('/')));
+            copied(h, &lx_contract::ai_request(mcp.as_deref()), "已复制，粘贴给 AI，在最后写上你要的功能");
+        }
+        Do::McpAddress => {
+            let Some(url) = STATE.with(|c| c.borrow().as_ref().and_then(|st| st.web_url.clone())) else { return };
+            let on = picked::state().is_some_and(|s| s.mcp_enabled);
+            copied(h, &format!("{}/mcp", url.trim_end_matches('/')), if on { "已复制，填进 AI 工具的 MCP 设置" } else { "已复制。MCP 现在停用着，要在设置里开启" });
+        }
+        Do::WholeGuide => copied(h, lx_contract::PLUGIN_GUIDE, "已复制全文，可以直接交给 AI"),
         Do::HandIn(id) => {
             let Some(snap) = picked::state() else { return };
             let page = snap.market.submit.clone();
+            // Nobody installs something without a name and a word about it.
+            let bare = |m: &lx_contract::PluginManifest| m.group != lx_contract::PluginGroup::Source && (m.author.is_empty() || m.author == "User" || m.description.is_empty() || m.description.starts_with("用户新建插件"));
+            if snap.plugins.iter().any(|r| r.manifest.id == id && bare(&r.manifest)) && !facts_of(h, &id, "下一步") {
+                return;
+            }
+            let Some(told) = checked(h, &id) else { return };
             let say = language::say;
             let how = if web(&page) {
                 ["先保存插件包，得到一个 .lxplugin 文件", "在打开的 GitHub 页面登录，把文件拖进去，填一句说明，点 Propose changes", "自动检查通过、有人看过之后就会上架"].iter().enumerate().map(|(i, line)| format!("{}. {}", i + 1, say(line))).collect::<Vec<_>>().join("\n")
             } else {
                 say("这个市场没有开放提交，可以把文件直接发给别人，用「导入」安装").into_owned()
             };
-            let note = format!("{how}\n\n{}", say("插件、音源、主题，什么都可以提交。插件包里是脚本和清单，不含你的设置和账号。上架后所有人都能看到脚本，里面如果有只属于你的密钥，先删掉再交。"));
+            let note = format!("{how}\n\n{told}\n\n{}", say("插件、音源、主题，什么都可以提交。插件包里是脚本和清单，不含你的设置和账号。上架后所有人都能看到脚本，里面如果有只属于你的密钥，先删掉再交。"));
             if form::show(h, "提交到插件市场", &note, "保存插件包…", vec![], &|_| Result::Ok(())).is_some() && pack(h, &id) && web(&page) {
                 run_post_action(h, PostAction::OpenUrl(page));
             }
+        }
+    }
+}
+unsafe fn copied(h: HWND, text: &str, news: &str) {
+    if tray::copy(h, &text.replace("\r\n", "\n").replace('\n', "\r\n")) {
+        if let Some(k) = tray::kernel() {
+            k.lock().unwrap_or_else(|e| e.into_inner()).set_notice(news);
+        }
+        InvalidateRect(h, null(), 0);
+    }
+}
+fn fail(why: String) {
+    if let Some(k) = tray::kernel() {
+        k.lock().unwrap_or_else(|e| e.into_inner()).set_notice(why);
+    }
+}
+/// What the check says, in words.
+unsafe fn checked(h: HWND, id: &str) -> Option<String> {
+    let got = tray::kernel()?.lock().unwrap_or_else(|e| e.into_inner()).check_plugin(id);
+    let c = match got {
+        Result::Ok(c) => c,
+        Err(e) => {
+            fail(e);
+            InvalidateRect(h, null(), 0);
+            return None;
+        }
+    };
+    let part = |name: &str, all: &[String]| (!all.is_empty()).then(|| format!("{}\n{}", language::say(name), all.iter().map(|t| format!("· {}", language::say(t))).collect::<Vec<_>>().join("\n")));
+    let mut parts: Vec<String> = [part("要先改好", &c.problems), part("建议", &c.advice)].into_iter().flatten().collect();
+    if parts.is_empty() {
+        parts.push(language::say("没有发现问题").into_owned());
+    }
+    parts.push(language::say(&format!("{} 个文件，共 {}", c.files, size(c.size))).into_owned());
+    Some(parts.join("\n\n"))
+}
+/// Asks for what others see before they install it. False if the user left.
+unsafe fn facts_of(h: HWND, id: &str, yes: &str) -> bool {
+    let Some(kernel) = tray::kernel() else { return false };
+    let read = || -> Result<(String, serde_json::Value), String> {
+        let mut k = kernel.lock().unwrap_or_else(|e| e.into_inner());
+        let path = k.execute(KernelCommand::ForkPluginForEdit { plugin_id: id.into() })?;
+        let text = k.read_plugin_source(&path)?;
+        Result::Ok((path, serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?))
+    };
+    let (path, mut m) = match read() {
+        Result::Ok(got) => got,
+        Err(e) => {
+            fail(e);
+            return false;
+        }
+    };
+    let now = |key: &str| m[key].as_str().filter(|v| *v != "User" && !v.starts_with("用户新建插件")).unwrap_or_default().to_owned();
+    let fields = [("名称", "name"), ("作者", "author"), ("说明", "description"), ("版本", "version")].map(|(name, key)| form::Field::new(name, now(key), form::Kind::Text));
+    let fine = |v: &[String]| if v[0].trim().is_empty() || !v[3].bytes().any(|b| b.is_ascii_digit()) { Err("请填写名称和版本，版本里要有数字".to_string()) } else { Result::Ok(()) };
+    let Some(said) = form::show(h, "插件资料", "别人安装前会看到这些", yes, fields.into(), &fine) else { return false };
+    for (key, value) in ["name", "author", "description", "version"].iter().zip(said) {
+        m[*key] = value.trim().into();
+    }
+    let content = serde_json::to_string_pretty(&m).unwrap_or_default() + "\n";
+    let saved = kernel.lock().unwrap_or_else(|e| e.into_inner()).execute(KernelCommand::SaveUserPlugin { relative_path: path, content });
+    InvalidateRect(h, null(), 0);
+    match saved {
+        Result::Ok(_) => true,
+        Err(e) => {
+            fail(e);
+            false
         }
     }
 }
@@ -496,13 +630,16 @@ fn about(w: &ArrivedDto) -> String {
         }
         all.push(text.join("\n"));
     }
+    all.push(format!("{}: {}", say("大小"), size(w.size)));
+    all.extend(w.notes.iter().map(|n| say(n)));
     all.push(say(if w.checked { "内容与市场登记的一致。" } else { "这个插件不是从市场来的，没有人审核过。只安装你信任的来源。" }));
     all.join("\n\n")
 }
-unsafe fn ask(h: HWND) {
+/// Returns the plugins that were installed.
+unsafe fn ask(h: HWND) -> Vec<String> {
     // The form runs a loop of its own, in which the ticks go on.
     MINE.set(false);
-    let Some(w) = picked::state().and_then(|s| s.market.waiting.clone()) else { return };
+    let Some(w) = picked::state().and_then(|s| s.market.waiting.clone()) else { return vec![] };
     let news = w.plugins.iter().all(|p| !p.replaces.is_empty());
     let title = match w.plugins.as_slice() {
         [one] => format!("{}「{}」？", if news { "更新" } else { "安装" }, one.name),
@@ -512,4 +649,5 @@ unsafe fn ask(h: HWND) {
     tray::run(h, command(if yes { MarketAction::Confirm } else { MarketAction::Cancel }));
     // The other new versions may want something as well.
     MINE.set(picked::state().is_some_and(|s| s.market.updating > 0));
+    if yes { w.plugins.into_iter().map(|p| p.id).collect() } else { vec![] }
 }

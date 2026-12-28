@@ -7,13 +7,20 @@ pub(super) struct Mpv {
     /// The engine in use when it began. If it is another one by then, the user changed their mind.
     then: Option<String>,
     ready: bool,
+    /// It was fetched for the music. Videos use it without changing the engine.
+    music: bool,
 }
 impl Mpv {
     pub fn apply(&mut self, action: &MpvAction, gate: &dyn PluginGate, options: &lx_contract::OptionsDto) -> Result<String, String> {
-        let MpvAction::Install { then_use } = action else {
-            install::stop();
-            return Ok("已取消安装 MPV".into());
+        let then_use = match action {
+            MpvAction::Install { then_use } => *then_use,
+            MpvAction::Again => self.music,
+            MpvAction::Stop => {
+                install::stop();
+                return Ok("已取消安装 MPV".into());
+            }
         };
+        self.music = then_use;
         let then = then_use.then(|| gate.active_in_group("audio-engine").unwrap_or_default());
         if installed() {
             self.ready = then.is_some();
@@ -60,6 +67,7 @@ pub(super) fn dto() -> MpvDto {
     MpvDto {
         found: false,
         megabytes: install::size().unwrap_or(0),
+        line: if install::size().is_none() { install::by_hand().into() } else { String::new() },
         offer,
         installing: now.running,
         percent: now.percent,

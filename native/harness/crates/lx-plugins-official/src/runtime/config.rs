@@ -106,15 +106,16 @@ static HOT: [Field; 2] = [
     limit(&limits::HOT_MINUTES, "隔几分钟更新一次"),
 ];
 static INDEX: [Field; 1] = [field("song_index", Text, Own, "歌曲列表（JSON）的网址。访问令牌在设置的「连接与备份」里填写，不会写进这个文件")];
-static SCRIPTS: [Field; 6] = [
+static SCRIPTS: [Field; 7] = [
     limit(&limits::SCRIPT_MB, "每个音源最多用多少内存（MB），音源下次启动时生效"),
     limit(&limits::SCRIPT_ANSWER, "等音源回应最多几秒"),
     limit(&limits::SCRIPT_IDLE, "闲置几秒后释放内存"),
     field("scripts", Number(0, 255), O, "一首歌最多问几个音源，0 为全部"),
     field("steps", Some(&["script", "quality", "platform"]), O, "没有播放地址时按什么顺序尝试：换音源、降低音质、换平台"),
     field("strict_quality", Switch, O, "拿到的音质低于所选时算作失败"),
+    field("source_update", One(&["auto", "tell", "off"]), O, "从网址导入的音源有新版本时：auto 自动更新；tell 只提醒；off 不检查"),
 ];
-static LYRICS: [Field; 10] = [
+static LYRICS: [Field; 12] = [
     field("translation", Switch, Own, "显示翻译"),
     field("roman", Switch, Own, "显示罗马音"),
     field("swap_lyrics", Switch, O, "罗马音放在翻译上面"),
@@ -124,6 +125,8 @@ static LYRICS: [Field; 10] = [
     field("lyric_view", One(&["scroll", "flow", "steps", "tilt", "sing"]), O, "歌词页的样式：滚动、流动、阶梯、倾诉、K 歌"),
     field("lyric_step", Number(10, 10_000), O, "每按一次，歌词提前或延后多少毫秒"),
     field("lyric_size", Number(70, 200), O, "歌词页的字号（%）"),
+    field("sing_words", Number(60, 250), O, "K 歌和直播歌词下方那排字的大小（%）"),
+    field("sing_band", Number(40, 200), O, "K 歌和直播歌词音高区的高度（%）"),
     field("lyric_align", One(SIDES), O, "歌词页的对齐方式"),
 ];
 static OVERLAY: [Field; 21] = [

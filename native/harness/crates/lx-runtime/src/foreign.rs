@@ -9,8 +9,9 @@ use std::{
 type Send = Arc<dyn Fn(Value) + std::marker::Send + Sync>;
 #[derive(Default)]
 struct Engines {
-    /// By the plugin.
-    there: HashMap<String, Send>,
+    /// By the plugin, with a number of its own for each time it was started.
+    there: HashMap<String, (u64, Send)>,
+    runs: u64,
     /// What they said and nobody has read yet.
     news: HashMap<String, Vec<Value>>,
 }
@@ -21,7 +22,8 @@ fn with<T>(run: impl FnOnce(&mut Engines) -> T) -> T {
 }
 pub fn add(plugin: &str, send: Send) {
     with(|e| {
-        e.there.insert(plugin.into(), send);
+        e.runs += 1;
+        e.there.insert(plugin.into(), (e.runs, send));
         e.news.remove(plugin);
     });
 }
@@ -33,6 +35,10 @@ pub fn withdraw(plugin: &str) {
 }
 pub fn is_there(plugin: &str) -> bool {
     with(|e| e.there.contains_key(plugin))
+}
+/// Which start of the plugin runs now. One that was started again knows nothing of what plays.
+pub fn run_of(plugin: &str) -> Option<u64> {
+    with(|e| e.there.get(plugin).map(|(run, _)| *run))
 }
 /// A plugin that was just chosen needs a moment.
 pub fn wait(plugin: &str) -> bool {
@@ -46,7 +52,7 @@ pub fn wait(plugin: &str) -> bool {
     true
 }
 pub fn tell(plugin: &str, what: Value) {
-    if let Some(send) = with(|e| e.there.get(plugin).cloned()) {
+    if let Some(send) = with(|e| e.there.get(plugin).map(|(_, send)| send.clone())) {
         send(what);
     }
 }
