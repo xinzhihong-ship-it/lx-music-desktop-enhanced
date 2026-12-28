@@ -38,7 +38,8 @@ jobs:
           rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
       # The branch says which release this is, and so does the program.
       - if: startsWith(github.ref_name, 'native-preview-')
-        run: grep -q "RELEASE: u32 = ${GITHUB_REF_NAME#native-preview-};" crates/lx-contract/src/update.rs
+        run: |
+          grep -q "RELEASE: u32 = ${GITHUB_REF_NAME#native-preview-};" crates/lx-contract/src/update.rs
       - run: cargo test --locked --workspace --lib --bins --no-fail-fast
 
   windows:
