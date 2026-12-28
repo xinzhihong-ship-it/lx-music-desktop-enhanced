@@ -181,9 +181,12 @@ jobs:
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           docker build -t lx-music-native -t "lx-music-native:$V" .
           mkdir out && docker save "lx-music-native:$V" lx-music-native:latest | gzip -9 > "out/LX-Music-$V-docker-amd64.tar.gz"
-          cp docker-compose.yml out/
+          # The one that names the image that is loaded, not the one that builds it.
+          sed "s/lx-music-native:.*/lx-music-native:$V/" packaging/docker-compose.yml > out/docker-compose.yml
       - name: It starts and answers
         run: |
+          # Its data goes somewhere else than into the package.
+          mkdir "$RUNNER_TEMP/try" && cp out/docker-compose.yml "$RUNNER_TEMP/try/" && cd "$RUNNER_TEMP/try"
           docker compose up -d
           for i in $(seq 30); do curl -fsS http://127.0.0.1:19520/health && break; sleep 1; done
           curl -fsS http://127.0.0.1:19520/health
