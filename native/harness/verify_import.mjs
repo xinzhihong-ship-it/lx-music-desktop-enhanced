@@ -24,7 +24,7 @@ try {
   const command = async (cmd, args = {}) => { const r = await (await fetch(web + '/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd, ...args }) })).json(); assert.equal(r.ok, true, r.error) }
   await command('category', { action: { op: 'new', name: '常用', plugins: [] } })
   const port = 22000 + Math.floor(Math.random() * 20000)
-  view = spawn(browser, ['--headless', '--disable-gpu', '--no-sandbox', '--mute-audio', '--remote-debugging-port=' + port, '--user-data-dir=' + join(root, 'browser'), '--no-first-run', '--window-size=1280,800', web], { stdio: 'ignore' })
+  view = spawn(browser, ['--headless', '--use-mock-keychain', '--disable-gpu', '--no-sandbox', '--mute-audio', '--remote-debugging-port=' + port, '--user-data-dir=' + join(root, 'browser'), '--no-first-run', '--window-size=1280,800', web], { stdio: 'ignore' })
   let page
   for (let i = 0; i < 100 && !page; i++) { await sleep(150); page = await fetch(`http://127.0.0.1:${port}/json`).then(r => r.json()).then(l => l.find(x => x.type === 'page' && x.url.startsWith(web))).catch(() => null) }
   const ws = new WebSocket(page.webSocketDebuggerUrl), waits = new Map(); await once(ws, 'open')
