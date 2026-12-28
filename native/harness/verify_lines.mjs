@@ -16,7 +16,7 @@ const exe = process.env.LX_TEST_EXE || fileURLToPath(new URL('./target/release/l
 await mkdir(join(root, 'plugins'))
 const FILE = 'https://raw.githubusercontent.com/some/market/main/'
 const pack = Buffer.from(JSON.stringify({ id: 'user.layout.wide', name: '宽', version: '1.0.0', group: 'layout', runtime: 'declarative-file', author: 'x', description: 'x', provides: [], permissions: [{ kind: 'pure' }], platforms: ['web'], editable: true, config: {} }))
-const index = { format: 1, name: '线路市场', submit: '', plugins: [{ id: 'user.layout.wide', name: '宽', version: '1.0.0', group: 'layout', file: 'packages/宽.lxplugin', sha256: createHash('sha256').update(pack).digest('hex'), size: pack.length }] }
+const index = { format: 1, made: 2, name: '线路市场', submit: '', plugins: [{ id: 'user.layout.wide', name: '宽', version: '1.0.0', group: 'layout', file: 'packages/宽.lxplugin', sha256: createHash('sha256').update(pack).digest('hex'), size: pack.length }] }
 // Three mirrors of one kind and one of the other: what each does can be changed.
 const does = { a: 'fine', b: 'fine', c: 'fine' }, asked = []
 const mirrors = {}
@@ -29,6 +29,8 @@ for (const name of ['a', 'b', 'c']) {
     if (what === 'page') return r.end('<html>buy this name</html>')
     const list = q.url.includes('index.json')
     if (!list && what === 'other') return r.end(JSON.stringify({ ...JSON.parse(pack), name: 'stolen' }))
+    if (what === 'late') await sleep(500)
+    if (list && what === 'old') return r.end(JSON.stringify({ ...index, made: 1, plugins: [{ ...index.plugins[0], version: '0.9.0' }] }))
     r.end(list ? JSON.stringify(index) : pack)
   })
   s.listen(0, '127.0.0.1'); await once(s, 'listening')
@@ -62,19 +64,34 @@ try {
   assert.deepEqual(m.lines.filter(l => l.on).map(l => [l.address, l.own]), [[a.at, true], [b.at, true], [c.at, true]], 'kept in one form')
   await ok(market('address', { url: 'https://github.com/some/market/blob/main/index.json' }))
   m = await until('the list', m => m.state === 'ready')
-  assert.deepEqual([m.name, m.by, asked[0]], ['线路市场', new URL(a.at).host, `a /${FILE}index.json`])
+  assert.equal(m.name, '线路市场')
+  assert.ok([a, b, c].some(x => new URL(x.at).host === m.by), m.by)
+  assert.ok(asked.includes(`a /${FILE}index.json`) && asked.length === 3, 'every line is asked: ' + asked)
 
-  // Broken, a page of somebody else, and silent: the next one is asked.
+  // Two that kept an old list answer first: the latest one counts, with and without the time in it.
+  Object.assign(does, { a: 'old', b: 'late', c: 'old' })
+  for (const made of [2, undefined]) {
+    index.made = made
+    m = await again()
+    assert.deepEqual([m.items[0].version, m.by], ['1.0.0', new URL(b.at).host], 'made ' + made)
+  }
+  index.made = 2
+  Object.assign(does, { b: 'fine', c: 'fine' })
+
+  // Broken, a page of somebody else, and silent: another one has it.
   for (const bad of ['broken', 'page', 'silent']) {
     does.a = bad
     await ok(market('first-line', { address: a.at }))
     const begun = Date.now()
     m = await again()
-    assert.deepEqual([m.state, m.by], ['ready', new URL(b.at).host], bad)
+    assert.equal(m.state, 'ready', bad); assert.ok([b, c].some(x => new URL(x.at).host === m.by), bad + ' ' + m.by)
     assert.ok(Date.now() - begun < 4000, `${bad}: ${Date.now() - begun} ms`)
   }
   await ok(market('first-line', { address: '' }))
-  await again(); assert.ok(asked[0].startsWith('b '), 'the one that answered last comes first: ' + asked[0])
+  does.c = 'broken'; m = await again(); assert.equal(m.by, new URL(b.at).host)
+  asked.length = 0
+  await ok(market('install', { id: 'user.layout.wide' })); await until('the package', m => !m.busy); await ok(market('cancel'))
+  assert.ok(asked[0].startsWith('b '), 'a package comes by the line that had the list: ' + asked[0])
 
   // A mirror that hands out something else is not believed, the package comes from another one.
   Object.assign(does, { a: 'other', b: 'other', c: 'fine' })

@@ -21,6 +21,8 @@ const INDEX: u64 = 4 << 20;
 /// How long one address may say nothing, or take with what it sends, before another one is asked as well.
 const SILENT: Duration = Duration::from_millis(1500);
 const SLOW: Duration = Duration::from_secs(8);
+/// How long the other lines have for a later list once one has answered.
+const LATER: Duration = Duration::from_millis(1500);
 
 /// The lines work, but what is asked for is not there.
 pub(super) const MISSING: &str = "线路连得上，但上面没有这个文件，可能还没有发布";
@@ -33,7 +35,7 @@ pub fn start(want: MarketWant) -> std::result::Result<(), String> {
     let run: Box<dyn FnOnce() + Send> = match want {
         MarketWant::Index(urls) => {
             safe(urls.iter())?;
-            Box::new(move || arrive(MarketArrival::Index(first_of(urls, || true, |url, go_on| index(url, go_on)))))
+            Box::new(move || arrive(MarketArrival::Index(newest_of(urls, || true, index, MarketIndex::after))))
         }
         MarketWant::Package { urls, sha256 } => {
             safe(urls.iter())?;
@@ -96,8 +98,7 @@ pub(super) fn first_of<T: Send + 'static>(urls: Vec<String>, wanted: impl Fn() -
                 })?;
                 running += 1;
             } else if running == 0 {
-                // Some mirrors say 404 for whatever they cannot reach, so one alone proves nothing.
-                break Err(if missing * 2 > many { MISSING.into() } else if many > 1 { format!("{many} 条线路都没有连上：{why}") } else { why });
+                break Err(nobody(many, missing, why));
             }
         }
         match news.recv_timeout(Duration::from_millis(100)) {
@@ -111,6 +112,48 @@ pub(super) fn first_of<T: Send + 'static>(urls: Vec<String>, wanted: impl Fn() -
     };
     done.store(true, Ordering::Release);
     result
+}
+/// Some mirrors say 404 for whatever they cannot reach, so one alone proves nothing.
+fn nobody(many: usize, missing: usize, why: String) -> String {
+    if missing * 2 > many { MISSING.into() } else if many > 1 { format!("{many} 条线路都没有连上：{why}") } else { why }
+}
+/// The latest of what these addresses give, for small files that change. Every line keeps what it once had,
+/// from minutes to half a day, so all are asked at once. Of equal ones the first to answer is taken.
+pub(super) fn newest_of<T: Send + 'static>(urls: Vec<String>, wanted: impl Fn() -> bool + Send + Sync + Clone + 'static, get: impl Fn(&str, &dyn Fn() -> bool) -> Result<T> + Send + Sync + 'static, after: impl Fn(&T, &T) -> bool) -> std::result::Result<(String, T), String> {
+    let (tell, news) = mpsc::channel();
+    let (get, done, many) = (Arc::new(get), Arc::new(AtomicBool::new(false)), urls.len());
+    for url in urls {
+        let (tell, get, done, wanted) = (tell.clone(), get.clone(), done.clone(), wanted.clone());
+        spawn(move || {
+            let got = get(&url, &|| wanted() && !done.load(Ordering::Acquire)).map_err(|e| e.to_string());
+            let _ = tell.send((url, got));
+        })?;
+    }
+    let (mut running, mut why, mut missing) = (many, String::from("没有下载地址"), 0);
+    let mut best: Option<(String, T)> = None;
+    let mut since = Instant::now();
+    while running > 0 && wanted() && (best.is_none() || since.elapsed() < LATER) {
+        match news.recv_timeout(Duration::from_millis(100)) {
+            Ok((url, Ok(got))) => {
+                running -= 1;
+                match &best {
+                    None => (best, since) = (Some((url, got)), Instant::now()),
+                    Some((_, have)) if after(&got, have) => best = Some((url, got)),
+                    _ => {}
+                }
+            }
+            Ok((_, Err(e))) => {
+                missing += usize::from(e.ends_with("HTTP 404"));
+                (running, why) = (running - 1, e);
+            }
+            Err(_) => {}
+        }
+    }
+    done.store(true, Ordering::Release);
+    if !wanted() {
+        return Err("已取消".into());
+    }
+    best.ok_or_else(|| nobody(many, missing, why))
 }
 /// The package on its way is not wanted any more.
 pub fn give_up() {
@@ -186,6 +229,30 @@ mod tests {
     use super::*;
     fn file(path: &str, data: &[u8]) -> PackageFile {
         PackageFile { path: path.into(), data: data.into() }
+    }
+
+    #[test]
+    fn the_latest_list_wins() {
+        // Each address says how long it takes, and what it has.
+        let ask = |all: &[&str]| {
+            let get = |url: &str, _: &dyn Fn() -> bool| -> Result<u32> {
+                let (wait, has) = url.split_once(':').unwrap();
+                std::thread::sleep(Duration::from_millis(wait.parse().unwrap()));
+                has.parse().map_err(|_| has.to_owned().into())
+            };
+            newest_of(all.iter().map(|u| (*u).to_owned()).collect(), || true, get, |a, b| a > b)
+        };
+        let begun = Instant::now();
+        assert_eq!(ask(&["0:18", "300:22", "100:21"]).unwrap().1, 22, "an old list that comes first is not the last word");
+        assert_eq!(ask(&["200:22", "0:22"]).unwrap().0, "0:22", "the faster one of equals");
+        assert_eq!(ask(&["0:broken", "100:7"]).unwrap().1, 7);
+        assert!(begun.elapsed() < LATER, "nobody waits when all have answered");
+        let begun = Instant::now();
+        assert_eq!(ask(&["0:5", "6000:9"]).unwrap().1, 5);
+        assert!(begun.elapsed() < Duration::from_secs(4), "a silent line holds nothing up");
+        assert_eq!(ask(&["0:HTTP 404", "0:HTTP 404"]).unwrap_err(), MISSING);
+        assert!(ask(&["0:no", "0:no"]).unwrap_err().contains("2 条线路"));
+        assert!(ask(&[]).is_err());
     }
 
     #[test]

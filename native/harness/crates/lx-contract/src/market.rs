@@ -44,7 +44,30 @@ pub struct MarketIndex {
     pub name: String,
     /// Where a package is handed in, for a browser.
     pub submit: String,
+    /// When it was written, in seconds since 1970. Markets made with older tools do not say.
+    pub made: u64,
     pub plugins: Vec<MarketItem>,
+}
+impl MarketIndex {
+    /// Whether this one was written after `other`, which is the same list by another line. Without the time
+    /// only a higher version tells: what one of them lacks may have been added or taken away.
+    pub fn after(&self, other: &Self) -> bool {
+        if self.made > 0 && other.made > 0 {
+            return self.made > other.made;
+        }
+        let ahead = |a: &Self, b: &Self| a.plugins.iter().any(|x| b.plugins.iter().any(|y| x.id == y.id && newer(&x.version, &y.version)));
+        ahead(self, other) && !ahead(other, self)
+    }
+}
+#[test]
+fn the_later_list_is_known() {
+    let list = |made: u64, all: &[(&str, &str)]| MarketIndex { made, plugins: all.iter().map(|(id, v)| MarketItem { id: (*id).into(), version: (*v).into(), ..Default::default() }).collect(), ..Default::default() };
+    let (old, new) = (list(0, &[("a", "2.1.18"), ("b", "1.0")]), list(0, &[("a", "2.1.22"), ("b", "1.0")]));
+    assert!(new.after(&old) && !old.after(&new) && !old.after(&old));
+    // Taken out of the market: a list that still has it is not a later one.
+    assert!(!old.after(&list(0, &[("b", "1.0")])));
+    assert!(list(9, &[]).after(&list(8, &[("a", "3")])) && !list(8, &[("a", "3")]).after(&list(9, &[])));
+    assert!(list(9, &[("a", "2")]).after(&list(0, &[("a", "1")])));
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -176,7 +199,7 @@ pub struct PackageFile {
 /// What the runtime should fetch for the market.
 #[derive(Debug, Clone)]
 pub enum MarketWant {
-    /// The first address that answers.
+    /// The latest of what these addresses give.
     Index(Vec<String>),
     Package { urls: Vec<String>, sha256: String },
     /// Lines, each with the address of an index there.

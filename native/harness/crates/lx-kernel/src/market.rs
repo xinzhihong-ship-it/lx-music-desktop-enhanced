@@ -10,7 +10,7 @@ mod upkeep;
 /// The usual market.
 const USUAL: &str = "https://raw.githubusercontent.com/xinzhihong-ship-it/lx-music-plugins/main/index.json";
 /// How long a list is good for who opens the page. It is small, and GitHub itself keeps it for five minutes.
-const FRESH: Duration = Duration::from_secs(5 * 60);
+const FRESH: Duration = Duration::from_secs(60);
 /// Settings of a manifest that name a file of the plugin.
 const NAMED: [&str; 3] = ["script_file", "font_file", "picture"];
 
