@@ -1,7 +1,11 @@
 //! How high the voice in a song sings. Nobody can take a mixed song apart for sure, so this is an estimate: a voice
 //! stands in the middle between the speakers, is louder than one instrument, and has many overtones. For every moment
 //! each note collects the strength of its overtones, then the smoothest way through the strongest notes is taken.
-use crate::Result;
+//! With the voice taken out by a plugin, the rest of the song is known, and what is missing is the voice.
+use crate::{
+    vst3::voice::{Gives, Splitter},
+    Result,
+};
 use rodio::Source;
 use std::path::Path;
 
@@ -101,21 +105,30 @@ fn read(path: &Path, useless: &dyn Fn() -> bool) -> Result<Option<(Vec<(f32, f32
     Ok(Some((out, rate as f32 / few as f32)))
 }
 
-/// How strong each note is at one moment.
-fn salience(wheel: &Wheel, near: &[(f32, f32)], rate: f32, room: &mut Vec<(f32, f32)>) -> Vec<f32> {
+/// The highest place in a transform that is looked at.
+fn top(rate: f32) -> usize {
+    ((5000. / rate * SIZE as f32) as usize).min(SIZE / 2 - 2)
+}
+/// How loud every pitch is in the middle and at the side.
+fn spectrum(wheel: &Wheel, near: impl Iterator<Item = (f32, f32)>, rate: f32, room: &mut Vec<(f32, f32)>) -> Vec<(f32, f32)> {
     room.clear();
-    room.extend(near.iter().zip(&wheel.look).map(|(v, w)| (v.0 * w, v.1 * w)));
+    room.extend(near.zip(&wheel.look).map(|(v, w)| (v.0 * w, v.1 * w)));
     room.resize(SIZE, (0., 0.));
     wheel.run(room);
     // Two real signals at once: the middle is the even part, the side the odd one.
-    let top = ((5000. / rate * SIZE as f32) as usize).min(SIZE / 2 - 2);
     let level = |i: usize| {
         let (a, b) = (room[i], room[SIZE - i]);
-        let middle = ((a.0 + b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
-        let side = ((a.1 + b.1).powi(2) + (b.0 - a.0).powi(2)).sqrt();
-        (middle - side).max(0.)
+        (((a.0 + b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt(), ((a.1 + b.1).powi(2) + (b.0 - a.0).powi(2)).sqrt())
     };
-    let levels: Vec<f32> = (0..=top + 1).map(|i| if i < 2 { 0. } else { level(i) }).collect();
+    (0..=top(rate) + 1).map(|i| if i < 2 { (0., 0.) } else { level(i) }).collect()
+}
+/// How strong each note is at one moment.
+fn salience(wheel: &Wheel, near: &[(f32, f32)], rate: f32, room: &mut Vec<(f32, f32)>) -> Vec<f32> {
+    let all = spectrum(wheel, near.iter().copied(), rate, room);
+    strengths(&all.iter().map(|(middle, side)| (middle - side).max(0.)).collect::<Vec<_>>(), rate)
+}
+fn strengths(levels: &[f32], rate: f32) -> Vec<f32> {
+    let top = levels.len() - 2;
     let loudest = levels.iter().copied().fold(0., f32::max);
     let mut out = vec![0f32; STEPS];
     if loudest < 0.02 {
@@ -203,9 +216,15 @@ pub fn hear(path: &Path, spans: &[(u64, u64)], words: &[(u64, u64)], useless: &d
 }
 fn follow(sound: &[(f32, f32)], rate: f32, spans: &[(u64, u64)], useless: &dyn Fn() -> bool) -> Option<Tune> {
     let wheel = Wheel::new();
-    let pace = HOP as f64 * 1000. / rate as f64;
-    let count = sound.len().saturating_sub(LOOK) / HOP + 1;
     let mut room = Vec::with_capacity(SIZE);
+    let mut frame = |i: usize| {
+        let start = (i * HOP).saturating_sub(LOOK / 2);
+        salience(&wheel, &sound[start..(start + LOOK).min(sound.len())], rate, &mut room)
+    };
+    along(sound.len().saturating_sub(LOOK) / HOP + 1, HOP as f64 * 1000. / rate as f64, &mut frame, spans, useless)
+}
+/// The tune from what every moment holds. There are `count` of them, `pace` milliseconds apart.
+fn along(count: usize, pace: f64, frame: &mut dyn FnMut(usize) -> Vec<f32>, spans: &[(u64, u64)], useless: &dyn Fn() -> bool) -> Option<Tune> {
     let mut parts: Vec<(usize, Vec<Vec<f32>>)> = Vec::new();
     let mut done = 0;
     for (from, to) in spans {
@@ -215,12 +234,7 @@ fn follow(sound: &[(f32, f32)], rate: f32, spans: &[(u64, u64)], useless: &dyn F
         if useless() {
             return None;
         }
-        let frames: Vec<Vec<f32>> = (first..last)
-            .map(|i| {
-                let start = (i * HOP).saturating_sub(LOOK / 2);
-                salience(&wheel, &sound[start..(start + LOOK).min(sound.len())], rate, &mut room)
-            })
-            .collect();
+        let frames: Vec<Vec<f32>> = (first..last).map(&mut *frame).collect();
         done = done.max(last);
         parts.push((first, frames));
     }
@@ -246,6 +260,308 @@ fn follow(sound: &[(f32, f32)], rate: f32, spans: &[(u64, u64)], useless: &dyn F
     let off = y.atan2(x) / std::f32::consts::TAU;
     path.iter_mut().filter(|p| p.0 > 0.).for_each(|p| p.0 -= off);
     Some(Tune { pace, path, late: 0 })
+}
+
+/// The voice alone, as strengths of notes. Kept for a song, so that other lyrics or times need no second hearing.
+pub struct Score {
+    pace: f64,
+    frames: Vec<Option<(f32, Box<[u8]>)>>,
+    pub gives: Gives,
+    /// Seconds that the plugin is later than it says.
+    pub extra: f64,
+    /// Part of the song that the plugin took out where somebody sings and where nobody does.
+    pub sung: f32,
+    pub rest: f32,
+}
+impl Score {
+    /// The plugin did find a voice: it took out more where somebody sings than elsewhere, or simply most of it. Songs
+    /// also have voices between the lines, and there may be nothing else to hear there.
+    pub fn works(&self) -> bool {
+        self.sung > 0.02 && (self.sung > self.rest * 1.25 || self.sung > 0.4 && (self.gives == Gives::Band || self.sung < 0.9))
+    }
+    /// How much of these lines was heard, from 0 to 1.
+    pub fn covers(&self, spans: &[(u64, u64)]) -> f32 {
+        let (mut all, mut here) = (0usize, 0usize);
+        for (from, to) in spans {
+            let place = |t: u64| ((t as f64 / self.pace) as usize).min(self.frames.len());
+            all += place(*to) - place(*from);
+            here += self.frames[place(*from)..place(*to)].iter().filter(|f| f.is_some()).count();
+        }
+        if all == 0 { 1. } else { here as f32 / all as f32 }
+    }
+    /// Like `hear`.
+    pub fn tune(&self, spans: &[(u64, u64)], words: &[(u64, u64)]) -> Option<Tune> {
+        let mut frame = |i: usize| match self.frames.get(i) {
+            Some(Some((most, all))) => all.iter().map(|v| *v as f32 * most / 255.).collect(),
+            _ => vec![0.; STEPS],
+        };
+        along(self.frames.len(), self.pace, &mut frame, spans, &|| false).map(|mut tune| {
+            tune.late = tune.delay(words);
+            tune
+        })
+    }
+    fn put(&mut self, i: usize, notes: &[f32]) {
+        let most = notes.iter().copied().fold(0., f32::max);
+        if let Some(place) = self.frames.get_mut(i) {
+            *place = Some((most, notes.iter().map(|v| if most > 0. { (v / most * 255.).round() as u8 } else { 0 }).collect()));
+        }
+    }
+}
+
+/// What a plugin leaves of a song, next to the song: middle and side of both.
+type Pair = [f32; 4];
+/// Seconds that are heard before it is decided what the plugin gives and how late it really is.
+const TRIAL: f32 = 7.;
+struct Ear<'a> {
+    wheel: Wheel,
+    rate: f32,
+    few: i64,
+    sum: Pair,
+    /// Place of the first of `near` in the song, and what came since.
+    base: usize,
+    near: Vec<Pair>,
+    decided: bool,
+    known: Option<(Gives, f64)>,
+    spans: &'a [(u64, u64)],
+    power: [[f64; 2]; 2],
+    room: Vec<(f32, f32)>,
+}
+impl Ear<'_> {
+    fn hear(&mut self, at: i64, [l, r, a, b]: Pair, score: &mut Score) {
+        for (sum, v) in self.sum.iter_mut().zip([l + r, l - r, a + b, a - b]) {
+            *sum += v / self.few as f32;
+        }
+        if at % self.few != self.few - 1 {
+            return;
+        }
+        let (at, pair) = ((at / self.few) as usize, std::mem::take(&mut self.sum));
+        if at != self.base + self.near.len() {
+            // The song was left out up to here.
+            self.look(score, true);
+            (self.base, self.near) = (at, vec![]);
+        }
+        self.near.push(pair);
+        if self.decided && self.near.len() >= LOOK * 4 {
+            self.look(score, false);
+        }
+    }
+    /// Turns what is here into notes. What the next moments need again stays.
+    fn look(&mut self, score: &mut Score, end: bool) {
+        if !self.decided || self.near.len() < LOOK {
+            return;
+        }
+        let first = (self.base + LOOK / 2).div_ceil(HOP);
+        let first = if self.base == 0 { 0 } else { first };
+        let mut i = first;
+        loop {
+            let start = (i * HOP).saturating_sub(LOOK / 2) - self.base;
+            if start + LOOK > self.near.len() {
+                break;
+            }
+            let part = &self.near[start..start + LOOK];
+            let song = spectrum(&self.wheel, part.iter().map(|p| (p[0], p[1])), self.rate, &mut self.room);
+            let left = spectrum(&self.wheel, part.iter().map(|p| (p[2], p[3])), self.rate, &mut self.room);
+            let voice = |s: f32, o: f32| if score.gives == Gives::Voice { o } else { (s - o).max(0.) };
+            // Other singers stand at the side.
+            let levels: Vec<f32> = song.iter().zip(&left).map(|(s, o)| (voice(s.0, o.0) - voice(s.1, o.1)).max(0.)).collect();
+            let time = (i as f64 * score.pace) as u64;
+            let sings = self.spans.iter().any(|(from, to)| time >= *from && time < *to);
+            // Lines seldom end where the lyrics say.
+            let edge = !sings && self.spans.iter().any(|(from, to)| time + 400 >= *from && time < *to + 400);
+            let mut none = [0.; 2];
+            let power = if edge { &mut none } else { &mut self.power[sings as usize] };
+            for i in (150. / self.rate * SIZE as f32) as usize..song.len() {
+                power[0] += song[i].0.powi(2) as f64;
+                power[1] += levels[i].powi(2) as f64;
+            }
+            score.put(i, &strengths(&levels, self.rate));
+            i += 1;
+        }
+        let part = |p: [f64; 2]| if p[0] > 0. { (p[1] / p[0]) as f32 } else { 0. };
+        (score.rest, score.sung) = (part(self.power[0]), part(self.power[1]));
+        let keep = (i * HOP).saturating_sub(LOOK / 2).max(self.base);
+        if !end {
+            self.near.drain(..(keep - self.base).min(self.near.len()));
+            self.base = keep;
+        }
+    }
+}
+/// What a plugin gives, from the bass, which no voice has. `None` in a song without one.
+fn gives(near: &[Pair], rate: f32) -> Option<Gives> {
+    let soft = 1. - (-std::f32::consts::TAU * 70. / rate).exp();
+    let (mut low, mut power) = ([[0f32; 4]; 2], [0f64; 3]);
+    for p in near {
+        for (low, v) in low.iter_mut().zip([p[0], p[2]]) {
+            let mut v = v;
+            for step in low.iter_mut() {
+                *step += (v - *step) * soft;
+                v = *step;
+            }
+        }
+        power[0] += (low[0][3] as f64).powi(2);
+        power[1] += (low[1][3] as f64).powi(2);
+        power[2] += (p[0] as f64).powi(2);
+    }
+    (power[0] > power[2] * 0.002 && power[0] > 0.).then(|| if power[1] > power[0] * 0.25 { Gives::Band } else { Gives::Voice })
+}
+/// The same from the places where nobody sings: there a voice is silent. `sings` for each of `near`.
+fn gives_between(near: &[Pair], sings: impl Fn(usize) -> bool) -> Option<Gives> {
+    let (mut song, mut left, mut n, mut all) = (0f64, 0f64, 0usize, 0f64);
+    for (i, p) in near.iter().enumerate() {
+        let power = (p[0] as f64).powi(2);
+        all += power;
+        if !sings(i) {
+            (song, left, n) = (song + power, left + (p[2] as f64).powi(2), n + 1);
+        }
+    }
+    let loud = n > 0 && song / n as f64 > all / near.len() as f64 * 0.01 && song > 0.;
+    loud.then(|| if left > song * 0.2 { Gives::Band } else { Gives::Voice })
+}
+/// The same from the sides: a singer stands in the middle and alone is far less wide than the song. One that does
+/// nothing counts as giving the band, so that the song is heard.
+fn gives_by_width(near: &[Pair]) -> Option<Gives> {
+    let [middle, side, m, s] = near.iter().fold([0f64; 4], |sum, p| std::array::from_fn(|k| sum[k] + (p[k] as f64).powi(2)));
+    (side > middle * 0.002 && m > 0.).then(|| if s / m > side / middle * 0.5 { Gives::Band } else { Gives::Voice })
+}
+/// Seconds that `near` has the plugin later than the song.
+fn lateness(near: &[Pair], rate: f32) -> f64 {
+    const EARLY: isize = 64;
+    let most = (rate * 0.2) as isize;
+    // The loudest four seconds.
+    let long = ((rate * 4.) as usize).min(near.len().saturating_sub((most + EARLY) as usize));
+    let power = |from: usize| near[from..from + long].iter().step_by(8).map(|p| (p[2] * p[2]) as f64).sum::<f64>();
+    let last = near.len().saturating_sub(long + most as usize);
+    if long < rate as usize || last <= EARLY as usize {
+        return 0.;
+    }
+    let from = (EARLY as usize..last).step_by(rate as usize / 2).max_by(|a, b| power(*a).total_cmp(&power(*b))).unwrap_or(EARLY as usize);
+    let like = |late: isize| -> f64 {
+        let out = &near[from.saturating_add_signed(late)..][..long];
+        near[from..from + long].iter().zip(out).map(|(a, b)| a[0] * b[2]).sum::<f32>() as f64
+    };
+    let all: Vec<f64> = (-EARLY..=most).map(like).collect();
+    let best = (0..all.len()).max_by(|a, b| all[*a].total_cmp(&all[*b])).unwrap_or(0);
+    let (here, size) = (all[EARLY as usize], |k: usize| near[from..from + long].iter().map(|p| (p[k] * p[k]) as f64).sum::<f64>().sqrt());
+    if best == 0 || best + 1 >= all.len() || all[best] < 0.25 * size(0) * size(2) || all[best] < here * 1.1 {
+        return 0.;
+    }
+    let (a, b, c) = (all[best - 1], all[best], all[best + 1]);
+    let bend = a - 2. * b + c;
+    (best as f64 - EARLY as f64 + if bend < 0. { 0.5 * (a - c) / bend } else { 0. }) / rate as f64
+}
+
+/// A plugin with its knobs, a song, and the lines that are sung in it.
+pub struct Apart<'a> {
+    pub plugin: (String, Option<serde_json::Value>),
+    pub song: &'a Path,
+    pub spans: &'a [(u64, u64)],
+    /// Begins here, where the song is played now, in milliseconds.
+    pub from: u64,
+    /// What was found out before about this plugin.
+    pub known: Option<(Gives, f64)>,
+}
+/// Before the first line of a part, so that the plugin finds into the song, and after the last.
+const RUN_UP: u64 = 1500;
+impl Apart<'_> {
+    /// The parts of the song that are wanted, in samples, the one that is played now first.
+    fn parts(&self, rate: u32, few: i64) -> Vec<(i64, i64)> {
+        let mut all: Vec<(u64, u64)> = Vec::new();
+        for (from, to) in self.spans {
+            let (from, to) = (from.saturating_sub(RUN_UP), to + LATE as u64 + 300);
+            match all.last_mut() {
+                Some(last) if from <= last.1 + 1000 => last.1 = last.1.max(to),
+                _ => all.push((from, to)),
+            }
+        }
+        let start = self.from.saturating_sub(RUN_UP);
+        let mut parts: Vec<(u64, u64)> = all.iter().filter(|p| p.1 > start).map(|p| (p.0.max(start), p.1)).collect();
+        parts.extend(all.iter().filter(|p| p.0 < start).map(|p| (p.0, p.1.min(start + RUN_UP))));
+        let place = |ms: u64| (ms as i64 * rate as i64 / 1000) / few * few;
+        parts.iter().map(|p| (place(p.0), place(p.1))).collect()
+    }
+    /// `news` is told how far it is, from 0 to 1, with what is known by then.
+    pub fn listen(&self, useless: &dyn Fn() -> bool, news: &mut dyn FnMut(f32, &Score)) -> Result<Option<Score>> {
+        let open = || -> Result<_> {
+            let file = std::fs::File::open(self.song)?;
+            let size = file.metadata()?.len();
+            Ok(rodio::Decoder::builder().with_data(std::io::BufReader::new(file)).with_byte_len(size).build()?)
+        };
+        let source = open()?;
+        let (channels, rate) = (source.channels() as usize, source.sample_rate());
+        let few = (rate / RATE).max(1) as i64;
+        drop(source);
+        let low = rate as f32 / few as f32;
+        let parts = self.parts(rate, few);
+        let long: i64 = parts.iter().map(|p| p.1 - p.0).sum::<i64>().max(1);
+        let last = parts.iter().map(|p| p.1).max().unwrap_or(0);
+        let mut known = self.known;
+        'again: loop {
+            let (gives_now, extra) = known.unwrap_or((Gives::Band, 0.));
+            let mut splitter = Splitter::start(&self.plugin.0, self.plugin.1.clone(), rate, (extra * rate as f64).round() as isize)?;
+            let mut score = Score { pace: HOP as f64 * 1000. / low as f64, frames: vec![], gives: gives_now, extra, sung: 0., rest: 0. };
+            score.frames.resize_with((last / few) as usize / HOP + 1, || None);
+            let mut ear = Ear {
+                wheel: Wheel::new(), rate: low, few, sum: [0.; 4], base: usize::MAX / 2, near: vec![], decided: known.is_some(), known,
+                spans: self.spans, power: Default::default(), room: Vec::with_capacity(SIZE),
+            };
+            let (mut source, mut at, mut done) = (open()?, 0i64, 0i64);
+            for (from, to) in &parts {
+                if *from < at {
+                    (source, at) = (open()?, 0);
+                }
+                while at < *to {
+                    let Some(l) = source.next() else { break };
+                    let mut r = l;
+                    for c in 1..channels {
+                        let v = source.next().unwrap_or(0.);
+                        if c == 1 {
+                            r = v;
+                        }
+                    }
+                    if at >= *from {
+                        splitter.feed(at, l, r, &mut |at, pair| ear.hear(at, pair, &mut score))?;
+                        done += 1;
+                    }
+                    at += 1;
+                    if at % (rate as i64 / 2) != 0 {
+                        continue;
+                    }
+                    if useless() {
+                        return Ok(None);
+                    }
+                    if !ear.decided && ear.near.len() as f32 > TRIAL * low {
+                        if self.decide(&mut ear, &mut score) {
+                            known = ear.known;
+                            continue 'again;
+                        }
+                        news(done as f32 / long as f32, &score);
+                    } else if ear.decided && at % (rate as i64 * 8) == 0 {
+                        ear.look(&mut score, false);
+                        news(done as f32 / long as f32, &score);
+                    }
+                }
+                // The pieces before the next part are not next to each other.
+                splitter.end(&mut |at, pair| ear.hear(at, pair, &mut score))?;
+                if !ear.decided && self.decide(&mut ear, &mut score) {
+                    known = ear.known;
+                    continue 'again;
+                }
+                ear.look(&mut score, false);
+            }
+            return Ok(Some(score));
+        }
+    }
+    /// True when it has to begin again, because the plugin is later than it says.
+    fn decide(&self, ear: &mut Ear, score: &mut Score) -> bool {
+        let extra = if ear.known.is_none() { lateness(&ear.near, ear.rate) } else { 0. };
+        let sings = |i: usize| {
+            let time = ((ear.base + i) as f64 * 1000. / ear.rate as f64) as u64;
+            self.spans.iter().any(|(from, to)| time + 400 >= *from && time < *to + 400)
+        };
+        let kind = gives(&ear.near, ear.rate).or_else(|| gives_between(&ear.near, sings)).or_else(|| gives_by_width(&ear.near)).unwrap_or(score.gives);
+        (score.gives, ear.decided, ear.known) = (kind, true, Some((kind, extra)));
+        extra.abs() > 0.0004
+    }
 }
 
 impl Tune {
@@ -368,6 +684,28 @@ mod tests {
     }
 
     #[test]
+    fn tells_the_band_from_the_voice() {
+        let rate = 11025.;
+        // Sings from the second second on, over a tone at the left, so high that it does not give the plugin away.
+        let song = |i: usize| {
+            let t = i as f32 / rate * std::f32::consts::TAU;
+            let (voice, band) = (if i > 11025 { (t * 330.).sin() * 0.3 } else { 0. }, (t * 500.).sin() * 0.1);
+            ([voice * 2. + band, band], [band, band], [voice * 2., 0.])
+        };
+        let near = |voice: bool, from: usize| -> Vec<Pair> {
+            (from..33075).map(song).map(|(s, b, v)| { let o = if voice { v } else { b }; [s[0], s[1], o[0], o[1]] }).collect()
+        };
+        for voice in [false, true] {
+            let right = Some(if voice { Gives::Voice } else { Gives::Band });
+            assert_eq!(gives(&near(voice, 0), rate), None, "there is no bass");
+            assert_eq!(gives_between(&near(voice, 0), |i| i > 11025), right);
+            assert_eq!(gives_between(&near(voice, 12000), |_| true), None);
+            assert_eq!(gives_by_width(&near(voice, 12000)), right);
+        }
+        let nothing: Vec<Pair> = (12000..33075).map(|i| { let s = song(i).0; [s[0], s[1], s[0], s[1]] }).collect();
+        assert_eq!(gives_by_width(&nothing), Some(Gives::Band));
+    }
+    #[test]
     fn hears_a_voice_over_a_band() {
         let tune = [60., 62., 64., 67., 64., 62., 69., 67., 72., 71., 67., 64., 65., 64., 62., 60., 57., 60., 64., 62.];
         for (shift, up) in [(0., 0.), (0.3, 0.), (0., -5.)] {
@@ -397,6 +735,41 @@ mod tests {
         let notes = heard.notes(0, 1000, true);
         assert_eq!(notes.iter().map(|n| n.pitch).collect::<Vec<_>>(), [60, 64], "{notes:?}");
         assert!((notes[1].at as i64 - 500).abs() < 80 && notes[0].at == 0 && notes[1].at + notes[1].len as u64 == 1000, "{notes:?}");
+    }
+    /// A real plugin and a real song: `LX_VST3_HOST_PATH`, `LX_VST3_TEST_PLUGIN`, `LX_SING`, and in `LX_SING_SPANS` the
+    /// seconds in which somebody sings, such as `10-17,20-27`.
+    #[test]
+    #[ignore]
+    fn a_plugin_finds_the_voice() {
+        use crate::vst3::{voice::Remover, Found};
+        let var = |k: &str| std::env::var(k).unwrap();
+        let spans: Vec<(u64, u64)> = var("LX_SING_SPANS").split(',').filter_map(|p| p.split_once('-')).map(|(a, b)| (a.parse::<u64>().unwrap() * 1000, b.parse::<u64>().unwrap() * 1000)).collect();
+        let dir = std::env::temp_dir().join(format!("lx-voice-{}", std::process::id()));
+        let path = var("LX_VST3_TEST_PLUGIN");
+        let remover = Remover::open(dir.clone());
+        remover.choose(Some(&Found { path: path.clone(), name: "test".into(), ..Default::default() })).unwrap();
+        let plugin = loop {
+            assert!(remover.rack().view().error.is_none(), "{:?}", remover.rack().view().error);
+            match remover.plugin() {
+                Some(plugin) => break plugin,
+                None => std::thread::sleep(std::time::Duration::from_millis(50)),
+            }
+        };
+        let song = var("LX_SING");
+        let state = if std::env::var_os("LX_SING_RAW").is_some() { None } else { plugin.1 };
+        let part = Apart { plugin: (path, state), song: Path::new(&song), spans: &spans, from: spans[0].0 + 3000, known: None };
+        let start = std::time::Instant::now();
+        let score = part.listen(&|| false, &mut |done, score| println!("{:.0}% {:?} covers {:.2}", done * 100., score.gives, score.covers(&spans))).unwrap().unwrap();
+        println!("{:?} extra {:.4} s, sung {:.3} rest {:.3} works {} in {:?}", score.gives, score.extra, score.sung, score.rest, score.works(), start.elapsed());
+        assert!(score.covers(&spans) > 0.99);
+        let (mix, clean) = (hear(Path::new(&song), &spans, &[], &|| false).unwrap().unwrap(), score.tune(&spans, &[]).unwrap());
+        for (from, to) in &spans {
+            for (name, tune) in [("mix  ", &mix), ("voice", &clean)] {
+                println!("{name} {}", tune.notes(*from, *to, false).iter().map(|n| format!("{}:{}", n.pitch, n.len)).collect::<Vec<_>>().join(" "));
+            }
+        }
+        remover.rack().close();
+        let _ = std::fs::remove_dir_all(dir);
     }
     /// Prints the notes of a file: `LX_SING="a.flac"`, `LX_SING_WORDS` a file with the start and end of a word in every
     /// line, an empty line after each line of the song.

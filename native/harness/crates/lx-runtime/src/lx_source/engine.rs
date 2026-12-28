@@ -65,13 +65,22 @@ struct Host {
     domains: Option<Vec<String>>,
     respond: Box<dyn Fn() -> Box<dyn FnOnce(Response) + Send>>,
 }
+/// Whether this address belongs to one of these servers or those below them.
+pub(crate) fn among(domains: &[String], url: &str) -> Result<()> {
+    let (host, ..) = net::address_with_http(url.trim(), true)?;
+    let host = host.to_ascii_lowercase();
+    let own = |d: &String| host == *d || host.strip_suffix(d.as_str()).is_some_and(|rest| rest.ends_with('.'));
+    if domains.iter().any(own) { Ok(()) } else { Err(format!("没有访问 {host} 的权限，请把它写进插件清单的 permissions").into()) }
+}
+/// The servers of a manifest in the form that is compared, or `None` for any.
+pub(crate) fn servers(domains: &[String]) -> Option<Vec<String>> {
+    let all: Vec<String> = domains.iter().map(|d| d.trim().trim_start_matches("*.").to_ascii_lowercase()).collect();
+    (!all.iter().any(|d| d == "*")).then_some(all)
+}
 impl Host {
     fn allowed(&self, url: &str) -> Result<()> {
         let Some(domains) = &self.domains else { return Ok(()) };
-        let (host, ..) = net::address_with_http(url.trim(), true)?;
-        let host = host.to_ascii_lowercase();
-        let own = |d: &String| host == *d || host.strip_suffix(d.as_str()).is_some_and(|rest| rest.ends_with('.'));
-        if domains.iter().any(own) { Ok(()) } else { Err(format!("没有访问 {host} 的权限，请把它写进插件清单的 permissions").into()) }
+        among(domains, url)
     }
     fn call(&mut self, op: c_int, text: &str, bytes: &[u8]) -> Result<Given> {
         let nothing = || Ok(Given::Text(String::new()));
@@ -228,8 +237,7 @@ impl Engine {
     /// Limits its requests to these servers and those below them.
     pub fn only(&mut self, domains: Vec<String>) {
         // `*.example.com` says the same as `example.com`, and `*` means all of them.
-        let all: Vec<String> = domains.into_iter().map(|d| d.trim().trim_start_matches("*.").to_ascii_lowercase()).collect();
-        self.host.domains = (!all.iter().any(|d| d == "*")).then_some(all);
+        self.host.domains = servers(&domains);
     }
     fn begin(&mut self) {
         self.host.slice = Instant::now() + SLICE;

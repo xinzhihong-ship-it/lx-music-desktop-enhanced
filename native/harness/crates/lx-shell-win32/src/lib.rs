@@ -1,6 +1,6 @@
 //! Ultra-light Windows Native Win32 + GDI+ UI Shell Plugin (`lx-shell-win32`).
 //!
-//! Zero Electron, zero WebView2: renders directly from `lx-kernel::Kernel::snapshot()`
+//! Only sandboxed HTML blocks load WebView2. The native shell renders directly from `lx-kernel::Kernel::snapshot()`
 //! with double-buffered GDI+ vector shapes, crisp DPI-aware typography, and live
 //! plugin hot-swapping. On non-Windows targets this crate compiles cleanly as a stub.
 

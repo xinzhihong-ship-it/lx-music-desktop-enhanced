@@ -2,6 +2,17 @@
 // word, as long as it is sung and as high as its note. The same figures as `karaoke.rs` of the windows.
 const Sing = (() => {
   const BEFORE = 2000, AFTER = 5600, PAUSE = 1800
+  // Room above the notes for the seconds until a line begins, and between them and the words. The same as in `karaoke.rs`.
+  const HEAD = 22, REST = 6, between = (v, low, high) => Math.min(high, Math.max(low, v))
+  function below(w, h, o) {
+    const letters = Math.min(Math.max(between(w * 0.02, 17, 22), o.letters ? between(o.letters * 0.5, 17, 40) : 0) * (o.words || 1), h * 0.16), foot = letters * 1.7
+    return { letters, foot, field: Math.max(24, Math.min(between(h * 0.2, 50, 112) * (o.tall || 1), h * 0.6 - HEAD - REST - foot)) }
+  }
+  /** The size at which most words of a line fit in front of the next: `all` has the room of each and its width at size 1. */
+  function fitting(all, size) {
+    const fits = all.map(([room, wide]) => (room - 4) / Math.max(0.01, wide)).sort((a, b) => a - b)
+    return fits.length ? between(fits[Math.floor(fits.length / 5)], size * 0.62, size) : size
+  }
   const unit = v => Math.min(1, Math.max(0, v))
   const bytes = new TextEncoder(), letters = new TextDecoder()
   let sheet = null, all = [], low = 0, high = 1, shown = 0, last = 0
@@ -55,7 +66,8 @@ const Sing = (() => {
     if (Math.abs(now - shown) < 0.004) shown = now
 
     // The words.
-    const band = o.band === false ? 0 : Math.min(230, h * 0.4), hall = h - (band ? band + 14 : 0)
+    const { letters: small, foot, field } = below(w, h, o)
+    const band = o.band === false ? 0 : HEAD + field + REST + foot, hall = h - (band ? band + 14 : 0)
     const big = (letters ? Math.min(letters, hall * 0.3) : Math.min(58, Math.max(narrow.matches ? 25 : 30, w * 0.043), hall * 0.24)) * o.scale, gap = Math.min(big * 1.75, hall * 0.27)
     const middle = hall * 0.42, least = letters ? 0.68 : 0.42
     c.textBaseline = 'middle'; c.textAlign = 'left'
@@ -105,9 +117,9 @@ const Sing = (() => {
 
     // The band.
     if (!band) return { wait: 0 }
-    const head = 22, foot = 24, top = h - band, floor = h - foot - 6, field = floor - top - head
+    const head = HEAD, top = h - band, floor = h - foot - REST
     const scale = w / (narrow.matches ? 5200 : BEFORE + AFTER), start = w * 0.27, X = t => start + (t - o.at) * scale
-    const each = field / (high - low), thick = Math.min(13, Math.max(6, each * 0.95))
+    const each = field / (high - low), thick = Math.min(13, Math.max(5, each * 0.95))
     const Y = p => floor - Math.min(1, Math.max(0, (p - low) / (high - low))) * (field - thick) - thick / 2
     c.globalAlpha = 1; c.fillStyle = `rgba(0,0,0,${o.ground || .2})`; c.beginPath(); c.roundRect(0, top, w, band, 14); c.fill()
     c.save(); c.beginPath(); c.roundRect(0, top, w, band, 14); c.clip()
@@ -122,24 +134,30 @@ const Sing = (() => {
       // The place where a line begins, with the time until then.
       c.globalAlpha = line.at > o.at ? 0.5 : 0.16; c.fillStyle = '#fff'; c.fillRect(x - 0.5, top + 6, 1, floor - top - 2)
       if (line.at > o.at) { font(12, 600); c.globalAlpha = 0.92; c.fillText(say(`${((line.at - o.at) / 1000).toFixed(1)} 秒`), x + 6, top + 13) }
+      // As long as the notes are not known, thin lines only show how long the words are.
+      const [bold, seen] = line.notes.length ? [thick, 1] : [2, 0.55]
       const bars = line.notes.length ? line.notes : line.words.map(q => ({ at: q.at, len: q.len, pitch: (low + high) / 2 }))
       for (const n of bars) {
-        const a = X(n.at), wide = Math.max(thick, n.len * scale - 2), y = Y(n.pitch) - thick / 2, part = unit((o.at - n.at) / n.len)
-        c.globalAlpha = part >= 1 ? 0.34 : 0.62; c.fillStyle = part >= 1 ? o.accent : '#fff'
-        c.beginPath(); c.roundRect(a, y, wide, thick, thick / 2); c.fill()
+        const a = X(n.at), wide = Math.max(bold, n.len * scale - 2), y = Y(n.pitch) - bold / 2, part = unit((o.at - n.at) / n.len)
+        c.globalAlpha = (part >= 1 ? 0.34 : 0.62) * seen; c.fillStyle = part >= 1 ? o.accent : '#fff'
+        c.beginPath(); c.roundRect(a, y, wide, bold, bold / 2); c.fill()
         if (part > 0 && part < 1) {
-          c.save(); c.beginPath(); c.roundRect(a, y, wide, thick, thick / 2); c.clip()
-          c.globalAlpha = 1; c.fillStyle = o.accent; c.fillRect(a, y, start - a, thick); c.restore()
+          c.save(); c.beginPath(); c.roundRect(a, y, wide, bold, bold / 2); c.clip()
+          c.globalAlpha = seen; c.fillStyle = o.accent; c.fillRect(a, y, start - a, bold); c.restore()
         }
       }
-      font(12.5, 500)
-      for (const q of line.words) {
-        const a = X(q.at), text = q.text.trim()
-        if (a < Math.max(free, -30) || !text) continue
+      font(100, 500)
+      const wide = line.words.map(q => c.measureText(q.text.trim()).width / 100)
+      const size = fitting(line.words.flatMap((q, i) => wide[i] ? [[Math.max(q.len, (line.words[i + 1]?.at ?? 0) - q.at) * scale, wide[i]]] : []), small)
+      for (const [i, q] of line.words.entries()) {
+        // A word that has no room moves on a little; none is left out.
+        const a = Math.max(free, X(q.at)), text = q.text.trim()
+        if (!text) continue
+        free = a + wide[i] * size + 3
+        if (free < 0 || a > w) continue
         const sung = o.at >= q.at && o.at < q.at + q.len
         c.globalAlpha = sung ? 1 : o.at >= q.at ? 0.35 : 0.72; c.fillStyle = sung ? o.accent : '#fff'
-        c.fillText(text, a, h - foot / 2 - 1)
-        free = a + c.measureText(text).width + 3
+        font(size, sung ? 700 : 500); c.fillText(text, a, h - foot / 2 - 1)
       }
     }
     // What the singer sang.
@@ -262,7 +280,8 @@ const Mic = (() => {
     fetch('/api/command?have=' + have(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"cmd":"record","action":{"op":"devices"}}' }).catch(() => {})
   }
   setInterval(() => {
-    const all = document.hidden || !snap ? [] : document.querySelectorAll('[data-mic-level]')
+    // The page for a stream has these drawings, but no state of the player.
+    const all = document.hidden || typeof snap === 'undefined' || !snap ? [] : document.querySelectorAll('[data-mic-level]')
     const wanted = all.length && (snap.record?.on || snap.record?.testing)
     if (wanted && !source) { source = new EventSource('/api/microphone'); source.onmessage = e => { host = JSON.parse(e.data) } }
     if (!wanted && source) { source.close(); source = host = null }

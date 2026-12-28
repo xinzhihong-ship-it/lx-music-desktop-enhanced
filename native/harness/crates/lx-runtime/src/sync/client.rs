@@ -71,7 +71,7 @@ fn login(core: &Core, address: &Address, code: &mut Option<String>) -> std::resu
     let id = id.strip_prefix(wire::ID_PREFIX).ok_or_else(|| Failure::Final("无法读取同步服务的标识".into()))?.to_owned();
     let refused = |text: &str| match text {
         wire::BLOCKED => Failure::Final("多次验证失败，本机已被拒绝。请在服务端换一个连接码".into()),
-        _ => Failure::Code("连接码已经用过或过期，请重新扫码或输入新的连接码".into()),
+        _ => Failure::Code("连接码或密码不对，也可能已经用过或过期。请核对后再输入，或者重新扫码".into()),
     };
     let name = core.name();
     let Some(typed) = code.as_deref() else {

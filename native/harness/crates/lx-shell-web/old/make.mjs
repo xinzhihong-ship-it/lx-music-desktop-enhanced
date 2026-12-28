@@ -1,5 +1,6 @@
-// The page for web views of years ago (Chrome 58 to 104), as boxes in cars have them and cannot update them.
-//   node make.mjs            writes ../src/old.html.gz and ../src/old.mark from the page as it is now
+// The page for web views of years ago: Chrome 58 to 104, as boxes in cars have them and cannot update them, and
+// Safari before 16.4, for iPhones that stay on iOS 15.
+//   node make.mjs            writes ../src/old.html.gz, ../src/mid.html.gz and ../src/old.mark from the page as it is now
 // Run it after every change to the page; a unit test tells when it was forgotten. Needs postcss from the
 // repository's node_modules, and esbuild: the program named in ESBUILD, or the one npx fetches.
 import { execFileSync } from 'node:child_process'
@@ -10,8 +11,8 @@ import { gzipSync } from 'node:zlib'
 const here = new URL('.', import.meta.url), postcss = createRequire(new URL('../../../../../package.json', here))('postcss')
 const read = name => readFileSync(new URL(name, here), 'utf8').replace(/\r\n/g, '\n')
 const loud = process.argv.includes('-v'), tell = (...a) => loud && console.log(...a)
-function esbuild(text, loader) {
-  const args = [`--loader=${loader}`, '--target=chrome58', '--charset=utf8', '--minify-whitespace', '--log-level=warning']
+function esbuild(text, loader, target = 'chrome58') {
+  const args = [`--loader=${loader}`, `--target=${target}`, '--charset=utf8', '--minify-whitespace', '--log-level=warning']
   const at = { input: text, maxBuffer: 1 << 26, stdio: ['pipe', 'pipe', 'inherit'] }
   return process.env.ESBUILD ? execFileSync(process.env.ESBUILD, args, at).toString() : execFileSync('npx', ['--yes', 'esbuild@0.28.2', ...args], { ...at, shell: process.platform === 'win32' }).toString()
 }
@@ -25,6 +26,8 @@ const markOf = bytes => bytes.reduce((h, b) => Math.imul(h ^ b, 0x01000193) >>> 
 const mark = markOf(Buffer.from(ui + pages))
 let page = must(ui, '/*PAGES*/', pages)
 for (const [at, file] of [['/icon.png', 'app'], ['/touch.png', 'full']]) page = page.replaceAll(at, `${at}?v=${markOf(readFileSync(new URL(`../../../assets/icons/${file}.png`, here)))}`)
+
+const plain = page
 
 // ---- Styles.
 const FAR = String.raw`(?<![\w-])(?:min|max|clamp|color-mix)\(`
@@ -45,6 +48,14 @@ const parts = text => { const out = ['']; let deep = 0; for (const c of text) { 
 const noEnv = v => v.replace(/env\([^,()]+,\s*([^()]+)\)/g, '$1').replace(/env\([^()]*\)/g, '0px')
 const last = selector => selector.trim().split(/[\s>~+]+(?![^(]*\))/).pop().replace(/:(hover|focus|active)\b/g, '')
 
+/** A selector with `:has(…)` asks for a class instead, which old.js gives. */
+function marked(s) {
+  const at = s.indexOf(':has('); if (at < 0) return s
+  let to = at + 5; for (let deep = 1; deep; to++) deep += s[to] === '(' ? 1 : s[to] === ')' ? -1 : 0
+  const has = [s.slice(0, at), s.slice(at + 5, to - 1)]
+  let n = marks.findIndex(m => m[0] === has[0] && m[1] === has[1]); if (n < 0) n = marks.push(has) - 1
+  return `${has[0]}.has${n}${s.slice(to)}`
+}
 /** Things that are cards as well, whose box is said there. */
 const SAME = { '.p-login': '.set-card', '.p-hero': '.set-card' }
 
@@ -70,14 +81,7 @@ function styles(css) {
       // Not both of two classes: without the one, or without the other.
       const both = s.match(/:not\((\.[\w-]+)(\.[\w-]+)\)/)
       if (both) { fine.push(s.replace(both[0], `:not(${both[1]})`)); s = s.replace(both[0], `:not(${both[2]})`) }
-      const at = s.indexOf(':has(')
-      if (at >= 0) {
-        let to = at + 5; for (let deep = 1; deep; to++) deep += s[to] === '(' ? 1 : s[to] === ')' ? -1 : 0
-        const has = [s.slice(0, at), s.slice(at + 5, to - 1)]
-        let n = marks.findIndex(m => m[0] === has[0] && m[1] === has[1]); if (n < 0) n = marks.push(has) - 1
-        s = `${has[0]}.has${n}${s.slice(to)}`
-      }
-      fine.push(s)
+      fine.push(marked(s))
     }
     // Unknown before Chrome 60, where it would take the others along.
     const within = fine.filter(s => s.includes(':focus-within')), rest = fine.filter(s => !within.includes(s))
@@ -209,11 +213,47 @@ const kind = name => {
 const code = must(must(page.slice(from + 8, to), '{}]*)(.*?)([^', '{}]*)([^]*?)([^'), '{}]*)$/su', '{}]*)$/u')
   .replace(/(\/?)\\p\{([\w=]+)\}/g, (_, alone, name) => alone ? `/[${kind(name)}]` : kind(name))
 for (const m of code.matchAll(/\son[a-z]+="[^"$]*(\?\.|\?\?)/g)) console.warn('not turned into old script:', m[0].slice(0, 160))
-const help = read('old.js').replace('/*SUMS*/[]', () => JSON.stringify(sums)).replace('/*HAS*/[]', () => JSON.stringify(marks))
+const filled = text => text.replace('/*SUMS*/[]', () => JSON.stringify(sums)).replace('/*HAS*/[]', () => JSON.stringify(marks))
+const help = filled(read('old.js'))
 page = page.slice(0, from) + '<script>' + esbuild(help, 'js') + '</script><script>' + esbuild(code, 'js') + page.slice(to)
 tell(sums, marks)
 const odd = page.match(/new RegExp\("(?:[^"\\]|\\.)*","[a-z]*"\)/); if (odd) throw Error('a pattern the old ones do not know: ' + odd[0])
 if (process.env.OLD_HTML) writeFileSync(process.env.OLD_HTML, page)
 writeFileSync(new URL('../src/old.html.gz', here), gzipSync(page, { level: 9 }))
+
+// ---- The page for Safari before 16.4. It has flexible boxes with gaps, `min()` and blurred glass; it lacks mixed
+// colours, `:has`, boxes that ask for their own width, and below 15.4 `dvh`, dialogs and masks without a prefix.
+sums.length = marks.length = 0
+function midStyles(css) {
+  const root = postcss.parse(css), narrow = []
+  root.walkComments(c => c.remove())
+  root.walkAtRules(at => {
+    if (at.name === 'supports' && at.params.includes('color-mix')) at.replaceWith(at.nodes)
+    else if (at.name === 'container') { narrow.push(at.params); at.walkRules(rule => { rule.selectors = rule.selectors.map(s => '.tight ' + s) }); at.replaceWith(at.nodes) }
+  })
+  if (narrow.join() !== '(max-width: 250px)') throw Error('mid.html knows one box that asks for its width: ' + narrow)
+  root.walkRules(rule => {
+    if (rule.parent.type === 'atrule' && /keyframes/.test(rule.parent.name)) return
+    rule.selectors = rule.selectors.map(marked)
+    // Unknown below 15.4, where it would take the others along.
+    const seen = rule.selectors.filter(s => s.includes(':focus-visible')), rest = rule.selectors.filter(s => !seen.includes(s))
+    if (seen.length && rest.length) { rule.after(rule.clone({ selectors: seen })); rule.selectors = rest }
+  })
+  root.walkDecls(d => {
+    d.value = d.value.replace(/([\d.]+)(?:dvh|svh|lvh)\b/g, 'calc(var(--vh, 1vh) * $1)')
+    d.value = d.value.includes('color-mix(') ? eachSum(d.value, sum => sum.startsWith('color-mix(') ? kept(sum) : sum.replace(/color-mix\((?:[^()]|\([^()]*\))*\)/g, kept)) : d.value
+    if (d.prop === 'scrollbar-width' && d.value === 'none') d.parent.after(postcss.rule({ selectors: d.parent.selectors.map(s => s.replace(/^\*$/, '') + '::-webkit-scrollbar'), nodes: [postcss.decl({ prop: 'display', value: 'none' })] }))
+    if (['mask-image', 'user-select', 'backdrop-filter'].includes(d.prop) && !d.parent.nodes.some(o => o.prop === '-webkit-' + d.prop)) d.before({ prop: '-webkit-' + d.prop, value: d.value })
+  })
+  return esbuild(root.toString(), 'css', 'safari15')
+}
+let mid = plain.replace(/<style>([\s\S]*?)<\/style>/, (_, css) => `<style>${midStyles(css)}</style>`)
+mid = must(mid, "bar.matches(':hover, :has(:focus-visible)')", "bar.matches(':hover')")
+const start = mid.indexOf('<script>'), end = mid.lastIndexOf('</script>')
+const less = filled(read('old.js').replace(/\/\*CAR\*\/[\s\S]*?\/\*END\*\//g, '')).replace('/*MORE*/', () => "for (const el of document.querySelectorAll('.lcd')) { const on = el.clientWidth > 0 && el.clientWidth <= 250; if (on !== el.classList.contains('tight')) el.classList.toggle('tight', on) }")
+mid = mid.slice(0, start) + '<script>' + esbuild(less + read('mid.js'), 'js', 'safari15') + '</script><script>' + esbuild(mid.slice(start + 8, end), 'js', 'safari15') + mid.slice(end)
+if (process.env.OLD_HTML) writeFileSync(process.env.OLD_HTML.replace(/(\.\w+)$/, '-mid$1'), mid)
+writeFileSync(new URL('../src/mid.html.gz', here), gzipSync(mid, { level: 9 }))
 writeFileSync(new URL('../src/old.mark', here), mark)
+console.log(`mid ${mid.length} characters, ${gzipSync(mid, { level: 9 }).length} bytes packed`)
 console.log(`${page.length} characters, ${gzipSync(page, { level: 9 }).length} bytes packed, page ${mark}`)

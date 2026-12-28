@@ -56,6 +56,9 @@ try {
   s = await live('have=' + s.key)
   assert.equal(s.size, 60)
   assert.match(s.font, /^"宋体"/)
+  await command('options', { action: { op: 'set', settings: { sing_words: 150, sing_band: 900 } } })
+  s = await live('have=' + s.key)
+  assert.deepEqual([s.words, s.tall], [150, 200], 'sizes of the words and the bars, within reason')
   for (const bad of [{ mode: 'stage' }, { backdrop: 'green' }]) assert.equal((await set(bad)).ok, false)
   const now = (await (await fetch(web + '/api/snapshot')).json()).desktop_lyric
   assert.deepEqual([now.mode, now.backdrop], ['live', '#00FF00'])

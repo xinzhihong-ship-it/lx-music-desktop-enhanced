@@ -34,6 +34,8 @@ pub struct Settings {
     pub web: bool,
     dav:Option<std::sync::Arc<crate::dav::Access>>,
     effects: Option<crate::vst3::Rack>,
+    /// Takes the voice out, before anything else happens to the song.
+    remover: Option<crate::vst3::voice::Remover>,
     /// Play songs that have a video with their picture, at most in this quality.
     video: Option<String>,
     /// Second at which the next song starts.
@@ -60,6 +62,7 @@ impl Default for Settings {
             web: false,
             dav:None,
             effects: None,
+            remover: None,
             video: None,
             from: 0.,
             note: Default::default(),
@@ -74,8 +77,17 @@ impl Settings {
     fn whole(&self) -> bool {
         self.mpv || self.own.is_some()
     }
-    /// Sound effects, then the VST3 rack when it has enabled effects.
+    /// Without the voice when that is wanted, sound effects, then the VST3 rack when it has enabled effects.
     fn feed(&self, sink: &Sink, input: Decoder<std::io::BufReader<crate::video::SoundOnly<Track>>>) {
+        match &self.remover {
+            Some(remover) => match crate::vst3::Chain::new(input, remover.processor()) {
+                Ok(chain) => self.lay(sink, chain),
+                Err(input) => self.lay(sink, input),
+            },
+            None => self.lay(sink, input),
+        }
+    }
+    fn lay<S: Source + Send + 'static>(&self, sink: &Sink, input: S) {
         let input = self.sound.apply(input);
         match &self.effects {
             Some(rack) => match crate::vst3::Chain::new(input, rack.processor()) {
@@ -108,6 +120,8 @@ pub enum Command {
     Dav(Option<std::sync::Arc<crate::dav::Access>>),
     /// Route playback through the rack, or `None` for the direct path.
     Effects(Option<crate::vst3::Rack>),
+    /// Take the voice out of the songs, or leave it.
+    Remover(Option<crate::vst3::voice::Remover>),
     Engine { mpv: bool, own: Option<String>, folia: bool, web: bool },
     /// A page tells about the song it plays.
     Heard(crate::browser::Report),
@@ -607,6 +621,8 @@ impl Drop for Web {
 /// A song that an engine of a plugin plays.
 struct Own {
     plugin: String,
+    /// The start of it that was told to play.
+    run: Option<u64>,
     turn: u64,
     file: AudioFile,
     spec: Option<crate::quality::Spec>,
@@ -644,7 +660,7 @@ impl Own {
         self.tell("pause", json!(on));
     }
     fn hear(&mut self) -> Result<()> {
-        if !crate::foreign::is_there(&self.plugin) {
+        if crate::foreign::run_of(&self.plugin) != self.run {
             return Err("播放引擎插件已停止".into());
         }
         for report in crate::foreign::news(&self.plugin) {
@@ -849,7 +865,8 @@ impl<O: Output> Player<O> {
                 bridge.control("pause", None)?
             }
             let turn = Web::number();
-            let own = Own { plugin, turn, file, spec, view, index, song: std::sync::Arc::new(song), duration, speed: settings.speed as f64 / 100., paused: false, position: settings.from, heard: std::time::Instant::now(), begun: false, ended: false };
+            let run = crate::foreign::run_of(&plugin);
+            let own = Own { plugin, run, turn, file, spec, view, index, song: std::sync::Arc::new(song), duration, speed: settings.speed as f64 / 100., paused: false, position: settings.from, heard: std::time::Instant::now(), begun: false, ended: false };
             let song = json!({ "name": own.song.name, "singer": own.song.artist, "album": own.song.album });
             crate::foreign::tell(&own.plugin, json!({ "op": "load", "turn": turn, "path": path, "position": settings.from, "volume": settings.volume, "speed": own.speed, "device": settings.device, "paused": false, "duration": duration, "song": song }));
             *self = Self::Own(Box::new(own));
@@ -979,6 +996,14 @@ impl<O: Output> Player<O> {
             Effects(rack) => {
                 let changed = rack.is_some() != cfg.effects.is_some();
                 cfg.effects = rack;
+                if let (true, Self::Local(p)) = (changed, self) {
+                    p.rebuild(None, cfg)?;
+                }
+                return Ok(());
+            }
+            Remover(remover) => {
+                let changed = remover.is_some() != cfg.remover.is_some();
+                cfg.remover = remover;
                 if let (true, Self::Local(p)) = (changed, self) {
                     p.rebuild(None, cfg)?;
                 }

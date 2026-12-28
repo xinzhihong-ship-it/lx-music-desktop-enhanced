@@ -2,7 +2,7 @@
 //! and has the keys below it.
 use super::*;
 use kit::{Pane, CAPTION, CENTER, LEFT, RIGHT};
-use lx_contract::{karaoke::{self, Board}, SoundAction};
+use lx_contract::{karaoke::{self, Board}, SingAction, SoundAction};
 use scene::{tone, Cut, Faces, Measure, EM};
 use lx_runtime::voice::Voice;
 use std::rc::Rc;
@@ -21,6 +21,8 @@ pub(super) fn ready(snap: &KernelSnapshot) -> bool {
 pub(super) struct Singing {
     board: Board,
     mic: Mic,
+    /// What the notes come from, when there is no room for it beside the buttons.
+    aside: std::cell::RefCell<String>,
 }
 /// What the user sings, while the microphone is on.
 #[derive(Default)]
@@ -156,7 +158,7 @@ pub(super) unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, st: &mut Singing,
     GdipTranslateWorldTransform(p.g, view.left as f32, view.top as f32, MatrixOrderPrepend);
     GdipScaleWorldTransform(p.g, u as f32, u as f32, MatrixOrderPrepend);
     let mic = &st.mic;
-    let note = if mic.count > 60 { language::say(&format!("音准 {}%", (mic.hits as f32 / mic.count as f32 * 100.).round())).into_owned() } else { String::new() };
+    let note = if mic.count > 60 { language::say(&format!("音准 {}%", (mic.hits as f32 / mic.count as f32 * 100.).round())).into_owned() } else { st.aside.borrow().clone() };
     let order = karaoke::Order {
         size: ((view.right - view.left) as f64 / u, (view.bottom - view.top) as f64 / u),
         at,
@@ -167,6 +169,8 @@ pub(super) unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, st: &mut Singing,
         accent,
         level: 1.,
         ground: 0.2,
+        words: snap.options.sing_words as f64 / 100.,
+        tall: snap.options.sing_band as f64 / 100.,
         voice: &mic.trace,
         note: &note,
         title: "",
@@ -187,6 +191,59 @@ pub(super) fn voice(st: &mut UiState) {
     let mic = &mut st.stage.sing.mic;
     let on = mic.voice.is_none();
     *mic = Mic { voice: on.then(Voice::start), ..Default::default() };
+}
+
+fn voice_act(action: SingAction) -> HitAction {
+    HitAction::Run(KernelCommand::Sing { action })
+}
+/// Which plugin takes the voice out. How it does that is set in its own window.
+pub(super) unsafe fn voice_menu(h: HWND) {
+    use tray::Item;
+    let Some(snap) = transfers::snapshot() else { return };
+    let v = &snap.sing.voice;
+    let scan = Item::Do("扫描电脑上的插件".into(), HitAction::Run(KernelCommand::Vst3 { action: lx_contract::EffectAction::Scan { full: false } }));
+    let all: Vec<_> = snap.effects.plugins.iter().filter(|p| p.error.is_empty()).collect();
+    if all.is_empty() {
+        tray::choose(h, vec![if snap.effects.scanning.is_some() { Item::Note("正在扫描插件…".into()) } else { scan }]);
+        return;
+    }
+    let one = |p: &lx_contract::EffectPluginDto| Item::Mark(p.name.clone(), p.path == v.path, voice_act(SingAction::Plugin { path: p.path.clone() }));
+    // By maker, or the list would be longer than the screen.
+    let mut makers: std::collections::BTreeMap<String, Vec<Item>> = Default::default();
+    for p in &all {
+        makers.entry(if p.vendor.trim().is_empty() { "其他".into() } else { p.vendor.trim().to_string() }).or_default().push(one(p));
+    }
+    let list = makers.into_iter().map(|(name, list)| Item::Sub(name, list));
+    let items = if v.path.is_empty() {
+        std::iter::once(Item::Note("选一个能去掉人声的插件".into())).chain(list).chain([Item::Line, scan]).collect()
+    } else {
+        vec![
+            Item::Do("打开插件界面".into(), voice_act(SingAction::Editor)),
+            Item::Sub("换一个插件".into(), list.collect()),
+            Item::Do("不用插件".into(), voice_act(SingAction::Plugin { path: String::new() })),
+            Item::Line,
+            scan,
+        ]
+    };
+    tray::choose(h, items);
+}
+/// The sizes of what runs by.
+pub(super) unsafe fn sizes(h: HWND) {
+    use tray::Item;
+    let Some(snap) = transfers::snapshot() else { return };
+    let o = &snap.options;
+    let list = |name: &str, key: &str, now: u16, all: &[u16]| {
+        let mut all = all.to_vec();
+        all.push(now);
+        all.sort_unstable();
+        all.dedup();
+        Item::Sub(name.into(), all.into_iter().map(|n| Item::Mark(format!("{n}%"), n == now, HitAction::Run(tray::options(serde_json::json!({ key: n }))))).collect())
+    };
+    tray::choose(h, vec![
+        list("下方的字", "sing_words", o.sing_words, &[60, 80, 100, 125, 150, 200, 250]),
+        list("音高区高度", "sing_band", o.sing_band, &[40, 60, 80, 100, 125, 150, 200]),
+        list("上方的歌词", "lyric_size", o.lyric_size, &[70, 85, 100, 120, 140]),
+    ]);
 }
 
 fn semitones(percent: u16) -> i32 {
@@ -222,6 +279,14 @@ pub(super) unsafe fn keys(p: &mut Pane, snap: &KernelSnapshot, st: &Singing, r: 
         chip(p, &if n == 0 { "原调".to_string() } else { format!("{n:+}") }, 52, (false, n == 0), turn(0));
         chip(p, "升调", 0, (false, n >= 7), turn(n + 1));
     }
+    let v = &snap.sing.voice;
+    if v.enabled && v.path.is_empty() {
+        chip(p, "消音 ▾", 0, (false, false), HitAction::Later(PostAction::VoiceMenu));
+    } else if v.enabled {
+        chip(p, "消音", 0, (v.on, false), voice_act(SingAction::Voice { on: !v.on }));
+        let name: String = if v.name.chars().count() > 14 { v.name.chars().take(13).chain(['…']).collect() } else { v.name.clone() };
+        chip(p, &format!("{name} ▾"), 0, (false, false), HitAction::Later(PostAction::VoiceMenu));
+    }
     if snap.record.enabled && !own::hidden("麦克风") {
         // One microphone for the pitch and for recordings. Its name is always there, and how loud it is.
         lx_runtime::recognize::want_microphones();
@@ -251,10 +316,16 @@ pub(super) unsafe fn keys(p: &mut Pane, snap: &KernelSnapshot, st: &Singing, r: 
         let query = format!("{} 伴奏", if name.is_empty() { &song.title } else { name });
         chip(p, "找伴奏", 0, (false, false), HitAction::RunOn(KernelCommand::SearchOnline { query, source: "all".into(), search_lists: false }, "search"));
     }
+    chip(p, "大小 ▾", 0, (false, false), HitAction::Later(PostAction::SingSizes));
     let d = &snap.sing;
+    let scan = snap.effects.scanning.as_ref().filter(|_| v.path.is_empty()).map(|s| format!("正在扫描插件 {s}"));
     let failed = st.mic.voice.as_ref().and_then(Voice::error);
     let state = if let Some(e) = &failed {
         e
+    } else if let Some(scan) = &scan {
+        scan
+    } else if v.on && !v.state.is_empty() {
+        &v.state
     } else if d.busy {
         "正在听音高…"
     } else if !d.error.is_empty() {
@@ -264,6 +335,12 @@ pub(super) unsafe fn keys(p: &mut Pane, snap: &KernelSnapshot, st: &Singing, r: 
     } else {
         "歌曲缓冲完后显示音高"
     };
+    let wide = language::width(p.dc, p.st.fonts[CAPTION], state);
+    let fits = wide + p.px(8) < r.right - x;
+    *st.aside.borrow_mut() = if fits { String::new() } else { language::say(state).into_owned() };
+    if !fits {
+        return;
+    }
     p.text(CAPTION, RECT { left: x + p.px(6), bottom: r.top + p.px(26), ..r }, state, &shade(0.55), if r.right - x > p.px(420) { RIGHT } else { LEFT });
 }
 

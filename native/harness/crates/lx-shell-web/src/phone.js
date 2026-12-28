@@ -5,6 +5,30 @@ const html0 = document.documentElement
 
 // Held sideways a phone has no room above and below the list, and in a car everything has to be big.
 const byFinger = /LXMusicApp/.test(navigator.userAgent) && /Android|iPhone|iPad/.test(navigator.userAgent)
+// The keyboard of an iPhone lies over the page and does not make it smaller. What is asked stays above it.
+{
+  const seen = window.visualViewport, above = () => {
+    const keys = seen.scale > 1.01 ? 0 : Math.max(0, Math.round(innerHeight - seen.height - seen.offsetTop))
+    document.documentElement.style.setProperty('--keys', (keys > 80 ? keys : 0) + 'px')
+  }
+  if (seen) for (const kind of ['resize', 'scroll']) seen.addEventListener(kind, above)
+}
+// The keyboard of Android makes the page lower, and the bars at the bottom came up with it, over what is typed into.
+// They go while it is open, and what is typed into comes to the middle.
+const textField = e => e?.matches?.('textarea, input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=file])')
+function typing(on) {
+  html0.classList.toggle('typing', on)
+  const field = document.activeElement
+  if (on && textField(field) && field.closest('.stage')) requestAnimationFrame(() => field.scrollIntoView({ block: 'center' }))
+}
+{
+  // The app tells of the keyboard, see `phoneEdges`. Some browsers only make the page lower. A finger on a button takes
+  // the focus before it presses, and nothing may move under it: so the bars wait a little before they come back.
+  const tall = {}, room = () => tall[innerWidth] = Math.max(tall[innerWidth] || 0, innerHeight), was = () => html0.classList.contains('typing')
+  room()
+  addEventListener('resize', () => typing(byFinger ? was() : room() - innerHeight > 120 && (was() || textField(document.activeElement) && matchMedia('(hover: none)').matches)))
+  if (!byFinger) addEventListener('focusout', () => setTimeout(() => { if (was() && !textField(document.activeElement)) typing(false) }, 600))
+}
 // An iPhone or iPad makes the whole page bigger when a finger goes into a field with small letters, and leaves it so.
 const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1
 if (apple) document.querySelector('meta[name=viewport]').content += ', maximum-scale=1'
@@ -39,9 +63,10 @@ function phoneLook() {
   openNav(false)
 }
 for (const m of [flat, low]) m.addEventListener('change', () => { if (snap) render() })
-/** Bars and holes of the screen, as the app measured them. */
+/** Bars and holes of the screen, as the app measured them, and on Android how high the keyboard is. */
 function phoneEdges(...edges) {
   ['top', 'right', 'bottom', 'left'].forEach((side, i) => html0.style.setProperty('--safe-' + side, edges[i] + 'px'))
+  if (edges.length > 4) typing(edges[4] > 0)
 }
 
 // What the system lets an app do only after the user agreed.

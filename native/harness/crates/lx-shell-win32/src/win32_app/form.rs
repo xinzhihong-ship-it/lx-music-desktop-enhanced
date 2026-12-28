@@ -188,7 +188,11 @@ unsafe fn create(h: HWND, form: &mut Form<'_>) {
         form.note_rect = rc(left, y - px(8), inner, px(20));
         y += px(14);
     }
-    for (id, label, x) in [(2, "取消", WIDTH - PAD - 196), (1, form.confirm, WIDTH - PAD - 92)] {
+    // Longer words get a wider button, and what is only told needs no "cancel".
+    let words: i32 = language::say(form.confirm).chars().map(|c| if c.is_ascii() { 8 } else { 14 }).sum();
+    let wide_one = (words + 36).clamp(92, 220);
+    let told = form.fields.is_empty() && form.confirm == "好";
+    for (id, label, x, width) in [(2, "取消", WIDTH - PAD - wide_one - 104, 92), (1, form.confirm, WIDTH - PAD - wide_one, wide_one)].into_iter().skip(usize::from(told)) {
         CreateWindowExW(
             0,
             wide("BUTTON").as_ptr(),
@@ -196,7 +200,7 @@ unsafe fn create(h: HWND, form: &mut Form<'_>) {
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32,
             px(x),
             y,
-            px(92),
+            px(width),
             px(34),
             h,
             id as HMENU,

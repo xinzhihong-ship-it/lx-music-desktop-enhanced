@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 pub const UPDATER: &str = "integration.updater";
 /// Counts the releases, whatever their versions are called. It grows with every one, before it is built.
-pub const RELEASE: u32 = 5;
+pub const RELEASE: u32 = 6;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

@@ -404,21 +404,21 @@ pub(super) unsafe fn port(h: HWND) {
 /// `code_only` keeps the address and asks for a new code.
 pub(super) unsafe fn connect(h: HWND, code_only: bool) {
     let Some(d) = current() else { return };
-    let digits = |v: &str| v.trim().len() == 6 && v.trim().bytes().all(|b| b.is_ascii_digit());
+    // Another player shows six digits. A server of its own has a password of any length.
     let check = |v: &[String]| {
         if !code_only && v[0].trim().is_empty() {
             Err("请输入地址".into())
-        } else if !code_only && v[0].trim().starts_with("lxmusic://sync/") || v.last().is_some_and(|c| digits(c) || !code_only && c.trim().is_empty()) {
+        } else if !code_only && v[0].trim().starts_with("lxmusic://sync/") || v.last().is_some_and(|c| !code_only || !c.trim().is_empty()) {
             Result::Ok(())
         } else {
-            Err("连接码是 6 位数字".into())
+            Err("请输入连接码或密码".into())
         }
     };
-    let mut fields = vec![Field::new("连接码", "", Kind::Text)];
+    let mut fields = vec![Field::new("连接码或密码", "", Kind::Text)];
     if !code_only {
         fields.insert(0, Field::new("同步链接，或者地址，例如 http://192.168.1.10:23332", d.host.clone(), Kind::Text));
     }
-    let note = "在另一台设备的「设备同步」里查看。用链接，或者以前连接过的设备，可以不填连接码。";
+    let note = "连接码在另一台设备的「设备同步」里查看；单独部署的同步服务，填你在它那里设置的密码。用链接，或者以前连接过的设备，可以不填。";
     if let Some(mut v) = form::show(h, "连接同步服务", if code_only { &d.host } else { note }, "连接", fields, &check) {
         let code = v.pop().unwrap_or_default();
         let host = v.pop().unwrap_or(d.host.clone());

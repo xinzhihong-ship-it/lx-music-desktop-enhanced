@@ -60,6 +60,13 @@
 - 画面：网页 `sing.js`，窗口 `win32_app/sing.rs`，两边数字相同，改一边要改另一边。麦克风音高：网页 `Voice`（WebAudio），窗口 `lx-runtime/src/voice.rs`（cpal，和听歌识曲共用 `capture::open`）。设了 `LX_NULL_AUDIO` 时窗口不开麦克风，用固定的 60 号音代替，测试不会碰到用户的麦克风。
 - 逐字 LRC（`<mm:ss.xx>` 或行内 `[mm:ss.xx]`）在 `synced::build` 里由 `lyrics::enhanced` 转换，所有来源的歌词都经过那里。
 - `verify_sing.mjs` 用合成的歌检查音高、自己导入的歌词和开关插件。
+- 音高带的大小和字号在 `lx-contract/src/karaoke.rs`（`below`、`fitting`、`HEAD`、`REST`），网页 `sing.js` 里有一份相同的，改一边要改另一边。用户的比例是选项 `sing_words` 和 `sing_band`。
+- 消音：`lx-runtime/src/vst3/voice.rs`。`Remover` 是播放时用的，单独一个 `Rack`（只装一个插件，设置在 `vst3-voice/`），排在音效和机架前面；插件给伴奏就原样播放，给人声就播放「歌曲 − 人声」，歌曲按插件的延迟往后对齐。`Splitter` 是离线听音高用的第二个宿主，优先级低。
+- `lx-runtime/src/sing.rs` 的 `Apart::listen` 只送有歌词的段落进插件，比较频谱的强弱：`gives` 判断输出的是伴奏还是人声，`lateness` 量出没有报的延迟，去掉的太少就报「没有去掉人声」。人声的频谱用「歌曲 − 伴奏」的强度相减，不减波形，因为有的插件会把伴奏也改小一点。
+- `lx-plugins-official/src/runtime/voice.rs` 管开关、记住每个插件的判断结果和提示文字。命令是 `sing`，MCP 是 `lx_sing`。「打开」不会跨重启保留。
+- 用户要求：不预设、不推荐某个插件，用户选的就是默认；效果只在插件自己的界面里调，播放器里不再加音量之类的选项。
+- 第一次使用时要拨的开关由 `voice.rs` 的 `knobs` 按参数名称找，找不到就由用户在插件界面里调。认错插件类型时可以用命令 `gives` 指定，界面上没有。
+- `verify_voice.mjs` 用 `tests/vst3_host.mjs` 里的假插件检查：给伴奏的、给人声但不报延迟的、什么都不做的。真插件用 `a_plugin_finds_the_voice`（`LX_VST3_HOST_PATH`、`LX_VST3_TEST_PLUGIN`、`LX_SING`）。
 
 ### 我的曲库
 
@@ -98,6 +105,57 @@
 
 - `lx-runtime/src/video.rs` 的 `Film` 找到地址并转发给网页（`/api/film`），画面跟着播放器的时间走，本身没有声音。用内置引擎放 MP4 时，`SoundOnly` 把画面轨道藏起来，否则解码器会反复重来。检查用 `verify_video.mjs`。
 
+### 插件的视频
+
+`lx.page` 的 `{ video }`。界面只有一份 `lx-shell-web/src/film.js`（`lxFilm(box, api)`），选集、连播、提前准备、重试、换画质、全屏都在里面，各平台只换解码：
+
+- Windows：`win32_app/film.rs` 借出一个子窗口，`film.html` 在 WebView2 里画控制条，消息来回。没有 MPV 时就由 WebView2 放。
+- Linux 桌面：`linux_window.rs` 的 GtkOverlay 上放一块 X11 画面，页面经 `/api/screen`（只收本机）下命令。
+- 上面两个都用 `lx-runtime/src/film.rs`：单独的 MPV 进程，和音乐的 MPV 互不相干。旧版 MPV 不认识的参数写进 `mpv.rs` 的 `NEWER`，启动失败时去掉重来（Debian 12 是 0.35）。
+- 安卓：`FilmView.java`，两个 `MediaPlayer` 轮流用，画面在网页上面，点击穿过去。
+- Mac、iPhone、网页、Docker：`film.js` 里两个 `<video>` 轮流用。
+- Mac 和 iPhone：系统只认 `hvc1`，文件写 `hev1` 就不放。`film/relabel.rs` 经 `/api/episode?url=`（只收本机、只收插件正在放的地址）边传边改这 4 个字节，`film.js` 的 `api.mend` 在第一次失败后改走这里，成功后后面几集直接走。每条线由自己的线程读。原站常有一条线每秒只来几十 KB、换一条就飞快的情况，所以按片子的码率（总长 ÷ 时长）判断：有人在等而这条线 1.2 秒内不够快，就在旁边再开一条，谁快用谁（`Race`）；2.5 秒没有回应也会并行再问（`hurry`）。查这类问题用 `.scratch/work/engine/trace/trace.py`，它给源码的副本加上记录。用户自己的视频引擎在 Linux 上要加 `--vo=gpu,xv,x11`，否则没有显卡时 MPV 会单独开窗口。用户明确说过：不要单独弹出 MPV 窗口，画面必须在软件里。macOS 不让别的进程画进我们的窗口，所以 Mac 的视频不用 MPV。
+
+谁来放、控制条长什么样，都是插件（用户要求：全部是插件，不写进主程序）：
+
+- 分组 `video-engine`：`video.system`、`video.mpv`（Windows 和 Linux，默认）。`runtime.rs` 的 `poll` 用 `film::choose` 告诉 `lx-runtime/src/film.rs` 用哪个：`mpv`、空（系统），或用户插件的编号。`ready()` 为假时页面自己放。用户的引擎走 `film/guest.rs`，命令和回报与音频引擎同一套（`foreign.rs`），多一个 `window`。报了 `position` 才算开始：MPV 一启动就会说「没有暂停」，那时还什么都没有。
+- 分组 `video-player`：`video.player` 是 `film.js` 里原来的控制条；用户的由 `lx.videoPlayer` 交来，放在快照的 `ui.players`，`film.js` 的 `wear` 把它装进隔离的框，`report` 告诉它状态，`ordered` 听它的命令。画面、解码和出错提示不在里面，所以每个平台都能用。
+- 换引擎：窗口在快照变化时调用 `film.use(编号)`（`own.js` 的 `chosen`，Windows 是 `embedded.rs` 的 `CHOSEN`），`change` 从原来的位置接着放。选了系统解码却放不了时，`aid()` 提出换成 `video.mpv`；为视频装 MPV 一律 `then_use: false`，不动音乐的引擎。
+- 真窗口测试：`.scratch/work/film/engines.py <程序的完整路径>`，约 45 秒，五种情况轮流换。
+
+播不了时给什么办法由 `film.js` 的 `aid()` 决定：窗口给 `api.mpv`（查看、安装、停止，用的就是播放引擎那套 `mpv/install.rs`），手机给 `api.other`，浏览器只有 `api.copy` 和 `api.visit`。只有原因是 `decode` 或 `source` 才给；`missing`（地址失效）不给，免得白装。Chromium 对两种情况给同一个错误号 4：地址失效有文字 `Format error`，不认识格式时文字是空的；Safari 都是空的，所以算 `source`，两种可能都说。从视频安装用 `then_use: false`，失败后重试用 `MpvAction::Again`，都不改变音乐的引擎。测试：`.scratch/work/film/help.py <exe> mpv|view`（真窗口，真下载）、`webhelp.run.mjs`。
+
+触屏：按钮在手指抬起时就动作（`touchend` 里 `preventDefault` 再 `click()`），因为 iPhone 启动后第一次点按，系统的 `click` 最慢晚 1.6 秒。手指之后浏览器还会补一个假的 `mousemove`，2.5 秒内的不算（`byFinger`），否则全屏时第一下点按会把控制条先唤出来，接着又暂停。测试：`.scratch/work/film/touch.mjs`（Chromium 58 加 `--old 1`）。
+
+画面盖在网页上面，所以 `spot()` 一直看有没有菜单挡住，挡住就收起画面。样式名都以 `lx-film`、`film-` 开头：`.film` 是歌曲 MV 的，它关掉了鼠标。地址只收 `https`，而且要在插件写明的域名里（`only_own_films`）。不收的地址会带着原因交给页面（`refused`），`film.js` 的 `lacks()` 在 3 秒后写出来；问了 30 秒还没有地址也会写明，都不会一直转圈。测试：`.scratch/work/film/lacks.mjs`（先开 `near.mjs`，它从本机放两段片子；维基的服务器连着测几次就回 429）。
+
+用户的引擎每启动一次有自己的编号（`foreign::run_of`）。脚本重新加载后，正在放的那一首就算停了，不会只剩进度在走而没有声音。示例视频引擎等 MPV 的 `playback-restart` 才报位置：载入时它先报 0，那时画面还没有，慢的电脑上会差十几秒。
+
+等多久算没反应由 `film.js` 的 `patience()` 决定：自己的引擎刚启动时 60 秒，其余 25 秒；报错后它又放起来了，提示会自己消失。iPhone 有时缓冲够了画面却停住（网慢时换集会遇到），所以 2.5 秒不动就在原位置重新打开，再不动 10 秒后再来一次（`pushed`）；系统暂停的、还在等数据的不碰。在模拟器上试过：暂停再播、跳转、换倍速都叫不醒它，缓冲到 4 秒、`readyState` 是 4 也会遇到，所以只看画面有没有在走。
+
+iPhone 上快点两下只来一个 `click` 和一个 `dblclick`，别的浏览器来两个 `click` 再一个 `dblclick`，两种都要当成双击。播放器自己的下拉菜单选一项时先发 `input` 再发 `change`，中间不能重画，否则倍速和画质会跳回旧值；用脚本直接改 `value` 测不出来，要用真鼠标：`.scratch/work/film/human.mjs`。
+
+几个容易踩的坑：
+
+- 视频和 `{ html }` 的 `do` 用固定编号（`prelude.js` 的 `steady`）。普通按钮每次重画都换编号，只认最近两次；视频会在重画的同时自己报「开始放下一集」，用会变的编号就会丢。
+- `embedded.rs` 里碰 WebView2 的调用都从 `alone` 进去：这些调用返回之前可能又送来消息，那时 `VIEWS` 正好被取走。页面还没报 `ready` 时的回答留在 `SAID` 里等。
+- WebView2 有时起不来，或者自己结束，`once_more` 最多再试 4 次，原因写进标准错误。它的数据文件夹不能放在网络盘上（错误 0x80080005），测试时 `LX_NATIVE_DATA_DIR` 要指向本机磁盘。
+- `WebView2Loader.dll` 在程序里带了一份（`assets/webview2`），旁边没有时放进数据文件夹再加载。发布包和自动更新只有主程序，别再指望旁边有它。
+- 页面刚打开时可能还是旧内容：插件回答之前（`loading`）不新建播放器，否则会放起旧的那集，还告诉插件「在放这个」。
+- 集号有来有回：播放器告诉插件「放到第几集」，插件重画时又带着这个集号回来。`film.js` 的 `echo` 认得出自己刚说过的，不然连点两次「下一集」就会来回跳。事件要按顺序到（`own.js` 的 `at.line`，`bus/ui.rs` 的 `press`）。
+- 音乐让位给视频时，手里的旧快照还写着「音乐在放」，`loud`（窗口里是 `MUSIC`）要等看到真的停了才清掉，否则视频又被停下。
+- MPV 的属性只在变化时才通知：下一集时长一样就不会说，所以 `film.rs` 的 `SAME` 每次都再问一遍。
+- 中途断网时 MPV 会当成「放完了」，直接去放下一集。`film.rs` 的 `early` 看出离结尾还远，就在原位置重连（`Lost`，约 20 秒），再不行才报错。测试：`LX_CUT=15`（和 `60`）、`LX_VIDEO_OUTPUT=null`、`LX_MPV_PATH=…`，运行 `goes_on_after_the_line_broke --ignored`。
+- 窗口很矮时，出现和退出全屏后各把播放器滚到看得见的地方一次（`own.js` 的 `reach`）。
+- 安卓的解码器要到 `start()` 才启动，慢的机器要两三秒。所以离片尾还有 15 秒（按倍速换算）时，后台那集先静音解出第一帧，再停住回到 0（`FilmView.java` 的 `prime`；网慢时启动后还要缓冲好几秒，8 秒不够）；车机模拟器上换集的静止画面从 2.5～3.8 秒降到 0.24 秒。
+- 安卓有些解码器遇到不认识的格式（例如 10 位 H.265）什么也不说：有的还谎报第一帧已出、随即播完，所以只认真正画出来的帧：有数据却 12 秒没画面（`stuck`），或没画面就早早播完（`blind`），都算不支持。地址失效时系统会自己重试近一分钟，所以由 `FilmSource` 直接看服务器的回答；HLS 则在 4 秒还没准备好时问一次（`check`）。
+- 安卓的视频由 `FilmSource.java` 读（顺序下载、断了接着下，内存最多约 16 MB），不交给系统的网络读取：系统边放边查 mp4 的索引表（`moov`），它自己的读取会为此反复断开重连，网速够也会停一分钟。所以索引表一直留在内存里，查它也不算换了播放位置。断供时由 `FilmView.pace` 让声音画面一起停，存够约 5 秒再继续，否则声音会跑到画面前面。只有 HLS 这类分段列表仍由系统自己读。改动后先跑 `.scratch\work\film\srctest`（电脑上的坏网络测试）。
+- 安卓的 `MediaPlayer` 刚轮到下一集时，偶尔说自己在播却停在头几帧，也不是在等数据（模拟器上停过 25 秒，直到页面重新打开）。`FilmView.wake` 发现 2.5 秒没动就换一个新的 `MediaPlayer` 从原位置接着放（`again`，已下载的数据留着用），再 5 秒没动再换一次。跳转叫不醒它，只多走几帧；停住超过 1.2 秒就算在等待，页面会写「正在加载…」。
+- 启动 MPV 最多等 15 秒（`mpv.rs`），插件启动的程序最多等 60 秒（`program.rs`），程序自己退出就不再等。原来只等 5 秒和 10 秒，慢的电脑上会以为启动失败，视频就退回系统解码。
+- 暂停中的 `MediaPlayer` 报告速度 0，这时设倍速会直接开始播放，系统却仍以为它暂停着。先 `start()`，再设倍速。倍速自己记着，别去问播放器（`getPlaybackParams`）：它在等网络数据时，这一问会让整个应用卡住好几秒。
+
+测试：`node verify_film_logic.mjs`（不用浏览器），`node verify_film.mjs --exe … --browser … --part a|b`（真的剧集，要上网；`--web`、`--cdp` 可以接别的机器）。剧集是 Caminandes（CC BY 3.0）。
+
 ### 播放列表
 
 `play-all`、`queue` 命令和 `/api/queue` 在 `runtime/queue.rs`。正在播放的列表（`playback_view`）与屏幕上的列表（`current_view`）是两回事。从里面移除或移动一首歌后，它变成 `playing:` 开头的独立列表，不影响原来的歌单。
@@ -111,6 +169,7 @@
 - **界面**：网页在 `own.js`，Windows 在 `win32_app/own.rs`。每个部件都有「页面 › 分组 › 名称」这样的地址，由画出来的文字得到，所以新部件不用登记；图标按钮要有 `aria-label` 或提示。「插件中心」不能隐藏。`--safe` 和网页的 `?safe` 不加载插件的改动。
 - **运行程序** `lx-runtime/src/program.rs`：用户同意的是「这些程序 + 这份脚本」的 SHA-256（`lx_contract::seal`，记在 `active-plugins.json`）。内核用它决定要不要问，真正运行前再核对一次。`AllowProgram` 只接受本机的请求，MCP 没有这个工具。
 - **插件市场** `lx-contract/src/market.rs`（格式）、`lx-kernel/src/market.rs`（所有检查和安装）、`lx-runtime/src/market.rs`（下载和 zip）、网页 `market.js`、Windows `win32_app/market.rs`。先下载到内存，`waiting` 里写明内容，`confirm` 才写文件；先放进 `.incoming`，全部成功才换上，旧文件留在 `.removed`。脚本插件不能用这个命令。每个包装了哪些文件记在 `active-plugins.json` 的 `packages`。市场是单独的仓库，里面的 `tools/market.py` 做检查和列表。测试是 `verify_market.mjs`。
+- 「本地导入」在插件中心每个分类的标题栏：网页 `market.js` 的 `pluginFile(分类)`，窗口 `market.rs` 的 `Do::File(分类)`，走和市场「导入」相同的确认。自己建的分类里导入后再用 `category` 的 `put` 放进去。停用插件市场也能用。`verify_import.mjs` 用真浏览器检查。
 - **下载线路** `lx-contract/src/lines.rs`：内置镜像、用户的线路（设置项 `lines`、`lines_off`、`lines_first`），`Lines::to(网址, 上次连上的)` 给出要试的地址。市场、软件更新、MPV 安装共用。大文件用 `lx-runtime/src/mirror.rs` 下载：断点续传，太慢、断开、给错文件时换下一个地址，最后核对校验值。jsDelivr 类线路只能给仓库里的文件，不能给 Release 附件。
 - **软件更新** `lx-contract/src/update.rs`（`RELEASE` 是发布序号，每次发布必须加一）、`lx-runtime/src/update.rs`（验签、解包、试运行、替换、重启）、`lx-plugins-official/src/runtime/update.rs`（何时检查和下载）。清单 `update.json` 在市场仓库的根目录，用 `tools/update-index.mjs` 生成：RSA 签名，私钥不在仓库里，丢了旧版本就再也不能自动更新，泄露了别人就能给所有人推送程序。Windows 的包是 zip（`lx-harness.exe` 在最外层或一个文件夹里），Mac 的包是装着 `.app` 的 tar.gz，安卓是 apk。新程序放在程序旁边的 `.lx-update`，先用 `--help` 启动一次，再改名替换；旧文件留作 `.old`，新版本运行 40 秒后删除。测试：`verify_update.mjs`（环境变量 `LX_UPDATE_KEY`、`LX_UPDATE_LIST`、`LX_UPDATE_SOON` 只为测试）。
 - **播放引擎** `lx-runtime/src/foreign.rs` 和 `player.rs` 的 `Player::Own`：每首歌有一个 `turn`，旧歌迟到的消息不算数。
@@ -125,9 +184,13 @@
 ### 手机和车机
 
 - **旧网页组件**：Chrome 58–104 的浏览器和 WebView（按 User-Agent 判断）拿到的是 `crates/lx-shell-web/src/old.html.gz`，由 `crates/lx-shell-web/old/make.mjs` 从现在的网页自动转换：postcss 改样式（`gap`、`:has`、`inset`、`color-mix`、`min()` 等），esbuild 把脚本降到 `chrome58`，`old.js` 补上缺少的接口。**改过 `ui.html` 或任何网页脚本以后要重新运行它**，忘了时单元测试 `old_browsers_have_a_page_of_their_own` 会失败。用真正的 Chromium 61 对比过车机、手机和桌面三种版式。
+- **iOS 15.0～16.3**：Safari 16.4 以前的浏览器（`is_mid`，按 `iPhone OS x_y` 或 `Version/x.y` 判断）拿到 `src/mid.html.gz`，也由 `make.mjs` 一起生成。它保留安全边距、毛玻璃和 `gap`，只换掉 `color-mix`、`:has`、`@container`、`dvh` 和不带前缀的 `mask-image`；`old/mid.js` 补 15.4 以前没有的 `<dialog>`。`old.js` 里 `/*CAR*/…/*END*/` 之间的内容只给车机用。iPad 的 User-Agent 自称 Mac，也不写版本，所以 `Page.swift` 自己加上 `Version/<系统版本>`。
+- **iOS 的最低系统版本写在 `project.pbxproj` 的 `IPHONEOS_DEPLOYMENT_TARGET`（15.0，Xcode 27 能接受的最低值）**。只改安装包里的 `MinimumOSVersion` 没有用：编译器会按这个版本挑系统函数，按 16.0 编译就会用上 `objc_retain_x19` 这类 iOS 16 才有的函数，旧系统一启动就闪退。
 - **旧网页组件的登录凭证**：72 版以前 `fetch` 默认不带 cookie，应用里和设了访问令牌的网页会全部得到 401；`old/old.js` 替它补上 `credentials: 'same-origin'`。80 版左右以前，因为页面声明了 `no-referrer`，发命令时的 `Origin` 是 `null`，会被当成别的网站拒绝（403）；同一处给发往自己的请求加上 `referrerPolicy: 'origin'`。在旧浏览器里测试时要设 `LX_WEB_TOKEN`，中间也不能有改写 `Origin` 的代理，否则测不出来。
 - **长列表**：`ui.html` 的 `trackRowsHtml` 超过 `LONG`（120）行时只放一个 `.rows-long`，`fillRows` 按滚动位置画出看得见的行和前后各 `AROUND` 行，其余用内边距撑开。每一行必须一样高。`.rows-long` 要保留 `overflow-anchor: none`，否则 61 版的 WebView 一滚动就跳回顶部。每秒的刷新只能改真正变了的地方，用 `setHtml`、`setText`、`setClass`；`verify_long.mjs` 会检查静止 3 秒内页面一处都不变。
 - **市场不限制内容**（用户 2026-12-25 决定）：包里在文件夹中的任何文件都会安装，音源也是普通插件（`package_of` 打包时去掉 `import_source.url`）。不要加回类型、域名或功能的限制，要拦的只有技术问题：覆盖别人的文件、改内置插件、名字在 Windows 上会变成另一个文件（结尾的点和空格、`~1` 短名）。自带程序的内容算进授权的封签，换了程序要重新同意。
+- 单独部署的同步服务（lx-music-sync-server）协议和原版相同，只是连接码换成用户自己设的密码，长度不限，所以输入框不能限制位数。实测脚本：`.scratch/work/sync_server.mjs <exe>`（服务端在本机的 `syncserver/srv`）。
+- 手机键盘弹出时，底部的播放栏和标签栏会让开（`phone.js` 的 `typing`，`ui.html` 的 `.typing`）。安卓应用用 `phoneEdges` 的第五个数告诉网页键盘多高；手机浏览器没有这个数，只能看页面是不是变矮了；iPhone 的键盘盖在页面上，不需要这样做。不能在输入框失去焦点时马上放回两条栏，否则手指按着的按钮会跑掉。检查：`verify_phone.mjs`，以及 `.scratch/work/keys.mjs <exe>`（浏览器那条路）。
 - **同步的失败次数**只算输错连接码的，用户按「换一个」才清零（自动换码不清，否则可以慢慢猜）。跨网络来的设备地址都是 127.0.0.1，所以不能按地址拦已配对的设备。
 - **旧浏览器缺的接口**：加了新的浏览器接口以后，要确认 `old/old.js` 有没有补上。2026-12 漏过 `Blob.text()`，结果旧车机导入不了音源。
 - **真实点按**：`verify_taps.mjs` 在安卓模拟器里用手指点按打开每个页面、设置分类、下拉框、播放列表和歌词，分平板、车机、车机大字三种界面。发安卓包前在安卓 8.1（自带 WebView 61）和新系统上各跑一遍。
@@ -238,12 +301,15 @@ for f in verify_*.mjs; do node "$f"; done
 - 程序的启动、退出原因和内部错误记在曲库旁边的 `lx-harness.log`（`apps/lx-harness/src/journal.rs`），不写歌曲信息。用 `nohup` 启动时终端关闭不会让程序退出。
 - 菜单都是自己画的，不用系统和浏览器自带的：网页在 `menu.js`（`menu`、`dropdown`、`ask`、`sure`、`showText`，不要再用 `prompt`、`confirm`、`alert`），Windows 在 `win32_app/popup.rs`（通过 `tray::menu`、`tray::choose` 使用）。图标共用 `lx-contract/assets/menu-icons.tsv`，按菜单文字的开头匹配，靠前的行优先；有图标的不到一半时整个菜单不显示图标。
 - 应用和网页互相打开：网页问 `GET /api/window` 有没有窗口，`POST` 打开它，只接受本机的请求。窗口那边用 `lx_shell_web::window_does` 登记（Windows 是 `instance::bring`；macOS 应用用 `SetFrontProcessWithOptions` 到前台，`open` 和 `activate` 会被系统挡在浏览器后面；命令行版用 `mac::bring` 启动应用）。应用里的网页靠 UA 里的 `LXMusicApp` 认出自己。由 `verify_window.mjs` 检查。
+- 插件只能是清单加脚本（QuickJS），规范写在 `PLUGINS.zh-CN.md` 开头，改了接口、限制或内容块要同时改那里。脚本用了别处才有的名称时的提示在 `scripts.rs` 的 `advised`；市场仓库 `tools/market.py` 的 `advice` 查包里有没有整套程序，只提醒，不拦。新模板加在 `crates/lx-kernel/src/starters`、`starters.tsv`、`user_plugins.rs` 和 `lx-mcp` 的 `starter` 里。
+- AI 开发插件用 `lx-mcp/src/develop.rs` 的 `lx_plugin_dev`（说明、检查、看页面、按、放），新建、修改、打包是原来的工具；整条流程由 `verify_develop.mjs` 检查。没有源码的人用的是「开发插件」页（`pages.js` 的 `guideTools`、Windows 的 `hub.rs` 的 `guide`）；检查在 `lx-kernel/src/weigh.rs`（`check_plugin` 给作者，`arrived` 给安装的人），只提醒，不拦。「复制给 AI 的话」取自说明里「### 让 AI 来写」的 ```` ```text ```` 段（`lx_contract::ai_request`），改那里就行。`lx_plugin_dev guide` 第一次只给前三节，在开头加新的一节时要看「怎样才算适配」还在不在里面。打包哪些文件由 `kernel/src/market.rs` 的 `files_of` 决定，包括和插件同名的文件夹。加了工具要改 `verify_engine.mjs` 里的数目和 README。
 - 网页每秒可能重画一次。页面里自己会滚动的区域要加进 `ui.html` 的 `INNER`，否则一重画就回到开头。
 - 重绘比查询贵得多。`canvas.rs` 比较 `Look` 决定要不要重画，新页面里会变化的内容要加进去。
 - 滚动位置按页面和歌单记住（`UiState::places`），键变了才会恢复；同一个键里换内容要自己把 `scroll_y` 归零。
 - 互斥分组必须始终有一个启用的插件。`Kernel::fill_groups` 负责在文件被删或写坏时补上默认项，文件恢复后再切回来。
 - VST3 插件的模糊搜索有两份实现：`lx-contract/src/fuzzy.rs`（窗口）和 `lx-shell-web/src/fuzzy.js`（网页）。两边共用 `assets/effect-kinds.tsv`（中文类型）和 `assets/fuzzy-cases.tsv`（测试用例），改一边要改另一边，由单元测试和 `verify_effect_search.mjs` 检查。窗口里的搜索框是自己画的，字从 `WM_CHAR` 来（`win32_app/effects.rs`）。
 - 歌词的每次读取有编号（`runtime.rs` 的 `lyrics_turn`），旧的结果晚到时丢掉。不这样的话，刚开始播放就换歌词，会被先前的自动查找盖回去。
+- 音源的更新在 `lx-plugins-official/src/runtime/renewal.rs`：什么时候查、怎样算新版本、什么时候不自动换；换上由 `lx-kernel` 的 `renew_source` 做，保留 id、顺序和开关。服务器说脚本太旧的话由 `lx_source/mod.rs` 的 `too_old` 认，遇到新的说法加在那里的测试里。清单的 `import_source.sha256` 是下载时的内容，和现在的文件不同就是用户改过。由 `verify_source_update.mjs` 检查。
 - 音源查找的顺序在 `attempts.rs`：换音源、降音质、换平台，由用户排序。`Place.spare` 是同一文件的备用地址。
 - 逐行歌词里同一时间出现两三次，第二行是译文，第三行是罗马音（`synced.rs`）。
 - QQ 音乐会间歇限流（2001），程序退而显示联想结果。

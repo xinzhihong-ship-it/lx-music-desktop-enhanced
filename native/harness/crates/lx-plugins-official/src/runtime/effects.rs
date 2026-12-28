@@ -39,6 +39,11 @@ impl Effects {
         }
     }
 
+    /// The plugins that were found, and how much is played ahead.
+    pub fn found(&self) -> (Arc<Vec<Found>>, usize) {
+        self.rack.as_ref().map(|r| r.view()).map_or_else(Default::default, |v| (v.plugins, v.buffer))
+    }
+
     pub fn close(&mut self) {
         if let Some(rack) = self.rack.take() {
             rack.close();

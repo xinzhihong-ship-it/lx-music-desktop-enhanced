@@ -36,6 +36,7 @@ for (const folder of [classes, pack, dirname(out)]) mkdirSync(folder, { recursiv
 for (const abi of abis) {
   const to = join(pack, 'lib', abi, 'liblxmobile.so'), [target, clang] = ABIS[abi]
   mkdirSync(dirname(to), { recursive: true })
+  if (given('--mpv-libs')) copyFileSync(join(given('--mpv-libs'), abi, 'libmpv.so'), join(dirname(to), 'libmpv.so'))
   if (given('--libs')) { copyFileSync(join(given('--libs'), abi, 'liblxmobile.so'), to); continue }
   const host = { win32: 'windows-x86_64', darwin: 'darwin-x86_64', linux: 'linux-x86_64' }[process.platform], bin = join(need('ANDROID_NDK_HOME'), 'toolchains/llvm/prebuilt', host, 'bin')
   const compiler = join(bin, `${clang}26-clang`) + (exe && '.cmd'), low = target.replaceAll('-', '_')

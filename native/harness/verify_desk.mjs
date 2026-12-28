@@ -73,7 +73,7 @@ try {
     assert.equal(kept.config.transport_position, 'bottom')
     s = await layout('save', { name: ' 我的布局 ' })
     const own = active(s)
-    assert.deepEqual([own.id, own.name, s.layout.transport_position], ['user.layout.my-1', '我的布局', 'bottom'])
+    assert.match(own.id, /^user\.layout\.my-[a-z][a-z0-9]{7}$/); assert.deepEqual([own.name, s.layout.transport_position], ['我的布局', 'bottom'])
     s = await layout('move', { part: 'speed', zone: 'side' })
     assert.equal(active(await layout('save', { name: '我的布局' })).id, own.id, 'the same name is the same preset')
     s = await ok('activate-plugin', { plugin_id: 'layout.apple-music' })

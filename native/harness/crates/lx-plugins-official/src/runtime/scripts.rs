@@ -1,5 +1,5 @@
 //! Between the player and the scripts of the user: what they hear and what they may do.
-use lx_contract::{BlockDto, ChangeDto, EntryDto, PageDto, StyleDto, UiAction, UiDto, KernelCommand, LyricLineDto, OfferDto, PluginGate, ScriptAction, ScriptDto, Shared};
+use lx_contract::{BlockDto, ChangeDto, EntryDto, PageDto, PlayerDto, StyleDto, UiAction, UiDto, KernelCommand, LyricLineDto, OfferDto, PluginGate, ScriptAction, ScriptDto, Shared};
 use lx_runtime::{
     bus,
     library::Song,
@@ -138,6 +138,7 @@ impl Scripts {
                 entries: Arc::new(parts.iter().flat_map(|p| read(&p.entries, &p.plugin, "界面", |e: &mut EntryDto| e.plugin.clone_from(&p.plugin))).collect()),
                 changes: Arc::new(parts.iter().flat_map(|p| read(&p.changes, &p.plugin, "界面", |c: &mut ChangeDto| c.plugin.clone_from(&p.plugin))).collect()),
                 styles: Arc::new(parts.iter().filter(|p| !p.style.trim().is_empty()).map(|p| StyleDto { plugin: p.plugin.clone(), css: p.style.clone() }).collect()),
+                players: Arc::new(parts.iter().filter(|p| p.player["html"].is_string()).map(|p| PlayerDto { plugin: p.plugin.clone(), html: p.player["html"].as_str().unwrap_or_default().into(), height: p.player["height"].as_f64().unwrap_or_default() }).collect()),
                 pages: Arc::new(bus::ui::pages().into_iter().map(page).collect()),
                 go: go.0,
                 go_to: serde_json::from_value(go.1).unwrap_or_default(),
@@ -185,6 +186,7 @@ fn does(id: &str, offers: &[(String, String, String, String)]) -> String {
     .filter(|(_, n)| *n > 0)
     .map(|(what, n)| format!("{what} {n}"))
     .chain(parts.iter().any(|p| p.plugin == id && !p.style.trim().is_empty()).then(|| "自己的样式".to_owned()))
+    .chain(parts.iter().any(|p| p.plugin == id && p.player["html"].is_string()).then(|| "视频播放器".to_owned()))
     .collect::<Vec<_>>()
     .join(" · ")
 }
@@ -203,6 +205,37 @@ fn read<T: serde::de::DeserializeOwned>(list: &Value, plugin: &str, what: &str, 
     }
     out
 }
+/// The device of whoever looks fetches the videos, so their addresses are checked like those the script asks itself.
+fn only_own_films(b: &mut BlockDto, plugin: &str) {
+    b.items.iter_mut().for_each(|b| only_own_films(b, plugin));
+    if b.kind != "video" { return }
+    let check = |url: &mut Value| {
+        let text = url.as_str().filter(|t| !t.is_empty())?;
+        if let Err(e) = lx_runtime::scripts::may_show(plugin, text) {
+            bus::complain(plugin, &format!("视频没有放：{e}"));
+            *url = "".into();
+            return Some(e);
+        }
+        lx_runtime::film::relabel::shown(text);
+        None
+    };
+    for item in b.data["items"].as_array_mut().into_iter().flatten() {
+        let mut refused = check(&mut item["url"]);
+        if let Some(all) = item["sources"].as_array_mut() {
+            all.iter_mut().for_each(|s| refused = check(&mut s["url"]).or(refused.take()));
+            all.retain(|s| s["url"] != "");
+        }
+        // Whoever waits for the picture is told as well.
+        if let Some(e) = refused { item["refused"] = e.into() }
+    }
+}
+#[test]
+fn videos_come_from_named_servers() {
+    let mut b = BlockDto { kind: "group".into(), items: vec![BlockDto { kind: "video".into(), data: json!({ "items": [{ "url": "https://elsewhere.example/a.mp4", "sources": [{ "name": "1", "url": "file:///a" }] }, {}] }), ..Default::default() }], ..Default::default() };
+    only_own_films(&mut b, "user.nobody");
+    assert_eq!(b.items[0].data["items"][0], json!({ "url": "", "sources": [], "refused": "视频地址要以 https:// 开头" }));
+    assert!(b.items[0].data["items"][1].get("refused").is_none());
+}
 fn page(p: bus::ui::Page) -> PageDto {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     let plugin = p.id.rsplit_once('/').map_or("", |x| x.0);
@@ -211,8 +244,9 @@ fn page(p: bus::ui::Page) -> PageDto {
         note: text(&p.data["note"]),
         parent: text(&p.data["parent"]),
         tabs: serde_json::from_value(p.data["tabs"].clone()).unwrap_or_default(),
-        blocks: read(&p.data["blocks"], plugin, "页面", |_: &mut BlockDto| ()),
-        loading: p.loading,
+        blocks: read(&p.data["blocks"], plugin, "页面", |b: &mut BlockDto| only_own_films(b, plugin)),
+        // What it showed before is not what the plugin says now, until it has answered again.
+        loading: p.loading || p.old,
         error: p.error,
         id: p.id,
         args: p.args,

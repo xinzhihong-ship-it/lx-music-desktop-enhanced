@@ -2726,8 +2726,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 连接方式	Connections
 连接码	Code
 连接码已更换	New code
-连接码已经用过或过期，请重新扫码或输入新的连接码	This code was used or has expired. Scan again or enter the new one
-连接码是 6 位数字	The code has 6 digits
 连接码，每台设备只需输入一次	Code, entered once on each device
 连接码，每台设备只需输入一次。数据以明文传输，请只在可信的网络中开启。	Code, entered once on each device. Data is not encrypted. Only use it in networks you trust.
 连接被中断	The connection was interrupted
@@ -3306,7 +3304,6 @@ GH-Proxy 备用	GH-Proxy backup
 粘贴另一台设备的同步链接，或者输入它的地址和连接码	Paste its sync link, or enter its address and code
 扫码连接	Connected by code
 同步链接，或者地址，例如 http://192.168.1.10:23332	Sync link, or an address such as http://192.168.1.10:23332
-在另一台设备的「设备同步」里查看。用链接，或者以前连接过的设备，可以不填连接码。	Shown in Device sync on the other device. With a link, or a device you connected before, no code is needed.
 选择二维码的图片	Choose a picture of the code
 地址以 https:// 开头，留空恢复公共服务器	The address begins with https://. Leave it empty for the public servers
 地址，例如 https://relay.example.com	Address, such as https://relay.example.com
@@ -3427,3 +3424,215 @@ GH-Proxy 备用	GH-Proxy backup
 平台没有接受这次请求（HTTP {}），请稍后再试	The platform refused this request (HTTP {}). Try again later
 平台返回的资料无法读取	The answer of the platform cannot be read
 检查	Check
+单击填写，双击复原，滚轮调整	Click to type it, double-click to reset, scroll to change
+消音	Vocals off
+消音 ▾	Vocals off ▾
+去人声	Vocals off
+K 歌和直播歌词下方那排字的大小（%）	Size of the words under the bars in karaoke and live lyrics (%)
+K 歌和直播歌词音高区的高度（%）	Height of the pitch bars in karaoke and live lyrics (%)
+分离人声失败：{}	Could not take the voice out: {}
+插件没有给出人声，打开它的界面调一下	The plugin gave no voice. Open its window and set it
+插件没有去掉人声，打开它的界面把人声关掉	The plugin left the voice in. Open its window and turn the voice off
+大小	Size
+大小 ▾	Size ▾
+下方的字	Words below
+音高区高度	Height of the pitch bars
+上方的歌词	Lyrics above
+扫描电脑上的插件	Look for plugins on the computer
+正在扫描插件…	Looking for plugins…
+正在扫描插件 {}	Looking for plugins {}
+还没有扫描过插件	No plugins looked for yet
+选一个能去掉人声的插件	Choose a plugin that can take the voice out
+打开插件界面	Open the plugin window
+K 歌下方的字	Words under the karaoke bars
+音高条下面那排字，直播歌词也用这个大小	The row of words under the bars. Live lyrics use this size too
+K 歌和直播歌词里音高条占的高度	How tall the bars are in karaoke and live lyrics
+音高条下面那排字	The row of words under the bars
+单击填写秒数，双击复原，滚轮调整，右键选择每次移动多少	Click to type seconds, double-click to reset, scroll to change, right-click to choose the step
+其他	Other
+消音要用「VST3 效果器机架」，请在插件中心启用	Taking the voice out needs "VST3 effects". Turn it on in Plugins
+先在歌词页选择 K 歌	Choose Karaoke on the lyrics page first
+先选择一个消音插件	Choose a plugin that takes the voice out first
+消音已打开	Vocals are taken out
+消音已关闭	Vocals are back
+不再用插件消音	No plugin takes the voice out any more
+请先扫描插件，再从列表中选择	Look for plugins first, then choose one from the list
+用「{}」消音	"{}" takes the voice out
+重新听这首歌	Listening to this song again
+已更改	Changed
+「{}」太慢，跟不上播放，声音会断断续续	"{}" is too slow to keep up. The sound will break up
+正在用「{}」分离人声 {}%	"{}" is taking the voice out: {}%
+音高来自分离出的人声	The pitch comes from the voice taken out
+音高来自分离出的人声，当前引擎播放时不能消音	The pitch comes from the voice taken out. The engine in use cannot play without the voice
+歌词延后，也可以滚动滚轮	Lyrics later. Scrolling works too
+歌词提前，也可以滚动滚轮	Lyrics earlier. Scrolling works too
+用 VST3 插件去掉原唱，音高也听得更准	Take the singer out with a VST3 plugin. The pitch gets better too
+去掉原唱，只留伴奏	Take the singer out and leave the band
+字和音高区的大小	Size of the words and the bars
+换一个插件	Another plugin
+换一个插件…	Another plugin…
+不用插件	No plugin
+插件界面、换插件	Window of the plugin, or another one
+重新扫描	Look again
+插件包、插件文件或音源脚本	A plugin package, the file of a plugin or a source script
+内容库	Content Library
+封面墙、查找、详情和分集，自动放下一集	Cover wall, search, details and episodes, with the next one played automatically
+复制全文	Copy all
+已复制全文，可以直接交给 AI	Copied. You can give it to an AI as it is
+插件开发说明	Plugin developer guide
+只要有播放器就能做，不需要源码，也不用装开发工具	All you need is the player: no source code and no developer tools
+自己写	Write it yourself
+从模板开始，马上能运行，在播放器里改完就生效	Begins with a template that runs at once. Changes made in the player take effect immediately
+让 AI 来写	Let an AI write it
+复制给 AI 的话	Copy request for an AI
+粘贴给 AI，在最后写上你要的功能	Paste it to an AI and add what you want at the end
+已复制，粘贴给 AI，在最后写上你要的功能	Copied. Paste it to an AI and add what you want at the end
+AI 连接地址（MCP）	Address for AIs (MCP)
+复制 AI 连接地址（MCP）	Copy address for AIs (MCP)
+填进 AI 工具的 MCP 设置，它就能自己新建、修改、检查和打包	Enter it in the MCP settings of the AI tool, and it can create, edit, check and pack plugins by itself
+MCP 已停用，开启后 AI 才能直接在播放器里做插件	MCP is off. Turn it on so that an AI can make plugins in the player
+已复制，填进 AI 工具的 MCP 设置	Copied. Enter it in the MCP settings of the AI tool
+已复制。MCP 现在停用着，要在设置里开启	Copied. MCP is off now, turn it on in the settings
+检查插件	Check plugin
+检查插件…	Check plugin…
+检查哪个插件	Check which plugin
+检查「{}」	Check of "{}"
+看看能不能正常运行，适不适合发给别人	See whether it runs and is fit to be given to others
+发给别人	Give it to others
+打包…	Pack…
+打包哪个插件	Pack which plugin
+打包成一个文件，或者提交到插件市场	As one file, or into the plugin market
+还没有自己的插件	No plugins of your own yet
+先新建一个插件，或者导入一个插件、音源。	Create a plugin first, or import a plugin or a source.
+插件资料	About this plugin
+插件资料…	About this plugin…
+别人安装前会看到这些	Others see this before they install it
+你的名字或网名	Your name or nickname
+它做什么，一两句话	What it does, in a sentence or two
+更新时要改大，例如 1.0.1	Raise it with every update, for example 1.0.1
+请填写名称和版本，版本里要有数字	Enter a name and a version with a number in it
+下一步	Next
+要先改好	To be fixed first
+建议	Suggestions
+没有发现问题	Nothing wrong was found
+{} 个文件，共 {}	{} files, {}
+打开开发说明	Open the developer guide
+复制说明全文	Copy the whole guide
+开发插件…	Develop plugins…
+要运行程序，手机和车机上用不了	Runs programs, so it does not work on phones and in cars
+安装前会写明插件访问哪些网站、要不要运行程序。脚本运行在播放器的沙盒里，接触不到文件和系统；要运行程序的，由你决定允不允许	Before a plugin is installed you see which sites it visits and whether it runs programs. Scripts run in a sandbox of the player without access to files or the system; whether programs may run is up to you
+这个插件自带程序，共 {}。一般的插件只是一个小脚本。自带的程序在手机和车机上用不了，运行时另外占用内存	This plugin brings programs of its own, {} together. Plugins are usually just one small script. Its programs do not work on phones and in cars, and take memory of their own
+这个插件自带程序，共 {}，包括整套 {}。一般的插件只是一个小脚本。自带的程序在手机和车机上用不了，运行时另外占用内存	This plugin brings programs of its own, {} together, including all of {}. Plugins are usually just one small script. Its programs do not work on phones and in cars, and take memory of their own
+还没有写作者（author）	No author is given yet
+还没有写说明（description），别人看不出它是做什么的	No description is given yet, so others cannot tell what it does
+插件没有启用，还没有试过能不能运行	The plugin is off, so it was not tried whether it runs
+脚本没有运行	The script does not run
+脚本停止了：{}	The script stopped: {}
+日志：{}	Log: {}
+permissions 写了任何网站，请只写实际要访问的域名	permissions names every site. Name only the domains it really visits
+permissions 里有这台电脑上的服务。插件不要自己开服务，直接用 lx.fetch 访问网站	permissions names a server on this computer. A plugin should not run a server: visit the site with lx.fetch
+permissions 里没有 {}。用 lx.fetch 访问的域名要写进去，只是封面、歌曲地址或链接的不用	{} not in permissions. Domains visited with lx.fetch have to be there; those of covers, song addresses and links do not
+脚本里有 {}。播放器里没有 Node.js 和浏览器，用到时会出错，能用什么见开发说明的「脚本」	The script has {}. The player has neither Node.js nor a browser, so this fails when it is reached. See the part about scripts in the guide
+{} 有 {}。插件应该是一个小脚本：联网用 lx.fetch，页面用 lx.page，声音交给播放器放	{} has {}. A plugin should be one small script: lx.fetch for the network, lx.page for pages, and the player for sound
+{} 有 {}，里面是整套 {}。插件应该是一个小脚本：联网用 lx.fetch，页面用 lx.page，声音交给播放器放	{} has {} with all of {} inside. A plugin should be one small script: lx.fetch for the network, lx.page for pages, and the player for sound
+里面有 node_modules，播放器用不到，请去掉	It has node_modules, which the player does not use. Remove it
+全部文件有 {}，一般的插件不到 1 MB，请去掉用不到的文件	All files have {}. Plugins are usually below 1 MB: remove what is not needed
+GitHub 的网页一次最多传 25 MB，这个插件可能要用 git 提交	The GitHub page takes 25 MB at most, so this plugin may have to be handed in with git
+{} 超过 2 MB，播放器不会运行它	{} is larger than 2 MB, the player will not run it
+{} 有 {} KB，一般不到 200 KB，看看是不是带进了整个库	{} has {} KB. Scripts are usually below 200 KB: see whether a whole library came along
+要运行程序：{}。手机和车机上用不了，每个用户都要先点「允许」。脚本能做的事不要交给程序	Runs programs: {}. This does not work on phones and in cars, and every user has to allow it. Leave to a program only what a script cannot do
+要运行程序。手机和车机上用不了，每个用户都要先点「允许」。脚本能做的事不要交给程序	Has programs. They do not work on phones and in cars, and every user has to allow them. Leave to a program only what a script cannot do
+id 是「{}」，别人的插件可能也叫这个，装上时会互相覆盖。请在「编辑清单」里把结尾换成自己的名称	The id is "{}", which plugins of others may have as well; they would replace each other. Give it an end of your own in its manifest
+市场里已经有 id 相同的插件「{}」，作者是「{}」。不是同一个插件的话，请换一个 id	The market has a plugin with the same id, "{}" by "{}". Take another id unless it is the same plugin
+市场里已经是 {}，提交新版本前把 version 改大	The market already has {}. Raise the version before you hand in a new one
+说明	Description
+新建插件…	New plugin…
+音源有新版本时	When a source has a new version
+每 12 小时到导入音源的网址查一次。音源的服务器说脚本太旧时，马上查	Looks at the address a source was imported from every 12 hours, and at once when its server says the script is too old
+更新网址…	Update address…
+更新网址	Update address
+从哪个网址更新这个音源	Address to update this source from
+从这个网址检查和下载新版本	New versions are looked for and downloaded here
+有新版本。{}	New version. {}
+有新版本 {}。{}	New version {}. {}
+有新版本 {}	New version {}
+有新版本	New version
+网址上是另一个音源	The address has a different source
+你改过这个脚本，更新会换掉你的修改	You changed this script; updating replaces your changes
+脚本太旧，它的服务器不再接受	This script is too old: its server no longer accepts it
+脚本太旧，它的服务器不再接受。填写更新网址，或者导入新的脚本	This script is too old for its server. Enter an update address or import a new script
+脚本太旧，它的服务器不再接受，更新网址上还没有新版本	This script is too old for its server, and the update address has no new version yet
+音源「{}」的脚本太旧，它的服务器不再接受。它是从文件导入的，请在「音源」页填写更新网址，或者导入新的脚本	The source “{}” is too old for its server. It came from a file: enter an update address on the Sources page, or import a new script
+音源「{}」的脚本太旧，它的服务器不再接受。请在「音源」页检查更新	The source “{}” is too old for its server. Check for updates on the Sources page
+音源「{}」的脚本太旧，它的服务器不再接受，原来的网址上也还没有新版本。请向作者要新的网址，在「音源」页填写	The source “{}” is too old for its server, and its address has no new version yet. Ask its author for a new address and enter it on the Sources page
+音源「{}」有新版本，可以在「音源」页更新	The source “{}” has a new version. Update it on the Sources page
+音源「{}」已经是最新的	The source “{}” is up to date
+音源都已经是最新的	All sources are up to date
+没有查到音源「{}」的新版本：{}	Could not look for a new version of “{}”: {}
+已更新音源「{}」到 {}	Updated the source “{}” to {}
+正在更新音源「{}」…	Updating the source “{}”…
+正在检查音源的新版本…	Looking for new versions of the sources…
+正在检查，请稍等	Already checking, please wait
+没有从网址导入的音源，从文件导入的可以填写更新网址	No source was imported from an address. Those from files can be given one
+这个音源是从文件导入的，请先填写更新网址	This source came from a file. Enter an update address first
+这个网址上不是音源脚本	There is no source script at this address
+已清除更新网址	Update address cleared
+已保存更新网址	Update address saved
+从网址导入的音源有新版本时：auto 自动更新；tell 只提醒；off 不检查	When a source imported from an address has a new version: auto updates it, tell only says so, off does not look
+上一集	Previous episode
+下一集	Next episode
+倍速	Speed
+点一下开始播放	Click to start
+视频没有加载成功	The video did not load
+插件给的视频地址不能用：{}	The plugin gave an address that cannot be used: {}
+插件没有给出这一集的地址	The plugin gave no address for this episode
+视频地址要以 https:// 开头	The address of a video has to begin with https://
+这台设备不能播放这种格式的视频	This device cannot play this kind of video
+进度	Position
+连播	Auto next
+视频没有加载成功，或者这台设备不能播放这种格式	The video did not load, or this device cannot play this kind
+装上 MPV 就能播放。从 mpv 官方下载，约 {} MB，装好后接着放	MPV can play it. It comes from the mpv project, about {} MB, and playing goes on when it is there
+安装 MPV 并播放	Install MPV and play
+重新安装 MPV	Install MPV again
+装上 MPV 就能播放。在终端运行下面这行，装好后接着放	MPV can play it. Run this line in a terminal, and playing goes on when it is there
+装上 MPV 就能播放，装好后接着放	MPV can play it. Playing goes on when it is there
+复制命令	Copy the line
+复制这一行	Copy this line
+打开 MPV 主页	Open the MPV site
+没有找到能播放它的应用，可以先装一个 VLC	No app here can play it. You could install VLC first
+下载 VLC	Get VLC
+可以用这台设备上的其他播放器打开，例如 VLC	Another player on this device may play it, such as VLC
+用其他播放器打开	Open in another player
+这个浏览器播不了它。可以用 LX Music 桌面版播放，或者复制地址，用 VLC 打开	This browser cannot play it. LX Music for the desktop can, or copy the address and open it with VLC
+复制视频地址	Copy the video address
+这台电脑没有 WebView2，网页和视频要用它显示。安装好后会自动继续	This computer has no WebView2, which pages and videos need. It goes on by itself once that is installed
+网页组件没有启动成功	The web component did not start
+下载 WebView2	Get WebView2
+系统的解码器不认识这种格式。可以复制地址，用 VLC 打开	The decoder of the system does not know this kind. Copy the address and open it with VLC
+视频引擎	Video engine
+视频播放器	Video player
+系统解码	System decoder
+MPV 视频引擎	MPV video engine
+标准视频播放器	Standard video player
+用系统或浏览器自带的解码器播放插件里的视频，优先用显卡或芯片。不用安装任何东西，能放的格式由系统决定。	Plays videos of plugins with the decoder of the system or the browser, on the graphics card or chip where it can. Nothing to install; the system decides which formats play.
+用 MPV 播放插件里的视频，能放的格式最多，画面就在播放器的窗口里。和音乐的 MPV 引擎用同一个程序，只装一次；还没有安装时先用系统解码。	Plays videos of plugins with MPV, which knows the most formats, inside the window of the player. It is the same program as the MPV engine for music and is installed once. Until then the system decodes.
+视频下方的控制条：选集、进度、倍速、画质、音量和全屏。	The controls below videos: episodes, position, speed, quality, volume and full screen.
+视频下方的控制条	The controls below videos
+由谁解码插件里的视频。画面都在播放器的窗口里	What decodes the videos of plugins. The picture is always inside the player's window
+由谁解码插件里的视频，同一时间使用其中一个。浏览器里打开的网页始终由浏览器自己解码	What decodes the videos of plugins. One is in use at a time. A page opened in a browser is always decoded by that browser
+视频下方的控制条，同一时间使用其中一个。编辑后保存，正在放的视频立即换上	The controls below videos. One is in use at a time. After saving, the video that plays gets them at once
+还没有安装 MPV，先用系统解码	MPV isn't installed yet, so the system decodes
+没有找到 MPV，先用系统解码	MPV wasn't found, so the system decodes
+选择视频引擎插件	Choose a video engine
+选择视频播放器插件	Choose a video player
+换成 MPV 视频引擎就能播放	The MPV video engine can play it
+换成 MPV 视频引擎就能播放，要从 mpv 官方下载约 {} MB	The MPV video engine can play it. It is fetched from the mpv project, about {} MB
+换成 MPV	Change to MPV
+视频引擎插件出错了	The video engine plugin had an error
+视频引擎插件没有启动	The video engine plugin hasn't started
+视频由系统解码	The system decodes videos
+没有使用 lx.videoPlayer：网页太大，最多 1 MB	lx.videoPlayer was not used: the page is too large, 1 MB at most
+连接码或密码	Code or password
+请输入连接码或密码	Enter the code or password
+连接码或密码不对，也可能已经用过或过期。请核对后再输入，或者重新扫码	Wrong code or password, or the code was used or has expired. Check it and enter it again, or scan again
+连接码在另一台设备的「设备同步」里查看；单独部署的同步服务，填你在它那里设置的密码。用链接，或者以前连接过的设备，可以不填。	The code is shown under Device Sync on the other device. For a sync server of your own, enter the password you set there. Not needed with a link, or for a device that was connected before.

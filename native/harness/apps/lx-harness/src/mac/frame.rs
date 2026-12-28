@@ -54,13 +54,45 @@ pub unsafe extern "C" fn resized(_: Id, _: Sel, _: Id) {
 pub unsafe extern "C" fn fills(_: Id, _: Sel, _: Id) {
     tell(true);
 }
+// Keep the video in the original WKWebView. AppKit owns the transition and
+// reports its actual result, including Escape, the green button and failures.
+unsafe fn report_fullscreen(on: bool) {
+    if !PAGE.is_null() {
+        let script = format!("window.dispatchEvent(new CustomEvent('lx-window-fullscreen',{{detail:{on}}}))");
+        send!(PAGE, "evaluateJavaScript:completionHandler:", Id => text(&script), Id => NIL; ());
+    }
+}
+pub unsafe extern "C" fn filled(_: Id, _: Sel, _: Id) {
+    report_fullscreen(true);
+}
 pub unsafe extern "C" fn stands(_: Id, _: Sel, _: Id) {
     tell(false);
+    report_fullscreen(false);
     lights();
 }
 
-/// An empty place at the top of the page was pressed.
-pub unsafe extern "C" fn said(_: Id, _: Sel, _: Id, _: Id) {
+/// Only the main LX page can request a native window operation.
+pub unsafe extern "C" fn said(_: Id, _: Sel, _: Id, message: Id) {
+    if WINDOW.is_null() || !send!(send!(message, "frameInfo"), "isMainFrame"; bool) {
+        return;
+    }
+    let body = send!(message, "body");
+    if !send!(body, "isKindOfClass:", Id => class("NSString"); bool) {
+        return;
+    }
+    match read(body).as_str() {
+        op @ ("video-enter" | "video-exit") => {
+            let now = whole();
+            if now == (op == "video-enter") || !send!(WINDOW, "isVisible"; bool) {
+                report_fullscreen(now);
+            } else {
+                send!(WINDOW, "toggleFullScreen:", Id => NIL; ());
+            }
+            return;
+        }
+        "take" => {}
+        _ => return,
+    }
     TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let event = send!(send!(class("NSApplication"), "sharedApplication"), "currentEvent");
     // The page answers a moment later: the button may be up again.

@@ -44,7 +44,7 @@ pub struct ControlDto {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BlockDto {
-    /// `title`, `text`, `rule`, `group`, `row`, `buttons`, `songs`, `tiles`, `image`, `progress` or `html`.
+    /// `title`, `text`, `rule`, `group`, `row`, `buttons`, `songs`, `tiles`, `image`, `progress`, `video` or `html`.
     pub kind: String,
     pub name: String,
     pub note: String,
@@ -56,7 +56,7 @@ pub struct BlockDto {
     pub items: Vec<BlockDto>,
     /// Songs as plugins know them: `name`, `singer`, `album`, `cover`, `duration` and more.
     pub songs: Vec<Value>,
-    /// What `html` is told, again whenever it changes.
+    /// What `html` is told, again whenever it changes. The episodes of a `video`: `items`, `index`, `at`, `auto`.
     pub data: Value,
 }
 /// Something new at a place of the interface.
@@ -111,12 +111,21 @@ pub struct StyleDto {
     pub plugin: String,
     pub css: String,
 }
+/// Controls for videos that a plugin draws. Only those of the active plugin are used.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlayerDto {
+    pub plugin: String,
+    pub html: String,
+    pub height: f64,
+}
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiDto {
     pub entries: Shared<EntryDto>,
     pub changes: Shared<ChangeDto>,
     pub styles: Shared<StyleDto>,
+    pub players: Shared<PlayerDto>,
     /// Those that somebody looked at a moment ago.
     pub pages: Shared<PageDto>,
     /// A page a plugin wants to show, and how often one did.

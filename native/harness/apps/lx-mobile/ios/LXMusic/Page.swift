@@ -1,6 +1,15 @@
 import UIKit
 import WebKit
 
+// WebKit retains message handlers for the lifetime of the view.
+private final class VideoWindow: NSObject, WKScriptMessageHandler {
+    weak var page: Page?
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let command = message.body as? String else { return }
+        page?.videoWindow(command, from: message.frameInfo.request.url)
+    }
+}
+
 /// The page of the player, and what a page cannot do by itself.
 final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private var web: WKWebView!
@@ -14,15 +23,28 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
     static func quote(_ text: String) -> String {
         String(decoding: (try? JSONSerialization.data(withJSONObject: text, options: .fragmentsAllowed)) ?? Data("\"\"".utf8), as: UTF8.self)
     }
+    override var prefersStatusBarHidden: Bool { hideBar }
+    override var prefersHomeIndicatorAutoHidden: Bool { hideBar }
+    fileprivate func videoWindow(_ command: String, from url: URL?) {
+        guard own(url), command == "video-enter" || command == "video-exit" else { return }
+        hideBar = command == "video-enter"
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+        run("dispatchEvent(new CustomEvent('lx-window-fullscreen',{detail:\(hideBar)}))")
+    }
     override var preferredStatusBarStyle: UIStatusBarStyle { light ? .darkContent : .lightContent }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 0.11, green: 0.11, blue: 0.118, alpha: 1)
         let how = WKWebViewConfiguration(), version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-        how.applicationNameForUserAgent = "LXMusicApp/\(version)"
+        // An iPad calls itself a Mac and says nothing of its system, and older ones get a page of their own.
+        how.applicationNameForUserAgent = "Version/\(UIDevice.current.systemVersion) LXMusicApp/\(version)"
         how.allowsInlineMediaPlayback = true
         how.mediaTypesRequiringUserActionForPlayback = []
+        let video = VideoWindow()
+        video.page = self
+        how.userContentController.add(video, name: "lxVideoWindow")
         web = WKWebView(frame: view.bounds, configuration: how)
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         web.navigationDelegate = self
@@ -69,7 +91,7 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
         if ready { run("typeof load==='function'&&load()") }
     }
     @objc private func goBack(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        if gesture.state == .ended, gesture.translation(in: view).x > 50 { run("typeof phoneBack==='function'&&phoneBack()") }
+        if gesture.state == .ended, gesture.translation(in: view).x > 50 { run(hideBar ? "dispatchEvent(new Event('lx-video-back'))" : "typeof phoneBack==='function'&&phoneBack()") }
     }
     private func take(_ told: Told) {
         dark = told.dark
@@ -118,7 +140,13 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
         outside(url)
     }
     private func outside(_ url: URL?) {
-        if let url, ["http", "https", "mailto"].contains(url.scheme) { UIApplication.shared.open(url) }
+        guard let url else { return }
+        if ["http", "https", "mailto"].contains(url.scheme) { return UIApplication.shared.open(url) }
+        // A video this device cannot decode goes to VLC, or else to where VLC is.
+        guard url.scheme == "vlc-x-callback" else { return }
+        UIApplication.shared.open(url) { done in
+            if !done, let shop = URL(string: "https://apps.apple.com/app/id650377962") { UIApplication.shared.open(shop) }
+        }
     }
     func webView(_ web: WKWebView, createWebViewWith how: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         outside(action.request.url)
@@ -130,6 +158,9 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
     }
     func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
         // The system took its memory back. The music went on, the page begins again.
+        hideBar = false
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
         ready = false
         wheel.startAnimating()
         load()

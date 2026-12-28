@@ -23,6 +23,9 @@
  *                                { "kind": "net-domains", "scope": ["api.example.com"] }
  *   lx.utils                     md5、AES、RSA、Buffer、zlib，与音源脚本相同
  *   setTimeout、setInterval、console.log（输出到插件中心的日志）
+ *
+ * 这里不是 Node.js，也不是浏览器：没有 require、document、fetch，也不需要另外带程序。
+ * 联网用 lx.fetch，页面用 lx.page，保存用 lx.store，放歌交给播放器。
  */
 let played = lx.store.get('played', 0)
 

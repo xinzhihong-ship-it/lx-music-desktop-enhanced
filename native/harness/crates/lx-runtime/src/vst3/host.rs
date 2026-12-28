@@ -182,6 +182,21 @@ impl Host {
         })
     }
 
+    /// Leaves the processor to what is playing.
+    pub fn calm(&self) {
+        let Some(child) = &self.child else { return };
+        #[cfg(windows)]
+        unsafe {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::System::Threading::{SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS};
+            SetPriorityClass(child.as_raw_handle() as _, BELOW_NORMAL_PRIORITY_CLASS);
+        }
+        #[cfg(unix)]
+        unsafe {
+            libc::setpriority(libc::PRIO_PROCESS, child.id() as _, 10);
+        }
+    }
+
     /// The helper is gone, and most likely a plugin took it along.
     fn end(&self) -> String {
         // Its last words may still be on their way.

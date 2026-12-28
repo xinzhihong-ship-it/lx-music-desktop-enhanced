@@ -101,7 +101,7 @@ impl Devices {
     fn take_things(&mut self) {
         for t in self.sync.as_ref().map(Sync::new_things).unwrap_or_default() {
             if t.kind == SOURCE {
-                self.new_sources.push(lx_contract::FetchedSource { name: t.name, text: t.text, url: t.url, from: t.from });
+                self.new_sources.push(lx_contract::FetchedSource { name: t.name, text: t.text, url: t.url, from: t.from, ..Default::default() });
             } else if let Ok(files) = t.files() {
                 let files = files.into_iter().map(|(path, data)| PackageFile { path, data }).collect();
                 self.new_plugins.push(FetchedPlugin { id: t.key, name: t.name, from: t.from, files });

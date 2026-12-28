@@ -74,6 +74,17 @@ try {
   assert.ok(right >= 18, `${right} of 20 notes`)
   console.log(`sheet with ${right} of 20 notes right`)
 
+  // Lyrics that are moved take the notes along at once, and then get those that belong to them now.
+  const first = s.sing.lines[0].notes[0].at
+  s = await cmd('adjust-lyric-offset', { delta_ms: 200 })
+  assert.equal(s.playback.lyric_offset_ms, 200)
+  s = await until('notes along', s => s.sing.lines[0]?.notes.length && s.sing.lines[0].notes[0].at !== first, 2)
+  near(s.sing.lines[0].notes[0].at, first + 200, 120)
+  assert.equal(s.sing.heard, true, 'never without notes')
+  await cmd('adjust-lyric-offset', { reset: true })
+  await until('notes back', s => s.sing.lines[0]?.notes[0]?.at === first)
+  console.log('notes move with the lyrics')
+
   // Another file of the user, without times of the words.
   s = await cmd('lyric-finder', { action: { op: 'import', path: join(root, '另一份.lrc') } })
   s = await until('sheet of the file', s => s.sing.lines.length === 2 && s.lyrics_lines[0]?.text.startsWith('没有') && s.sing.heard)

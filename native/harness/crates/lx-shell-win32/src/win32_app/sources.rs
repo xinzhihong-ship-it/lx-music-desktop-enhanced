@@ -21,7 +21,7 @@ fn units(text: &str) -> i32 {
 const ROW: i32 = 98;
 const NOTICE: i32 = 34;
 fn height(p: &Pane, s: &SourceScriptDto) -> i32 {
-    p.px(ROW + if s.update.is_some() { NOTICE } else { 0 })
+    p.px(ROW + if !s.note.is_empty() { NOTICE } else { 0 })
 }
 
 unsafe fn script(p: &mut Pane, r: RECT, i: usize, count: usize, s: &SourceScriptDto, first: bool) {
@@ -87,14 +87,19 @@ unsafe fn script(p: &mut Pane, r: RECT, i: usize, count: usize, s: &SourceScript
     bx -= p.px(4 + 30);
     p.button(rc(bx, by - p.px(3), p.px(30), p.px(28)), "↑", Tone::Plain, (i > 0).then(|| step(-1)));
 
-    if let Some(news) = &s.update {
+    if !s.note.is_empty() {
         let y = r.top + p.px(ROW - 6);
-        let text = news.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("  ");
-        let text = if text.is_empty() { "作者发布了新版本".to_string() } else { format!("新版本：{text}") };
-        p.text(CAPTION, rc(x, y, r.right - x - p.px(112), p.px(26)), &text, &th.accent, LEFT);
-        if s.update_url.starts_with("http") {
-            let b = rc(r.right - p.px(16 + 80), y, p.px(80), p.px(26));
-            p.button(b, "打开链接", Tone::Soft, Some(HitAction::Later(PostAction::OpenUrl(s.update_url.clone()))));
+        p.text(CAPTION, rc(x, y, r.right - x - p.px(128), p.px(26)), &s.note, &th.accent, LEFT);
+        let id = || s.id.clone();
+        let help = match s.remedy.as_str() {
+            "update" => Some(("更新", Tone::Primary, act(SourceAction::Update { id: id() }))),
+            "check" => Some(("检查更新", Tone::Soft, act(SourceAction::Check { id: id() }))),
+            "address" => Some(("更新网址…", Tone::Soft, HitAction::Later(PostAction::SourceAddress(id())))),
+            "open" => Some(("打开链接", Tone::Soft, HitAction::Later(PostAction::OpenUrl(s.update_url.clone())))),
+            _ => None,
+        };
+        if let Some((label, tone, action)) = help {
+            p.button(rc(r.right - p.px(16 + 96), y, p.px(96), p.px(26)), label, tone, Some(action));
         }
     }
 }
@@ -243,6 +248,22 @@ pub(super) unsafe fn import(h: HWND) {
     }
 }
 
+/// Where new versions of a source come from.
+pub(super) unsafe fn address(h: HWND, id: &str) {
+    let Some(now) = data().and_then(|snap| Some(snap.sources.scripts.iter().find(|s| s.id == id)?.url.clone())) else { return };
+    let check = |v: &[String]| {
+        let v = v[0].trim();
+        if v.is_empty() || v.starts_with("https://") || v.starts_with("http://") { Result::Ok(()) } else { Err("请输入以 https:// 开头的脚本地址".into()) }
+    };
+    let fields = vec![Field::new("脚本地址", now.clone(), Kind::Text)];
+    if let Some(mut v) = form::show(h, "更新网址", "从这个网址检查和下载新版本", "保存", fields, &check) {
+        let url = v.remove(0).trim().to_owned();
+        if url != now {
+            tray::run(h, command(SourceAction::Address { id: id.into(), url }));
+        }
+    }
+}
+
 pub(super) unsafe fn menu(h: HWND, id: &str) {
     let Some(snap) = data() else { return };
     let Some(s) = snap.sources.scripts.iter().find(|s| s.id == id) else { return };
@@ -261,9 +282,10 @@ pub(super) unsafe fn menu(h: HWND, id: &str) {
     let alerts = SourceAction::Alerts { id: id.into(), enabled: !s.alerts };
     add(if s.alerts { "不再提醒新版本" } else { "有新版本时提醒" }, act(alerts));
     if !s.url.is_empty() {
-        add("重新下载", HitAction::Run(KernelCommand::ImportLxSourceOnline { url: s.url.clone() }));
+        add("检查更新", act(SourceAction::Check { id: id.into() }));
         add("复制链接", HitAction::Later(PostAction::CopyText(s.url.clone())));
     }
+    add("更新网址…", HitAction::Later(PostAction::SourceAddress(id.into())));
     add("打开所在位置", HitAction::Run(KernelCommand::RevealPlugin { plugin_id: id.into() }));
     add("导出脚本…", HitAction::Later(PostAction::SourceExport(s.id.clone())));
     add("打包成文件…", market::later(market::Do::Pack(s.id.clone())));

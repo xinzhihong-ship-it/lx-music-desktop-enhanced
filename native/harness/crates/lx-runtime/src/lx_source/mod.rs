@@ -63,6 +63,8 @@ pub struct State {
     pub platforms: BTreeMap<String, Support>,
     /// A new version its author announced: text and address.
     pub update: Option<(String, String)>,
+    /// Its server does not answer such an old script any more: what it said.
+    pub stale: Option<String>,
     pub running: bool,
     /// Bytes the script held when it was last looked at.
     pub memory: usize,
@@ -481,6 +483,7 @@ pub(crate) fn link(path: &Path, source: &str, song: &Value, wanted: &str, level:
     if known.phase != Phase::Ready {
         known = probe(path).map_err(|e| {
             FAILED.lock().map(|mut f| f.insert(path.to_owned(), Instant::now())).ok();
+            heard(path, &e.to_string());
             format!("音源「{name}」：{e}")
         })?;
     }
@@ -497,12 +500,47 @@ pub(crate) fn link(path: &Path, source: &str, song: &Value, wanted: &str, level:
         }
     };
     let Some(quality) = quality else { return Ok(None) };
-    let url = ask(path, source, "musicUrl", json!({"type": quality, "musicInfo": info})).map_err(|e| format!("音源「{name}」：{e}"))?;
+    let url = ask(path, source, "musicUrl", json!({"type": quality, "musicInfo": info})).map_err(|e| {
+        heard(path, &e.to_string());
+        format!("音源「{name}」：{e}")
+    })?;
     let url = url.as_str().unwrap_or_default();
     if crate::net::address_with_http(url, true).is_err() {
         return Err(format!("音源「{name}」：没有返回有效的播放地址").into());
     }
+    if state(path).stale.is_some() {
+        change(path, |s| s.stale = None);
+    }
     Ok(Some(Found { url: url.into(), quality }))
+}
+/// Whether an error means that the script itself is too old.
+fn too_old(error: &str) -> bool {
+    let e = error.to_lowercase();
+    let any = |words: &[&str]| words.iter().any(|w| e.contains(w));
+    if any(&["播放器", "软件", "客户端", "app"]) {
+        return false;
+    }
+    any(&["版本", "脚本", "音源"]) && (any(&["过低", "太低", "过旧", "太旧", "过期", "不再支持", "已停用"]) || e.contains("更新") && any(&["请", "需要", "尽快", "及时"]))
+        || any(&["script is outdated", "update your script", "update the script", "script version"])
+}
+fn heard(path: &Path, error: &str) {
+    if too_old(error) {
+        change(path, |s| s.stale = Some(error.chars().take(200).collect()));
+    }
+}
+/// Another version stands in its place now: nothing known about the old one holds.
+pub fn renewed(path: &Path) {
+    locked(&FAILED).remove(path);
+    change(path, |s| (s.stale, s.update, s.phase) = (None, None, Phase::Unknown));
+}
+#[test]
+fn old_scripts_are_known_by_what_their_server_says() {
+    for yes in ["音源脚本协议版本过低，请更新脚本，访问 a.example 获取", "当前版本已过期", "请更新音源", "Script is outdated"] {
+        assert!(too_old(yes), "{yes}");
+    }
+    for no in ["播放器版本过低，请更新", "no 320k", "请求过于频繁", "版权限制", "歌曲更新中", "音源请求超时"] {
+        assert!(!too_old(no), "{no}");
+    }
 }
 static FAILED: std::sync::LazyLock<Mutex<HashMap<PathBuf, Instant>>> = std::sync::LazyLock::new(Default::default);
 fn failed_lately(path: &Path) -> bool {

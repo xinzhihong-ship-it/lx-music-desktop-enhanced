@@ -66,6 +66,7 @@ pub mod store;
 pub mod sync;
 pub mod synced;
 pub mod transfer;
+pub mod film;
 pub mod fonts;
 pub mod video;
 pub mod vst3;

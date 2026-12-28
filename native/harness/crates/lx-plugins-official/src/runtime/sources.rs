@@ -18,6 +18,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use super::renewal::Renewal;
+
 pub(super) const ID: &str = "source.lx-sandbox";
 const PLATFORMS: [&str; 5] = ["wy", "tx", "kg", "kw", "mg"];
 
@@ -31,6 +33,7 @@ pub(super) struct Sources {
     /// Announced in this run.
     told: HashSet<PathBuf>,
     fetched: Arc<Mutex<Fetched>>,
+    renewal: Renewal,
 }
 
 fn kind(k: Kind) -> &'static str {
@@ -80,7 +83,7 @@ impl Sources {
         fn read<T: serde::de::DeserializeOwned + Default>(db: Option<&Store>, key: &str) -> T {
             db.and_then(|db| db.get(key)).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
         }
-        Self { order: read(db, "source_order"), quiet: read(db, "source_quiet"), words: read(db, "source_test_words"), ..Default::default() }
+        Self { order: read(db, "source_order"), quiet: read(db, "source_quiet"), words: read(db, "source_test_words"), renewal: Renewal::open(read(db, "source_addresses")), ..Default::default() }
     }
     fn sorted(&self, gate: &dyn PluginGate) -> Vec<ScriptInfo> {
         let mut all = gate.lx_scripts();
@@ -95,12 +98,18 @@ impl Sources {
         self.sorted(gate).into_iter().filter(|s| s.enabled).map(|s| s.path).collect()
     }
     /// What to say about a new version, once per run.
-    pub fn news(&mut self, gate: &dyn PluginGate) -> Option<String> {
+    pub fn news(&mut self, gate: &dyn PluginGate, way: &str) -> Option<String> {
+        if let Some(news) = self.renewal.poll(gate, &self.quiet, way) {
+            return Some(news);
+        }
         // Only scripts that ran can have announced something.
         let paths = lx_source::active_scripts();
         let path = paths.into_iter().find(|p| !self.told.contains(p) && lx_source::state(p).update.is_some())?;
-        self.told.insert(path.clone());
         let script = gate.lx_scripts().into_iter().find(|s| s.path == path)?;
+        if !self.renewal.may_hear(&script, way) {
+            return None;
+        }
+        self.told.insert(path);
         (!self.quiet.contains(&script.id)).then(|| format!("音源「{}」有新版本，可在「音源」页查看", script.name))
     }
     pub fn fetch(&self, url: &str) -> Result<String, String> {
@@ -117,10 +126,14 @@ impl Sources {
         });
         Ok("正在下载音源…".into())
     }
+    /// Whether a song that stopped because of an old script can be tried again. Said once.
+    pub fn again(&mut self) -> bool {
+        std::mem::take(&mut self.renewal.again)
+    }
     /// Scripts that arrived, and what went wrong with others.
-    pub fn arrived(&self) -> (Vec<FetchedSource>, Option<String>) {
+    pub fn arrived(&mut self) -> (Vec<FetchedSource>, Option<String>) {
         let all = std::mem::take(&mut *self.fetched.lock().unwrap_or_else(|e| e.into_inner()));
-        let (mut good, mut bad) = (Vec::new(), None);
+        let (mut good, mut bad) = (self.renewal.take(), None);
         for one in all {
             match one {
                 Ok(s) => good.push(s),
@@ -139,6 +152,7 @@ impl Sources {
         match action {
             SourceAction::Start { id } => {
                 let script = &all[find(id)?];
+                self.renewal.started(script);
                 if !script.enabled {
                     return Err("请先启用这个音源".into());
                 }
@@ -159,6 +173,24 @@ impl Sources {
                 let name = &all[find(id)?].name;
                 if *enabled { self.quiet.remove(id); } else { self.quiet.insert(id.clone()); }
                 Ok((Some(("source_quiet", json(&self.quiet))), format!("「{name}」有新版本时{}提醒", if *enabled { "" } else { "不再" })))
+            }
+            SourceAction::Check { id } => {
+                if !id.is_empty() {
+                    find(id)?;
+                }
+                Ok((None, self.renewal.check(&all, id)?))
+            }
+            SourceAction::Update { id } => Ok((None, self.renewal.update(&all[find(id)?])?)),
+            SourceAction::Address { id, url } => {
+                let script = &all[find(id)?];
+                let url = url.trim();
+                if !url.is_empty() && !(url.starts_with("https://") || url.starts_with("http://")) {
+                    return Err("请输入以 https:// 或 http:// 开头的音源链接".into());
+                }
+                if url.is_empty() || url == script.url { self.renewal.addresses.remove(id); } else { self.renewal.addresses.insert(id.clone(), url.into()); }
+                self.renewal.readdressed(id);
+                let message = if self.renewal.address(script).is_empty() { "已清除更新网址".into() } else { self.renewal.check(&all, id).unwrap_or_else(|_| "已保存更新网址".into()) };
+                Ok((Some(("source_addresses", json(&self.renewal.addresses))), message))
             }
             SourceAction::Test { scripts, words } => {
                 let chosen = if scripts.is_empty() {
@@ -186,6 +218,8 @@ impl Sources {
         let on = gate.is_plugin_enabled(ID);
         let script = |s: ScriptInfo| {
             let state = lx_source::state(&s.path);
+            let (note, remedy) = self.renewal.note(&s, &state);
+            let url = self.renewal.address(&s);
             let (phase, error) = match state.phase {
                 _ if !(on && s.enabled) => ("off", String::new()),
                 Phase::Unknown => ("unknown", String::new()),
@@ -208,6 +242,8 @@ impl Sources {
                 update_url: state.update.as_ref().map(|u| u.1.clone()).unwrap_or_default(),
                 update: state.update.map(|u| u.0),
                 alerts: !self.quiet.contains(&s.id),
+                note,
+                remedy: remedy.into(),
                 running: state.running,
                 memory_kb: if state.running { state.memory / 1024 } else { 0 },
                 id: s.id,
@@ -215,7 +251,7 @@ impl Sources {
                 version: s.version,
                 author: s.author,
                 description: s.description,
-                url: s.url,
+                url,
                 enabled: s.enabled,
             }
         };

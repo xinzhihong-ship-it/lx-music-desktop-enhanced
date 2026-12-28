@@ -11,8 +11,10 @@ mod shuffle;
 mod folia;
 mod comments;
 mod finder;
+mod renewal;
 mod scripts;
 mod sing;
+mod voice;
 mod mpv;
 mod market;
 mod song_key;
@@ -288,6 +290,8 @@ pub struct OfficialRuntime {
     auto_skip_on_error: bool,
     /// The song could not be played and the next one is being chosen because of that.
     failed: bool,
+    /// The song that is shown could not be played, and nothing was done since.
+    stuck: bool,
     startup_auto_play: bool,
     error_skip_streak: usize,
     sleep_deadline: Option<Instant>,
@@ -518,6 +522,7 @@ impl OfficialRuntime {
             active_lx_source: init_lx_source,
             auto_skip_on_error: init_auto_skip,
             failed: false,
+            stuck: false,
             startup_auto_play: init_startup_play,
             error_skip_streak: 0,
             sleep_deadline: None,
@@ -1781,6 +1786,7 @@ impl OfficialRuntime {
         self.position_at = Instant::now();
         self.loading = true;
         self.playing = false;
+        self.stuck = false;
         // The bar of the player shows the song and that it loads. Nothing has to lie over the page for that.
         self.status_message = None;
         self.request_media(song,gate);
@@ -1870,8 +1876,13 @@ impl CapabilityRuntime for OfficialRuntime {
         if let Some(news) = self.updates.poll(gate, self.store_path.as_ref()) {
             self.status_message = Some(news);
         }
-        if let Some(news) = self.sources.news(gate) {
+        if let Some(news) = self.sources.news(gate, &self.options.source_update) {
             self.status_message = Some(news);
+        }
+        // A song stopped because its source was too old, and now there is a new one.
+        if self.sources.again() && !self.playing && !self.loading && self.stuck && self.current_song.is_some() {
+            self.stuck = false;
+            let _ = self.resume(gate);
         }
         if let Some(news) = self.merge_original(gate) {
             self.status_message = Some(news);
@@ -1899,13 +1910,20 @@ impl CapabilityRuntime for OfficialRuntime {
             position_ms,
             pitch: self.sound.heard(gate, self.speed_percent),
         });
-        self.sing.poll(gate, sing::Now {
+        let news = self.sing.poll(gate, sing::Now {
+            position_ms,
+            folder: self.store_path.as_deref().and_then(Path::parent),
+            effects: &self.effects,
+            player: &self.player_tx,
             song: self.current_song.as_ref(),
             file: self.playing_file.as_deref().filter(|_| !self.loading),
             lyrics: &self.lyrics_lines,
             offset_ms: self.lyric_offset_ms,
             wanted: self.options.lyric_view == "sing" || self.desktop.open && self.desktop.settings.mode == "live" || lx_contract::sing_is_watched(),
         });
+        if let Some(news) = news {
+            self.status_message = Some(news);
+        }
         if let Some(wanted) = self.video.poll(gate, self.current_song.as_ref()) {
             let _ = self.player_tx.send(PlayerCmd::Video(wanted));
         }
@@ -1946,6 +1964,11 @@ impl CapabilityRuntime for OfficialRuntime {
         if self.media_flags.replace(media_flags)!=Some(media_flags){
             if let Some(song)=self.current_song.clone(){self.request_media(song,gate);}
         }
+        lx_runtime::film::choose(match gate.active_in_group("video-engine").as_deref() {
+            Some(lx_contract::MPV_VIDEO) => "mpv",
+            None | Some(lx_contract::SYSTEM_VIDEO) => "",
+            Some(own) => own,
+        });
         if let Some(news)=self.mpv.poll(gate){self.status_message=Some(news);}
         let missing=engine=="audio.mpv-adapter" && !lx_runtime::mpv::installed();
         let config=(engine,folia,missing);
@@ -2119,6 +2142,7 @@ impl CapabilityRuntime for OfficialRuntime {
                         // A plugin may have chosen to stay.
                         self.status_message = Some(if self.current_idx == was { base_msg } else { format!("{base_msg}（已按设置自动切至下一首）") });
                     } else {
+                        self.stuck = true;
                         self.status_message = Some(base_msg);
                     }
                 }
@@ -2364,7 +2388,7 @@ impl CapabilityRuntime for OfficialRuntime {
             }
             KernelCommand::Mpv { action } => {
                 // The program that was chosen is gone: any other will do again.
-                if matches!(action, lx_contract::MpvAction::Install { .. }) && lx_runtime::mpv::check_path(&self.options.mpv_path).is_err() {
+                if !matches!(action, lx_contract::MpvAction::Stop) && lx_runtime::mpv::check_path(&self.options.mpv_path).is_err() {
                     self.handle(&KernelCommand::Options { action: lx_contract::OptionsAction::Set { settings: serde_json::json!({ "mpv_path": "" }) } }, gate)?;
                 }
                 let news = self.mpv.apply(action, gate, &self.options)?;
@@ -2373,6 +2397,11 @@ impl CapabilityRuntime for OfficialRuntime {
             }
             KernelCommand::Vst3 { action } => {
                 let message = self.effects.apply(action)?;
+                self.status_message = Some(message.clone());
+                Ok(Some(message))
+            }
+            KernelCommand::Sing { action } => {
+                let message = self.sing.voice.apply(action, gate, &self.effects)?;
                 self.status_message = Some(message.clone());
                 Ok(Some(message))
             }
@@ -3410,6 +3439,7 @@ impl CapabilityRuntime for OfficialRuntime {
         self.accounts.close();
         self.sources.close();
         self.effects.close();
+        self.sing.voice.close();
     }
 
     fn market_fetch(&mut self, want: lx_contract::MarketWant) -> Result<(), String> {
@@ -3616,6 +3646,13 @@ impl CapabilityRuntime for OfficialRuntime {
     }
     fn font_file(&self, path: &Path, on: bool) {
         lx_runtime::fonts::file(path, on);
+    }
+    fn episode(&self, url: &str) -> Option<lx_contract::OpenEpisode> {
+        let url = url.to_owned();
+        Some(Box::new(move || {
+            let film = lx_runtime::film::relabel::open(&url).map_err(|e| e.to_string())?;
+            Ok(film.map(|f| lx_contract::SoundFile { length: f.length(), bytes: Box::new(f), mime: "video/mp4" }))
+        }))
     }
     fn film(&self, song: &str) -> Option<lx_contract::OpenSound> {
         let song = self.current_song.clone().filter(|s| s.key() == song && self.video.shows())?;

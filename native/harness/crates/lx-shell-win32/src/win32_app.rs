@@ -50,6 +50,7 @@ mod search;
 mod tracks;
 mod transfers;
 mod own;
+mod embedded;
 use crate::Win32LaunchOptions;
 use lx_contract::{
     parse_hex_rgb, KernelCommand, KernelSnapshot, PluginRuntime, SecurityLevel,
@@ -62,10 +63,56 @@ use std::mem::size_of;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
-use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Foundation::{
+    COLORREF, HANDLE, HWND, LPARAM, LRESULT,
+    POINT, RECT, SIZE, WAIT_ABANDONED, WAIT_OBJECT_0,
+    WPARAM,
+};
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
-use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::Graphics::GdiPlus::*;
+use windows_sys::Win32::Graphics::Gdi::{
+    AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BITMAP, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, BLACK_BRUSH, BLENDFUNCTION, BeginPaint,
+    BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, ClientToScreen, CombineRgn,
+    CreateBitmap, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontIndirectW,
+    CreateFontW, CreateRectRgn, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH,
+    DIBSECTION, DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS,
+    DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
+    DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, EndPaint,
+    FillRect, GdiFlush, GetClipBox, GetCurrentObject, GetDC,
+    GetMonitorInfoW, GetObjectW, GetStockObject, GetTextExtentPoint32W, GetTextMetricsW,
+    HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ,
+    HMONITOR, IntersectClipRect, IntersectRect, InvalidateRect, LOGFONTW,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MonitorFromPoint, MonitorFromRect,
+    MonitorFromWindow, OBJ_BITMAP, OUT_TT_ONLY_PRECIS, PAINTSTRUCT, RDW_ALLCHILDREN,
+    RDW_ERASE, RDW_INVALIDATE, RGN_DIFF, RedrawWindow, ReleaseDC,
+    RestoreDC, SRCCOPY, SaveDC, ScreenToClient, SelectObject,
+    SetBkColor, SetBkMode, SetTextColor, SetWindowRgn, TEXTMETRICW,
+    TRANSPARENT, UpdateWindow,
+};
+use windows_sys::Win32::Graphics::GdiPlus::{
+    CombineModeIntersect, CombineModeReplace, DashCapRound, FillModeAlternate, FillModeWinding,
+    FlushIntentionSync, FontStyleBold, FontStyleItalic, FontStyleRegular, GdipAddPathArc,
+    GdipAddPathBezier, GdipAddPathEllipse, GdipAddPathLine, GdipAddPathString, GdipCloneStringFormat,
+    GdipClosePathFigure, GdipCreateBitmapFromScan0, GdipCreateFontFamilyFromName, GdipCreateFontFromDC, GdipCreateFromHDC,
+    GdipCreateLineBrushFromRect, GdipCreatePath, GdipCreatePath2, GdipCreatePen1, GdipCreateSolidFill,
+    GdipDeleteBrush, GdipDeleteFont, GdipDeleteFontFamily, GdipDeleteGraphics, GdipDeletePath,
+    GdipDeletePen, GdipDeleteStringFormat, GdipDisposeImage, GdipDrawEllipse, GdipDrawImageRectRectI,
+    GdipDrawLine, GdipDrawLineI, GdipDrawLines, GdipDrawPath, GdipDrawString,
+    GdipFillEllipse, GdipFillPath, GdipFillPolygon, GdipFillPolygon2, GdipFillRectangle,
+    GdipFillRectangleI, GdipFlush, GdipGetCellAscent, GdipGetCellDescent, GdipGetEmHeight,
+    GdipGetImageGraphicsContext, GdipResetClip, GdipRestoreGraphics, GdipRotateWorldTransform, GdipSaveGraphics,
+    GdipScaleWorldTransform, GdipSetClipPath, GdipSetClipRect, GdipSetClipRectI, GdipSetInterpolationMode,
+    GdipSetPenEndCap, GdipSetPenLineCap197819, GdipSetPenLineJoin, GdipSetPenStartCap, GdipSetPixelOffsetMode,
+    GdipSetSmoothingMode, GdipSetStringFormatAlign, GdipSetStringFormatFlags, GdipSetStringFormatLineAlign, GdipSetStringFormatTrimming,
+    GdipSetTextRenderingHint, GdipStartPathFigure, GdipStringFormatGetGenericTypographic, GdipTranslateWorldTransform, GdiplusShutdown,
+    GdiplusStartup, GdiplusStartupInput, GpBitmap, GpBrush, GpGraphics,
+    GpLineGradient, GpPath, GpPen, GpSolidFill, InterpolationModeBilinear,
+    InterpolationModeHighQualityBicubic, InterpolationModeNearestNeighbor, LineCapRound, LineJoinRound, LinearGradientMode,
+    LinearGradientModeForwardDiagonal, LinearGradientModeVertical, MatrixOrderPrepend, PixelOffsetModeHalf, PixelOffsetModeHighQuality,
+    PointF, RectF, SmoothingModeAntiAlias, StringAlignmentCenter, StringAlignmentFar,
+    StringAlignmentNear, StringFormatFlagsLineLimit, StringFormatFlagsMeasureTrailingSpaces, StringFormatFlagsNoFitBlackBox, StringFormatFlagsNoWrap,
+    StringTrimmingEllipsisCharacter, StringTrimmingNone, TextRenderingHintAntiAliasGridFit, UnitPixel, WrapModeTileFlipXY,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::ProcessStatus::{
     K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
@@ -80,7 +127,49 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE, VK_F11, VK_RETURN};
 use windows_sys::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
-use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    AdjustWindowRectEx, AllowSetForegroundWindow, BN_CLICKED, BS_OWNERDRAW, CS_DBLCLKS,
+    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CallWindowProcW, CreateIconFromResourceEx,
+    CreateIconIndirect, CreateWindowExW, DLGTEMPLATE, DS_MODALFRAME, DefWindowProcW,
+    DestroyIcon, DestroyWindow, DialogBoxIndirectParamW, DispatchMessageW, EN_CHANGE,
+    EN_KILLFOCUS, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_PASSWORD,
+    EndDialog, FindWindowExW, FindWindowW, GWLP_USERDATA, GWLP_WNDPROC,
+    GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, GetClassNameW, GetClientRect,
+    GetCursorPos, GetDesktopWindow, GetDlgItem, GetForegroundWindow, GetMessageW,
+    GetParent, GetPropW, GetShellWindow, GetSystemMetrics, GetWindow,
+    GetWindowLongPtrW, GetWindowLongW, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, HICON, HMENU, HTBOTTOM,
+    HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON,
+    HTMINBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+    HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, ICONINFO,
+    IDC_ARROW, IDC_HAND, IDC_SIZEALL, IDC_SIZEWE, IsIconic,
+    IsWindow, IsWindowVisible, IsZoomed, KillTimer, LR_DEFAULTCOLOR,
+    LoadCursorW, MA_NOACTIVATE, MINMAXINFO, MSG, MoveWindow,
+    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SC_CLOSE,
+    SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SMTO_ABORTIFHUNG, SM_CXPADDEDBORDER,
+    SM_CXSCREEN, SM_CXSMICON, SM_CYSCREEN, SM_CYSIZEFRAME, SM_CYSMICON,
+    SPI_GETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_MINIMIZE, SW_RESTORE,
+    SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
+    SendMessageTimeoutW, SendMessageW, SetCursor, SetForegroundWindow, SetPropW,
+    SetTimer, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, SetWindowTextW,
+    ShowWindow, SystemParametersInfoW, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
+    WINDOWPLACEMENT, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE,
+    WM_COMMAND, WM_COPYDATA, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DRAWITEM, WM_DROPFILES,
+    WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY,
+    WM_IME_STARTCOMPOSITION, WM_INITDIALOG, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVING, WM_NCACTIVATE, WM_NCCALCSIZE,
+    WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE,
+    WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_NULL, WM_PAINT, WM_QUIT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFONT, WM_SETTINGCHANGE,
+    WM_SIZE, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_TIMER, WNDCLASSW, WPF_RESTORETOMAXIMIZED, WS_CAPTION, WS_CHILD,
+    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DISABLED, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW,
+    WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WindowFromPoint,
+};
 
 const SEARCH_EDIT_ID: usize = 201;
 const URL_EDIT_ID: usize = 202;
@@ -98,6 +187,8 @@ enum ActivePopover {
     SettingsMode,
     SettingsSpeed,
     SettingsEngine,
+    /// Of this group: what decodes videos, or what their controls look like.
+    SettingsVideo(&'static str),
     SettingsDevice,
     OnlineImportModal,
     SearchTips,
@@ -245,6 +336,8 @@ enum PostAction {
     OpenInEditor(PathBuf),
     OpenFolder(PathBuf),
     OpenUrl(String),
+    /// The web component may be there by now.
+    WebViewAgain,
     ImportLxOnline(String),
     SourceImport,
     AddMusic,
@@ -261,6 +354,7 @@ enum PostAction {
     RenameCategory(String),
     PickPlugins(String),
     SourceMenu(String),
+    SourceAddress(String),
     /// One script, or all that are enabled.
     SourceTest(Option<String>),
     SourceExport(String),
@@ -272,12 +366,16 @@ enum PostAction {
     RecordPlace,
     RecordFormat,
     RecordMenu,
+    VoiceMenu,
+    SingSizes,
+    LyricClock,
     MicMenu,
     DownloadName,
     Proxy,
     SongIndex,
     MpvPath,
-    InstallMpv,
+    /// For the music, or only for videos.
+    InstallMpv(bool),
     ApiPort,
     SaveSettings,
     MoveIn,
@@ -1081,6 +1179,8 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         .snapshot("Windows Native · Apple & LX Full Plugins");
     arrange::begin(st, &mut snap, (width, height));
     st.hints.clear();
+    embedded::begin();
+    embedded::film::music(snap.playback.playing);
     own::begin(st, &snap);
     let dpi = st.dpi;
     let th = &snap.theme;
@@ -1880,11 +1980,16 @@ unsafe fn render_popovers(
                 hairline,
             );
         }
-        ActivePopover::SettingsEngine => {
+        ActivePopover::SettingsEngine | ActivePopover::SettingsVideo(_) => {
+            let (group, title) = match st.popover {
+                ActivePopover::SettingsVideo("video-player") => ("video-player", "选择视频播放器插件"),
+                ActivePopover::SettingsVideo(_) => ("video-engine", "选择视频引擎插件"),
+                _ => ("audio-engine", "选择默认播放引擎插件"),
+            };
             let items: Vec<(String, bool, HitAction)> = snap
                 .plugins
                 .iter()
-                .filter(|p| p.manifest.group.id() == "audio-engine")
+                .filter(|p| p.manifest.group.id() == group)
                 .map(|p| {
                     (
                         p.manifest.name.clone(),
@@ -1902,7 +2007,7 @@ unsafe fn render_popovers(
                 win_h,
                 false,
                 s(260, dpi),
-                Some("选择默认播放引擎插件"),
+                Some(title),
                 &items,
                 None,
                 rim_card,
@@ -2325,6 +2430,7 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::OpenFolder(dir) => {
             let _ = std::process::Command::new("explorer.exe").arg(&dir).spawn();
         }
+        PostAction::WebViewAgain => unsafe { embedded::try_again(hwnd) },
         PostAction::OpenUrl(url) => {
             // Not through `cmd`, which would run what follows an `&` in the address.
             if url.starts_with("https://") || url.starts_with("http://") {
@@ -2378,6 +2484,7 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::VideoMenu => unsafe { video::menu(hwnd) },
         PostAction::FullScreen => unsafe { video::toggle_full(hwnd) },
         PostAction::SourceMenu(id) => unsafe { sources::menu(hwnd, &id) },
+        PostAction::SourceAddress(id) => unsafe { sources::address(hwnd, &id) },
         PostAction::SourceTest(id) => unsafe { sources::test(hwnd, id) },
         PostAction::SourceExport(id) => unsafe { sources::export(hwnd, id) },
         PostAction::SourceReport => unsafe { sources::report(hwnd) },
@@ -2427,6 +2534,9 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::DownloadMenu => unsafe { transfers::page_menu(hwnd) },
         PostAction::RecordPlace => unsafe { settings::record_place(hwnd) },
         PostAction::RecordMenu => unsafe { settings::record_menu(hwnd) },
+        PostAction::VoiceMenu => unsafe { sing::voice_menu(hwnd) },
+        PostAction::SingSizes => unsafe { sing::sizes(hwnd) },
+        PostAction::LyricClock => unsafe { stage::clock_click(hwnd) },
         PostAction::MicMenu => unsafe { settings::mic_menu(hwnd) },
         PostAction::RecordFormat => unsafe { transfers::pick_record_format(hwnd) },
         PostAction::DownloadPlace => unsafe { transfers::pick_place(hwnd) },
@@ -2436,7 +2546,7 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::Proxy => unsafe { settings::proxy(hwnd) },
         PostAction::SongIndex => unsafe { settings::song_index(hwnd) },
         PostAction::ApiPort => unsafe { settings::api_port(hwnd) },
-        PostAction::InstallMpv => unsafe { settings::install_mpv(hwnd) },
+        PostAction::InstallMpv(then_use) => unsafe { settings::install_mpv(hwnd, then_use) },
         PostAction::MpvPath => unsafe { settings::mpv_path(hwnd) },
         PostAction::MpvArgs => unsafe { settings::mpv_args(hwnd) },
         PostAction::DownloadName => unsafe { transfers::pick_name(hwnd) },
@@ -2700,6 +2810,7 @@ unsafe extern "system" fn wndproc(
             frame::menu(hwnd);
             0
         }
+        embedded::EVENT => { embedded::dispatch(hwnd); 0 }
         motion::EVENT => {
             STATE.with(|cell| {
                 if let std::result::Result::Ok(mut guard) = cell.try_borrow_mut() {
@@ -2842,6 +2953,7 @@ unsafe extern "system" fn wndproc(
             effects::stop(hwnd);
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            if embedded::film::pointer(x, y, "tap") { return 0; }
             let held = STATE.with(|cell| cell.try_borrow_mut().ok().and_then(|mut guard| guard.as_mut().map(|st| arrange::press(hwnd, st, x, y) || slide::press(hwnd, st, x, y) || queue::press(hwnd, st, x, y))));
             if held == Some(true) {
                 InvalidateRect(hwnd, null(), 0);
@@ -2863,6 +2975,7 @@ unsafe extern "system" fn wndproc(
             if frame::pull(hwnd, wparam & 1 != 0, x, y) {
                 return 0;
             }
+            embedded::film::pointer(x, y, "move");
             frame::moved(hwnd, 0);
             STATE.with(|cell| {
                 if let std::result::Result::Ok(mut guard) = cell.try_borrow_mut() {
@@ -2988,6 +3101,7 @@ unsafe extern "system" fn wndproc(
                 }
             });
             EndPaint(hwnd, &ps);
+            embedded::commit(hwnd);
             0
         }
         WM_LBUTTONUP => {
@@ -3179,13 +3293,17 @@ unsafe extern "system" fn wndproc(
                                     let mut kernel = st.kernel.lock().unwrap();
                                     if asks(&kernel.snapshot(""), &pid) {
                                         post = Some(PostAction::AllowProgram(pid));
+                                    } else if pid == lx_contract::MPV_VIDEO {
+                                        let missing = !kernel.snapshot("").mpv.found;
+                                        let _ = kernel.execute(KernelCommand::ActivatePlugin { plugin_id: pid });
+                                        post = missing.then_some(PostAction::InstallMpv(false));
                                     } else if pid != lx_contract::MPV_ENGINE || kernel.snapshot("").mpv.found {
                                         let _ = kernel.execute(KernelCommand::ActivatePlugin { plugin_id: pid });
                                     } else {
-                                        post = Some(PostAction::InstallMpv);
+                                        post = Some(PostAction::InstallMpv(true));
                                     }
                                     drop(kernel);
-                                    if st.popover == ActivePopover::SettingsEngine {
+                                    if matches!(st.popover, ActivePopover::SettingsEngine | ActivePopover::SettingsVideo(_)) {
                                         st.popover = ActivePopover::None;
                                     }
                                 }
@@ -3426,6 +3544,9 @@ unsafe extern "system" fn wndproc(
                             st.list_offset=st.list_offset.saturating_add_signed((-delta/40) as isize);
                             return;
                         }
+                        if st.page=="lyrics" {
+                            if let Some(cmd)=stage::turns_clock(st,pt.x,pt.y,delta){let _=st.kernel.lock().unwrap().execute(cmd);return;}
+                        }
                         if st.page=="lyrics" && st.stage.comments==(false,false,false){st.stage.wheel(delta/2);return;}
                         let amount=delta/2;
                         // Turning on goes on from where the page is heading.
@@ -3475,6 +3596,7 @@ unsafe extern "system" fn wndproc(
             0
         }
         WM_DESTROY => {
+            embedded::close(hwnd);
             tray::place(hwnd);
             tray::remove(hwnd);
             tray::sync(hwnd,false);

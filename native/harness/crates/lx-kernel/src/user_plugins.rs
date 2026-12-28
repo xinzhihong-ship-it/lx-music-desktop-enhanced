@@ -206,6 +206,13 @@ pub fn write_user_plugin_file(
 }
 
 /// Generate a brand new user-editable plugin template in the chosen group!
+/// Eight letters and digits that come by chance.
+fn word() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut n = std::collections::hash_map::RandomState::new().build_hasher().finish();
+    // Begins with a letter, so it never looks like a number.
+    (0..8).map(|i| { let of = if i == 0 { 26 } else { 36 }; let c = b"abcdefghijklmnopqrstuvwxyz0123456789"[(n % of) as usize] as char; n /= of; c }).collect()
+}
 pub fn scaffold_user_plugin(
     plugins_dir: &Path,
     group_id: &str,
@@ -213,7 +220,9 @@ pub fn scaffold_user_plugin(
     name: &str,
     starter: &str,
 ) -> Result<(String, String), String> {
-    let clean_slug: String = slug
+    // A name nobody else has: plugins of different people come together in one market.
+    let fresh = if slug.is_empty() { format!("my-{}", word()) } else { String::new() };
+    let clean_slug: String = if slug.is_empty() { &fresh } else { slug }
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .collect();
@@ -291,6 +300,20 @@ pub fn scaffold_user_plugin(
             vec!["audio.decode.all".into()],
             serde_json::json!({ "script_file": format!("scripts/{clean_slug}.js") }),
         ),
+        PluginGroup::VideoEngine => (
+            "scripts",
+            PluginRuntime::SandboxedScript,
+            vec![Permission::Programs(vec!["mpv".into()])],
+            vec!["video.engine".into()],
+            serde_json::json!({ "script_file": format!("scripts/{clean_slug}.js") }),
+        ),
+        PluginGroup::VideoPlayer => (
+            "scripts",
+            PluginRuntime::SandboxedScript,
+            vec![Permission::Pure],
+            vec!["video.player".into()],
+            serde_json::json!({ "script_file": format!("scripts/{clean_slug}.js") }),
+        ),
         // Everything else is a script that hears the player and may ask it for things.
         _ => (
             "scripts",
@@ -301,6 +324,8 @@ pub fn scaffold_user_plugin(
         ),
     };
 
+    // Only there can a program draw into the window of the player.
+    let drawn = group == PluginGroup::VideoEngine;
     let rel_path = format!("{}/{}.plugin.json", folder, clean_slug);
     let plugin_id = format!("user.{}.{}", group.id(), clean_slug);
     let manifest = PluginManifest {
@@ -318,15 +343,7 @@ pub fn scaffold_user_plugin(
         provides,
         requires: vec![],
         permissions: perms,
-        platforms: vec![
-            "windows".into(),
-            "macos".into(),
-            "linux".into(),
-            "web".into(),
-            "docker".into(),
-            "android".into(),
-            "ios".into(),
-        ],
+        platforms: if drawn { vec!["windows".into(), "linux".into()] } else { ["windows", "macos", "linux", "web", "docker", "android", "ios"].map(String::from).to_vec() },
         editable: true,
         source_path: Some(rel_path.clone()),
         config,
@@ -337,8 +354,11 @@ pub fn scaffold_user_plugin(
             let code = match (&manifest.group, starter) {
                 (PluginGroup::Source, _) => include_str!("source-template.js"),
                 (PluginGroup::AudioEngine, _) => include_str!("engine-template.js"),
+                (PluginGroup::VideoEngine, _) => include_str!("video-engine-template.js"),
+                (PluginGroup::VideoPlayer, _) => include_str!("video-player-template.js"),
                 (_, "") => include_str!("script-template.js"),
                 (_, "page") => include_str!("starters/page.js"),
+                (_, "shelf") => include_str!("starters/shelf.js"),
                 (_, "change") => include_str!("starters/change.js"),
                 (_, "platform") => include_str!("starters/platform.js"),
                 (_, "mode") => include_str!("starters/mode.js"),

@@ -316,16 +316,20 @@ unsafe fn open_window() {
     send!(config, "setMediaTypesRequiringUserActionForPlayback:", usize => 0);
     send!(config, "setApplicationNameForUserAgent:", Id => text("LXMusicApp"));
     let choices = send!(config, "preferences");
-    // The lyrics can fill the screen. Known since macOS 12.3.
+    // Lyrics and sandboxed plugin videos can fill the screen since macOS 12.3.
     if knows(choices, "setElementFullscreenEnabled:") {
         send!(choices, "setElementFullscreenEnabled:", bool => true; ());
     }
     send!(send!(config, "userContentController"), "addScriptMessageHandler:name:", Id => HELPER, Id => text("lxWindow"); ());
-    let page = send!(send!(frame::page_class(), "alloc"), "initWithFrame:configuration:", Rect => frame, Id => config);
+    // WebKit moves its view to a separate window for element fullscreen. Keep the
+    // original content view in place so WebKit can put the page back on exit.
+    let content = send!(w, "contentView");
+    let page = send!(send!(frame::page_class(), "alloc"), "initWithFrame:configuration:", Rect => above::four(content, "bounds"), Id => config);
     send!(page, "setUIDelegate:", Id => HELPER);
     send!(page, "setNavigationDelegate:", Id => HELPER);
     send!(page, "setAllowsMagnification:", bool => false);
-    send!(w, "setContentView:", Id => page);
+    send!(page, "setAutoresizingMask:", usize => 2 | 16; ()); // width and height
+    send!(content, "addSubview:", Id => page; ());
     send!(page, "loadRequest:", Id => send!(class("NSURLRequest"), "requestWithURL:", Id => link(&app().url)));
     (WINDOW, PAGE) = (w, page);
     frame::lights();
@@ -382,13 +386,15 @@ type Method = (&'static str, *const c_void, &'static str);
 /// The object that AppKit and WebKit ask.
 unsafe fn helper() -> Id {
     let made = objc_allocateClassPair(class("NSObject"), c"LXMusicHelper".as_ptr(), 0);
-    let methods: [Method; 42] = [
+    let methods: [Method; 44] = [
         ("applicationShouldHandleReopen:hasVisibleWindows:", reopen as *const c_void, "B@:@B"),
         ("applicationWillTerminate:", ending as *const c_void, "v@:@"),
         ("applicationDockMenu:", dock as *const c_void, "@@:@"),
         ("windowShouldClose:", closing as *const c_void, "B@:@"),
         ("windowDidResize:", frame::resized as *const c_void, "v@:@"),
         ("windowWillEnterFullScreen:", frame::fills as *const c_void, "v@:@"),
+        ("windowDidEnterFullScreen:", frame::filled as *const c_void, "v@:@"),
+        ("windowDidFailToExitFullScreen:", frame::filled as *const c_void, "v@:@"),
         ("windowDidExitFullScreen:", frame::stands as *const c_void, "v@:@"),
         ("windowDidFailToEnterFullScreen:", frame::stands as *const c_void, "v@:@"),
         ("userContentController:didReceiveScriptMessage:", frame::said as *const c_void, "v@:@@"),

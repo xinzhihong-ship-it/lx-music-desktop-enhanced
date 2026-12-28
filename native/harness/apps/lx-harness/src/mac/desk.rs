@@ -2,7 +2,7 @@
 use super::{above::*, draw::*, *};
 use lx_contract::{karaoke::{self, Board}, memo::{self, Shared}, overlay::{self, Button}, scene, seconds, sing_sheet, RecordDto, DesktopLyricDto, KernelSnapshot, LyricLineDto, SingLineDto};
 use serde_json::json;
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::{Cell, RefCell}, rc::Rc};
 
 /// Height of the strip with the buttons, and the part of the window that changes its length.
 const BAR: f64 = 36.;
@@ -54,6 +54,8 @@ struct Shot {
     set: DesktopLyricDto,
     accent: String,
     family: String,
+    /// How far the lyrics are moved, and how large live draws its parts.
+    look: (i32, u16, u16),
 }
 struct Desk {
     window: Id,
@@ -79,6 +81,8 @@ struct Desk {
     record: RecordDto,
     /// By how much a press moves the lyrics, and how far they are moved, in milliseconds.
     shift: (i32, i32),
+    /// Words and bars of live, in per cent.
+    sizes: (u16, u16),
     /// What stands beside the button that records, and until when.
     news: Option<(String, Instant)>,
     rows: Vec<Row>,
@@ -96,7 +100,11 @@ struct Desk {
     /// Turns of the wheel that do not make a step yet.
     wheel: f64,
 }
-thread_local! { static DESK: RefCell<Option<Desk>> = const { RefCell::new(None) }; }
+thread_local! {
+    static DESK: RefCell<Option<Desk>> = const { RefCell::new(None) };
+    /// The last click on the time.
+    static CLOCK: Cell<Option<Instant>> = const { Cell::new(None) };
+}
 fn with<T>(f: impl FnOnce(&mut Desk) -> T) -> Option<T> {
     DESK.with(|cell| cell.try_borrow_mut().ok()?.as_mut().map(f))
 }
@@ -154,6 +162,7 @@ pub unsafe fn follow(snap: &KernelSnapshot, when: Instant) {
             hover: Default::default(),
             record: Default::default(),
             shift: (500, 0),
+            sizes: (100, 100),
             news: None,
             rows: vec![],
             scene: None,
@@ -209,6 +218,7 @@ pub unsafe fn follow(snap: &KernelSnapshot, when: Instant) {
         }
         d.record = snap.record.clone();
         d.shift = (snap.options.lyric_step.into(), now.lyric_offset_ms);
+        d.sizes = (snap.options.sing_words, snap.options.sing_band);
         d.playing = now.playing && !now.loading;
         d.speed = now.speed_percent as f64 / 100.;
         d.at = (now.position_ms.saturating_add_signed(now.lyric_offset_ms as i64), when);
@@ -377,7 +387,7 @@ impl Desk {
 
     /// What the buttons show.
     fn state<'a>(&'a self, record: &'a Option<String>) -> overlay::Now<'a> {
-        overlay::Now { record: record.as_deref(), playing: self.playing, locked: self.set.locked, upright: self.upright(), mode: &self.set.mode, played: self.played() }
+        overlay::Now { shift: self.shift.1, record: record.as_deref(), playing: self.playing, locked: self.set.locked, upright: self.upright(), mode: &self.set.mode, played: self.played() }
     }
     /// Says what the button does once the mouse has rested on it.
     unsafe fn hint(&mut self) {
@@ -454,6 +464,7 @@ impl Desk {
             set: self.set.clone(),
             accent: self.accent.clone(),
             family: self.family.clone(),
+            look: (self.shift.1, self.sizes.0, self.sizes.1),
         };
         if self.shot.as_ref() != Some(&shot) {
             self.shot = Some(shot);
@@ -564,6 +575,8 @@ impl Desk {
                 note: "",
                 title: &self.title,
                 say: &|text| say(text),
+                words: self.sizes.0 as f64 / 100.,
+                tall: self.sizes.1 as f64 / 100.,
             };
             self.board.draw(&mut Song { c, faces: &mut self.faces, shade: rgb(&self.set.shadow) }, &order);
         }
@@ -655,6 +668,10 @@ unsafe extern "C" fn wheel(_: Id, _: Sel, event: Id) {
         }
         step
     });
+    // Over the clock it moves the lyrics.
+    if let (Some(s), Some(by)) = (step.filter(|s| *s != 0.), with(|d| (d.over == Some(Button::Time)).then_some(d.shift.0)).flatten()) {
+        return act_now(json!({ "cmd": "adjust-lyric-offset", "delta_ms": if s > 0. { by } else { -by } }));
+    }
     match step {
         Some(s) if s > 0. => press(Button::Larger),
         Some(s) if s < 0. => press(Button::Smaller),
@@ -685,6 +702,18 @@ unsafe fn press(button: Button) {
         Button::Larger => set(json!({ "size": now.size + 2 })),
         Button::Turn => set(json!({ "vertical": !now.vertical, "place": null })),
         Button::Close => close,
+        // There is no field to type in here, so it offers what is usual. Two clicks put it back.
+        Button::Time => {
+            if CLOCK.with(|c| c.replace(Some(Instant::now()))).is_some_and(|t| t.elapsed() < Duration::from_millis(400)) {
+                json!({ "cmd": "adjust-lyric-offset", "reset": true })
+            } else {
+                let to = |ms: i32| (say(&format!("{} 秒", seconds(ms, true))), ms == moved, Some(Pick::Act(json!({ "cmd": "adjust-lyric-offset", "to_ms": ms }))));
+                let mut all = vec![-5000, -3000, -2000, -1500, -1000, -500, 0, 500, 1000, 1500, 2000, 3000, 5000, moved];
+                all.sort_unstable();
+                all.dedup();
+                return menu(all.into_iter().rev().map(to).collect());
+            }
+        }
         Button::Color => {
             let mut items: Vec<_> = overlay::COLORS.iter().map(|(hex, name)| (say(name), *hex == now.played, Some(Pick::Act(set(json!({ "played": hex })))))).collect();
             items.push((say("自定义…"), false, Some(Pick::Palette)));

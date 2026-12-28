@@ -78,9 +78,9 @@ try {
   const kinds = stays.map(id => before.plugins.find(p => p.manifest.id === id).manifest.group).sort()
   console.log('stay:', stays.join(' '))
   // The two that came as files count as well, so a theme and a layout of the user may be all there is.
-  assert.deepEqual(kinds, ['audio-engine', 'font', 'language'])
+  assert.deepEqual(kinds, ['audio-engine', 'font', 'language', 'video-engine', 'video-player'])
   assert.equal(s.uninstalled.length + stays.length, all.length)
-  for (const g of ['theme', 'layout', 'language', 'font', 'audio-engine']) assert.equal(s.plugins.filter(p => p.manifest.group === g && p.active).length, 1, g)
+  for (const g of ['theme', 'layout', 'language', 'font', 'audio-engine', 'video-engine', 'video-player']) assert.equal(s.plugins.filter(p => p.manifest.group === g && p.active).length, 1, g)
   for (const path of ['/', '/api/snapshot', '/lyric']) assert.ok((await fetch(base + path)).status < 500, path)
   await sleep(1500); await stop(); await start()
   s = await state()

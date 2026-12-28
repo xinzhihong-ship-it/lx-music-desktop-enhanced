@@ -60,6 +60,7 @@ public final class MainActivity extends Activity implements Core.Listener {
     private FrameLayout frame;
     private WebView page;
     private View film;
+    private FilmView screen;
     private WebChromeClient.CustomViewCallback filmEnd;
     private ValueCallback<Uri[]> chosen;
     private PermissionRequest wanted;
@@ -141,6 +142,7 @@ public final class MainActivity extends Activity implements Core.Listener {
         Core.leave(this);
         unregisterReceiver(disks);
         if (page != null) {
+            screen.close();
             frame.removeView(page);
             page.destroy();
         }
@@ -151,6 +153,12 @@ public final class MainActivity extends Activity implements Core.Listener {
     public void onBackPressed() {
         if (film != null) {
             filmEnd.onCustomViewHidden();
+            return;
+        }
+        if (screen != null && screen.isFull) {
+            screen.isFull = false;
+            full(false);
+            run("dispatchEvent(new Event('lx-video-back'))");
             return;
         }
         if (page == null || !ready) {
@@ -207,9 +215,14 @@ public final class MainActivity extends Activity implements Core.Listener {
         s.setAllowContentAccess(false);
         s.setTextZoom(100);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        s.setUserAgentString(s.getUserAgentString() + " LXMusicApp/" + version() + (isCar() ? " LXMusicCar" : ""));
+        boolean hasMpv = getClassLoader() instanceof dalvik.system.BaseDexClassLoader &&
+                ((dalvik.system.BaseDexClassLoader) getClassLoader()).findLibrary("mpv") != null;
+        s.setUserAgentString(s.getUserAgentString() + " LXMusicApp/" + version()
+                + (isCar() ? " LXMusicCar" : "") + (hasMpv ? " LXMPV/1" : ""));
         page.setWebViewClient(new Pages());
         page.setWebChromeClient(new Chrome());
+        screen = new FilmView(this, frame, this::full);
+        page.addJavascriptInterface(screen, "lxScreen");
         page.setDownloadListener((url, agent, disposition, mime, length) -> keep(url, disposition, mime));
         frame.addView(page, 0, new FrameLayout.LayoutParams(-1, -1));
         page.loadUrl(Core.url);
@@ -267,6 +280,8 @@ public final class MainActivity extends Activity implements Core.Listener {
             });
             ready = true;
             safe = "";
+            // Reaches the page itself, not what is inside it.
+            v.evaluateJavascript("window.lxScreenKey='" + screen.key + "'", null);
             v.requestApplyInsets();
             if (!waiting.isEmpty()) v.evaluateJavascript(waiting, null);
             waiting = "";
@@ -275,6 +290,7 @@ public final class MainActivity extends Activity implements Core.Listener {
         @Override
         public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail why) {
             // The system took its memory back. The music went on, the page begins again.
+            screen.close();
             frame.removeView(v);
             v.destroy();
             page = null;
@@ -375,7 +391,7 @@ public final class MainActivity extends Activity implements Core.Listener {
             frame.setPadding(0, 0, 0, keyboard);
             if (keyboard > 0) bottom = 0;
             float dp = getResources().getDisplayMetrics().density;
-            String now = String.format(java.util.Locale.ROOT, "%.1f,%.1f,%.1f,%.1f", top / dp, right / dp, bottom / dp, left / dp);
+            String now = String.format(java.util.Locale.ROOT, "%.1f,%.1f,%.1f,%.1f,%.1f", top / dp, right / dp, bottom / dp, left / dp, keyboard / dp);
             if (ready && !now.equals(safe)) {
                 safe = now;
                 run("phoneEdges(" + now + ")");

@@ -9,6 +9,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod journal;
+#[cfg(target_os = "linux")]
+mod linux_window;
 #[cfg(target_os = "macos")]
 mod mac;
 
@@ -389,6 +391,33 @@ fn main() {
     #[cfg(target_os = "macos")]
     if mac::installed().is_some() {
         lx_shell_web::window_does(|what| what.is_empty() && mac::installed().is_some_and(|app| mac::bring(&app)));
+    }
+    #[cfg(target_os = "linux")]
+    if start_in == Some("window") && !args.iter().any(|a| a == "--headless") && std::env::var_os("LX_DOCKER").is_none() {
+        let result = spawn_web_shell(Arc::clone(&kernel), &bind_addr, "Linux · LX Music".into())
+            .and_then(|server| match linux_window::run(&server.url) {
+                // Nothing is lost: the same page works in the browser until the component is there.
+                Err(e) if e == linux_window::MISSING => {
+                    let how = [("apt", "sudo apt install libwebkit2gtk-4.1-0"), ("dnf", "sudo dnf install webkit2gtk4.1"), ("pacman", "sudo pacman -S webkit2gtk-4.1"), ("zypper", "sudo zypper install libwebkit2gtk-4_1-0")]
+                        .into_iter()
+                        .find(|(tool, _)| ["/usr/bin", "/bin"].iter().any(|dir| std::path::Path::new(dir).join(tool).is_file()))
+                        .map_or(String::new(), |(_, line)| format!("在终端运行 {line}，再打开就有窗口了。"));
+                    let note = format!("{e}，先在浏览器里打开。{how}");
+                    eprintln!("[lx-harness] {note}\n[lx-harness] {}", server.url);
+                    let _ = std::process::Command::new("notify-send").args(["LX Music", &note]).status();
+                    linux_window::outside(&server.url);
+                    loop {
+                        std::thread::park();
+                    }
+                }
+                other => other,
+            });
+        shut_down(&kernel);
+        if let Err(e) = result {
+            eprintln!("[lx-harness] 无法打开内置窗口，{e}");
+            std::process::exit(1);
+        }
+        return;
     }
     if headless {
         let plat = if std::env::var("LX_DOCKER").is_ok() {

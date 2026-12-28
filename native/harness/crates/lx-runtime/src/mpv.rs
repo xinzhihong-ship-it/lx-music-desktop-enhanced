@@ -173,7 +173,7 @@ pub(crate) fn usual_places() -> Vec<PathBuf> {
     }
 }
 
-fn read_events(reader: Wire, tx: mpsc::Sender<Value>) {
+pub(crate) fn read_events(reader: Wire, tx: mpsc::Sender<Value>) {
     read_lines(reader, |line| serde_json::from_slice(line).map_or(true, |value| tx.send(value).is_ok()));
 }
 // A blocking read on a cloned synchronous Windows pipe also blocks the writer.
@@ -225,7 +225,7 @@ pub(crate) fn read_lines(mut reader: Wire, mut take: impl FnMut(&[u8]) -> bool) 
         }
     }
 }
-struct Process {
+pub(crate) struct Process {
     #[cfg(windows)]
     job: Option<process::Job>,
     #[cfg(unix)]
@@ -233,6 +233,11 @@ struct Process {
     child: Child,
     #[cfg(unix)]
     folder: PathBuf,
+}
+impl Process {
+    pub(crate) fn ended(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
 }
 impl Drop for Process {
     fn drop(&mut self) {
@@ -248,6 +253,124 @@ impl Drop for Process {
     }
 }
 
+/// Starts an MPV of our own that waits, with `own` arguments, and connects to it.
+pub(crate) fn launch_with(own: Vec<String>, volume: u8, speed: u16) -> Result<(Process, Wire)> {
+    // An older MPV, like the 0.35 of Debian 12, ends at once over an option it does not know. It is told the
+    // rest then. The one that was old stays so until another one is installed.
+    static OLD: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    let mpv = executable()?;
+    let old = || OLD.lock().unwrap_or_else(|e| e.into_inner());
+    if old().as_ref() != Some(&mpv) {
+        match launch(&mpv, &own, volume, speed, false)? {
+            Some(done) => return Ok(done),
+            None => *old() = Some(mpv.clone()),
+        }
+    }
+    launch(&mpv, &own, volume, speed, true)?.ok_or_else(|| "MPV 启动失败，请检查播放器版本".into())
+}
+const NEWER: [&str; 2] = ["--media-controls=no", "--profile=fast"];
+/// Nothing if it ended by itself.
+fn launch(mpv: &Path, own: &[String], volume: u8, speed: u16, old: bool) -> Result<Option<(Process, Wire)>> {
+    let mut cmd = Command::new(mpv);
+    let uid = format!(
+        "lx-mpv-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    );
+    #[cfg(windows)]
+    let address = {
+        process::hide_window(&mut cmd);
+        PathBuf::from(format!(r"\\.\pipe\{uid}"))
+    };
+    #[cfg(unix)]
+    let folder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let folder = std::env::temp_dir().join(uid);
+        std::fs::DirBuilder::new().mode(0o700).create(&folder)?;
+        folder
+    };
+    #[cfg(unix)]
+    let address = folder.join("ipc");
+    #[cfg(debug_assertions)]
+    if std::env::var_os("LX_TEST_MPV_NULL").is_some() {
+        cmd.arg("--ao=null");
+    }
+    // It would rather have a window of its own there than draw into ours.
+    #[cfg(target_os = "linux")]
+    if own.iter().any(|a| a.starts_with("--wid=")) {
+        cmd.env_remove("WAYLAND_DISPLAY");
+    }
+    let fits = |a: &&str| !old || !NEWER.contains(a);
+    cmd.args([
+        "--player-operation-mode=cplayer",
+        "--force-window=no",
+        "--keep-open=no",
+        "--no-config",
+        "--idle=yes",
+        "--input-media-keys=no",
+        "--media-controls=no",
+        "--no-terminal",
+        "--no-load-scripts",
+        "--no-ytdl",
+        "--audio-display=no",
+        "--load-unsafe-playlists=no",
+        "--no-resume-playback",
+        "--cache-on-disk=no",
+        "--pause",
+    ].iter().filter(|a| fits(a)))
+    .args(own.iter().map(String::as_str).filter(fits))
+    .arg(format!("--input-ipc-server={}", address.display()))
+    .arg(format!("--volume={volume}"))
+    .arg(format!("--speed={}", speed as f32 / 100.))
+    .args(extras().line())
+    // Addresses outside this network only.
+    .args(crate::net::proxy_for("mpv.example").map(|p| format!("--http-proxy=http://{p}")))
+    .env("no_proxy", "127.0.0.1,localhost")
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+    let mut process = Process {
+        child: cmd.spawn().map_err(|e| format!("无法启动 MPV: {e}"))?,
+        #[cfg(unix)]
+        folder,
+        #[cfg(unix)]
+        guard: None,
+        #[cfg(windows)]
+        job: None,
+    };
+    #[cfg(unix)]
+    {
+        process.guard = Some(process::Guard::watch(&process.child, Some(&process.folder)));
+    }
+    #[cfg(windows)]
+    {
+        process.job = Some(process::Job::attach(&process.child)?);
+    }
+    let started = Instant::now();
+    let writer = loop {
+        #[cfg(windows)]
+        let attempt = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&address);
+        #[cfg(unix)]
+        let attempt = Wire::connect(&address);
+        if let Ok(wire) = attempt {
+            break wire;
+        }
+        if process.child.try_wait()?.is_some() {
+            return Ok(None);
+        }
+        // The first start after the computer was switched on takes long on an old disk, or while the program is looked through for viruses.
+        if started.elapsed() > Duration::from_secs(15) {
+            return Err("MPV 启动失败，请检查播放器版本".into());
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    };
+    Ok(Some((process, writer)))
+}
 /// What to play.
 pub(super) enum Input<'a> {
     Sound(&'a Path),
@@ -279,50 +402,7 @@ impl Session {
             Input::Picture(stream, _) => stream.picture.clone(),
             Input::Online(url) => url.to_string(),
         };
-        let mut cmd = Command::new(executable()?);
-        let uid = format!(
-            "lx-mpv-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_nanos()
-        );
-        #[cfg(windows)]
-        let address = {
-            process::hide_window(&mut cmd);
-            PathBuf::from(format!(r"\\.\pipe\{uid}"))
-        };
-        #[cfg(unix)]
-        let folder = {
-            use std::os::unix::fs::DirBuilderExt;
-            let folder = std::env::temp_dir().join(uid);
-            std::fs::DirBuilder::new().mode(0o700).create(&folder)?;
-            folder
-        };
-        #[cfg(unix)]
-        let address = folder.join("ipc");
-        #[cfg(debug_assertions)]
-        if std::env::var_os("LX_TEST_MPV_NULL").is_some() {
-            cmd.arg("--ao=null");
-        }
-        cmd.args([
-            "--player-operation-mode=cplayer",
-            "--force-window=no",
-            "--keep-open=no",
-            "--no-config",
-            "--idle=yes",
-            "--input-media-keys=no",
-            "--media-controls=no",
-            "--no-terminal",
-            "--no-load-scripts",
-            "--no-ytdl",
-            "--audio-display=no",
-            "--load-unsafe-playlists=no",
-            "--no-resume-playback",
-            "--cache-on-disk=no",
-            "--pause",
-        ])
-        .args(match &input {
+        let own: Vec<String> = match &input {
             Input::Sound(_) => vec!["--no-video".into()],
             Input::Online(_) => vec!["--no-video".into(), "--demuxer-max-bytes=4MiB".into(), "--demuxer-max-back-bytes=1MiB".into()],
             Input::Picture(_, screen) => {
@@ -339,51 +419,9 @@ impl Session {
                 });
                 args
             }
-        })
-        .arg(format!("--input-ipc-server={}", address.display()))
-        .arg(format!("--volume={volume}"))
-        .arg(format!("--speed={}", speed as f32 / 100.))
-        .args(extras().line())
-        // Addresses outside this network only.
-        .args(crate::net::proxy_for("mpv.example").map(|p| format!("--http-proxy=http://{p}")))
-        .env("no_proxy", "127.0.0.1,localhost")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-        let mut process = Process {
-            child: cmd.spawn().map_err(|e| format!("无法启动 MPV: {e}"))?,
-            #[cfg(unix)]
-            folder,
-            #[cfg(unix)]
-            guard: None,
-            #[cfg(windows)]
-            job: None,
         };
-        #[cfg(unix)]
-        {
-            process.guard = Some(process::Guard::watch(&process.child, Some(&process.folder)));
-        }
-        #[cfg(windows)]
-        {
-            process.job = Some(process::Job::attach(&process.child)?);
-        }
+        let (process, writer) = launch_with(own, volume, speed)?;
         let started = Instant::now();
-        let writer = loop {
-            #[cfg(windows)]
-            let attempt = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&address);
-            #[cfg(unix)]
-            let attempt = Wire::connect(&address);
-            if let Ok(wire) = attempt {
-                break wire;
-            }
-            if process.child.try_wait()?.is_some() || started.elapsed() > Duration::from_secs(5) {
-                return Err("MPV 启动失败，请检查播放器版本".into());
-            }
-            std::thread::sleep(Duration::from_millis(30));
-        };
         let reader = writer.try_clone()?;
         let (tx, events) = mpsc::channel();
         std::thread::spawn(move || read_events(reader, tx));

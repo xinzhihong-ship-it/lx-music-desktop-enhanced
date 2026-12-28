@@ -139,6 +139,7 @@ pub(super) fn begin(st: &mut UiState, snap: &KernelSnapshot) {
             return None;
         }
         o.ui = snap.ui.clone();
+        embedded::choose(snap);
         CHANGES.set(!o.ui.changes.is_empty());
         let first = o.go.is_none();
         if o.go.replace(o.ui.go) == Some(o.ui.go) || first {
@@ -596,7 +597,7 @@ enum Piece<'a> {
     Image(&'a BlockDto),
     Tiles(&'a BlockDto),
     Songs(&'a BlockDto),
-    Html,
+    Html(&'a BlockDto),
 }
 fn pieces<'a>(all: &'a [BlockDto], out: &mut Vec<Piece<'a>>) {
     let mut fresh = true;
@@ -623,7 +624,7 @@ fn pieces<'a>(all: &'a [BlockDto], out: &mut Vec<Piece<'a>>) {
             "image" => Piece::Image(b),
             "tiles" => Piece::Tiles(b),
             "songs" => Piece::Songs(b),
-            "html" => Piece::Html,
+            "html" | "video" => Piece::Html(b),
             _ => Piece::Text(&b.name),
         });
     }
@@ -650,12 +651,35 @@ unsafe fn height(p: &Pane, piece: &Piece) -> i32 {
         Piece::Image(b) => if b.cover.is_empty() { 0 } else { p.px(220 + 14) },
         Piece::Tiles(b) => Grid::new(p, b.items.len()).height,
         Piece::Songs(b) => if b.songs.is_empty() { 0 } else { p.px(42 + SONG * b.songs.len() as i32 + 12) },
-        Piece::Html => p.px(64 + 14),
+        // A video without a height of its own takes what the window has to give.
+        Piece::Html(b) if b.kind == "video" && b.value <= 0. => (p.area.bottom - p.area.top - p.px(90)).clamp(p.px(240), p.px(900)) + p.px(14),
+        Piece::Html(b) => p.px(if b.value > 0. { (b.value as i32).clamp(40, 4096) } else { 320 }) + p.px(14),
     }
 }
 unsafe fn draw(p: &mut Pane, piece: &Piece, y: i32) {
     let th = p.th;
     let a = rc(p.area.left, y, p.width(), height(p, piece));
+    if let Piece::Html(b) = piece {
+        let rect = RECT { top: a.top.max(p.area.top), bottom: (a.bottom - p.px(14)).min(p.area.bottom), ..a };
+        // As long as the plugin has not answered this is an old drawing.
+        let old = b.kind == "video" && with(|o| o.ui.pages.iter().any(|q| p.st.page.strip_prefix("own:") == Some(q.id.as_str()) && q.args == o.args && q.loading));
+        let failed = embedded::place(&p.st.page, b, rect, p.st.popover != ActivePopover::None, old);
+        if rect.bottom > rect.top {
+            let missing = failed && !embedded::runtime();
+            let note = if missing { "这台电脑没有 WebView2，网页和视频要用它显示。安装好后会自动继续" } else if failed { "网页组件没有启动成功" } else { "正在准备画面…" };
+            p.text(SMALL, if failed { RECT { bottom: rect.top + p.px(28), ..rect } } else { rect }, note, &th.text_secondary, LEFT);
+            if failed && rect.bottom - rect.top > p.px(70) {
+                let mut x = rect.left;
+                let get = missing.then(|| ("下载 WebView2", Tone::Primary, HitAction::OpenWebUrl("https://go.microsoft.com/fwlink/p/?LinkId=2124703".into())));
+                for (label, tone, act) in get.into_iter().chain([("重试", Tone::Plain, HitAction::Later(PostAction::WebViewAgain))]) {
+                    let w = p.chip_width(label) + p.px(8);
+                    p.button(rc(x, rect.top + p.px(34), w, p.px(28)), label, tone, Some(act));
+                    x += w + p.px(8);
+                }
+            }
+        }
+        return;
+    }
     if !p.visible(&a) {
         return;
     }
@@ -759,15 +783,7 @@ unsafe fn draw(p: &mut Pane, piece: &Piece, y: i32) {
                 p.hit(r, songs(Some(i)));
             }
         }
-        Piece::Html => {
-            let r = rc(a.left, y, p.width(), p.px(64));
-            p.card(r);
-            p.text(SMALL, rc(r.left + p.px(16), r.top, p.width() - p.px(140), p.px(64)), "这一部分是插件自己写的网页，在网页版里显示", &th.text_secondary, LEFT);
-            if let Some(url) = p.st.web_url.clone() {
-                let w = p.chip_width("打开网页");
-                p.button(rc(r.right - p.px(16) - w, r.top + p.px(18), w, p.px(28)), "打开网页", Tone::Plain, Some(HitAction::Later(PostAction::OpenUrl(url))));
-            }
-        }
+        Piece::Html(_) => unreachable!(),
     }
 }
 /// One line with a name and its controls at the right, for pages and for the settings.

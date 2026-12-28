@@ -94,6 +94,8 @@ try {
 
   // Seen first, installed after a yes.
   s = await get('one')
+  assert.equal(s.market.local_stats, true)
+  assert.deepEqual([item(s,'one').downloads, item(s,'one').downloads_7d], [1, 1])
   assert.deepEqual([s.market.waiting.checked, s.market.waiting.plugins[0].hosts, find(s, 'one')], [true, ['a.example'], undefined])
   assert.ok(!existsSync(join(plugins, 'scripts/one.js')))
   await ok(market('cancel'))
@@ -108,9 +110,11 @@ try {
   s = await until('the script', s => s.scripts.some(x => x.id.endsWith('.one') && x.log.join().includes('one 1.0.0')))
   assert.ok(find(s, 'one').enabled && existsSync(join(plugins, 'one/pic.svg')) && existsSync(join(plugins, 'one/tool.bin')) && !existsSync(join(plugins, 'readme.md')))
   assert.equal(item(s, 'one').installed, '1.0.0')
+  assert.equal(item(s,'one').downloads, 3, 'one per verified download, not per confirmation')
 
   // What does not fit is refused with a reason.
   s = await get('two'); assert.equal(s.market.waiting, null); assert.match(s.status_message, /登记的不一致/)
+  assert.equal(item(s,'two').downloads, null, 'rejected packages do not count')
   s = await get('other'); assert.equal(s.market.waiting, null); assert.match(s.status_message, /登记的不一致/)
   // Every server at once is allowed, and said.
   s = await get('wide'); assert.deepEqual(s.market.waiting.plugins[0].hosts, ['*']); await ok(market('cancel'))
@@ -118,15 +122,22 @@ try {
   await fails(market('install', { id: 'none' }), /没有这个插件/)
 
   // An update shows what is new about it and keeps the choice of the user.
-  index.plugins[0] = entry('one', '1.1.0', 'one-2.lxplugin')
+  index.plugins[0] = entry('one', '1.1.0', 'one-2.lxplugin', { downloads: 500, downloads_7d: 37 })
   await ok(market('refresh'))
   s = await until('the update', s => s.market.updates === 1)
   assert.ok(item(s, 'one').update)
+  assert.deepEqual([s.market.local_stats, item(s,'one').downloads, item(s,'one').downloads_7d, item(s,'wide').downloads], [false,500,37,null], 'do not fill missing market statistics with local counts')
   s = await get('one')
   assert.deepEqual([s.market.waiting.plugins[0].replaces, s.market.waiting.plugins[0].new_hosts], ['1.0.0', ['b.example']])
   await ok(market('confirm'))
   s = await until('the new script', s => s.scripts.some(x => x.log.join().includes('one 1.1.0')))
   assert.ok(find(s, 'one').enabled && s.market.updates === 0 && !existsSync(join(plugins, 'one/pic.svg')))
+  assert.equal(item(s,'one').downloads, 500)
+  delete index.plugins[0].downloads; delete index.plugins[0].downloads_7d
+  await ok(market('refresh'))
+  s = await until('back to verified local download counts', s => s.market.local_stats && s.market.state === 'ready')
+  assert.equal(item(s,'one').downloads, 4)
+  console.log('verified market downloads counted once, local and published counts separated')
 
   // Given up while it comes.
   slow = 600
@@ -197,6 +208,7 @@ try {
   offer(['calm', '1.3.0'], ['eager', '2.0.0'])
   await sleep(1500); await stop(); await start({ LX_UPDATE_SOON: '1' })
   s = await until('new versions by themselves', s => find(s, 'calm').manifest.version === '1.3.0' && !s.market.updating)
+  assert.equal(item(s, 'calm').downloads, 3, 'install, manual update and automatic update across restart')
   assert.ok(find(s, 'eager').manifest.version === '1.0.0' && !s.market.waiting && s.market.updates === 1)
   assert.match(s.status_message, /已更新「市场 calm」；「市场 eager」的新版本要更多权限/)
   await ok(command('options', { action: { op: 'set', settings: { plugin_update: 'off' } } }))

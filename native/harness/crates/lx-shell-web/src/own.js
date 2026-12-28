@@ -138,13 +138,14 @@ const Own = (() => {
   }
 
   // ---- What a plugin shows ----
-  const icon = (name, cover) => {
+  const icon = (name, cover, nav = false) => {
     if (cover) return `<span class="own-cover" style="${coverStyle(cover, 0)}"></span>`
     if (!name) return ''
-    if (NAV_ICONS[name]) return NAV_ICONS[name].replace('var(--accent)', 'currentColor')
-    if (/^[MmLlHhVvCcSsQqTtAaZz\d\s,.-]{6,}$/.test(name)) return line(`<path d="${name}"/>`)
+    if (NAV_ICONS[name]) return nav ? NAV_ICONS[name] : NAV_ICONS[name].replace('var(--accent)', 'currentColor')
+    const draw = nav ? svg : line
+    if (/^[MmLlHhVvCcSsQqTtAaZz\d\s,.-]{6,}$/.test(name)) return draw(`<path d="${name}"/>`)
     const known = MENU_ICONS.find(([names]) => names.includes(name))
-    return known ? line(known[1]) : `<span class="own-sign">${html([...name].slice(0, 2).join(''))}</span>`
+    return known ? draw(known[1]) : `<span class="own-sign">${html([...name].slice(0, 2).join(''))}</span>`
   }
   const act = a => a && (a.run || a.page || a.url) ? ` data-own-act="${html(JSON.stringify(a))}"` : ''
   const control = c => {
@@ -170,6 +171,7 @@ const Own = (() => {
     if (b.kind === 'image') return /^(https?:\/\/|data:image\/)/.test(b.cover) ? `<img class="own-image" alt="${html(b.name)}" src="${html(b.cover)}"${act(b.act)}>` : ''
     if (b.kind === 'tiles') return `<div class="p-tiles">${b.items.map((t, i) => `<div class="p-tile"${act(t.act)}><div class="p-cover" style="${coverStyle(t.cover, i)}">${!t.cover && t.icon ? `<span class="blank">${icon(t.icon)}</span>` : ''}</div><strong>${html(t.name)}</strong><small>${html(t.note)}</small></div>`).join('')}</div>`
     if (b.kind === 'songs') { const at = shownSongs.push({ title: b.name, songs: b.songs }) - 1; return `<div class="own-songs">${b.songs.length ? `<div class="p-actions own-buttons"><button class="btn btn-accent" data-own-song="${at}:0">播放全部</button><button class="btn" data-own-song="${at}:list">在曲库中打开</button></div>` : ''}${b.songs.map((s, i) => songHtml(s, i, at)).join('')}</div>` }
+    if (b.kind === 'video') return `<div class="own-film" style="height:${b.value ? Math.max(160, Math.min(2000, +b.value)) + 'px;min-height:160px;max-height:calc(100vh - 128px)' : '70vh;max-height:640px'}"></div>`
     if (b.kind === 'html') { const key = String(b.name); return `<div class="own-frame" data-own-frame="${html(key.length + ':' + key.slice(0, 40))}" style="height:${Math.max(40, +b.value || 320)}px"></div>` }
     return rowHtml(b)
   }
@@ -182,25 +184,157 @@ const Own = (() => {
     close()
     return out
   }
+  // The Mac window can fill the display without moving a running video between
+  // WebKit windows. Leave a window that was already fullscreen as we found it.
+  // Software-decoded iOS video is painted on a sibling canvas. Keep the entire
+  // sandbox in the current WKWebView instead of entering audio-only AVKit.
+  const iosVideo = window.webkit?.messageHandlers?.lxVideoWindow
+  const videoWindow = macWindow || iosVideo
+  let videoView = null, wasFull = false, entering = false, leaving = false, watchVideo
+  const videoState = (view, on) => view.contentWindow?.postMessage({ lxWindowFullscreen: on }, '*')
+  function releaseVideo() {
+    watchVideo?.disconnect()
+    videoView.classList.remove('window-video', 'ios-video')
+    videoState(videoView, false)
+    videoView = null
+    entering = leaving = false
+  }
+  function exitVideo() {
+    if (!videoView || leaving) return
+    if (wasFull) return releaseVideo()
+    leaving = true
+    if (!entering) videoWindow.postMessage('video-exit')
+  }
+  function enterVideo(view) {
+    if (videoView || document.fullscreenElement || !navigator.userActivation?.isActive || !document.hasFocus()) return
+    const r = view.getBoundingClientRect()
+    if (!r.width || !r.height || r.bottom <= 0 || r.top >= innerHeight) return
+    videoView = view
+    wasFull = document.documentElement.classList.contains('whole')
+    view.classList.add(iosVideo ? 'ios-video' : 'window-video')
+    watchVideo ||= new MutationObserver(() => { if (videoView && !videoView.isConnected) exitVideo() })
+    watchVideo.observe(document.body, { subtree: true, childList: true })
+    if (wasFull) videoState(view, true)
+    else { entering = true; videoWindow.postMessage('video-enter') }
+  }
+  addEventListener('lx-window-fullscreen', e => {
+    if (!videoView) return
+    if (!e.detail) return releaseVideo()
+    if (entering && leaving) { entering = false; videoWindow.postMessage('video-exit'); return }
+    entering = leaving = false
+    videoState(videoView, true)
+  })
+  addEventListener('lx-video-back', () => { if (videoView && iosVideo) exitVideo() })
+  addEventListener('keydown', e => { if (videoView && e.key === 'Escape') { e.preventDefault(); exitVideo() } })
+
+  // A video of the plugin. It goes on while the page around it is drawn again, and ends with it.
+  const playing = new Set()
+  let loud = false, hushed = 0
+  document.head.append(Object.assign(document.createElement('style'), { textContent: LX_FILM_CSS }))
+  // In a low window its controls would lie below the edge. Only as it appears and comes back from the whole
+  // screen, so that it never works against scrolling.
+  const reach = at => requestAnimationFrame(() => {
+    const stage = at.closest('.stage')
+    if (!stage || !stage.clientHeight || at.film.isFull) return
+    const all = stage.getBoundingClientRect(), bar = document.querySelector('.shell .topbar'), up = bar && bar.getBoundingClientRect()
+    const end = up && up.height && up.top > all.top ? Math.min(all.bottom, up.top) : all.bottom, over = at.getBoundingClientRect().bottom - end + 4
+    if (over > 0) stage.scrollTop += Math.ceil(over)
+  })
+  // What decodes it and what its controls look like are plugins.
+  const inUse = group => snap.plugins.find(p => p.active && p.manifest.group === group)?.manifest.id || ''
+  const chosen = at => { const by = inUse('video-player'); at.film.use(inUse('video-engine')); at.film.wear(snap.ui?.players?.find(p => p.plugin === by)) }
+  const film = (at, b, old) => {
+    if (!at.film) {
+      // An old drawing may name another film than the plugin means by now: it would begin, and the plugin would take it for a choice.
+      if (old) return
+      const android = window.lxScreen, own = typeof lxOwnScreen !== 'undefined'
+      // The shell has one picture; further videos of a page play in it by themselves.
+      const native = playing.size ? null : android ? async order => JSON.parse(android.call(window.lxScreenKey || '', JSON.stringify(order)))
+        : own ? order => fetch('/api/screen', { method: 'POST', body: JSON.stringify(order) }).then(r => r.json()) : null
+      // The window of the app fills the screen, as an iPhone shows nothing else but bare videos there.
+      const whole = android ? on => native({ op: 'full', on }) : videoWindow ? on => videoWindow.postMessage(on ? 'video-enter' : 'video-exit') : null
+      at.film = lxFilm(at, {
+        native, full: whole, back: () => reach(at), say, send: value => { at.line = (at.line || Promise.resolve()).then(() => perform(at.act, value)).catch(() => {}) },
+        // An MPV helps only in the window of the app, which can show its picture.
+        mpv: own ? { look: async () => (await (await fetch('/api/snapshot?have=' + have())).json()).mpv, install: () => mpvCmd('install', { then_use: false }), stop: () => mpvCmd('stop'),
+          choose: async load => { if ((await sendCmd({ cmd: 'activate-plugin', plugin_id: MPV_VIDEO })).ok && load) mpvCmd('install', { then_use: false }) } } : null,
+        mend: macWindow || iosVideo ? url => location.origin + '/api/episode?url=' + encodeURIComponent(url) : null,
+        other: android ? async url => JSON.parse(android.call(window.lxScreenKey || '', JSON.stringify({ op: 'other', url })))
+          : iosVideo ? async url => { location.href = 'vlc-x-callback://x-callback-url/stream?url=' + encodeURIComponent(url); return {} } : null,
+        vlc: android ? 'https://www.videolan.org/vlc/download-android.html' : '',
+        visit: url => { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; document.body.append(a); a.click(); a.remove() },
+        copy: text => { const by = navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(); by.then(() => toast('已复制'), () => showText('复制这一行', text)) },
+        // `loud` until it is seen to be quiet: what is known here still says that it plays, and that is no new music.
+        quiet: () => { if (snap.playback?.playing) { loud = true; if (Date.now() - hushed > 1500) { hushed = Date.now(); sendCmd({ cmd: 'toggle-play' }) } } },
+      })
+      playing.add(at)
+      chosen(at)
+      reach(at)
+    }
+    at.act = b.act
+    const data = JSON.stringify(b.data)
+    if (at.data !== data) { at.data = data; at.film.update(b.data) }
+  }
+  addEventListener('lx-window-fullscreen', e => { if (!e.detail) playing.forEach(at => at.film.left()) })
+  addEventListener('lx-video-back', () => playing.forEach(at => at.film.left()))
+  new MutationObserver(() => playing.forEach(at => { if (!at.isConnected) { playing.delete(at); at.film.close() } })).observe(document.body, { childList: true, subtree: true })
+  // One sound at a time: music that begins ends the video, once.
+  const watchMusic = () => { playing.forEach(chosen); const now = !!snap?.playback?.playing; if (now && !loud) playing.forEach(at => at.film.pause()); loud = now }
+
   // Pages in HTML of the plugin: closed off from the player and the network, they only talk to their plugin.
   const frame = (box, b) => {
     const colors = ['--bg-canvas', '--bg-surface', '--text-primary', '--text-secondary', '--accent', '--hairline'].map(n => `${n}:${document.documentElement.style.getPropertyValue(n)}`).join(';')
     const view = document.createElement('iframe')
-    view.setAttribute('sandbox', 'allow-scripts'); view.title = b.note || b.name.slice(0, 30)
-    view.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:"><style>:root{${colors};color-scheme:${document.documentElement.style.getPropertyValue('color-scheme') || 'dark'}}body{margin:0;font:14px ${document.documentElement.style.getPropertyValue('--font') || 'sans-serif'};color:var(--text-primary);background:transparent}</style><script>window.lx={send:v=>parent.postMessage({lx:v},'*'),on:f=>addEventListener('message',e=>f(e.data))}</` + `script>` + b.name
+    view.setAttribute('sandbox', 'allow-scripts')
+    // Sandboxed srcdoc has an opaque origin. Delegate only fullscreen, before navigation.
+    view.allow = 'fullscreen *'
+    view.allowFullscreen = true
+    view.title = b.note || b.name.slice(0, 30)
+    view.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:"><style>:root{${colors};color-scheme:${document.documentElement.style.getPropertyValue('color-scheme') || 'dark'}}body{margin:0;font:14px ${document.documentElement.style.getPropertyValue('--font') || 'sans-serif'};color:var(--text-primary);background:transparent}</style><script>${b.name.includes('data-lx-hevc') ? lxVideoHost(view) : ''}window.lx={send:v=>parent.postMessage({lx:v},'*'),on:f=>addEventListener('message',e=>f(e.data))}</` + `script>` + b.name
     view.act = b.act
-    view.onload = () => { view.ready = true; if (view.data && view.data !== 'null') view.contentWindow.postMessage(JSON.parse(view.data), '*') }
+    view.windowVideo = !!(videoWindow && navigator.userActivation && b.name.includes('data-lx-window-fullscreen'))
+    view.onload = () => {
+      view.ready = true
+      if (view.windowVideo) videoState(view, view === videoView && !entering)
+      if (view.data && view.data !== 'null') view.contentWindow.postMessage(JSON.parse(view.data), '*')
+    }
     box.replaceChildren(view)
+    // In landscape car mode the title and transport bar can leave the
+    // bottom of the player outside the scrollport. Fit it only on first
+    // mount, so progress updates never undo the user's own scroll.
+    if (b.name.includes('data-lx-hevc') && document.documentElement.classList.contains('car')) {
+      requestAnimationFrame(() => {
+        const stage = box.closest('.stage')
+        if (!stage || !view.isConnected || document.fullscreenElement || !stage.clientHeight) return
+        const rect = stage.getBoundingClientRect()
+        const bar = document.querySelector('.shell .topbar')?.getBoundingClientRect()
+        const bottom = bar && bar.height && bar.top > rect.top ? Math.min(rect.bottom, bar.top) : rect.bottom
+        box.style.maxHeight = Math.max(1, bottom - rect.top - 8) + 'px'
+        const overflow = box.getBoundingClientRect().bottom - bottom + 4
+        if (overflow > 0) stage.scrollTop += Math.ceil(overflow)
+      })
+    }
   }
   addEventListener('message', e => {
     const view = [...document.querySelectorAll('.own-frame iframe')].find(v => v.contentWindow === e.source)
-    if (view && e.data && 'lx' in e.data) perform(view.act, e.data.lx)
+    if (!view || !e.data || typeof e.data !== 'object' || !('lx' in e.data)) return
+    if (view.windowVideo && typeof e.data.lx?.lxWindowFullscreen === 'boolean') {
+      if (e.data.lx.lxWindowFullscreen) enterVideo(view)
+      else if (view === videoView) exitVideo()
+      return
+    }
+    perform(view.act, e.data.lx)
   })
 
   // ---- The pages ----
   let args = {}, looked = 0, lastGo = null, touched = 0
   const trail = []
   const idOf = p => p.startsWith('own:') ? p.slice(4) : ''
+  // While a tab is being requested its own page has no metadata yet.
+  const tabGroup = id => snap.ui?.pages?.find(p => p.tabs?.some(([tab]) => tab === id))
+  const waiting = grid => `<div class="own-wait" role="status" aria-label="正在加载…">${grid
+    ? `<div class="own-ghost" aria-hidden="true"><div class="own-ghost-filter"><i></i><i></i></div><div class="p-tiles">${'<div><b></b><i></i><i></i></div>'.repeat(10)}</div></div>`
+    : '<div class="own-pulse" aria-hidden="true"><div><i></i><i></i><i></i><i></i><i></i></div><span>正在加载…</span></div>'}</div>`
   const found = () => (snap.ui?.pages || []).find(p => p.id === idOf(page) && JSON.stringify(p.args) === JSON.stringify(args))
   const look = () => { looked = Date.now(); return sendCmd({ cmd: 'ui', action: { op: 'look', page: idOf(page), args } }) }
   const show = (id, more = {}, turn = false) => {
@@ -214,22 +348,28 @@ const Own = (() => {
   }
   const goBack = () => { const [p, a] = trail.pop() || ['home', {}]; if (!p.startsWith('own:')) return setPage(p); args = a; document.getElementById('stage').lastPage = null; setPage(p); look() }
   const draw = stage => {
+    watchMusic()
     const p = found(), entry = (snap.ui.entries || []).find(e => e.act?.page === idOf(page))
     if (Date.now() - looked > 4000) look()
     if (stage.className !== 'stage own-page') stage.className = 'stage own-page'
     shownSongs = []
-    const title = p?.name || entry?.name || ''
+    const pending = !p || p.loading && !p.blocks.length && !p.error
+    const group = pending && !p?.tabs.length ? tabGroup(idOf(page)) : p
+    const title = p?.name || entry?.name || group?.name || ''
     const parts = [`<div class="page-h1"><span>${trail.length ? '<button class="btn" data-own-back>‹ 返回</button> ' : ''}${html(title)} <span class="p-note">${html(p?.note || '')}</span></span></div>`]
-    if (p?.tabs.length > 1) parts.push(`<div class="seg own-tabs">${p.tabs.map(([id, name]) => `<button class="${id === p.id || id === p.tabs[0][0] && !p.parent ? 'on' : ''}" data-own-tab="${html(id)}">${html(name)}</button>`).join('')}</div>`)
+    if (group?.tabs.length > 1) {
+      const selected = group.tabs.some(([id]) => id === idOf(page)) ? idOf(page) : group.tabs[0][0]
+      parts.push(`<div class="seg own-tabs">${group.tabs.map(([id, name]) => `<button class="${id === selected ? 'on' : ''}" data-own-tab="${html(id)}">${html(name)}</button>`).join('')}</div>`)
+    }
     if (p?.error) parts.push(`<div class="set-card"><div class="set-row"><span>${html(p.error)}</span></div></div>`)
-    if (!p || p.loading && !p.blocks.length && !p.error) parts.push('<p class="p-note">正在加载…</p>')
+    if (pending) parts.push(waiting(entry || group?.tabs.length > 1))
     parts.push(...blocks(p?.blocks || []))
     // Those in groups too, in the order they are drawn.
-    const list = [], collect = all => { for (const b of all) b.kind === 'html' ? list.push(b) : b.kind === 'group' && collect(b.items) }
+    const list = [], films = [], collect = all => { for (const b of all) b.kind === 'html' ? list.push(b) : b.kind === 'video' ? films.push(b) : b.kind === 'group' && collect(b.items) }
     collect(p?.blocks || [])
     // Only what is not the same is written anew: a page of the plugin inside goes on where it was.
     let box = stage.firstElementChild
-    if (!box?.classList.contains('own-body') || box.dataset.page !== page) { stage.innerHTML = `<div class="own-body" data-page="${html(page)}"></div>`; box = stage.firstElementChild; box.has = [] }
+    if (!box?.classList.contains('own-body') || box.dataset.page !== page) { stage.innerHTML = `<div class="own-body" data-page="${html(page)}"></div>`; box = stage.firstElementChild; box.has = []; const now = box; look().then(() => { now.sure = true; if (now.isConnected) draw(stage) }) }
     parts.forEach((body, i) => {
       if (box.has[i] === body && box.children[i]) return
       const el = document.createElement('div'); el.innerHTML = body
@@ -237,6 +377,7 @@ const Own = (() => {
     })
     while (box.children.length > parts.length) box.lastElementChild.remove()
     box.has = parts
+    box.querySelectorAll('.own-film').forEach((at, i) => { if (films[i]) film(at, films[i], p.loading || !box.sure) })
     box.querySelectorAll('.own-frame').forEach((at, i) => {
       const b = list[i]
       if (!b) return
@@ -327,7 +468,7 @@ const Own = (() => {
   // ---- New entries ----
   const active = e => e.act.page && (idOf(page) === e.act.page || found()?.parent === e.act.page)
   const entryHtml = (e, place) => {
-    if (place === 'side' || place === 'foot') return `<div class="nav-item ${active(e) ? 'active' : ''}" title="${html(e.note)}"${act(e.act)}><span class="nav-left">${icon(e.icon || '•')}<span>${html(e.name)}</span></span>${e.controls.map(control).join('')}</div>`
+    if (place === 'side' || place === 'foot') return `<div class="nav-item ${active(e) ? 'active' : ''}" title="${html(e.note)}"${act(e.act)}><span class="nav-left">${icon(e.icon || '•', null, place === 'side')}<span>${html(e.name)}</span></span>${e.controls.map(control).join('')}</div>`
     if (place === 'bar' || place === 'lyrics' || place === 'near') return e.controls.length ? `<span class="own-controls" title="${html(e.name)}">${e.controls.map(control).join('')}</span>` : `<button class="btn ${active(e) ? 'btn-accent' : ''}" title="${html(e.note || e.name)}"${act(e.act)}>${icon(e.icon)}${e.icon ? ' ' : ''}${html(e.name)}</button>`
     return blocks([e]).join('')
   }

@@ -281,16 +281,23 @@
   // What it shows. Functions stay here, the player gets their numbers and calls them back.
   const hands = new Map()
   // Numbers from the last drawing still count: somebody may be pressing just now.
-  const fresh = scope => { const before = hands.get(scope); hands.set(scope, [new Map(), before ? before[0] : new Map()]) }
-  const hand = (scope, run) => { const n = ++last; hands.get(scope)[0].set(n, run); return about.id + '#' + n }
+  const fresh = scope => { const before = hands.get(scope); hands.set(scope, [new Map(), before ? before[0] : new Map(), before ? before[2] : [], 0]) }
+  // A video or a page inside speaks by itself, often while all is drawn again, and nobody can press once more: it keeps
+  // its number from one drawing to the next.
+  const hand = (scope, run, steady) => {
+    const at = hands.get(scope), n = steady ? at[2][at[3]] = at[2][at[3]] || ++last : ++last
+    if (steady) at[3]++
+    at[0].set(n, run)
+    return about.id + '#' + n
+  }
   const pageId = id => { id = String(id); return id.includes('/') || id.startsWith('lx:') ? id : about.id + '/' + id }
   const text = value => value === undefined || value === null ? '' : String(value)
   // `$value` in a command stands for what the user chose.
   const filled = (part, value) => part === '$value' ? value : Array.isArray(part) ? part.map(p => filled(p, value)) : part && typeof part === 'object' ? Object.fromEntries(Object.entries(part).map(([k, v]) => [k, filled(v, value)])) : part
-  const deed = (scope, from, read) => {
+  const deed = (scope, from, read, steady) => {
     const act = {}, does = from.do
-    if (typeof does === 'function') act.run = hand(scope, (value, about) => does(read ? read(value) : value, about))
-    else if (does) act.run = hand(scope, value => filled(typeof does === 'string' ? { cmd: does } : does, read ? read(value) : value))
+    if (typeof does === 'function') act.run = hand(scope, (value, about) => does(read ? read(value) : value, about), steady)
+    else if (does) act.run = hand(scope, value => filled(typeof does === 'string' ? { cmd: does } : does, read ? read(value) : value), steady)
     if (from.page) { act.page = pageId(from.page); act.args = from.args || {} }
     if (from.url) act.url = String(from.url)
     return act
@@ -321,6 +328,16 @@
     if (!out.controls.length) out.act = deed(scope, from)
     return out
   }
+  // Episodes with an address each, or several for the qualities. One without is asked for when its turn comes.
+  const video = (scope, from) => {
+    const is = Array.isArray(from.video) ? { items: from.video } : typeof from.video === 'string' ? { items: [{ url: from.video }] } : from.video
+    const items = Array.from(is.items || []).slice(0, 2000).map(i => {
+      const all = i.sources ? Array.isArray(i.sources) ? i.sources : Object.entries(i.sources).map(([name, url]) => ({ name, url })) : []
+      return { title: text(i.title === undefined ? i.name : i.title), url: text(i.url), sources: all.filter(s => s && s.url).slice(0, 20).map(s => ({ name: text(s.name), url: text(s.url) })) }
+    })
+    const data = { id: text(is.id), items, index: Number(is.index) || 0, at: Number(is.at) || 0, auto: is.auto === undefined ? null : !!is.auto, paused: !!is.paused }
+    return { kind: 'video', name: text(from.name), value: Number(from.height) || 0, data, act: deed(scope, from, null, true) }
+  }
   const block = (scope, from) => {
     if (typeof from !== 'object') return { kind: 'text', name: String(from) }
     const has = name => from[name] !== undefined && from[name] !== null, list = (name, run) => Array.from(from[name] || []).filter(Boolean).slice(0, 1000).map(run)
@@ -332,12 +349,13 @@
     if (has('tiles')) return { kind: 'tiles', items: list('tiles', t => ({ kind: 'tile', name: text(t.name), note: text(t.note), icon: text(t.icon), cover: text(t.cover), act: deed(scope, t) })) }
     if (has('image')) return { kind: 'image', cover: text(from.image), name: text(from.name), act: deed(scope, from) }
     if (has('progress')) return { kind: 'progress', name: text(from.name), note: text(from.note), value: Number(from.progress) || 0 }
-    if (has('html')) return { kind: 'html', name: text(from.html), value: Number(from.height) || 0, data: from.data === undefined ? null : from.data, act: deed(scope, from) }
+    if (has('video')) return video(scope, from)
+    if (has('html')) return { kind: 'html', name: text(from.html), value: Number(from.height) || 0, data: from.data === undefined ? null : from.data, act: deed(scope, from, null, true) }
     if (from.rule) return { kind: 'rule' }
     return row(scope, from)
   }
   const added = [], changed = []
-  let style = '', told = false, heeds = false
+  let style = '', film = null, told = false, heeds = false
   // Everything goes at once when the plugin has done what it does now.
   const tellUi = () => {
     if (!heeds) { heeds = true; provide('press:' + about.id, press, {}, '') }
@@ -353,7 +371,7 @@
           const one = control('ui', item)
           return Object.assign({ what, hide: !!item.hide, name: item.name === undefined ? null : text(item.name), note: item.note === undefined ? null : text(item.note), controls: one ? [one] : [], act: one ? {} : deed('ui', item) }, where(item))
         })
-        emit('ui', { entries, changes, style })
+        emit('ui', { entries, changes, style, player: film })
       } catch (error) { emit('error', { message: message(error) }) }
     })
   }
@@ -441,6 +459,8 @@
     engine(does) { engine = does; works(does.load); emit('engine', {}) },
     playing(report) { emit('playing', { report: Object.assign({ turn }, report) }) },
     style(css) { style = String(css || ''); tellUi() },
+    // Draws the controls of videos in place of those of the player.
+    videoPlayer(it) { film = it && it.html ? { html: String(it.html), height: Number(it.height) || 0 } : null; tellUi() },
     refresh(id) { emit('fresh', { page: id === undefined ? '' : pageId(id) }) },
     open(id, args) { emit('go', { page: pageId(id), args: args || {} }) },
     notice(text) { emit('notice', { text: String(text) }) },

@@ -1,4 +1,5 @@
 // What web views before Chrome 105 do not have, for the page that make.mjs turns into older script and styles.
+// What stands between `/*CAR*/` and `/*END*/` is left out for Safari before 16.4, which has `mid.js` besides.
 {
   const add = (on, name, does) => { if (!(name in on)) Object.defineProperty(on, name, { value: does, writable: true, configurable: true }) }
   const at = function (n) { n = Math.trunc(n) || 0; return this[n < 0 ? this.length + n : n] }
@@ -22,12 +23,14 @@
   for (const [name, is] of [['ariaLabel', 'aria-label'], ['role', 'role']]) if (!(name in Element.prototype)) Object.defineProperty(Element.prototype, name, { get() { return this.getAttribute(is) }, set(v) { v === null ? this.removeAttribute(is) : this.setAttribute(is, v) }, configurable: true })
   add(window, 'queueMicrotask', f => { Promise.resolve().then(f) })
   add(window, 'globalThis', window)
+  /*CAR*/
   // What the page asks its own server. Before Chrome 72 it did not say who it was, and an app or a page behind a
   // token was refused everything. And as this page tells no other site where it comes from, commands came from
   // `null` until Chrome 80, as if another site had sent them.
   const ask = window.fetch, own = what => new URL(what && what.url || what, location.href).origin === location.origin
   window.fetch = (what, how) => ask.call(window, what, own(what) ? Object.assign({ credentials: 'same-origin', referrerPolicy: 'origin' }, how) : how)
   navigator.sendBeacon = (what, body) => { fetch(what, { method: 'POST', body, keepalive: true }).catch(() => {}); return true }
+  /*END*/
   add(Symbol, 'asyncIterator', Symbol('asyncIterator'))
   for (const kind of [Element, Document, DocumentFragment]) add(kind.prototype, 'replaceChildren', function (...all) { while (this.lastChild) this.removeChild(this.lastChild); this.append(...all) })
   add(Element.prototype, 'toggleAttribute', function (name, on = !this.hasAttribute(name)) { on ? this.setAttribute(name, '') : this.removeAttribute(name); return on })
@@ -111,6 +114,7 @@
   new MutationObserver(work).observe(root, { attributes: true, attributeFilter: ['style', 'class'] })
   work()
 
+  /*CAR*/
   // ---- The frame around what has the focus is for keys, not for fingers.
   for (const [type, on] of [['pointerdown', true], ['mousedown', true], ['keydown', false]]) addEventListener(type, () => { if (root.classList.contains('touched') !== on) root.classList.toggle('touched', on) }, true)
 
@@ -144,11 +148,13 @@
   }, true)
   document.addEventListener('touchcancel', () => { if (held) held.bar.value = held.was; held = null }, true)
 
+  /*END*/
   // ---- `:has(…)`, and boxes that keep their shape.
   let due = 0
   function look() {
     due = 0
     marks.forEach(([box, what], i) => { for (const el of document.querySelectorAll(box)) { const on = what[0] === '+' ? !!el.nextElementSibling && el.nextElementSibling.matches(what.slice(2)) : !!el.querySelector(what); if (on !== el.classList.contains('has' + i)) el.classList.toggle('has' + i, on) } })
+    /*CAR*/
     for (const el of document.querySelectorAll('.btn>svg,small,.link-btn>*,[data-g]>*,button>*,label>*,.nav-row>*')) {
       const words = n => n && n.nodeType === 3 && n.data.trim(), l = words(el.previousSibling), r = words(el.nextSibling)
       if (!l && !r && !el.classList.contains('tx-l') && !el.classList.contains('tx-r')) continue
@@ -161,6 +167,8 @@
       const [w, h = 1] = getComputedStyle(el).getPropertyValue('--ratio').split('/'), tall = w > 0 ? Math.round(el.offsetWidth / w * h) + 'px' : ''
       if (el.style.height !== tall) el.style.height = tall
     }
+    /*END*/
+    /*MORE*/
   }
   const soon = () => { due = due || setTimeout(look, 60) }
   addEventListener('resize', soon)

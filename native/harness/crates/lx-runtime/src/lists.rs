@@ -369,9 +369,25 @@ pub(crate) fn collation(text: &str) -> Vec<u8> {
 #[cfg(not(windows))]
 use crate::chinese::table::collation;
 
+/// A name without what people and platforms write in different ways.
+fn tidy(text: &str) -> String {
+    text.to_lowercase().chars().filter(|c| !c.is_whitespace() && !"'.,，&\"、()（）`~-<>|/[]".contains(*c)).collect()
+}
+fn singers(song: &Song) -> Vec<String> {
+    let mut all: Vec<String> = song.artist.split(['、', '&', ';', '；', '/', ',', '，', '|']).map(tidy).filter(|s| !s.is_empty()).collect();
+    all.sort();
+    all.dedup();
+    all
+}
+/// The same for every entry of one song on one platform, which often has it under several ids.
+/// Another version has another name, such as `(Live)`. Files, and songs whose singer is not known, are always themselves.
+pub(crate) fn same_song(song: &Song) -> Option<String> {
+    let Source::Online(info) = &song.source else { return None };
+    let (name, singers) = (tidy(&song.name), singers(song));
+    (!name.is_empty() && !singers.is_empty()).then(|| format!("{}\n{name}\n{}", info["source"].as_str().unwrap_or_default(), singers.join("\n")))
+}
 /// Songs that seem to be in the list twice, those alike beside each other. `(Live)` and the like do not count.
 pub fn doubles(songs: &[Song]) -> Vec<usize> {
-    let tidy = |text: &str| -> String { text.to_lowercase().chars().filter(|c| !c.is_whitespace() && !"'.,，&\"、()（）`~-<>|/[]".contains(*c)).collect() };
     let bare = |name: &str| {
         let (mut out, mut held, mut depth) = (String::new(), String::new(), false);
         for c in name.chars() {
@@ -390,9 +406,7 @@ pub fn doubles(songs: &[Song]) -> Vec<usize> {
         if name.is_empty() {
             name = tidy(&song.name);
         }
-        let mut singers: Vec<String> = song.artist.split(['、', '&', ';', '；', '/', ',', '，', '|']).map(tidy).filter(|s| !s.is_empty()).collect();
-        singers.sort();
-        singers.dedup();
+        let mut singers = singers(song);
         if singers.is_empty() {
             singers.push(String::new());
         }

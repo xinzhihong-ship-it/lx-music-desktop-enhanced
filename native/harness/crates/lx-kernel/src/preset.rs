@@ -3,26 +3,37 @@
 use lx_contract::PresetConfig;
 use std::collections::BTreeMap;
 
+/// MPV knows the most formats, but only on these systems can it draw into the window of the player.
+const VIDEO: &str = if cfg!(any(windows, target_os = "linux")) { lx_contract::MPV_VIDEO } else { lx_contract::SYSTEM_VIDEO };
+
 pub fn default_presets() -> Vec<PresetConfig> {
     let mut apple_dark_slots = BTreeMap::new();
     apple_dark_slots.insert("theme".into(), "theme.apple-dark".into());
     apple_dark_slots.insert("layout".into(), "layout.apple-music".into());
     apple_dark_slots.insert("audio-engine".into(), "audio.rust-native".into());
+    apple_dark_slots.insert("video-engine".into(), VIDEO.into());
+    apple_dark_slots.insert("video-player".into(), "video.player".into());
 
     let mut apple_light_slots = BTreeMap::new();
     apple_light_slots.insert("theme".into(), "theme.apple-light".into());
     apple_light_slots.insert("layout".into(), "layout.apple-music".into());
     apple_light_slots.insert("audio-engine".into(), "audio.rust-native".into());
+    apple_light_slots.insert("video-engine".into(), VIDEO.into());
+    apple_light_slots.insert("video-player".into(), "video.player".into());
 
     let mut classic_lx_slots = BTreeMap::new();
     classic_lx_slots.insert("theme".into(), "theme.apple-dark".into());
     classic_lx_slots.insert("layout".into(), "layout.classic-bottom".into());
     classic_lx_slots.insert("audio-engine".into(), "audio.rust-native".into());
+    classic_lx_slots.insert("video-engine".into(), VIDEO.into());
+    classic_lx_slots.insert("video-player".into(), "video.player".into());
 
     let mut web_docker_slots = BTreeMap::new();
     web_docker_slots.insert("theme".into(), "theme.apple-dark".into());
     web_docker_slots.insert("layout".into(), "layout.zen-compact".into());
     web_docker_slots.insert("audio-engine".into(), "audio.web-stream".into());
+    web_docker_slots.insert("video-engine".into(), lx_contract::SYSTEM_VIDEO.into());
+    web_docker_slots.insert("video-player".into(), "video.player".into());
 
     let full_default_plugins = vec![
         "library.native-sqlite".into(),

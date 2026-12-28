@@ -86,6 +86,8 @@ struct Shot {
     set: DesktopLyricDto,
     accent: String,
     theme_face: String,
+    /// How far the lyrics are moved, and how large live draws its parts.
+    look: (i32, u16, u16),
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Bar {
@@ -113,6 +115,10 @@ struct Desk {
     playing: bool,
     speed: f32,
     at: (u64, Instant),
+    /// How far the lyrics are moved, in milliseconds.
+    shift: i32,
+    /// Words and bars of live, in per cent.
+    sizes: (u16, u16),
     dpi: i32,
     masks: Vec<Rc<Mask>>,
     faces: scene::Faces,
@@ -193,6 +199,8 @@ pub(super) unsafe fn follow(main: HWND, st: &UiState, snap: &KernelSnapshot) {
         d.record = snap.record.clone();
         d.playing = play.playing && !play.loading;
         d.speed = play.speed_percent as f32 / 100.;
+        d.shift = play.lyric_offset_ms;
+        d.sizes = (snap.options.sing_words, snap.options.sing_band);
         d.at = (play.position_ms.saturating_add_signed(play.lyric_offset_ms as i64), Instant::now());
         if styled {
             d.style();
@@ -244,6 +252,8 @@ unsafe fn create(main: HWND, st: &UiState, snap: &KernelSnapshot) {
         playing: false,
         speed: 1.,
         at: (0, Instant::now()),
+        shift: 0,
+        sizes: (100, 100),
         dpi: st.dpi,
         masks: Vec::new(),
         faces: Default::default(),
@@ -603,6 +613,7 @@ impl Desk {
             set: self.set.clone(),
             accent: self.accent.clone(),
             theme_face: self.theme_face.clone(),
+            look: (self.shift, self.sizes.0, self.sizes.1),
         };
         if self.shot.as_ref() == Some(&shot) {
             return;
@@ -621,6 +632,7 @@ impl Desk {
     /// What the buttons show.
     fn state<'a>(&'a self, record: &'a Option<String>) -> overlay::Now<'a> {
         overlay::Now {
+            shift: self.shift,
             record: record.as_deref(),
             playing: self.playing,
             locked: self.set.locked,
@@ -722,6 +734,8 @@ impl Desk {
                     note: "",
                     title: &self.title,
                     say: &|text| language::say(text).into_owned(),
+                    words: self.sizes.0 as f64 / 100.,
+                    tall: self.sizes.1 as f64 / 100.,
                 };
                 let shade = scene::Shade { sheet, color: shade, unit: u, origin: (origin.0 as f64, origin.1 as f64) };
                 self.board.draw(&mut sing::Pen { g, faces: &mut self.faces, shade: Some(shade) }, &order);
@@ -964,6 +978,7 @@ unsafe fn act(button: Button) {
                 }
             }
         }
+        Button::Time => stage::clock_click(main),
         Button::More => menu(h, main, &kernel),
         Button::Close => send(KernelCommand::DesktopLyric { action: DesktopLyricAction::Show { on: false } }),
     }
@@ -1074,7 +1089,17 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
         // A double click on the caption would fill the screen.
         WM_NCLBUTTONDBLCLK => 0,
         WM_MOUSEWHEEL => {
-            act(if (wparam >> 16) as i16 > 0 { Button::Larger } else { Button::Smaller });
+            let (mut at, up) = (POINT { x: lparam as i16 as i32, y: (lparam >> 16) as i16 as i32 }, (wparam >> 16) as i16 > 0);
+            ScreenToClient(h, &mut at);
+            // Over the clock it moves the lyrics, elsewhere it sets the letters.
+            match with(|d| d.spots.iter().any(|(r, b)| *b == Button::Time && pt_in(r, at.x, at.y)).then(|| d.kernel.clone())).flatten() {
+                Some(kernel) => {
+                    let mut kernel = kernel.lock().unwrap();
+                    let step = kernel.snapshot("Win32").options.lyric_step as i32;
+                    let _ = kernel.execute(KernelCommand::AdjustLyricOffset { delta_ms: if up { step } else { -step }, reset: false, to_ms: None });
+                }
+                None => act(if up { Button::Larger } else { Button::Smaller }),
+            }
             0
         }
         WM_ENTERSIZEMOVE => {

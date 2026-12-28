@@ -37,7 +37,7 @@ portable-net = ["dep:rustls", "dep:webpki-roots"]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [build-dependencies]
