@@ -295,6 +295,14 @@ for f in verify_*.mjs; do node "$f"; done
 - VST3 宿主是单独的程序 `../vst3-host`，用同样的办法编：`cargo zigbuild --manifest-path ../vst3-host/Cargo.toml --target aarch64-apple-darwin --release`，另外要 AppKit、QuartzCore 等的 `.tbd`。它要和播放器放在一起：`LX Music.app/Contents/MacOS/lx-vst3-host`，命令行包里是 `bin/lx-vst3-host`。签名时先签它，再签整个应用。少了它，音效页的 VST3 就用不了。
 - Apple Silicon 只运行有签名的程序。zig 会自动做临时签名，编完后核对过每一页的哈希。没有苹果开发者签名，下载来的文件第一次打开会被系统拦下。
 
+### 在 GitHub 上打包
+
+- `.github/workflows/native.yml`：推送 `native-preview-<序号>` 分支就编译 Windows、macOS、iOS、安卓和 Docker，跑单元测试，全部成功后放进草稿发布 `v0.1.0-native.<序号>`。公开要人来点。
+- 动手前改两处：`crates/lx-contract/src/update.rs` 的 `RELEASE`（要和分支的序号一样，否则单元测试那一步会停），`packaging/number.txt`（就是 `LX_BUILD`，每次加一）。
+- 安装包由 `packaging/pack.py` 装好，里面的说明和许可证也在 `packaging`。依赖变了要重新生成 `THIRD-PARTY-LICENSES.txt`。
+- 安卓包先用临时钥匙打好，再由单独的「Android signature」任务换成正式钥匙，并核对证书和以前的版本一样。正式钥匙在环境 `native-release` 的 Secrets 里，只有 `native-preview-*` 分支能用，编译的任务拿不到。`update.json` 的签名在本地做。
+- 编译器和 SDK 都固定了版本：Rust、llvm-mingw、NDK、Xcode。Mac 程序用 26.4 的 SDK，换新的会改变窗口在系统里的样子，要先试。
+
 ## 容易踩的坑
 
 - macOS：后台程序调用 `activateIgnoringOtherApps:` 会被拒绝，还会把窗口压回浏览器后面，后面再做什么都没用。网页点「打开应用」时只用 `SetFrontProcessWithOptions`。测试时程序要独立启动；从最前面的程序里启动的子进程有特权，结果不算数。

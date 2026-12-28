@@ -22,7 +22,7 @@ try {
   await until(async () => (await get()).scripts.some(s => s.id === id && s.state === 'running'), 10)
   if (!port) {
     const [w, h] = arg('size', '1280x800').split('x')
-    br = spawn(arg('browser', process.env.LX_TEST_BROWSER), ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + join(root, 'b'), '--no-first-run', '--mute-audio', '--autoplay-policy=no-user-gesture-required', `--window-size=${w},${h}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+    br = spawn(arg('browser', process.env.LX_TEST_BROWSER), ['--headless=new', '--use-mock-keychain', '--remote-debugging-port=0', '--user-data-dir=' + join(root, 'b'), '--no-first-run', '--mute-audio', '--autoplay-policy=no-user-gesture-required', `--window-size=${w},${h}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
     let t = ''; br.stderr.on('data', d => t += d); port = await until(() => t.match(/ws:\/\/[^:]+:(\d+)/)?.[1], 20)
   }
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(x => x.type === 'page' && x.webSocketDebuggerUrl), 10)

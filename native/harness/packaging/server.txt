@@ -1,0 +1,7 @@
+LX Music 原生版 0.1.0（预览版）
+
+非官方的个人分支，与 LX Music 原作者无关。播放器本身不提供音频、歌词和封面，代码由 AI 编程助手完成。
+说明、更新记录和问题反馈：https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/tree/main/native/harness
+
+在终端运行 ./lx-harness --headless --web --bind 127.0.0.1:19520，或双击「启动 LX Music.command」，然后在浏览器里打开 http://127.0.0.1:19520 。
+从网上下载的文件会被系统拦下，先在终端运行：xattr -dr com.apple.quarantine "LX Music"

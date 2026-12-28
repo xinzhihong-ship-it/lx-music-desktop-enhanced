@@ -158,16 +158,20 @@ const pluginState = (rec, script) => {
 const MPV = 'audio.mpv-adapter', MPV_VIDEO = 'video.mpv'
 const mpvCmd = (op, more = {}) => sendCmd({ cmd: 'mpv', action: { op, ...more } })
 const askMpv = () => question(`<strong>没有找到 MPV，要现在安装吗？</strong><p class="p-note">${html(snap.mpv.offer)}</p>${ends('下载安装')}`, () => true)
-// The card with what is being downloaded, on every page.
+// New versions: the user has them or not. An answer counts for the versions that are new now.
+const offerEnds = id => id === 'plugins' ? `<button class="btn" onclick="marketCmd('later')">这次不更新</button><button class="btn" onclick="marketShow='new';openMarket()">查看</button><button class="btn btn-accent" onclick="marketUpdate()">更新</button>`
+  : id === 'player' ? `<button class="btn" onclick="sendCmd(updateCmd('later'))">这次不更新</button>${snap.update.kind ? `<button class="btn btn-accent" onclick="sendCmd(updateCmd('download'))">更新</button>` : `<a class="btn btn-accent" href="${html(/^https:\/\//.test(snap.update.page) ? snap.update.page : SITE + '/releases')}" target="_blank" rel="noopener">打开发布页</a>`}`
+  : `<button class="btn" onclick="sendCmd(updateCmd('later'))">以后再说</button>${snap.update.kind !== 'android' ? '<button class="btn btn-accent" onclick="updateNow()">重启并更新</button>' : onPhone() && inApp ? `<button class="btn btn-accent" onclick="fetch('/api/window?do=install-update',{method:'POST'})">安装</button>` : ''}`
+// The card with what is being downloaded and what is new, on every page.
 let jobsSmall = false, jobsRun = false
 function drawJobs(jobs = []) {
-  const box = document.getElementById('jobs'), all = jobs.filter(j => j.id !== 'songs' || page !== 'downloads'), small = jobsSmall && all[0]?.state === 'running'
-  jobsRun = jobs.some(j => j.state !== 'failed')
+  const box = document.getElementById('jobs'), all = jobs.filter(j => (j.id !== 'songs' || page !== 'downloads') && (j.id !== 'plugins' || page !== 'plugins' || pluginGroup !== 'market')), small = jobsSmall && all[0]?.state === 'running'
+  jobsRun = jobs.some(j => j.state !== 'failed' && j.state !== 'ask')
   const shape = JSON.stringify([small, ...all.map(j => [j.id, j.state])])
   if (box.dataset.shape !== shape) {
     box.dataset.shape = shape
     const fold = title => `<button class="icon-mini" title="${title}" onclick="jobsSmall=!jobsSmall;drawJobs(snap.jobs)">▾</button>`
-    const ends = j => j.state === 'failed' ? `<button class="btn" onclick="mpvCmd('stop')">关闭</button><button class="btn btn-accent" onclick="mpvCmd('again')">重试</button>`
+    const ends = j => j.state === 'ask' ? offerEnds(j.id) : j.id === 'player' ? `<button class="btn" onclick="sendCmd(updateCmd('cancel'))">取消</button>` : j.state === 'failed' ? `<button class="btn" onclick="mpvCmd('stop')">关闭</button><button class="btn btn-accent" onclick="mpvCmd('again')">重试</button>`
       : j.id === 'mpv' ? `<button class="btn" onclick="mpvCmd('stop')">取消</button>` : `<button class="btn" onclick="setPage('downloads')">查看</button>`
     box.innerHTML = small ? '<button class="job-small" title="显示下载进度" onclick="jobsSmall=false;drawJobs(snap.jobs)"></button>' : all.map((j, i) => `<div class="job ${j.state}" role="status">
       <div class="job-head"><strong></strong>${j.state === 'running' ? '<b></b>' + (i ? '' : fold('收起')) : ''}</div>
@@ -237,10 +241,10 @@ const pluginCard = (s, rec, exclusive, tag = '') => {
   const m = rec.manifest, id = html(JSON.stringify(m.id)), script = s.scripts.find(x => x.id === m.id)
   const fits = !m.platforms?.length || m.platforms.includes(s.system) || m.platforms.includes('web'), on = fits && (rec.active || rec.enabled)
   const label = !fits ? '仅 ' + m.platforms.map(x => ({ windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android', ios: 'iOS' })[x]).filter(Boolean).join('、') : on && rec.asks.length ? '允许…' : exclusive ? (rec.active ? '使用中' : '使用') : on ? '已启用' : '启用'
-  const official = rec.built_in, badge = rec.is_overridden ? '已修改' : official ? '' : '自定义', [note, bad] = pluginState(rec, script)
+  const official = rec.built_in, badge = rec.is_overridden ? '已修改' : official ? '' : '自定义', [note, bad] = pluginState(rec, script), fresh = !official && snap.market.items.find(p => p.id === m.id && p.update && !p.too_old)
   return `<div class="p-card ${exclusive && on ? 'on' : ''}" oncontextmenu="event.preventDefault();pluginMenu(${id})"><div class="p-head"><strong>${html(m.name)}</strong>${badge ? `<span class="p-badge">${badge}</span>` : ''}${tag}</div>
-    <p>${html(m.description)}</p>${tag && m.author ? `<small>作者：<span data-raw>${html(m.author)}</span></small>` : ''}<small${bad ? ' class="bad"' : ''}>${html(note)}</small>
-    <div class="p-do"><button class="btn ${on ? 'btn-accent' : ''}" ${fits ? '' : 'disabled'} onclick="usePlugin(${id})">${label}</button><button class="btn" onclick="editPluginById(${id})">${m.config?.script_file ? '编辑脚本' : '编辑'}</button>${script?.actions.length ? `<button class="btn" onclick="pluginAct(${id},${html(JSON.stringify(script.actions[0]))})">${html(script.actions[0])}</button>` : ''}<button class="icon-mini" title="更多" aria-label="更多" onclick="pluginMenu(${id})">${ICONS.more}</button></div></div>`
+    <p>${html(m.description)}</p>${tag && m.author ? `<small>作者：<span data-raw>${html(m.author)}</span></small>` : ''}<small${bad ? ' class="bad"' : ''}>${html(note)}</small>${fresh ? `<small data-raw>${html(fresh.installed)} → ${html(fresh.version)}</small>` : ''}
+    <div class="p-do">${fresh ? snap.market.busy === m.id ? `<button class="btn" onclick="marketCmd('cancel')">取消</button>` : `<button class="btn btn-accent" onclick="marketInstall(${id})">更新</button>` : ''}<button class="btn ${on ? 'btn-accent' : ''}" ${fits ? '' : 'disabled'} onclick="usePlugin(${id})">${label}</button><button class="btn" onclick="editPluginById(${id})">${m.config?.script_file ? '编辑脚本' : '编辑'}</button>${script?.actions.length ? `<button class="btn" onclick="pluginAct(${id},${html(JSON.stringify(script.actions[0]))})">${html(script.actions[0])}</button>` : ''}<button class="icon-mini" title="更多" aria-label="更多" onclick="pluginMenu(${id})">${ICONS.more}</button></div></div>`
 }
 function pluginMenu(id) {
   const rec = snap.plugins.find(p => p.manifest.id === id), script = snap.scripts.find(x => x.id === id), items = []
@@ -946,9 +950,7 @@ async function lyricsFrom(file) {
   sendCmd(finderAct('write', { text, file: file.name }))
 }
 function finderFile() {
-  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.txt' })
-  input.onchange = () => lyricsFrom(input.files[0])
-  input.click()
+  chooseFile('.lrc,.txt', lyricsFrom)
 }
 // A lyric file dropped on the lyrics belongs to the playing song.
 document.addEventListener('dragover', e => { if (page === 'lyrics' && [...e.dataTransfer.items].some(i => i.kind === 'file')) e.preventDefault() })
@@ -1321,14 +1323,11 @@ function moveIn() {
   box.showModal()
 }
 function loadList() {
-  const input = document.createElement('input')
-  input.type = 'file'; input.accept = '.lxmc,.json'
-  input.onchange = async() => {
-    const d = await (await fetch('/api/import-list?have=' + have(), { method: 'POST', body: input.files[0] })).json()
+  chooseFile('.lxmc,.json', async file => {
+    const d = await (await fetch('/api/import-list?have=' + have(), { method: 'POST', body: file })).json()
     if (d.snapshot) { ++revision; take(d.snapshot); render() }
     toast(d.ok ? d.message : d.error)
-  }
-  input.click()
+  })
 }
 function listItems(l) {
   if (!l.id.startsWith('native:')) return []
@@ -1550,7 +1549,7 @@ async function pickFont(lyric) {
   find.oninput = show
   list.onclick = e => { const b = e.target.closest('[data-font]'); if (!b) return; chosen = b.dataset.font; list.querySelectorAll('[data-font]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b) }); use(chosen) }
   box.querySelector('[data-end]').onclick = () => box.close()
-  box.querySelector('[data-file]').onclick = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.ttf,.otf,.ttc'; i.onchange = () => { if (i.files[0]) { box.close(); sendFont(i.files[0], lyric) } }; i.click() }
+  box.querySelector('[data-file]').onclick = () => chooseFile('.ttf,.otf,.ttc', file => { box.close(); sendFont(file, lyric) })
   box.onclick = e => { if (e.target === box) box.close() }
   box.onclose = () => box.remove()
   document.body.append(box); box.showModal()
@@ -1726,9 +1725,9 @@ function updateRows(s) {
   }[u.state] || [u.now, check]
   return [
     row('软件更新', act, note), ['found', 'loading', 'ready'].includes(u.state) && u.notes && row('更新内容', '', u.notes.replace(/\n/g, ' · ')),
-    row('有新版本时', choose(s.options.update, u.kind && u.kind !== 'android' ? [['auto', '自动下载，退出时装好'], ['tell', '只提醒'], ['off', '不检查']] : [...(u.kind ? [['auto', '自动下载']] : []), ['tell', '提醒我'], ['off', '不检查']], options(), 'action.settings.update'), '安装包走插件市场的下载线路，国内国外都能下。核对过签名和校验值才会安装'),
-    pluginOn('integration.plugin-market') && row('插件有新版本时', button('检查', { cmd: 'market', action: { op: 'check' } }) + choose(s.options.plugin_update, PLUGIN_NEWS, options(), 'action.settings.plugin_update'), '每 12 小时在插件市场查一次。新版本要更多权限时，总会先问你'),
-    pluginOn('source.lx-sandbox') && row('音源有新版本时', button('检查', { cmd: 'sources', action: { op: 'check' } }) + choose(s.options.source_update, PLUGIN_NEWS, options(), 'action.settings.source_update'), '每 12 小时到导入音源的网址查一次。音源的服务器说脚本太旧时，马上查'),
+    row('有新版本时', choose(s.options.update, u.kind && u.kind !== 'android' ? [['auto', '自动下载，退出时装好'], ['tell', '先问我'], ['off', '不检查']] : [...(u.kind ? [['auto', '自动下载']] : []), ['tell', '先问我'], ['off', '不检查']], options(), 'action.settings.update'), '安装包走插件市场的下载线路，国内国外都能下。核对过签名和校验值才会安装'),
+    pluginOn('integration.plugin-market') && row('插件有新版本时', button('检查', { cmd: 'market', action: { op: 'check' } }) + choose(s.options.plugin_update, PLUGIN_NEWS, options(), 'action.settings.plugin_update'), '启动时查一次，以后每 3 小时查一次。新版本要更多权限时，总会先问你'),
+    pluginOn('source.lx-sandbox') && row('音源有新版本时', button('检查', { cmd: 'sources', action: { op: 'check' } }) + choose(s.options.source_update, SOURCE_NEWS, options(), 'action.settings.source_update'), '每 12 小时到导入音源的网址查一次。音源的服务器说脚本太旧时，马上查'),
     pluginOn('integration.plugin-market') && row('下载线路', '<button class="btn" onclick="openLines()">管理…</button>', 'GitHub 连不上时换用的镜像站，可以自己添加和测速'),
   ]
 }

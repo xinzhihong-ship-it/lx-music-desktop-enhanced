@@ -1,0 +1,8 @@
+LX Music 原生版 0.1.0（预览版）
+
+非官方的个人分支，与 LX Music 原作者无关。播放器本身不提供音频、歌词和封面，代码由 AI 编程助手完成。
+说明、更新记录和问题反馈：https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/tree/main/native/harness
+
+运行 lx-harness.exe。bin 文件夹里的 lx-vst3-host.exe 用于 VST3 效果器，请和主程序放在一起。
+数据保存在 %APPDATA%\lx-native，删除程序文件夹不会删除它。
+第一次运行时 Windows 可能提示来源不明：点「更多信息 → 仍要运行」。

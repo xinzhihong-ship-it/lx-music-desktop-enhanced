@@ -1,0 +1,17 @@
+# LX Music 原生版（Intel / AMD 处理器的 NAS 或服务器）
+#   docker load -i LX-Music-0.1.0-docker-amd64.tar.gz
+#   docker compose up -d        然后打开 http://主机:19520（车机浏览器打开 http://主机:19520/?car）
+services:
+  lx-music:
+    image: lx-music-native:0.1.0
+    container_name: lx-music
+    restart: unless-stopped
+    ports: ["19520:19520"]
+    volumes:
+      - ./data:/data                 # 歌单、设置、下载、插件
+      # - /volume1/music:/music:ro   # 本地音乐，配合下面的 command
+    # command: ["/music"]            # 启动时导入这个文件夹
+    environment:
+      TZ: Asia/Shanghai
+      # LX_WEB_TOKEN: 换成自己的口令     # 首次打开 http://主机:19520/?token=口令
+      # LX_WEB_HOSTS: music.example.com   # 用域名或反向代理访问时填写

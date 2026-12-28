@@ -328,6 +328,7 @@ mod tests {
         assert_eq!(songs.len(), 2);
         act(r#"{"cmd":"set-volume","volume":0}"#).unwrap();
         // A computer without a sound device cannot play it, but it is chosen.
+        act(r#"{"cmd":"set-auto-skip-on-error","enabled":false}"#).unwrap();
         let _ = play(songs[1]["id"].as_str().unwrap());
         assert_eq!(state(Duration::ZERO, true).unwrap()["song"]["title"], songs[1]["title"]);
         let _ = act(r#"{"cmd":"toggle-play"}"#);

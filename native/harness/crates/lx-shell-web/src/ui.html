@@ -449,7 +449,9 @@
   .job-head, .job-foot { display: flex; align-items: center; gap: 8px; } .job-head strong { flex: 1; font-weight: var(--semi); } .job-head b { color: var(--accent); font-weight: var(--semi); font-variant-numeric: tabular-nums; }
   .job-bar { height: 5px; margin: 9px 0 7px; border-radius: 3px; background: var(--hairline); overflow: hidden; } .job-bar i { display: block; height: 100%; min-width: 5px; border-radius: 3px; background: var(--accent); transition: width .5s linear; }
   .job-foot span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
-  .job.failed strong { color: var(--accent); } .job.failed .job-foot { flex-wrap: wrap; justify-content: flex-end; margin-top: 6px; } .job.failed .job-foot span { flex: 1 0 100%; white-space: normal; line-height: 1.5; }
+  .job.failed strong { color: var(--accent); } .job.ask .job-foot span { -webkit-line-clamp: 2; display: -webkit-box; -webkit-box-orient: vertical; margin-bottom: 5px; } .job.ask .btn { text-decoration: none; }
+  .playing-page ~ .jobs .job.ask, .drive .job.ask { display: none; }
+  .job.failed .job-foot, .job.ask .job-foot { flex-wrap: wrap; justify-content: flex-end; margin-top: 6px; } .job.failed .job-foot span, .job.ask .job-foot span { flex: 1 1 100%; white-space: normal; line-height: 1.5; }
   .job-small { justify-self: end; border: 1px solid var(--hairline); border-radius: 16px; padding: 7px 14px; background: var(--bg-surface); color: var(--accent); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; box-shadow: 0 6px 20px rgba(0,0,0,.25); cursor: pointer; }
   .modal-bg { position: fixed; inset: 0; bottom: var(--keys, 0px); background: rgba(0,0,0,0.5); display: none; place-items: center; z-index: 60; }
   .modal-bg.open { display: grid; grid-template: 100% / 100%; }

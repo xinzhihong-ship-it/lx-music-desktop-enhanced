@@ -153,6 +153,8 @@ pub enum MarketAction {
     Check,
     /// Installs all of them, one after another. One that wants more than before waits for `confirm`.
     UpdateAll,
+    /// Not the versions that are new now. They stay in the market, but nobody is asked about them again.
+    Later,
     /// A package or the file of a single plugin, by address or as a file of this computer.
     Import {
         #[serde(default)]

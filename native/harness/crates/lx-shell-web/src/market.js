@@ -2,7 +2,7 @@
 // installed, to the page that asked for it.
 const marketCmd = (op, args = {}) => sendCmd({ cmd: 'market', action: { op, ...args } })
 const megabytes = n => n < 1024 * 100 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`
-// `marketShow`: all plugins, those that are here, or those that are not.
+// `marketShow`: all plugins, those that have a new version, those that are here, or those that are not.
 let marketMine = false, marketAsked = false, marketLines = false, marketShow = 'all'
 let marketOrder = 'default'
 const marketOrders = [['default', '默认排序'], ['downloads_7d', '近 7 天热门'], ['downloads', '累计下载'], ['updated', '最近更新'], ['name', '名称']]
@@ -30,7 +30,7 @@ const marketInstall = async id => { marketMine = true; const r = await marketCmd
 // One that wants more than before is asked about on this page.
 const marketUpdate = async () => { marketMine = true; const r = await marketCmd('update-all'); if (!r.ok) marketMine = false }
 const marketGone = p => sure(`删除「${p.name}」？文件会移到插件目录的 .removed 文件夹。`).then(yes => yes && sendCmd({ cmd: 'remove-user-plugin', plugin_id: p.id }))
-const PLUGIN_NEWS = [['auto', '自动更新'], ['tell', '只提醒'], ['off', '不检查']]
+const PLUGIN_NEWS = [['auto', '自动更新'], ['tell', '先问我'], ['off', '不检查']], SOURCE_NEWS = [['auto', '自动更新'], ['tell', '只提醒'], ['off', '不检查']]
 const marketFind = id => snap.market.items.find(p => p.id === id)
 
 const useLabel = (s, rec) => rec.asks.length && rec.enabled ? '允许…' : s.sidebar_groups.find(g => g.id === groupOf(rec.manifest))?.exclusive ? (rec.active ? '使用中' : '使用') : rec.enabled ? '已启用' : '启用'
@@ -46,7 +46,7 @@ const marketCard = (s, p, rank) => {
   const count = marketCount(p, s.market.local_stats)
   return `<div class="p-card" oncontextmenu="event.preventDefault();marketMenu(${id})"><div class="p-head">${rank ? `<span class="market-rank">#${rank}</span>` : ''}<strong data-raw>${html(p.name)}</strong>${at.length ? '' : `<span class="p-badge">${html(p.kind)}</span>`}${p.update ? '<span class="p-badge new">可更新</span>' : p.installed ? INSTALLED : '<span class="p-badge not">未安装</span>'}</div>
     ${count ? `<small data-raw>${html(count)}</small>` : ''}
-    <p data-raw>${html(p.description)}</p>${p.author ? `<small>作者：<span data-raw>${html(p.author)}</span></small>` : ''}<small>${html(facts)}</small>${p.programs.length && ['android', 'ios'].includes(s.system) ? '<small class="bad">要运行程序，手机和车机上用不了</small>' : ''}
+    ${marketShow === 'new' && p.news ? `<p><span>更新内容</span>：<span data-raw>${html(p.news)}</span></p>` : `<p data-raw>${html(p.description)}</p>`}${p.author ? `<small>作者：<span data-raw>${html(p.author)}</span></small>` : ''}<small>${html(facts)}</small>${p.programs.length && ['android', 'ios'].includes(s.system) ? '<small class="bad">要运行程序，手机和车机上用不了</small>' : ''}
     ${at.length ? `<div class="p-in"><span>所在分类</span>${at.map(g => `<button class="p-badge" title="打开这个分类" ${g.own ? 'data-raw' : ''} onclick="setGroup(${html(JSON.stringify(g.id))})">${html(g.label)}</button>`).join('')}<button class="p-move" onclick="moveMenu(${id})">移动到…</button></div>` : ''}
     <div class="p-do">${does}<button class="btn" onclick="marketAbout(${id})">详情</button><button class="icon-mini" title="更多" aria-label="更多" onclick="marketMenu(${id})">${ICONS.more}</button></div></div>`
 }
@@ -83,30 +83,31 @@ const marketPage = s => {
   const has = all => all.join(' ').toLowerCase().includes(words), kinds = Object.fromEntries(s.sidebar_groups.map(g => [g.id, g])), offered = new Set(m.items.map(p => p.id))
   // What the market offers, and everything else that is here: what came with the player, and what the user made or brought.
   const items = m.items.filter(p => has([p.name, p.description, p.author, p.id, p.kind])).sort(marketCompare)
-  const community = items.filter(p => marketShow === 'all' || !p.installed === (marketShow === 'not'))
+  const community = items.filter(p => marketShow === 'new' ? p.update : marketShow === 'all' || !p.installed === (marketShow === 'not'))
+  const news = items.filter(p => p.update).length
   const ranked = marketOrder === 'downloads' || marketOrder === 'downloads_7d'
   const others = s.plugins.filter(r => !offered.has(r.manifest.id) && has([r.manifest.name, r.manifest.description, r.manifest.author, r.manifest.id, kinds[groupOf(r.manifest)]?.label])).sort((a, b) => a.built_in - b.built_in)
   const away = s.uninstalled.filter(r => has([r.manifest.name, r.manifest.description, r.manifest.author, r.manifest.id, kinds[groupOf(r.manifest)]?.label]))
   if (marketOrder === 'name') for (const list of [others, away]) list.sort((a, b) => marketCompare(a.manifest, b.manifest))
   const here = items.filter(p => p.installed).length + others.length, not = items.length - here + others.length + away.length
-  const local = built => marketShow === 'not' ? [] : others.filter(r => r.built_in === built).map(r => pluginCard(s, r, kinds[groupOf(r.manifest)]?.exclusive, INSTALLED))
+  const local = built => ['not', 'new'].includes(marketShow) ? [] : others.filter(r => r.built_in === built).map(r => pluginCard(s, r, kinds[groupOf(r.manifest)]?.exclusive, INSTALLED))
   const shown = [
-    ['社区插件', '由用户制作和提交，审核后上架', community.map((p, i) => marketCard(s, p, ranked && p[marketOrder] > 0 ? i + 1 : 0))],
+    [marketShow === 'new' ? '有新版本' : '社区插件', marketShow === 'new' ? '可以单独更新，也可以全部更新' : '由用户制作和提交，审核后上架', community.map((p, i) => marketCard(s, p, ranked && p[marketOrder] > 0 ? i + 1 : 0))],
     ['我的插件', '自己新建或导入的，只在这台设备上', local(false)],
-    ['官方插件', '随播放器提供，跟着播放器一起更新，可以卸载和装回', [...marketShow === 'here' ? [] : away.map(r => awayCard(r, kinds[groupOf(r.manifest)]?.label)), ...local(true)]],
+    ['官方插件', '随播放器提供，跟着播放器一起更新，可以卸载和装回', [...['here', 'new'].includes(marketShow) ? [] : away.map(r => awayCard(r, kinds[groupOf(r.manifest)]?.label)), ...local(true)]],
   ].filter(part => part[2].length)
   const stats = !ranked ? '' : (m.local_stats ? '本机统计 · 仅计通过校验的社区插件下载，含更新' : '市场统计 · 仅统计社区插件') + (community.some(p => p[marketOrder] > 0) ? '' : ' · 暂无可排名的下载记录')
-  const tabs = `<div class="market-tools"><div class="seg market-seg" aria-label="安装情况">${[['all', '全部', here + not], ['here', '已安装', here], ['not', '未安装', not]].map(([id, label, n]) => `<button class="${id === marketShow ? 'on' : ''}" onclick="marketShow='${id}';render()"><span>${label}</span> <small data-raw>${n}</small></button>`).join('')}</div>
+  const tabs = `<div class="market-tools"><div class="seg market-seg" aria-label="安装情况">${[['all', '全部', here + not], ...news || marketShow === 'new' ? [['new', '可更新', news]] : [], ['here', '已安装', here], ['not', '未安装', not]].map(([id, label, n]) => `<button class="${id === marketShow ? 'on' : ''}" onclick="marketShow='${id}';render()"><span>${label}</span> <small data-raw>${n}</small></button>`).join('')}</div>
     <select class="btn" aria-label="插件排序" onchange="marketOrder=this.value;render()">${marketOrders.map(([key, text]) => `<option value="${key}" ${marketOrder === key ? 'selected' : ''}>${text}</option>`).join('')}</select></div>${stats ? `<p class="p-note">${stats}</p>` : ''}`
   const actions = `<button class="btn btn-accent" onclick="marketImport()">导入…</button>${on ? `<button class="btn" ${m.state === 'loading' ? 'disabled' : ''} onclick="marketCmd('check')">${m.state === 'loading' ? '正在检查…' : '检查更新'}</button><button class="btn" title="下载插件走哪条线路" onclick="openLines()">线路${m.by ? `：<span ${m.lines.some(l => l.name === m.by && !l.own) ? '' : 'data-raw'}>${html(m.by)}</span>` : ''}</button><button class="btn" title="更多" onclick="marketMore()">更多</button>` : ''}`
   const waits = m.waiting && !marketMine ? `<div class="set-card"><div class="set-row"><span data-raw>${html(m.waiting.plugins.map(p => p.name).join('、'))}</span><button class="btn btn-accent" onclick="marketMine=true;marketAsk()">查看并安装…</button></div></div>` : ''
   const link = m.busy && !marketFind(m.busy) ? `<div class="set-card"><div class="set-row"><span>正在下载插件…</span><button class="btn" onclick="marketCmd('cancel')">取消</button></div></div>` : ''
   const fresh = m.updating ? `<div class="set-card"><div class="set-row"><span>正在更新插件，还剩 ${m.updating} 个</span><button class="btn" onclick="marketCmd('cancel')">取消</button></div></div>`
-    : m.updates && m.state === 'ready' ? `<div class="set-card"><div class="set-row"><span>${m.updates} 个插件有新版本</span><button class="btn btn-accent" onclick="marketUpdate()">全部更新</button></div></div>` : ''
+    : m.updates && m.state === 'ready' ? `<div class="set-card"><div class="set-row"><span>${m.updates} 个插件有新版本</span><span class="p-actions">${marketShow === 'new' ? '' : `<button class="btn" onclick="marketShow='new';render()">查看</button>`}<button class="btn btn-accent" onclick="marketUpdate()">全部更新</button></span></div></div>` : ''
   let body = ''
   if (!on) body = disabled('插件市场', 'integration.plugin-market')
   else if (m.state === 'failed') body = `<div class="set-card"><div class="set-row"><span>${m.address ? '连不上这个插件市场' : '插件市场还没有开放，或者暂时连不上'}</span><span class="p-actions"><button class="btn" onclick="openLines()">换线路…</button><button class="btn btn-accent" onclick="marketCmd('refresh')">重试</button></span></div><p class="p-note" style="margin:0 0 10px">${html(m.error)}</p></div>`
-  else if (m.state === 'ready') body = shown.length ? '' : `<p class="p-note">${words ? '没有找到这样的插件' : '市场里的插件都已经安装了'}</p>`
+  else if (m.state === 'ready') body = shown.length ? '' : `<p class="p-note">${words ? '没有找到这样的插件' : marketShow === 'new' ? '插件都是最新的' : '市场里的插件都已经安装了'}</p>`
   else body = '<p class="p-note">正在读取插件市场…</p>'
   return `<div class="page-h1"><span>${html(m.name)}</span><span class="p-actions">${actions}</span></div>
     <p class="p-note" style="margin:-4px 0 16px">安装前会写明插件访问哪些网站、要不要运行程序。脚本运行在播放器的沙盒里，接触不到文件和系统；要运行程序的，由你决定允不允许</p>${waits}${link}${on ? fresh : ''}${on ? tabs : ''}${body}${on && shown.length ? shown.map(([name, note, cards]) => `<div class="market-part"><strong>${name}</strong><small data-raw>${cards.length}</small><span>${note}</span></div><div class="p-grid">${cards.join('')}</div>`).join('') : ''}`
@@ -151,15 +152,10 @@ function marketMore() {
 /** The category of the user that what comes from a file is put into, and the plugins there were before. */
 let fileInto = null
 function pluginFile(group = '') {
-  const input = document.createElement('input')
-  input.type = 'file'
-  if (!onPhone()) input.accept = '.lxplugin,.zip,.json,.js'
-  input.onchange = () => {
-    if (!input.files[0]) return
+  chooseFile(onPhone() ? '' : '.lxplugin,.zip,.json,.js', file => {
     fileInto = snap.sidebar_groups.some(g => g.own && g.id === group) ? { group, before: new Set(snap.plugins.map(p => p.manifest.id)), named: [] } : null
-    marketFile(input.files[0])
-  }
-  input.click()
+    marketFile(file)
+  })
 }
 async function putInto() {
   const to = fileInto
@@ -183,7 +179,7 @@ function marketImport() {
 }
 async function marketFile(file) {
   marketMine = true
-  const d = await (await fetch(`/api/upload-plugin?name=${encodeURIComponent(file.name)}&have=${have()}`, { method: 'POST', body: file })).json().catch(() => ({ ok: false, error: '文件太大或无法读取' }))
+  const d = await fetch(`/api/upload-plugin?name=${encodeURIComponent(file.name)}&have=${have()}`, { method: 'POST', body: file }).then(r => r.json()).catch(() => ({ ok: false, error: '文件太大或无法读取' }))
   // A source that is only a script is there at once.
   if (!d.ok || !d.snapshot?.market.waiting) { marketMine = false; toast(d.ok ? d.message : d.error) }
   if (d.snapshot) { ++revision; take(d.snapshot); render() }

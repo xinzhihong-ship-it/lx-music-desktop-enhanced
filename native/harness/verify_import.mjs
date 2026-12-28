@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -24,7 +24,7 @@ try {
   const command = async (cmd, args = {}) => { const r = await (await fetch(web + '/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd, ...args }) })).json(); assert.equal(r.ok, true, r.error) }
   await command('category', { action: { op: 'new', name: '常用', plugins: [] } })
   const port = 22000 + Math.floor(Math.random() * 20000)
-  view = spawn(browser, ['--headless', '--disable-gpu', '--no-sandbox', '--mute-audio', '--remote-debugging-port=' + port, '--user-data-dir=' + join(root, 'browser'), '--no-first-run', '--window-size=1280,800', web], { stdio: 'ignore' })
+  view = spawn(browser, ['--headless', '--use-mock-keychain', '--disable-gpu', '--no-sandbox', '--mute-audio', '--remote-debugging-port=' + port, '--user-data-dir=' + join(root, 'browser'), '--no-first-run', '--window-size=1280,800', web], { stdio: 'ignore' })
   let page
   for (let i = 0; i < 100 && !page; i++) { await sleep(150); page = await fetch(`http://127.0.0.1:${port}/json`).then(r => r.json()).then(l => l.find(x => x.type === 'page' && x.url.startsWith(web))).catch(() => null) }
   const ws = new WebSocket(page.webSocketDebuggerUrl), waits = new Map(); await once(ws, 'open')
@@ -33,6 +33,19 @@ try {
   const js = async code => { const r = await new Promise(ok => { waits.set(++n, ok); ws.send(JSON.stringify({ id: n, method: 'Runtime.evaluate', params: { expression: `(0, eval)(${JSON.stringify(code)})`, returnByValue: true, awaitPromise: true } })) }); assert.ok(!r.exceptionDetails, r.exceptionDetails?.exception?.description + ' in ' + code); return r.result.value }
   const until = async (what, test) => { for (let i = 0; i < 80; i++) { if (await test()) return; await sleep(100) } assert.fail(`${what}: ${await js('document.querySelector("dialog[open]")?.innerText + " | " + snap.status_message')}`) }
   await until('the page', () => js('typeof snap !== "undefined" && !!snap'))
+  // The browser tidies its memory while the dialog is open: what is chosen then is taken all the same, the first time.
+  const send = (method, params = {}) => new Promise(ok => { waits.set(++n, ok); ws.send(JSON.stringify({ id: n, method, params })) }), file = join(root, 'first.plugin.json')
+  let chooser; ws.addEventListener('message', e => { const m = JSON.parse(e.data); if (m.method === 'Page.fileChooserOpened') chooser = m.params.backendNodeId })
+  await writeFile(file, theme('user.theme.first', '第一次'))
+  await send('Page.enable'); await send('DOM.enable'); await send('Page.setInterceptFileChooserDialog', { enabled: true })
+  await send('Runtime.evaluate', { expression: 'pluginFile()', userGesture: true }); await until('the file dialog', () => chooser)
+  for (let i = 0; i < 2; i++) { await send('HeapProfiler.collectGarbage'); await sleep(200) }
+  assert.ok(await send('DOM.setFileInputFiles', { files: [file], backendNodeId: chooser }), 'the field for the file is gone')
+  await until('the first choice is asked about', () => js(`!!document.querySelector('dialog[open]')?.innerText.includes('第一次')`))
+  await js(`document.querySelector('dialog[open]').close('')`); await until('the question is gone', async () => !(await state()).market.waiting)
+  await send('Page.setInterceptFileChooserDialog', { enabled: false })
+  console.log('the first choice counts')
+
   // The page opens the file dialog of the system by a click on an input. Here the file is there at once.
   await js(`HTMLInputElement.prototype.click = function () { const d = new DataTransfer(); d.items.add(new File([testFile[1]], testFile[0])); this.files = d.files; this.onchange() }`)
   const press = text => js(`(() => { const b = [...document.querySelectorAll('.page-h1 button, dialog[open] button')].filter(b => b.offsetParent && b.textContent.trim() === ${JSON.stringify(text)}).pop(); if (b) b.click(); return !!b })()`)

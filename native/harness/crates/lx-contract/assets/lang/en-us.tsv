@@ -3414,11 +3414,20 @@ GH-Proxy 备用	GH-Proxy backup
 没有更新{}	Not updated: {}
 自动更新	Update automatically
 正在更新插件，还剩 {} 个	Updating plugins, {} left
+先问我	Ask me
+这次不更新	Not this time
+以后再说	Later
+重启就能用，播放会停几秒	Restart to use it. Playing stops for a few seconds
+退出时自动装上，也可以现在重启	Installed when you quit, or restart now
+点「安装」换上新版本	Choose Install to use the new version
+{} 可以更新了	{} is available
+「{}」有新版本 {}	New version of {}: {}
+可以单独更新，也可以全部更新	Update them one by one or all at once
 {} 个插件有新版本	{} plugins have a new version
 全部更新	Update all
 插件有新版本时…	When a plugin has a new version…
 插件有新版本时	When a plugin has a new version
-每 12 小时在插件市场查一次。新版本要更多权限时，总会先问你	The market is asked every 12 hours. You are always asked first when a new version wants more permissions
+启动时查一次，以后每 3 小时查一次。新版本要更多权限时，总会先问你	The market is asked at the start and every 3 hours. You are always asked first when a new version wants more permissions
 {} 个更新	{} updates
 没有加载成功	Could not be loaded
 平台没有接受这次请求（HTTP {}），请稍后再试	The platform refused this request (HTTP {}). Try again later

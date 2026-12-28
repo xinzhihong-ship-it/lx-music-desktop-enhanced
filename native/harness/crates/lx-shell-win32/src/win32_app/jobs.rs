@@ -1,14 +1,14 @@
-//! The card with what is being downloaded, in the corner of every page.
+//! The card with what is being downloaded and what is new, in the corner of every page.
 use super::kit::*;
 use super::*;
-use lx_contract::{JobDto, MpvAction};
+use lx_contract::{JobDto, MarketAction, MpvAction, UpdateAction};
 
 const WIDTH: i32 = 312;
 
 pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, stage: RECT, lift: i32) {
     // The page of the downloads tells more about them.
     let page = p.st.page.clone();
-    let all: Vec<&JobDto> = snap.jobs.iter().filter(|j| j.id != "songs" || page != "downloads").collect();
+    let all: Vec<&JobDto> = snap.jobs.iter().filter(|j| (j.id != "songs" || page != "downloads") && (j.id != "plugins" || page != "plugins" || p.st.plugin_group != "market")).collect();
     let Some(first) = all.first() else { return };
     let th = p.th;
     let small = p.st.jobs_small && first.state == "running";
@@ -30,18 +30,18 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, stage: RECT, li
     let mut y = r.top;
     for (i, job) in all.iter().enumerate() {
         let h = height(p, job);
-        one(p, rc(r.left, y, w, h), job, i == 0);
+        one(p, snap, rc(r.left, y, w, h), job, i == 0);
         y += h;
     }
 }
 fn height(p: &Pane, job: &JobDto) -> i32 {
     p.px(match job.state.as_str() {
         "running" => 82,
-        "failed" => 116,
+        "failed" | "ask" => 116,
         _ => 44,
     })
 }
-unsafe fn one(p: &mut Pane, r: RECT, job: &JobDto, first: bool) {
+unsafe fn one(p: &mut Pane, snap: &KernelSnapshot, r: RECT, job: &JobDto, first: bool) {
     let th = p.th;
     let (x, w) = (r.left + p.px(14), r.right - r.left - p.px(28));
     let running = job.state == "running";
@@ -64,15 +64,23 @@ unsafe fn one(p: &mut Pane, r: RECT, job: &JobDto, first: bool) {
             p.fill(bar, 3, Some(track), None);
             let done = (w * i32::from(job.percent.min(100)) / 100).max(p.px(5));
             p.fill(rc(x, bar.top, done, p.px(5)), 3, Some(argb(&th.accent, 255)), None);
-            let (label, action) = if job.id == "mpv" { ("取消", run(MpvAction::Stop)) } else { ("查看", HitAction::SwitchPage("downloads".into())) };
+            let (label, action) = if job.id == "player" { ("取消", HitAction::Run(KernelCommand::Update { action: UpdateAction::Cancel })) } else if job.id == "mpv" { ("取消", run(MpvAction::Stop)) } else { ("查看", HitAction::SwitchPage("downloads".into())) };
             let side = p.chip_width(label);
             p.text(CAPTION, rc(x, r.top + p.px(50), w - side - p.px(6), p.px(22)), &job.detail, &th.text_secondary, LEFT);
             p.button(rc(x + w - side, r.top + p.px(50), side, p.px(24)), label, Tone::Plain, Some(action));
         }
-        "failed" => {
+        "failed" | "ask" => {
             p.text(CAPTION, rc(x, r.top + p.px(33), w, p.px(40)), &job.detail, &th.text_secondary, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
             let mut right = x + w;
-            for (label, tone, action) in [("重试", Tone::Primary, run(MpvAction::Again)), ("关闭", Tone::Plain, run(MpvAction::Stop))] {
+            // New versions: the user has them or not. An answer counts for the versions that are new now.
+            let update = |action| HitAction::Run(KernelCommand::Update { action });
+            let ends = match job.id.as_str() {
+                "plugins" => vec![("更新", Tone::Primary, market::later(market::Do::UpdateAll)), ("查看", Tone::Plain, market::later(market::Do::New)), ("这次不更新", Tone::Plain, HitAction::Run(KernelCommand::Market { action: MarketAction::Later }))],
+                "player" => vec![if snap.update.kind.is_empty() { ("打开发布页", Tone::Primary, HitAction::OpenWebUrl(snap.update.page.clone())) } else { ("更新", Tone::Primary, update(UpdateAction::Download)) }, ("这次不更新", Tone::Plain, update(UpdateAction::Later))],
+                "player-ready" => vec![("重启并更新", Tone::Primary, update(UpdateAction::Install)), ("以后再说", Tone::Plain, update(UpdateAction::Later))],
+                _ => vec![("重试", Tone::Primary, run(MpvAction::Again)), ("关闭", Tone::Plain, run(MpvAction::Stop))],
+            };
+            for (label, tone, action) in ends {
                 let side = p.chip_width(label);
                 right -= side;
                 p.button(rc(right, r.bottom - p.px(36), side, p.px(26)), label, tone, Some(action));

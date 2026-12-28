@@ -1,0 +1,222 @@
+# LX Music 原生版（native/harness）：各平台的安装包，都在 GitHub 上编译
+#   推送到 native-preview-<序号> 分支时运行，打好后放进草稿发布 v0.1.0-native.<序号>，公开要人来点。
+#   安卓的正式钥匙在环境 native-release 的 Secrets 里，只有这种分支、只有「签名」一步拿得到，编译时没有它。
+name: Native
+
+on:
+  push:
+    branches:
+      - 'native-preview-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST: '1.99.1'
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+
+defaults:
+  run:
+    shell: bash
+    working-directory: native/harness
+
+jobs:
+  test:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config ffmpeg
+          rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
+      # The branch says which release this is, and so does the program.
+      - if: startsWith(github.ref_name, 'native-preview-')
+        run: |
+          grep -q "RELEASE: u32 = ${GITHUB_REF_NAME#native-preview-};" crates/lx-contract/src/update.rs
+      - run: cargo test --locked --workspace --lib --bins --no-fail-fast
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      MINGW: llvm-mingw-20261104-ucrt-x86_64
+      MINGW_SHA256: 552191b5754c49a5a20723276a6fc56541ea1922c4c50b7b669022333fc1b40f
+    steps:
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@v6
+      - name: Compiler
+        run: |
+          T=$(cygpath -u "$RUNNER_TEMP")
+          curl -fsSL --retry 5 -o "$T/mingw.zip" "https://github.com/mstorsjo/llvm-mingw/releases/download/20261104/$MINGW.zip"
+          echo "$MINGW_SHA256  $T/mingw.zip" | sha256sum -c
+          7z x -y -bso0 -o"$RUNNER_TEMP" "$RUNNER_TEMP/mingw.zip"
+          # Alone in its folder, so that nothing but this is linked into the program: else it needs libunwind.dll.
+          mkdir -p "$T/unwind" && cp "$T/$MINGW/x86_64-w64-mingw32/lib/libunwind.a" "$T/unwind/"
+          cygpath -w "$T/$MINGW/bin" >> "$GITHUB_PATH"
+          rustup toolchain install "$RUST-x86_64-pc-windows-gnullvm" --profile minimal --force-non-host
+          echo "RUSTUP_TOOLCHAIN=$RUST-x86_64-pc-windows-gnullvm" >> "$GITHUB_ENV"
+          echo "CARGO_BUILD_RUSTFLAGS=-Lnative=$(cygpath -m "$T/unwind") -Clink-arg=-Wl,--exclude-all-symbols --remap-path-prefix $(cygpath -w ~/.cargo)=cargo --remap-path-prefix $(cygpath -w "$PWD")=lx" >> "$GITHUB_ENV"
+      - run: cargo build --locked --release -p lx-harness
+      - run: cargo build --locked --release --manifest-path ../vst3-host/Cargo.toml --target-dir target/vst3
+      - name: Nothing but Windows is needed
+        run: |
+          for f in target/release/lx-harness.exe target/vst3/release/lx-vst3-host.exe; do
+            llvm-objdump -p $f | grep 'DLL Name' | sort -u
+            ! llvm-objdump -p $f | grep -iE 'DLL Name: (libunwind|libc\+\+|libwinpthread|vcruntime)'
+          done
+      - run: python packaging/pack.py windows target/release/lx-harness.exe target/vst3/release/lx-vst3-host.exe out
+      - uses: actions/upload-artifact@v7
+        with: { name: windows, path: native/harness/out/*, if-no-files-found: error, compression-level: 0 }
+
+  mac:
+    name: macOS
+    # Compiled on an Intel Mac for Apple chips: GitHub has few of the others, and a job gives up after 15 minutes.
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+      # The SDK decides how macOS treats the window: a newer one has to be tried first.
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          rustup toolchain install "$RUST" --profile minimal --target aarch64-apple-darwin && rustup default "$RUST"
+          echo "CARGO_BUILD_RUSTFLAGS=--remap-path-prefix $HOME/.cargo=cargo --remap-path-prefix $PWD=lx" >> "$GITHUB_ENV"
+      - run: cargo build --locked --release --target aarch64-apple-darwin -p lx-harness
+      - run: cargo build --locked --release --target aarch64-apple-darwin --manifest-path ../vst3-host/Cargo.toml --target-dir target/vst3
+      - name: Only libraries of the system, from macOS 11 on
+        run: |
+          for f in target/aarch64-apple-darwin/release/lx-harness target/vst3/aarch64-apple-darwin/release/lx-vst3-host; do
+            file $f | grep -q arm64; otool -L $f; vtool -show-build $f; vtool -show-build $f | grep -q 'minos 11.0'
+            ! otool -L $f | tail -n +2 | grep -vE '^\s+(/usr/lib|/System/Library)/'
+          done
+      - run: python3 packaging/pack.py mac target/aarch64-apple-darwin/release/lx-harness target/vst3/aarch64-apple-darwin/release/lx-vst3-host out
+      - uses: actions/upload-artifact@v7
+        with: { name: macos, path: native/harness/out/*, if-no-files-found: error, compression-level: 0 }
+
+  ios:
+    name: iOS
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          rustup toolchain install "$RUST" --profile minimal --target aarch64-apple-ios && rustup default "$RUST"
+          echo "CARGO_BUILD_RUSTFLAGS=--remap-path-prefix $HOME/.cargo=cargo --remap-path-prefix $PWD=lx" >> "$GITHUB_ENV"
+      - run: xcodebuild -project apps/lx-mobile/ios/LXMusic.xcodeproj -target LXMusic -configuration Release -sdk iphoneos SYMROOT="$PWD/target/ios" LX_BUILD="$(cat packaging/number.txt)" CODE_SIGNING_ALLOWED=NO build
+      - run: python3 packaging/pack.py ios "target/ios/Release-iphoneos/LX Music.app" out
+      - uses: actions/upload-artifact@v7
+        with: { name: ios, path: native/harness/out/*, if-no-files-found: error, compression-level: 0 }
+
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Tools of the same versions everywhere
+        run: |
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;30.0.16248370' 'platforms;android-36' 'build-tools;36.1.0' > /dev/null
+          mkdir -p "$RUNNER_TEMP/sdk/build-tools" "$RUNNER_TEMP/sdk/platforms"
+          ln -s "$ANDROID_HOME/build-tools/36.1.0" "$RUNNER_TEMP/sdk/build-tools/"; ln -s "$ANDROID_HOME/platforms/android-36" "$RUNNER_TEMP/sdk/platforms/"
+          rustup toolchain install "$RUST" --profile minimal --target aarch64-linux-android --target armv7-linux-androideabi && rustup default "$RUST"
+          { echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370"; echo "ANDROID_HOME=$RUNNER_TEMP/sdk"; echo "JAVA_HOME=$JAVA_HOME_21_X64"
+            echo "CARGO_BUILD_RUSTFLAGS=--remap-path-prefix $HOME/.cargo=cargo --remap-path-prefix $PWD=lx"; } >> "$GITHUB_ENV"
+      - run: LX_BUILD=$(cat packaging/number.txt) node apps/lx-mobile/android/build.mjs --out out/LX-Music-android-temporary-key.apk
+      - uses: actions/upload-artifact@v7
+        with: { name: android, path: native/harness/out/*.apk, if-no-files-found: error, compression-level: 0 }
+
+  sign:
+    name: Android signature
+    if: startsWith(github.ref_name, 'native-preview-')
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Nothing of others runs in this job: no compiler, no packages, not even the source.
+    environment: native-release
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: android, path: in }
+      - name: The real key instead of the temporary one
+        env:
+          KEY: ${{ secrets.LX_KEYSTORE_BASE64 }}
+          PASS: ${{ secrets.LX_KEYSTORE_PASS }}
+          # The certificate of every release so far. Another one could not be installed over the app people have.
+          CERTIFICATE: f765cd5ab27f233dc5a844df0fd3045d427f22acfe6aec068c45caccf378e314
+        run: |
+          trap 'rm -f "$RUNNER_TEMP/key.p12"' EXIT
+          (umask 077; base64 -d <<< "$KEY" > "$RUNNER_TEMP/key.p12"); unset KEY
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/3[56].* | sort -V | tail -1); mkdir out; apk=$(ls in/*.apk)
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/key.p12" --ks-pass env:PASS --out out/signed.apk "$apk"
+          "$tools/zipalign" -c -P 16 4 out/signed.apk
+          "$tools/apksigner" verify --min-sdk-version 26 --print-certs out/signed.apk | tee certs
+          grep -q "SHA-256 digest: $CERTIFICATE" certs
+          V=$("$tools/aapt2" dump badging out/signed.apk | sed -n "s/.*versionName='\([0-9.]*\).*/\1/p" | head -1)
+          mv out/signed.apk "out/LX-Music-$V-android.apk"; ls -l out
+      - uses: actions/upload-artifact@v7
+        with: { name: android-signed, path: out/*.apk, if-no-files-found: error, compression-level: 0 }
+
+  docker:
+    name: Docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          docker build -t lx-music-native -t "lx-music-native:$V" .
+          mkdir out && docker save "lx-music-native:$V" lx-music-native:latest | gzip -9 > "out/LX-Music-$V-docker-amd64.tar.gz"
+          # The one that names the image that is loaded, not the one that builds it.
+          sed "s/lx-music-native:.*/lx-music-native:$V/" packaging/docker-compose.yml > out/docker-compose.yml
+      - name: It starts and answers
+        run: |
+          # Its data goes somewhere else than into the package.
+          mkdir "$RUNNER_TEMP/try" && cp out/docker-compose.yml "$RUNNER_TEMP/try/" && cd "$RUNNER_TEMP/try"
+          docker compose up -d
+          for i in $(seq 30); do curl -fsS http://127.0.0.1:19520/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:19520/health
+          docker compose logs; docker compose down
+      - uses: actions/upload-artifact@v7
+        with: { name: docker, path: native/harness/out/*, if-no-files-found: error, compression-level: 0 }
+
+  draft:
+    name: Draft release
+    if: startsWith(github.ref_name, 'native-preview-')
+    needs: [test, windows, mac, ios, sign, docker]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with: { path: all }
+      - name: All packages and their sums
+        working-directory: .
+        run: |
+          N=${GITHUB_REF_NAME#native-preview-}; TAG=v0.1.0-native.$N
+          mkdir up; cp all/{windows,macos,ios,android-signed,docker}/* native/harness/packaging/THIRD-PARTY-LICENSES.txt up/
+          (cd up && sha256sum -b -- * > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt . && cat SHA256SUMS.txt)
+          if gh release view "$TAG" --json isDraft --jq .isDraft > state 2>/dev/null; then
+            grep -q true state || { echo "$TAG is public already"; exit 1; }
+          else
+            gh release create "$TAG" --draft --prerelease --target main --title "LX Music 原生版 0.1.0 预览版 $N" --notes "正在准备"
+          fi
+          gh release upload "$TAG" up/* --clobber

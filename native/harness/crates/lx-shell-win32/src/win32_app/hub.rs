@@ -104,6 +104,13 @@ pub(super) unsafe fn card(p: &mut Pane, snap: &KernelSnapshot, rec: &PluginRecor
     let edit = row(p, first.right + p.px(8), p.px(74));
     p.button(edit, if script.is_some() || m.config["script_file"].is_string() { "编辑脚本" } else { "编辑" }, Tone::Plain, Some(HitAction::EditAnyPlugin(m.id.clone())));
     let mut left = edit.right + p.px(8);
+    if let Some(new) = snap.market.items.iter().find(|i| i.item.id == m.id && i.update && !i.too_old) {
+        let busy = snap.market.busy == m.id;
+        let at = row(p, left, p.chip_width(if busy { "取消" } else { "更新" }));
+        let action = if busy { HitAction::Run(KernelCommand::Market { action: lx_contract::MarketAction::Cancel }) } else { market::later(market::Do::Install(new.item.id.clone())) };
+        p.button(at, if busy { "取消" } else { "更新" }, Tone::Primary, Some(action));
+        left = at.right + p.px(8);
+    }
     // One thing the script offers fits here, all of them are in the menu.
     if let Some(name) = script.and_then(|s| s.actions.first()) {
         let room = r.right - p.px(50) - left;

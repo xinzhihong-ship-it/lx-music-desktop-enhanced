@@ -89,7 +89,8 @@ try {
   list = letter(news); await ok(update('check'))
   let u = await until('the news', u => u.state === 'found')
   assert.deepEqual([u.title, u.kind, u.notes, u.page, u.megabytes], ['预览版 900', 'windows-x64', news.notes, news.page, Math.ceil(pack.length / 1e6)])
-  assert.match((await snap()).status_message, /有新版本/)
+  let jobs = (await snap()).jobs; assert.deepEqual(jobs.map(j => [j.id, j.state, j.title]), [['player', 'ask', '预览版 900 可以更新了']], 'the user is asked')
+  await ok(update('later')); assert.deepEqual((await snap()).jobs, [], 'and not again about the same one'); assert.equal((await state()).state, 'found', 'it is still there')
   await sleep(500); assert.equal((await state()).state, 'found', 'it only says so')
 
   // A package of somebody else is not taken, however long it is.
@@ -128,7 +129,7 @@ try {
   await ok(update('cancel')); await until('the end of it', u => u.state === 'found')
   slow = false; server.closeAllConnections()
   await ok(update('download')); await until('the package', u => u.state === 'ready')
-  assert.match((await snap()).status_message, /退出时自动装上/)
+  jobs = (await snap()).jobs; assert.deepEqual([jobs[0]?.id, jobs[0]?.state], ['player-ready', 'ask']); assert.match(jobs[0].detail, /退出时自动装上/)
   assert.equal(await fileSum(exe), sum(program))
   await shell(`Add-Type -Name W -Namespace T -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr p, IntPtr a, string c, string t); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);'
     $all = @(${ours} | ForEach-Object Id); $h = [IntPtr]::Zero
