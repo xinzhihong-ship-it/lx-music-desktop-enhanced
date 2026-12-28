@@ -4,6 +4,7 @@
   python pack.py ios     <LX Music.app> <out folder>"""
 import pathlib, re, shutil, subprocess, sys, tarfile, tempfile, time, zipfile
 
+sys.stdout.reconfigure(encoding='utf-8')
 here = pathlib.Path(__file__).resolve().parent
 harness = here.parent
 version = re.search(r'^version = "([^"]+)"', (harness / 'Cargo.toml').read_text('utf-8'), re.M)[1]

@@ -34,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config ffmpeg
           rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
       # The branch says which release this is, and so does the program.
       - if: startsWith(github.ref_name, 'native-preview-')
@@ -79,7 +79,8 @@ jobs:
 
   mac:
     name: macOS
-    runs-on: macos-26
+    # Compiled on an Intel Mac for Apple chips: GitHub has few of the others, and a job gives up after 15 minutes.
+    runs-on: macos-26-intel
     timeout-minutes: 60
     env:
       MACOSX_DEPLOYMENT_TARGET: '11.0'
@@ -88,17 +89,17 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: |
-          rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
+          rustup toolchain install "$RUST" --profile minimal --target aarch64-apple-darwin && rustup default "$RUST"
           echo "CARGO_BUILD_RUSTFLAGS=--remap-path-prefix $HOME/.cargo=cargo --remap-path-prefix $PWD=lx" >> "$GITHUB_ENV"
-      - run: cargo build --locked --release -p lx-harness
-      - run: cargo build --locked --release --manifest-path ../vst3-host/Cargo.toml --target-dir target/vst3
+      - run: cargo build --locked --release --target aarch64-apple-darwin -p lx-harness
+      - run: cargo build --locked --release --target aarch64-apple-darwin --manifest-path ../vst3-host/Cargo.toml --target-dir target/vst3
       - name: Only libraries of the system, from macOS 11 on
         run: |
-          for f in target/release/lx-harness target/vst3/release/lx-vst3-host; do
+          for f in target/aarch64-apple-darwin/release/lx-harness target/vst3/aarch64-apple-darwin/release/lx-vst3-host; do
             file $f | grep -q arm64; otool -L $f; vtool -show-build $f; vtool -show-build $f | grep -q 'minos 11.0'
             ! otool -L $f | tail -n +2 | grep -vE '^\s+(/usr/lib|/System/Library)/'
           done
-      - run: python3 packaging/pack.py mac target/release/lx-harness target/vst3/release/lx-vst3-host out
+      - run: python3 packaging/pack.py mac target/aarch64-apple-darwin/release/lx-harness target/vst3/aarch64-apple-darwin/release/lx-vst3-host out
       - uses: actions/upload-artifact@v7
         with: { name: macos, path: native/harness/out/*, if-no-files-found: error, compression-level: 0 }
 
@@ -126,7 +127,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Tools of the same versions everywhere
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;30.0.16248370' 'platforms;android-36' 'build-tools;36.1.0' > /dev/null
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;30.0.16248370' 'platforms;android-36' 'build-tools;36.1.0' > /dev/null
           mkdir -p "$RUNNER_TEMP/sdk/build-tools" "$RUNNER_TEMP/sdk/platforms"
           ln -s "$ANDROID_HOME/build-tools/36.1.0" "$RUNNER_TEMP/sdk/build-tools/"; ln -s "$ANDROID_HOME/platforms/android-36" "$RUNNER_TEMP/sdk/platforms/"
           rustup toolchain install "$RUST" --profile minimal --target aarch64-linux-android --target armv7-linux-androideabi && rustup default "$RUST"
