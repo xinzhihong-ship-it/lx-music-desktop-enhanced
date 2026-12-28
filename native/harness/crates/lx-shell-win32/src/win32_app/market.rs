@@ -18,7 +18,7 @@ pub(super) enum Do {
     Lines(bool),
     OpenLines,
     NewLine,
-    /// All plugins, those that are here, or those that are not.
+    /// All plugins, those that are here, those that are not, or those that have a new version.
     Show(u8),
     Order(u8),
     /// Where a plugin is shown.
@@ -32,6 +32,8 @@ pub(super) enum Do {
     Usual,
     Install(String),
     UpdateAll,
+    /// The list of those that have a new version.
+    New,
     /// What to do about new versions.
     News,
     About(String),
@@ -49,7 +51,8 @@ pub(super) enum Do {
     WholeGuide,
     HandIn(String),
 }
-pub(super) const NEWS: [(&str, &str); 3] = [("auto", "自动更新"), ("tell", "只提醒"), ("off", "不检查")];
+pub(super) const NEWS: [(&str, &str); 3] = [("auto", "自动更新"), ("tell", "先问我"), ("off", "不检查")];
+pub(super) const SOURCE_NEWS: [(&str, &str); 3] = [("auto", "自动更新"), ("tell", "只提醒"), ("off", "不检查")];
 pub(super) fn later(what: Do) -> HitAction {
     HitAction::Later(PostAction::Market(what))
 }
@@ -64,6 +67,9 @@ thread_local! {
     static ORDER: Cell<u8> = const { Cell::new(0) };
     static LINES: Cell<bool> = const { Cell::new(false) };
 }
+
+/// What `SHOW` is for those that have a new version.
+const NEW: u8 = 3;
 
 fn size(n: u64) -> String {
     if n < 1024 * 100 { format!("{} KB", (n / 1024).max(1)) } else { format!("{:.1} MB", n as f64 / 1_048_576.0) }
@@ -146,10 +152,15 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, query: &str) {
     let here = items.iter().filter(|i| !i.installed.is_empty()).count() + others.len();
     let all = items.len() + others.len() + away.len();
     let show = SHOW.get();
-    let tabs: Vec<_> = [("全部", all), ("已安装", here), ("未安装", all - here)].iter().zip(0u8..).map(|((label, n), i)| (format!("{} {n}", language::say(label)), show == i, later(Do::Show(i)))).collect();
+    let news = items.iter().filter(|i| i.update).count();
+    let mut tabs = vec![("全部", all, 0), ("已安装", here, 1), ("未安装", all - here, 2)];
+    if news > 0 || show == NEW {
+        tabs.insert(1, ("可更新", news, NEW));
+    }
+    let tabs: Vec<_> = tabs.into_iter().map(|(label, n, i)| (format!("{} {n}", language::say(label)), show == i, later(Do::Show(i)))).collect();
     p.segments(left, p.area.top, &tabs);
     p.area.top += p.px(42);
-    items.retain(|i| show == 0 || i.installed.is_empty() == (show == 2));
+    items.retain(|i| if show == NEW { i.update } else { show == 0 || i.installed.is_empty() == (show == 2) });
     let sorts: Vec<_> = ["默认", "近7天热门", "下载量", "更新", "名称"].into_iter().zip(0u8..).map(|(name, n)| (name.to_string(), order == n, later(Do::Order(n)))).collect();
     p.segments(left, p.area.top, &sorts);
     p.area.top += p.px(38);
@@ -159,10 +170,10 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, query: &str) {
         p.text(CAPTION, rc(left, p.area.top, right - left, p.px(20)), &format!("{source} · {note}"), &th.text_muted, LEFT);
         p.area.top += p.px(24);
     }
-    let (official, own) = if show == 2 { Default::default() } else { (official, own) };
-    let away = if show == 1 { Vec::new() } else { away };
+    let (official, own) = if show == 2 || show == NEW { Default::default() } else { (official, own) };
+    let away = if show == 1 || show == NEW { Vec::new() } else { away };
     let parts = [
-        ("社区插件", "由用户制作和提交，审核后上架", items.len()),
+        if show == NEW { ("有新版本", "可以单独更新，也可以全部更新", items.len()) } else { ("社区插件", "由用户制作和提交，审核后上架", items.len()) },
         ("我的插件", "自己新建或导入的，只在这台设备上", own.len()),
         ("官方插件", "随播放器提供，跟着播放器一起更新，可以卸载和装回", away.len() + official.len()),
     ];
@@ -172,6 +183,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, query: &str) {
             "failed" if m.address.is_empty() => "插件市场还没有开放，或者暂时连不上",
             "failed" => "连不上这个插件市场",
             "ready" if !words.is_empty() => "没有找到这样的插件",
+            "ready" if show == NEW => "插件都是最新的",
             "ready" => "市场里的插件都已经安装了",
             _ => "正在读取插件市场…",
         };
@@ -306,7 +318,8 @@ unsafe fn card(p: &mut Pane, snap: &KernelSnapshot, e: &MarketEntryDto, r: RECT,
     if let Some(g) = place {
         p.hit(tag, HitAction::SwitchPluginGroup(g.id.clone()));
     }
-    p.plain(SMALL, rc(x, r.top + p.px(36), w, p.px(42)), &i.description, &th.text_secondary, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+    let news = Some(&i.news).filter(|n| SHOW.get() == NEW && !n.is_empty()).map(|n| format!("{}：{n}", language::say("更新内容")));
+    p.plain(SMALL, rc(x, r.top + p.px(36), w, p.px(42)), news.as_ref().unwrap_or(&i.description), &th.text_secondary, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
     let version = if e.update { format!("{} → {}", e.installed, i.version) } else { i.version.clone() };
     let count = metric.map(|n| format!("{n} 次下载")).unwrap_or_default();
     let facts = [count, if busy { language::say("正在下载…").into_owned() } else { version }, if i.author.is_empty() { String::new() } else { format!("{}{}", language::say("作者："), i.author) }, size(i.size), i.updated.clone()];
@@ -427,6 +440,10 @@ pub(super) unsafe fn act(h: HWND, what: Do) {
         Do::Install(id) => {
             MINE.set(true);
             run(MarketAction::Install { id });
+        }
+        Do::New => {
+            act(h, Do::Open);
+            act(h, Do::Show(NEW));
         }
         Do::UpdateAll => {
             MINE.set(true);

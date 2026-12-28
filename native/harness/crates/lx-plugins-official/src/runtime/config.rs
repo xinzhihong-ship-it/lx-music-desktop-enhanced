@@ -193,9 +193,9 @@ static MARKET: [Field; 5] = [
     field("lines", Texts, O, "自己加的下载线路，也就是 GitHub 镜像站的地址，例如 https://ghproxy.net。也可以写成带 {url}，或者带 {repo}、{ref} 和 {path} 的样子"),
     field("lines_off", Texts, O, "不用的线路"),
     field("line_first", Text, O, "总是先试的线路。空的时候先试上次连上的"),
-    field("plugin_update", One(&["auto", "tell", "off"]), O, "插件有新版本时：auto 自动更新，要更多权限的仍会先问；tell 只提醒；off 不检查"),
+    field("plugin_update", One(&["auto", "tell", "off"]), O, "插件有新版本时：auto 自动更新，要更多权限的仍会先问；tell 先问用户；off 不检查"),
 ];
-static UPDATE: [Field; 1] = [field("update", One(&["auto", "tell", "off"]), O, "有新版本时：auto 自动下载，退出时装好；tell 只提醒；off 不检查")];
+static UPDATE: [Field; 1] = [field("update", One(&["auto", "tell", "off"]), O, "有新版本时：auto 自动下载，退出时装好；tell 先问用户；off 不检查")];
 static LINKS: [Field; 1] = [field("links", Switch, O, "用这个播放器打开 lxmusic:// 链接")];
 static CAR: [Field; 3] = [
     field("car", One(&["auto", "on", "off"]), O, "开车时用的大字界面。auto 由系统判断是不是车机"),

@@ -3,13 +3,13 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct JobDto {
-    /// `mpv` or `songs`.
+    /// `mpv` or `songs`. `plugins`, `player` and `player-ready` are new versions.
     pub id: String,
     pub title: String,
     /// How much is there, how fast it goes and how long it takes. Or why it failed.
     pub detail: String,
     pub percent: u8,
-    /// `running`, `failed` or `done`.
+    /// `running`, `failed` or `done`. `ask`: the user may have it or not, which the shells offer by `id`.
     pub state: String,
 }
 

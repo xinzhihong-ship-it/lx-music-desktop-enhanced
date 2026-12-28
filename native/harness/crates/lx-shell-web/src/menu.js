@@ -183,6 +183,16 @@ const sure = text => {
   const [, head, note] = text.match(/^([^？]*？)?([^]*)$/), risky = /^(删除|清空|从)/.test(text)
   return question(`<strong>${html(head || note)}</strong>${head && note ? `<p class="p-note">${html(note)}</p>` : ''}${ends(risky ? text.match(/^删除|^清空/)?.[0] || '移除' : '确定', risky)}`, () => true).then(Boolean)
 }
+/** Lets the user choose a file. The field stays in the page for that time: one outside of it goes away when the browser
+    tidies its memory while the chooser is open, and what was chosen is lost without a word. */
+let fileField = null
+function chooseFile(accept, then) {
+  fileField?.remove()
+  const input = fileField = document.createElement('input')
+  input.type = 'file'; input.accept = accept; input.style.display = 'none'
+  input.onchange = () => { const file = input.files[0]; input.remove(); if (file) then(file) }
+  document.body.append(input); input.click()
+}
 const showText = (title, text) => question(`<strong>${html(title)}</strong><pre class="ask-text" data-raw>${html(text)}</pre><div class="pick-end"><button class="btn btn-accent" value="go">好</button></div>`, () => true)
 
 // Folders and files of the computer the player runs on: clicked through, or typed.

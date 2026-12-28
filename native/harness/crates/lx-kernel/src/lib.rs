@@ -162,6 +162,9 @@ struct PluginChoices {
     uninstalled: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     market_downloads: BTreeMap<String, market::Downloads>,
+    /// The new versions the user does not want, by plugin.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    declined: BTreeMap<String, String>,
 }
 
 /// The copy of an official plugin the user edits holds its settings and texts. What the plugin can do
@@ -195,6 +198,7 @@ impl Kernel {
         self.allowed = choices.allowed;
         self.packages = choices.packages;
         self.market.downloads = choices.market_downloads;
+        self.market.declined = choices.declined;
         for id in &choices.uninstalled {
             if self.can_go(id).is_ok() {
                 self.put_away(id);
@@ -223,6 +227,7 @@ impl Kernel {
         let Some(preset)=self.presets.iter().find(|p|p.id==self.active_preset) else {return};
         let mut choices = PluginChoices { preset:self.active_preset.clone(), themes:self.halves.clone(), font:self.system_font.clone(), categories:self.categories.to_vec(), places:self.places.clone(), agreed:self.agreed.clone(), allowed:self.allowed.clone(), packages:self.packages.clone(), uninstalled:self.uninstalled.keys().cloned().collect(), ..Default::default() };
         choices.market_downloads = self.market.downloads.clone();
+        choices.declined = self.market.declined.clone();
         for (id,record) in self.records.iter() {
             if matches!(record.security, SecurityLevel::Blocked(_)) {continue;}
             let exclusive=record.manifest.group.is_exclusive();
@@ -1063,6 +1068,7 @@ impl Kernel {
             // It is in the program already, so the market need not even be on.
             KernelCommand::Market { action: lx_contract::MarketAction::Install { id } } if self.uninstalled.contains_key(&id) => self.install_official(&id),
             KernelCommand::Market { action } => self.change_market(action),
+            KernelCommand::Update { action: lx_contract::UpdateAction::Later } => self.not_this_player(),
             KernelCommand::Category { action } => self.change_categories(action),
             KernelCommand::AllowProgram { plugin_id, allow } => self.allow_program(&plugin_id, allow),
             KernelCommand::RevealPlugin { plugin_id } => self.reveal_plugin(&plugin_id),
@@ -1443,6 +1449,8 @@ impl Kernel {
         });
 
         let market = self.market_dto(&proj.options);
+        let offers = self.offers(&market, &proj.update, &proj.options);
+        let jobs = proj.jobs.into_iter().chain(offers).collect();
         KernelSnapshot {
             app_name: "LX Music".into(),
             version: env!("CARGO_PKG_VERSION").into(),
@@ -1498,7 +1506,7 @@ impl Kernel {
             update: proj.update,
             mpv: proj.mpv,
             market,
-            jobs: proj.jobs,
+            jobs,
             sing: proj.sing,
             record: proj.record,
             scripts: proj.scripts,

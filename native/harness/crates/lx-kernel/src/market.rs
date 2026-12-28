@@ -9,7 +9,8 @@ mod upkeep;
 
 /// The usual market.
 const USUAL: &str = "https://raw.githubusercontent.com/xinzhihong-ship-it/lx-music-plugins/main/index.json";
-const FRESH: Duration = Duration::from_secs(6 * 3600);
+/// How long a list is good for who opens the page. It is small, and GitHub itself keeps it for five minutes.
+const FRESH: Duration = Duration::from_secs(5 * 60);
 /// Settings of a manifest that name a file of the plugin.
 const NAMED: [&str; 3] = ["script_file", "font_file", "picture"];
 
@@ -36,6 +37,7 @@ pub(super) struct Market {
     upkeep: upkeep::Upkeep,
     entries: Memo<(u64, u64, u64), Shared<MarketEntryDto>>,
     pub(super) downloads: BTreeMap<String, Downloads>,
+    pub(super) declined: BTreeMap<String, String>,
 }
 // Counts stay on the device. Retain at most seven UTC day buckets per plugin.
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -212,7 +214,7 @@ impl Kernel {
                 if m.asked == address && (m.state == "loading" || quiet && !old) {
                     return Ok("ok".into());
                 }
-                let ways = self.lines().to(if address.is_empty() { USUAL } else { &address }, &self.market.good);
+                let ways = self.lines().to_list(if address.is_empty() { USUAL } else { &address }, &self.market.good);
                 let urls = ways.iter().map(|w| w.1.clone()).collect();
                 let rt = self.runtime.as_mut().ok_or("运行时未就绪")?;
                 let begun = rt.market_fetch(MarketWant::Index(urls));
@@ -297,6 +299,7 @@ impl Kernel {
             }
             MarketAction::Check => self.check_versions(),
             MarketAction::UpdateAll => self.update_all(),
+            MarketAction::Later => self.not_these(),
             MarketAction::Import { url, path } if path.is_empty() => {
                 let url = url.trim().to_owned();
                 if url.split(['?', '#']).next().is_some_and(is_script) {

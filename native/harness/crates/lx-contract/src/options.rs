@@ -158,7 +158,7 @@ impl Default for OptionsDto {
             plugin_update: "tell".into(),
             // A script is small, and the servers of the authors refuse old ones.
             source_update: "auto".into(),
-            update: if cfg!(any(target_os = "android", target_os = "ios")) { "tell" } else { "auto" }.into(),
+            update: "tell".into(),
             animations: true,
             mpv_path: String::new(),
             mpv_args: vec![],

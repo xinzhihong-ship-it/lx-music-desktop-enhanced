@@ -1899,9 +1899,7 @@ impl CapabilityRuntime for OfficialRuntime {
             }
         }
         let position_ms = self.position_now();
-        if let Some(news) = self.update.poll(gate, &self.options) {
-            self.status_message = Some(news);
-        }
+        self.update.poll(gate, &self.options);
         self.song_key.poll(gate, song_key::Now {
             song: self.current_song.as_ref(),
             // Between two songs the player still reports the last one.

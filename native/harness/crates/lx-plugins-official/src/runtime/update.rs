@@ -18,9 +18,11 @@ use std::{
 
 const LIST: &str = "https://raw.githubusercontent.com/xinzhihong-ship-it/lx-music-plugins/main/update.json";
 const LARGEST: u64 = 256 << 10;
-/// The start has enough to do without this.
-const FIRST: Duration = Duration::from_secs(40);
-const OFTEN: Duration = Duration::from_secs(12 * 3600);
+/// The window is there first.
+const FIRST: Duration = Duration::from_secs(6);
+/// What an older version left behind has time.
+const TIDY: Duration = Duration::from_secs(40);
+const OFTEN: Duration = Duration::from_secs(3 * 3600);
 const AGAIN: Duration = Duration::from_secs(3600);
 
 enum Arrival {
@@ -53,8 +55,6 @@ pub(super) struct Update {
     task: Option<Receiver<Arrival>>,
     stop: Arc<AtomicBool>,
     have: Arc<AtomicU64>,
-    /// The version the user heard of.
-    told: (u32, State),
     tidied: bool,
 }
 impl Update {
@@ -64,7 +64,6 @@ impl Update {
             since: Instant::now(),
             checked: None,
             state: if ready.is_some() { State::Ready } else if error.is_empty() { State::Nothing } else { State::Failed },
-            told: (ready.as_ref().map_or(0, |n| n.release), State::Ready),
             news: ready,
             error,
             by: String::new(),
@@ -76,15 +75,15 @@ impl Update {
             tidied: false,
         }
     }
-    /// What to tell the user.
-    pub fn poll(&mut self, gate: &dyn PluginGate, options: &OptionsDto) -> Option<String> {
+    /// What it finds is offered to the user by the kernel, from `dto`.
+    pub fn poll(&mut self, gate: &dyn PluginGate, options: &OptionsDto) {
         let on = gate.is_plugin_enabled(UPDATER);
         new::at_end(on && options.update == "auto" && self.state == State::Ready);
         if !on {
             self.stop.store(true, Ordering::Release);
-            return None;
+            return;
         }
-        if !self.tidied && self.since.elapsed() > FIRST {
+        if !self.tidied && self.since.elapsed() > TIDY {
             self.tidied = true;
             let _ = std::thread::Builder::new().name("lx-update".into()).spawn(new::tidy);
         }
@@ -94,7 +93,7 @@ impl Update {
         if options.update != "off" && due && self.task.is_none() && self.state != State::Ready {
             self.check(options);
         }
-        let news = self.task.as_ref()?.try_recv().ok()?;
+        let Some(news) = self.task.as_ref().and_then(|t| t.try_recv().ok()) else { return };
         self.task = None;
         match news {
             // Nothing is wrong here, and asking again soon is of no use.
@@ -119,20 +118,6 @@ impl Update {
             Arrival::Package(Err(e)) if e == mirror::STOPPED => self.state = State::Found,
             Arrival::Package(Err(e)) => (self.state, self.error) = (State::Failed, e),
         }
-        self.word(options)
-    }
-    fn word(&mut self, options: &OptionsDto) -> Option<String> {
-        let (title, release) = self.news.as_ref().map(|n| (n.title.clone(), n.release))?;
-        if !matches!(self.state, State::Found | State::Ready) || self.told == (release, self.state) {
-            return None;
-        }
-        self.told = (release, self.state);
-        Some(match self.state {
-            State::Ready if new::kind() == Some("android") => format!("{title} 已经下载好，在设置的「关于」里安装"),
-            State::Ready if options.update == "auto" => format!("{title} 已经下载好，退出时自动装上"),
-            State::Ready => format!("{title} 已经下载好，重启就能用"),
-            _ => format!("有新版本：{title}，在设置的「关于」里更新"),
-        })
     }
     fn learn(&mut self, which: usize, from: &str) {
         if let Some(way) = self.ways.iter().find(|w| w.1 == from) {
@@ -142,7 +127,7 @@ impl Update {
     fn check(&mut self, options: &OptionsDto) {
         let list = std::env::var("LX_UPDATE_LIST").unwrap_or_else(|_| LIST.into());
         self.checked = Some(Instant::now());
-        self.ways = Lines::of(options).to(&list, &self.good[0]);
+        self.ways = Lines::of(options).to_list(&list, &self.good[0]);
         self.error.clear();
         self.stop = Default::default();
         let (urls, stop, (tell, news)) = (self.ways.iter().map(|w| w.1.clone()).collect(), self.stop.clone(), channel());
@@ -198,6 +183,7 @@ impl Update {
                     Ok(None)
                 }
             },
+            UpdateAction::Later => Ok(None),
             UpdateAction::Cancel => {
                 self.stop.store(true, Ordering::Release);
                 Ok(None)

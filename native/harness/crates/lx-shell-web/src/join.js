@@ -96,10 +96,7 @@ const readCode = async picture => {
 }
 const joinBy = text => text.startsWith(JOIN) ? joinTo(text) : toast(say(text ? '这不是播放器的同步二维码' : '图片里没有找到二维码'))
 function scanPicture() {
-  const input = document.createElement('input')
-  input.type = 'file'; input.accept = 'image/*'
-  input.onchange = async () => { if (input.files[0]) joinBy(await readCode(input.files[0])) }
-  input.click()
+  chooseFile('image/*', async file => joinBy(await readCode(file)))
 }
 async function scanJoin() {
   if (!navigator.mediaDevices?.getUserMedia) { toast(say('这个浏览器不能在这里使用相机，请选择二维码的截图')); return scanPicture() }

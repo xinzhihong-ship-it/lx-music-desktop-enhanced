@@ -149,6 +149,13 @@ impl Lines {
         let ways: Vec<_> = on.into_iter().filter_map(|l| Some((l.to_owned(), file.on(l)?))).collect();
         if ways.is_empty() { direct() } else { ways }
     }
+    /// The same for a file that changes, such as a list. The lines below `/gh` keep what they once had for up
+    /// to half a day and answer with that, so they come last unless the user wants one of them first.
+    pub fn to_list(&self, url: &str, good: &str) -> Vec<(String, String)> {
+        let mut ways = self.to(url, good);
+        ways.sort_by_key(|w| w.0.ends_with("/gh") && w.0 != self.first);
+        ways
+    }
 }
 
 #[cfg(test)]
@@ -181,6 +188,18 @@ mod tests {
         assert_eq!(line_name("https://x.example/gh"), "x.example");
     }
 
+    #[test]
+    fn a_list_comes_from_where_it_is_new() {
+        let (raw, old) = ("https://raw.githubusercontent.com/a/b/main/index.json", "https://cdn.jsdelivr.net/gh");
+        let names = |lines: &Lines, good: &str| lines.to_list(raw, good).into_iter().map(|w| w.0).collect::<Vec<_>>();
+        let usual = names(&Lines::default(), old);
+        assert_eq!((usual.len(), usual[0].as_str()), (LINES.len(), GITHUB));
+        let at = usual.iter().position(|l| l.ends_with("/gh")).unwrap();
+        assert!(usual[at..].iter().all(|l| l.ends_with("/gh")), "{usual:?}");
+        assert_eq!(names(&Lines::default(), "https://gh-proxy.com")[0], "https://gh-proxy.com");
+        assert_eq!(names(&Lines { first: old.into(), ..Default::default() }, "")[0], old, "the user has the last word");
+        assert_eq!(Lines::default().to(raw, old)[0].0, old, "a file that stays the same may come from anywhere");
+    }
     #[test]
     fn one_file_on_every_line() {
         let raw = "https://raw.githubusercontent.com/a/b/main/p/c.json";

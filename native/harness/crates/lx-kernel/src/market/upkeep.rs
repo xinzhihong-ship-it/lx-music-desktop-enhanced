@@ -3,9 +3,9 @@
 use super::*;
 use std::collections::{BTreeSet, VecDeque};
 
-/// The start has enough to do without this.
-const FIRST: Duration = Duration::from_secs(60);
-const OFTEN: Duration = Duration::from_secs(12 * 3600);
+/// The window is there first.
+const FIRST: Duration = Duration::from_secs(6);
+const OFTEN: Duration = Duration::from_secs(3 * 3600);
 const AGAIN: Duration = Duration::from_secs(3600);
 /// How long to rest when there is nothing to look for.
 const REST: Duration = Duration::from_secs(300);
@@ -102,14 +102,52 @@ impl Kernel {
         }
         let told = &mut self.market.upkeep.told;
         let unheard = new.iter().filter(|n| told.insert((n.0.clone(), n.1.clone()))).count() > 0;
-        let way = self.update_way();
-        if way == "auto" && unheard {
+        if self.update_way() == "auto" && unheard {
             return self.start_updates(true);
         }
-        if awaited || unheard && way != "off" {
+        // Otherwise the card of `offers` asks.
+        if awaited {
             let names: Vec<String> = new.into_iter().map(|n| n.2).collect();
             self.set_notice(format!("{}有新版本，可以在插件市场更新", listed(&names)));
         }
+    }
+    /// What is new and was not declined yet: every shell asks about it in a corner, over no page.
+    pub(crate) fn offers(&self, market: &MarketDto, player: &lx_contract::UpdateDto, options: &OptionsDto) -> Vec<lx_contract::JobDto> {
+        let ask = |id: &str, title: String, detail: String| lx_contract::JobDto { id: id.into(), title, detail, percent: 0, state: "ask".into() };
+        let known = |id: &str, version: &str| self.market.declined.get(id).is_some_and(|v| v == version);
+        let mut all = Vec::new();
+        match player.state.as_str() {
+            "found" if options.update == "tell" && !known("player", &player.title) => all.push(ask("player", format!("{} 可以更新了", player.title), player.notes.replace('\n', " "))),
+            "loading" if options.update == "tell" => all.push(lx_contract::JobDto { id: "player".into(), title: format!("正在下载 {}", player.title), detail: format!("{} MB", player.megabytes), percent: player.percent, state: "running".into() }),
+            "ready" if !known("player-ready", &player.title) => {
+                let when = if player.kind == "android" { "点「安装」换上新版本" } else if options.update == "auto" { "退出时自动装上，也可以现在重启" } else { "重启就能用，播放会停几秒" };
+                all.push(ask("player-ready", format!("{} 已经下载好", player.title), when.into()));
+            }
+            _ => {}
+        }
+        if options.plugin_update == "tell" && market.state == "ready" && market.updates > 0 && market.updating == 0 && market.busy.is_empty() && market.waiting.is_none() {
+            let new: Vec<_> = market.items.iter().filter(|i| i.update && !i.too_old).collect();
+            if !new.iter().all(|i| known(&i.item.id, &i.item.version)) {
+                all.push(match new[..] {
+                    [one] => ask("plugins", format!("「{}」有新版本 {}", one.item.name, one.item.version), if one.item.news.is_empty() { format!("{} → {}", one.installed, one.item.version) } else { one.item.news.clone() }),
+                    _ => ask("plugins", format!("{} 个插件有新版本", new.len()), new.iter().map(|i| i.item.name.as_str()).collect::<Vec<_>>().join("、")),
+                });
+            }
+        }
+        all
+    }
+    pub(super) fn not_these(&mut self) -> Result<String, String> {
+        let new: Vec<_> = self.new_versions().into_iter().map(|i| (i.id.clone(), i.version.clone())).collect();
+        self.market.declined.extend(new);
+        self.write_choices();
+        Ok("ok".into())
+    }
+    pub(crate) fn not_this_player(&mut self) -> Result<String, String> {
+        let update = self.snapshot("").update;
+        let id = if update.state == "ready" { "player-ready" } else { "player" };
+        self.market.declined.insert(id.into(), update.title);
+        self.write_choices();
+        Ok("ok".into())
     }
     pub(super) fn update_all(&mut self) -> Result<String, String> {
         match self.new_versions().len() {
@@ -156,6 +194,9 @@ impl Kernel {
     fn not_updated(&mut self, name: &str, why: &str) {
         if let Some(b) = &mut self.market.upkeep.batch {
             b.failed.push(format!("「{name}」（{why}）"));
+            // It is tried again when the list comes the next time.
+            let id = b.now.clone();
+            self.market.upkeep.told.retain(|t| t.0 != id);
         }
     }
     /// Something else is fetched instead: the one that was on its way comes after it.
