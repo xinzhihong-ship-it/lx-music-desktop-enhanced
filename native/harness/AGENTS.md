@@ -29,7 +29,7 @@
 - 网页和 Windows 窗口要同步：一边有的，另一边也要有，MCP 也要能操作。
 - `film.js` 所有平台共用，改了就要重测所有平台。改了网页的 JS 或 HTML 后要重新压缩再编译。
 - 「所有平台」是 Windows、Mac、iOS、安卓（包括旧车机的 WebView 58/61）、Linux、网页和 Docker。没测的平台要直接说没测，模拟器测的要说是模拟器。
-- **安装包在 GitHub 上编译**（`.github/workflows/native.yml`），不在本地打。本地只编译调试版和做测试。推送 `native-preview-<序号>` 分支就会打全部平台，放进草稿发布；安卓的正式签名在本地做，密钥不放上 GitHub，除非用户同意。
+- **安装包在 GitHub 上编译**（`.github/workflows/native.yml`），不在本地打。本地只编译调试版和做测试。推送 `native-preview-<序号>` 分支就会打全部平台，放进草稿发布；安卓的正式钥匙经用户同意放在环境 `native-release` 的 Secrets 里，只给签名那一步用；更新清单（`update.json`）的钥匙没有放，签名在本地做。
 - 真实视频用公开授权的片子测（Caminandes，CC BY 3.0）。不接入、不测试伪造设备或解密的来源。
 - 功能改了，同时更新 `CHANGELOG.md`、`HANDOFF.zh-CN.md`，插件接口改了再更新 `PLUGINS.zh-CN.md` 和 MCP 说明。
 
