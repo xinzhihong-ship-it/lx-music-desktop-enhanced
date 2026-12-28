@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 const GITHUB: &str = "https://raw.githubusercontent.com";
+/// Gives files as they are when it is asked for `application/vnd.github.raw+json`.
+pub const GITHUB_API: &str = "https://api.github.com/repos/";
 /// What everybody has, in the order they are asked.
 pub const LINES: [(&str, &str); 7] = [
     ("GitHub 直连", GITHUB),
@@ -154,6 +156,13 @@ impl Lines {
     pub fn to_list(&self, url: &str, good: &str) -> Vec<(String, String)> {
         let mut ways = self.to(url, good);
         ways.sort_by_key(|w| w.0.ends_with("/gh") && w.0 != self.first);
+        // GitHub keeps files for five minutes, its interface for one. It allows sixty questions an hour, so this
+        // is one more way and not the only one.
+        if ways.iter().any(|w| w.0 == GITHUB) {
+            if let Some((repo, branch, path)) = GitFile::of(url).and_then(|f| f.place) {
+                ways.push((GITHUB.into(), format!("{GITHUB_API}{repo}/contents/{path}?ref={branch}")));
+            }
+        }
         ways
     }
 }
@@ -193,9 +202,12 @@ mod tests {
         let (raw, old) = ("https://raw.githubusercontent.com/a/b/main/index.json", "https://cdn.jsdelivr.net/gh");
         let names = |lines: &Lines, good: &str| lines.to_list(raw, good).into_iter().map(|w| w.0).collect::<Vec<_>>();
         let usual = names(&Lines::default(), old);
-        assert_eq!((usual.len(), usual[0].as_str()), (LINES.len(), GITHUB));
+        assert_eq!((usual.len(), usual[0].as_str(), usual[LINES.len()].as_str()), (LINES.len() + 1, GITHUB, GITHUB));
+        assert_eq!(Lines::default().to_list(raw, "").pop().unwrap().1, "https://api.github.com/repos/a/b/contents/index.json?ref=main");
+        assert!(!names(&Lines { off: vec![GITHUB.into()], ..Default::default() }, "").iter().any(|l| l == GITHUB), "switched off is switched off");
+        assert_eq!(Lines::default().to_list("https://a.example/index.json", "").len(), 1);
         let at = usual.iter().position(|l| l.ends_with("/gh")).unwrap();
-        assert!(usual[at..].iter().all(|l| l.ends_with("/gh")), "{usual:?}");
+        assert!(usual[at..LINES.len()].iter().all(|l| l.ends_with("/gh")), "{usual:?}");
         assert_eq!(names(&Lines::default(), "https://gh-proxy.com")[0], "https://gh-proxy.com");
         assert_eq!(names(&Lines { first: old.into(), ..Default::default() }, "")[0], old, "the user has the last word");
         assert_eq!(Lines::default().to(raw, old)[0].0, old, "a file that stays the same may come from anywhere");

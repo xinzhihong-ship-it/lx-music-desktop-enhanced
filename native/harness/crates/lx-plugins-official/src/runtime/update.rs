@@ -1,6 +1,6 @@
 //! Looks for new versions of the player now and then, fetches one by the lines the market uses as well, and has
 //! it ready for the next start. How it takes its place is in `lx_runtime::update`.
-use super::market::first_of;
+use super::market::newest_of;
 use lx_contract::{Lines, OptionsDto, PluginGate, UpdateAction, UpdateDto, RELEASE, UPDATER};
 use lx_runtime::{
     market::fetch,
@@ -132,7 +132,7 @@ impl Update {
         self.stop = Default::default();
         let (urls, stop, (tell, news)) = (self.ways.iter().map(|w| w.1.clone()).collect(), self.stop.clone(), channel());
         let started = std::thread::Builder::new().name("lx-update".into()).spawn(move || {
-            let _ = tell.send(Arrival::News(first_of(urls, move || !stop.load(Ordering::Acquire), |url, go_on| new::read(&fetch(url, LARGEST, go_on)?))));
+            let _ = tell.send(Arrival::News(newest_of(urls, move || !stop.load(Ordering::Acquire), |url, go_on| new::read(&fetch(url, LARGEST, go_on)?), |a, b| a.release > b.release)));
             lx_runtime::pulse::wake();
         });
         self.state = if started.is_ok() { State::Checking } else { State::Failed };

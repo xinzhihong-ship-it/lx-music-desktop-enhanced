@@ -285,7 +285,8 @@ pub(crate) fn catalog_fetch(
     Ok(out)
 }
 pub(crate) fn get_media(url: &str, resume: Option<(u64, &str)>, allow_http: bool) -> Result<Response> {
-    let mut headers = "Accept: */*\r\n".to_owned();
+    let accept = if url.starts_with("https://api.github.com/repos/") { "application/vnd.github.raw+json" } else { "*/*" };
+    let mut headers = format!("Accept: {accept}\r\n");
     if let Some((n, tag)) = resume {
         if tag.is_empty() || tag.len() > 256 || !tag.bytes().all(|c| (32..127).contains(&c)) {
             return Err("无效的续传标记".into());
