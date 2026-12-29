@@ -238,7 +238,7 @@ try {
     await sleep(300)
     await js("listMenu('native:queue'), 1")
     assert.equal(await menus(), 1, 'the menu of a list')
-    assert.equal(await js('document.querySelector(".menu-pane").innerText.trim()'), '待播清单\n还没有歌曲')
+    assert.equal(await js('document.querySelector(".menu-pane").innerText.trim()'), '下一首播放\n还没有歌曲')
     await key('Escape')
     await sleep(250)
     await js("menu('', [['播放', () => {}], null, ['排序', [['按平台', () => {}]]]], { at: { x: 200, y: 200 } }), document.querySelectorAll('.menu button')[1].focus()")

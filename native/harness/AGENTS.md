@@ -2,6 +2,10 @@
 
 动手前先读这里，再读 [HANDOFF.zh-CN.md](HANDOFF.zh-CN.md)（结构和做法）和 [PLUGINS.zh-CN.md](PLUGINS.zh-CN.md)（插件格式）。本机的路径和笔记在 `HANDOFF.local.md`，它不进仓库。
 
+两个做法各有道理、拿不定时，按 [PRINCIPLES.md](PRINCIPLES.md) 选，排在前面的优先。改那个文件要先得到用户同意。
+
+做得好不好按 [GOALS.md](GOALS.md) 量：改动前后用里面的方法各测一次，发布前重测。改目标和护栏也要先得到用户同意。
+
 用户定下新规则时，当场写进这里，不要只留在对话里。
 
 ## 全部是插件

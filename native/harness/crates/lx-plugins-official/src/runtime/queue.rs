@@ -51,7 +51,7 @@ impl OfficialRuntime {
         let title = || {
             let own = self.playback_list.strip_prefix("native:")?;
             let lists = Store::open(self.store_path.as_ref()?).ok()?.lists().ok()?;
-            lists.into_iter().find(|l| l.id == own).map(|l| l.name)
+            lists.into_iter().find(|l| l.id == own).map(|l| store::shown_name(&l.id, l.name))
         };
         let title = title().unwrap_or_else(|| if self.playback_list == "downloads:done" { "已下载的歌曲".into() } else { self.playback_title.clone() });
         let later = self.waiting(gate).iter().map(|s| self.song_to_track(s)).collect();

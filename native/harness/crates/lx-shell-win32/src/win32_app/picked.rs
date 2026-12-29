@@ -62,7 +62,7 @@ impl Picked {
         }
     }
     /// In the order of the list.
-    fn sorted(&self, snap: &KernelSnapshot) -> Vec<String> {
+    pub fn sorted(&self, snap: &KernelSnapshot) -> Vec<String> {
         let all: HashSet<&str> = self.ids.iter().map(String::as_str).collect();
         snap.tracks.iter().filter(|t| all.contains(t.id.as_str())).map(|t| t.id.clone()).collect()
     }
@@ -76,7 +76,7 @@ pub(super) unsafe fn bar(p: &mut Pane, snap: &KernelSnapshot) {
     let count = p.st.picked.ids.len();
     let label = if count == 0 { "点击歌曲来选择".to_string() } else { format!("已选 {count} 首") };
     let own = own_list(snap) || accounts::editable(snap).is_some();
-    let mut buttons: Vec<(&str, &'static str)> = vec![("全选", "all")];
+    let mut buttons: Vec<(&str, &'static str)> = vec![(if count > 0 && count == snap.tracks.len() { "取消全选" } else { "全选" }, "all")];
     if count > 0 {
         buttons.extend([("下一首播放", "queue"), ("添加到…", "add")]);
         if tray::enabled(snap, "integration.downloader") {
@@ -145,7 +145,7 @@ pub(super) unsafe fn act(h: HWND, op: &str) {
         }
         "download" => run_post_action(h, PostAction::DownloadAs(ids)),
         "remove" => {
-            if !remove(h, &snap, ids) {
+            if !remove(h, &snap, ids, true) {
                 return;
             }
         }
@@ -160,10 +160,11 @@ pub(super) unsafe fn act(h: HWND, op: &str) {
     STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() { st.picked.clear() });
     InvalidateRect(h, null(), 0);
 }
-unsafe fn remove(h: HWND, snap: &KernelSnapshot, ids: Vec<String>) -> bool {
+/// `asks`: even about one song.
+unsafe fn remove(h: HWND, snap: &KernelSnapshot, ids: Vec<String>, asks: bool) -> bool {
     let text = match accounts::editable(snap) {
         Some(list) => format!("把 {} 首歌曲从平台歌单「{}」中移除？手机等其他设备上也会一起移除。", ids.len(), list.name),
-        None if ids.len() > 1 => format!("从歌单移除 {} 首歌曲？音乐文件会保留。", ids.len()),
+        None if asks || ids.len() > 1 => format!("从歌单移除 {} 首歌曲？音乐文件会保留。", ids.len()),
         None => String::new(),
     };
     if !text.is_empty() && form::show(h, "移除歌曲", &text, "移除", Vec::new(), &|_| Result::Ok(())).is_none() {
@@ -233,7 +234,12 @@ pub(super) unsafe fn place(h: HWND, track_ids: Vec<String>) {
     };
     let fields = vec![form::Field::new("", now, form::Kind::Text)];
     if let Some(position) = form::show(h, "移到第几位", "", "移动", fields, &check).and_then(|v| v[0].trim().parse().ok()) {
-        tray::act(h, lists(ListsAction::Place { track_ids, position }));
+        // With a filter the number counts the songs that are seen.
+        if snap.playlist_filter.is_empty() {
+            tray::act(h, lists(ListsAction::Place { track_ids, position: Some(position), before: None, after: None }));
+        } else if let Some(command) = reorder::send(&snap, track_ids, position - 1) {
+            tray::act(h, HitAction::Run(command));
+        }
     }
 }
 
@@ -317,7 +323,7 @@ pub(super) fn menu(snap: &KernelSnapshot, ids: Vec<String>) -> Vec<Item> {
 }
 pub(super) unsafe fn remove_songs(h: HWND, ids: Vec<String>) {
     if let Some(snap) = state() {
-        remove(h, &snap, ids);
+        remove(h, &snap, ids, false);
     }
 }
 pub(super) unsafe fn pick(h: HWND, ids: Vec<String>) {

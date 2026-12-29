@@ -203,9 +203,11 @@ impl Update {
         let news = self.news.clone().unwrap_or_default();
         let package = new::kind().and_then(|k| news.files.get(k));
         let size = package.map_or(0, |p| p.size);
+        let kind = new::kind().filter(|_| package.is_some() || self.news.is_none()).unwrap_or_default();
         UpdateDto {
             enabled: true,
-            kind: new::kind().filter(|_| package.is_some() || self.news.is_none()).unwrap_or_default().into(),
+            kind: kind.into(),
+            how: if kind.is_empty() { new::by_hand().into() } else { String::new() },
             now: format!("预览版 {RELEASE}"),
             state: match self.state {
                 State::Nothing => "",

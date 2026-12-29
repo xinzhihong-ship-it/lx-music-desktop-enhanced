@@ -1,7 +1,11 @@
 //! `lxmusic://` links and the start options `-search=` and `-play=`, as the original has them.
 use super::{BgResult, OfficialRuntime};
 use lx_contract::{CapabilityRuntime, KernelCommand, PluginGate};
-use lx_runtime::{catalog, library::Song, store::Store};
+use lx_runtime::{
+    catalog,
+    library::Song,
+    store::{self, Store, QUEUE},
+};
 use serde_json::{json, Value};
 
 pub(super) const ID: &str = "integration.links";
@@ -182,7 +186,10 @@ impl OfficialRuntime {
                 Ok(done)
             }
             Wish::Own { name, play } => {
-                let list = self.build_playlists(gate).into_iter().find(|l| l.name == name).ok_or_else(|| format!("没有名为「{name}」的歌单"))?;
+                let all = self.build_playlists(gate);
+                // Links made before the list of the songs to play next got its new name.
+                let old = || all.iter().find(|l| name == store::QUEUE_ONCE && l.id == format!("native:{QUEUE}"));
+                let list = all.iter().find(|l| l.name == name).or_else(old).cloned().ok_or_else(|| format!("没有名为「{name}」的歌单"))?;
                 self.handle(&KernelCommand::OpenPlaylist { playlist_id: list.id }, gate)?;
                 self.play_shown(play, gate)
             }
@@ -220,7 +227,7 @@ impl OfficialRuntime {
         };
         let done = if later {
             self.store_path.as_ref().ok_or("曲库不可用".to_owned()).and_then(|p| Store::open(p).and_then(|db| db.add("queue", std::slice::from_ref(&song))).map_err(|e| e.to_string()))
-                .map(|_| Some(format!("已加入待播清单：「{}」", song.name)))
+                .map(|_| Some(format!("已加入「下一首播放」：「{}」", song.name)))
         } else {
             self.play_direct_song(song, gate)
         };

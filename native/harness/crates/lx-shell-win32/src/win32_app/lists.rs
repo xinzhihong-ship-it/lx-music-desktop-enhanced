@@ -68,6 +68,28 @@ pub(super) unsafe fn edit(h: HWND, filter: bool) {
     });
 }
 
+/// The sidebar leaves out the songs to play next and those tried while there are none. The library shows them all the same.
+pub(super) fn beside(list: &PlaylistSummary) -> bool {
+    list.count > 0 || !["native:queue", "native:default"].contains(&list.id.as_str())
+}
+/// Asks before a list is emptied: how many songs go, and where else. Nothing for lists of a platform and empty ones.
+pub(super) fn clearing(snap: &KernelSnapshot, id: &str) -> Option<HitAction> {
+    let list = snap.playlists.iter().find(|l| l.id == id && l.count > 0)?;
+    let shared = snap.sync.enabled && snap.sync.role != "off" && snap.sync.kinds.iter().any(|k| k == "list") || snap.cloud.enabled && snap.cloud.auto && !snap.cloud.url.is_empty();
+    let mut text = format!("清空「{}」的 {} 首歌曲？音乐文件会保留。", list.name, list.count);
+    if shared && !["native:history", "native:queue"].contains(&id) {
+        text += "其他设备上也会清空。";
+    }
+    if list.follow {
+        text += "会停止和平台自动同步，平台上的歌单不受影响。";
+    }
+    Some(HitAction::Later(PostAction::Confirm(Box::new(kit::Confirm {
+        title: "清空列表",
+        text,
+        button: "清空",
+        command: KernelCommand::Lists { action: ListsAction::Clear { list_id: id.into() } },
+    }))))
+}
 /// What can be done with a list as a whole.
 fn list_items(snap: &KernelSnapshot, list: &PlaylistSummary) -> Vec<Item> {
     use Item::*;
@@ -77,7 +99,7 @@ fn list_items(snap: &KernelSnapshot, list: &PlaylistSummary) -> Vec<Item> {
     let Some(raw) = list.id.strip_prefix("native:") else { return items };
     if !list.platform.is_empty() {
         items.push(Do(format!("从{}更新", platform_name(&list.platform)), lists(ListsAction::Update { list_id: id() })));
-        items.push(Mark("启动时自动更新".into(), list.follow, lists(ListsAction::Follow { list_id: id(), on: !list.follow })));
+        items.push(Mark("和平台自动同步".into(), list.follow, lists(ListsAction::Follow { list_id: id(), on: !list.follow })));
         if !list.page.is_empty() {
             items.push(Do("在网页中打开".into(), later(PostAction::OpenUrl(list.page.clone()))));
         }
@@ -119,14 +141,8 @@ fn list_items(snap: &KernelSnapshot, list: &PlaylistSummary) -> Vec<Item> {
             button: "删除",
             command: KernelCommand::DeletePlaylist { playlist_id: id() },
         })))));
-    } else if ["history", "queue"].contains(&raw) && list.count > 0 {
-        items.push(Do(format!("清空{}", list.name), later(PostAction::Confirm(Box::new(kit::Confirm {
-            title: "清空列表",
-            text: format!("清空「{}」的 {} 首歌曲？", list.name, list.count),
-            button: "清空",
-            command: KernelCommand::Lists { action: ListsAction::Clear { list_id: id() } },
-        })))));
     }
+    items.extend(clearing(snap, &list.id).map(|ask| Do("清空歌单…".into(), ask)));
     items
 }
 pub(super) unsafe fn menu(h: HWND, id: &str) {
@@ -268,14 +284,31 @@ pub(super) unsafe fn render(mut p: kit::Pane, snap: &KernelSnapshot) {
     let w = p.chip_width(&filter).min(p.px(200));
     let r = rc(more.left - p.px(8) - w, top, w, p.px(28));
     p.button(r, &filter, if snap.playlist_filter.is_empty() { Tone::Plain } else { Tone::Soft }, Some(HitAction::FilterList));
-    let end = if snap.tracks.is_empty() { r.left } else { p.play_all(r.left - p.px(8), top) + p.px(8) };
+    // Choosing stays on the page. Emptying is in the menu too, so it goes when there is no room.
+    let mut end = r.left;
+    let own = snap.active_playlist_id.starts_with("native:") || snap.active_playlist_id.starts_with("doubles:");
+    let play = if snap.tracks.is_empty() { 0 } else { p.chip_width("随机播放") + p.chip_width("▶ 播放全部") + p.px(16) };
+    let pick = if own && !snap.tracks.is_empty() { p.chip_width("选择") + p.px(8) } else { 0 };
+    let words = back.map_or(0, |b| p.chip_width(b.0)) + p.px(190);
+    let clear = clearing(snap, &snap.active_playlist_id).filter(|_| end - play - pick - p.chip_width("清空") - p.px(8) - head.left > words);
+    let choose = (pick > 0).then(|| HitAction::Later(PostAction::PickSongs(vec![])));
+    for (label, action) in [("清空", clear), ("选择", choose)] {
+        if let Some(action) = action {
+            let w = p.chip_width(label);
+            end -= w + p.px(8);
+            p.button(rc(end, top, w, p.px(28)), label, Tone::Plain, Some(action));
+        }
+    }
+    if !snap.tracks.is_empty() {
+        end = p.play_all(end - p.px(8), top) + p.px(8);
+    }
     let mut left = head.left;
     if let Some((label, page)) = back {
         let w = p.chip_width(label);
         p.button(rc(left - p.px(8), top, w, p.px(28)), label, Tone::Quiet, Some(HitAction::SwitchPage(page.into())));
         left += w - p.px(4);
     }
-    let mut count = format!("{} 首", snap.tracks.len());
+    let (mut count, mut trouble) = (format!("{} 首", snap.tracks.len()), String::new());
     if let Some(list) = snap.playlists.iter().find(|l| l.id == snap.active_playlist_id && !l.platform.is_empty()) {
         count += &format!(" · {}", platform_name(&list.platform));
         if list.updating {
@@ -283,12 +316,21 @@ pub(super) unsafe fn render(mut p: kit::Pane, snap: &KernelSnapshot) {
         } else if list.updated > 0 {
             count += &format!(" · {}", since(list.updated));
         }
+        if !list.updating && !list.failed.is_empty() {
+            trouble = format!("上次同步失败：{}", list.failed);
+        }
     }
     let note = language::width(p.dc, p.st.fonts[CAPTION], &count) + p.px(4);
     let room = end - p.px(16) - left;
-    let title = (language::width(p.dc, p.st.fonts[TITLE], &snap.active_playlist_title) + p.px(4)).min(room - note - p.px(10));
+    let title = (language::width(p.dc, p.st.fonts[TITLE], &snap.active_playlist_title) + p.px(4)).min((room - note - p.px(10)).max(p.px(60)));
     p.text(TITLE, rc(left, head.top, title, p.px(34)), &snap.active_playlist_title, &th.text_primary, LEFT);
     p.text(CAPTION, rc(left + title + p.px(10), head.top + p.px(5), note, p.px(26)), &count, &th.text_muted, LEFT);
+    if !trouble.is_empty() {
+        // A line of its own: the reason may be long.
+        let line = rc(p.area.left, p.area.top - p.px(12), p.width(), p.px(20));
+        p.text(CAPTION, line, &trouble, &th.text_secondary, LEFT);
+        p.area.top += p.px(14);
+    }
     tracks::render(p, snap);
 }
 pub(super) unsafe fn library_menu(h: HWND) {

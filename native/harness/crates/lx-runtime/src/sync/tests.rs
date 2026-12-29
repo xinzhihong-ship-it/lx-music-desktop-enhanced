@@ -130,6 +130,80 @@ fn two_devices_from_code_to_reconnect() {
 }
 
 #[test]
+fn emptied_lists_stay_empty_everywhere() {
+    use crate::lists::{Origin, Refreshed};
+    let (a, b) = (Place::new("empty-a"), Place::new("empty-b"));
+    let chart = [song("一"), song("二"), song("三")];
+    let id = a.store().adopt("榜单", &Origin::chart("wy", 7), &chart).unwrap();
+    let own = a.store().name(None, "自建").unwrap();
+    a.add(&own, &["留", "着"]);
+    a.add("favorites", &["爱一", "爱二"]);
+    for place in [&a, &b] {
+        place.add("queue", &["等"]);
+        place.add("history", &["听过"]);
+    }
+    let (server, client) = (a.open(), b.open());
+    let port = free_port();
+    let host = format!("127.0.0.1:{port}");
+    server.serve(true, port).unwrap();
+    wait("server runs", || server.view().running);
+    client.connect(&host, &server.view().code, None).unwrap();
+    wait("the lists are there", || {
+        if server.view().choice.is_some() {
+            server.choose(Some("merge_local_remote")).unwrap();
+        }
+        b.names(&id).len() == 3 && b.names("favorites").len() == 2 && b.names(&own).len() == 2
+    });
+    let kept = (a.names(&own), b.names(&own));
+    for place in [&a, &b] {
+        place.store().set_follow(&id, |f| f.auto = true).unwrap();
+    }
+
+    // One song goes on a. b still follows, and finds out from the platform that somebody took it out.
+    let key = song("二").key();
+    assert_eq!(a.store().take_out(&id, Some(std::slice::from_ref(&key))).unwrap(), (1, true));
+    wait("one song goes on b", || b.names(&id) == ["一", "三"]);
+    let follow = b.store().follows()[&id].clone();
+    assert_eq!((follow.auto, follow.removed), (true, vec![key]));
+    assert_eq!(b.store().refresh(&id, &chart, follow.cut, true).unwrap(), Refreshed::Stopped);
+    assert!(!b.store().follows()[&id].auto);
+    assert_eq!((a.names(&id), b.names(&id)), (vec!["一".to_string(), "三".into()], vec!["一".to_string(), "三".into()]));
+
+    // Gone from the platform itself: a reads it first, b goes on following.
+    for place in [&a, &b] {
+        place.store().set_follow(&id, |f| f.auto = true).unwrap();
+    }
+    let cut = a.store().follows()[&id].cut;
+    assert_eq!(a.store().refresh(&id, &chart[..1], cut, true).unwrap(), Refreshed::Done);
+    wait("the change of the platform reaches b", || b.names(&id) == ["一"]);
+    let cut = b.store().follows()[&id].cut;
+    assert_eq!(b.store().refresh(&id, &chart[..1], cut, true).unwrap(), Refreshed::Done);
+    assert!(b.store().follows()[&id].auto);
+
+    // All of it, while both are connected.
+    a.store().take_out(&id, None).unwrap();
+    wait("emptied on b", || b.names(&id).is_empty());
+
+    // And while b is away. It comes back with its old songs, which stay gone; a copy was made before.
+    client.stop();
+    wait("left", || server.view().devices.iter().all(|d| !d.connected));
+    a.store().take_out("favorites", None).unwrap();
+    drop(client);
+    let client = b.open();
+    wait("emptied after it came back", || b.names("favorites").is_empty());
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(a.names("favorites").is_empty() && b.names("favorites").is_empty() && a.names(&id).is_empty() && b.names(&id).is_empty());
+    assert_eq!((a.names(&own), b.names(&own)), kept);
+    assert!(a.store().lists().unwrap().iter().any(|l| l.id == id) && b.store().lists().unwrap().iter().any(|l| l.id == id));
+    for place in [&a, &b] {
+        assert_eq!((place.names("queue"), place.names("history")), (vec!["等".to_string()], vec!["听过".to_string()]));
+    }
+    let copy = client.view().history[0].clone();
+    client.restore(copy.id).unwrap();
+    wait("the copy brings them back", || sorted(a.names("favorites")) == ["爱一", "爱二"]);
+}
+
+#[test]
 fn a_cancelled_choice_changes_nothing() {
     let (a, b) = (Place::new("server2"), Place::new("client2"));
     a.add("favorites", &["a"]);

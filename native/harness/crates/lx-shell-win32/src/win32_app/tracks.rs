@@ -53,6 +53,8 @@ pub(super) unsafe fn around(mut p: Pane, snap: &KernelSnapshot, head: i32, foot:
     draw(&mut p, start, false);
     let top = start + head;
     let hidden = ((p.area.top - top) / row_h).max(0);
+    let bar = if picking { p.px(picked::BAR) } else { 0 };
+    reorder::begin(&mut p, snap, bar);
     let platform = accounts::editable(snap);
     let removable = platform.is_some() || snap.active_playlist_id.starts_with("native:") || snap.active_playlist_id.starts_with("doubles:");
     for (i, t) in snap.tracks.iter().enumerate().skip(hidden as usize) {
@@ -61,7 +63,9 @@ pub(super) unsafe fn around(mut p: Pane, snap: &KernelSnapshot, head: i32, foot:
             break;
         }
         row(&mut p, snap, t, i, r, removable, platform.map(|l| l.name.as_str()));
+        reorder::row(&mut p, r, &t.id);
     }
+    reorder::finish(&mut p, snap, top, row_h);
     if tail {
         let r = rc(p.area.left, top + count * row_h, p.width(), p.px(40));
         let more = more(&mut p, snap, &r);
@@ -104,7 +108,7 @@ unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT,
     let height = r.bottom - r.top;
     let current = snap.playback.current_track.as_ref().is_some_and(|c| c.id == t.id);
     // Half visible rows count only where they can be seen.
-    let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y) && pt_in(&p.area, x, y));
+    let hover = !p.st.reorder.moving() && p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y) && pt_in(&p.area, x, y));
     let chosen = p.st.picked.has(&t.id);
     if chosen {
         p.fill(r, 12, Some(argb(&th.accent_soft, 255)), None);
@@ -136,7 +140,12 @@ unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT,
     let button = p.px(ACTION);
     let clock = rc(r.right - p.px(56), r.top, p.px(46), height);
     let time = if t.duration_sec > 0 { format!("{}:{:02}", t.duration_sec / 60, t.duration_sec % 60) } else { "–".into() };
-    p.text(CAPTION, clock, &time, &th.text_muted, RIGHT);
+    if hover && p.st.reorder.takes() && !p.g.is_null() {
+        // It can be taken anywhere, this says so.
+        queue::grip(p, rc(clock.right - p.px(32), r.top, p.px(38), height), &th.text_muted);
+    } else {
+        p.text(CAPTION, clock, &time, &th.text_muted, RIGHT);
+    }
 
     // What can be done with the song appears where its quality stood.
     let actions = 4 + i32::from(removable);

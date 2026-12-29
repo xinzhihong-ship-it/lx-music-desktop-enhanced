@@ -24,7 +24,7 @@ pub enum ListsAction {
     },
     /// One song into a list of the library or out of it, whatever is on screen.
     Put { list_id: String, track_id: String, on: bool },
-    /// Out of the list on screen.
+    /// Out of the list on screen, which then no longer follows its platform.
     Remove { track_ids: Vec<String> },
     /// Plays a list from a song on, or from its first, without showing it.
     Play {
@@ -36,8 +36,17 @@ pub enum ListsAction {
     Queue { track_ids: Vec<String> },
     /// Blocks the songs, see the rules of `SetDislikeRules`.
     Dislike { track_ids: Vec<String> },
-    /// Puts songs at a place of the list on screen, counted from 1.
-    Place { track_ids: Vec<String>, position: usize },
+    /// Puts songs elsewhere in the list on screen, which then no longer follows its platform: at a place counted from 1,
+    /// or right before or after another song. Exactly one of the three. A song stays right when a filter hides others.
+    Place {
+        track_ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+    },
     /// `by`: name, artist, album, duration, platform. `order`: up, down, random.
     Sort {
         list_id: String,
@@ -46,7 +55,7 @@ pub enum ListsAction {
         #[serde(default)]
         order: String,
     },
-    /// Empties the songs to play next, or those played last.
+    /// Empties a list of the library. The list itself and the files stay; it no longer follows its platform.
     Clear { list_id: String },
     /// Shows the songs a list seems to hold twice.
     Doubles { list_id: String },
@@ -62,7 +71,7 @@ pub enum ListsAction {
         #[serde(default)]
         list_id: String,
     },
-    /// Update this list at every start.
+    /// Keeps this list like the one of its platform: read again at once, then at every start.
     Follow { list_id: String, on: bool },
     AddFiles { list_id: String, paths: Vec<String> },
     /// One list as `.lxmc` or `.json`.

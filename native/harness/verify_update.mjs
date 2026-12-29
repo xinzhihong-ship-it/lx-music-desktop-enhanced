@@ -88,6 +88,7 @@ try {
   list = letter({ ...news, release: 1 }); await ok(update('check')); await until('nothing new', u => u.state === 'latest')
   list = letter(news); await ok(update('check'))
   let u = await until('the news', u => u.state === 'found')
+  assert.equal(u.how, '', 'it does it by itself')
   assert.deepEqual([u.title, u.kind, u.notes, u.page, u.megabytes], ['预览版 900', 'windows-x64', news.notes, news.page, Math.ceil(pack.length / 1e6)])
   let jobs = (await snap()).jobs; assert.deepEqual(jobs.map(j => [j.id, j.state, j.title]), [['player', 'ask', '预览版 900 可以更新了']], 'the user is asked')
   await ok(update('later')); assert.deepEqual((await snap()).jobs, [], 'and not again about the same one'); assert.equal((await state()).state, 'found', 'it is still there')
@@ -137,6 +138,16 @@ try {
   for (let i = 0; i < 60 && await fileSum(exe).catch(() => '') !== sum(changed); i++) await sleep(250)
   assert.equal(await fileSum(exe), sum(changed), 'the end puts it in place'); await sleep(1500)
   assert.equal(await state().catch(() => null), null, 'nobody asked for another start')
+
+  // Where the player cannot replace itself, the card and the settings say what to do instead of what is new.
+  list = letter({ ...news, title: '预览版 901' }) // the other one was declined
+  const other_data = join(root, 'other'); await mkdir(other_data)
+  spawn(exe, ['--headless', '--web', '--bind', `127.0.0.1:${port}`], { env: { ...env, LX_NATIVE_DATA_DIR: other_data, LX_DOCKER: '1' }, windowsHide: true, stdio: 'ignore' })
+  await until('the start in a container', () => true)
+  await set({ update: 'tell', lines: [line], lines_off: lines.map(l => l.address) })
+  await ok(update('check')); u = await until('the news in a container', u => u.state === 'found')
+  assert.equal(u.kind, ''); assert.match(u.how, /\ndocker load -i .*\ndocker compose up -d\n/); assert.equal((await snap()).jobs[0].detail, u.how)
+  assert.match(await mcp({ op: 'status' }), /docker load -i/); await no(update('download'), /发布页/)
   console.log('update ok')
 } finally {
   child.kill()

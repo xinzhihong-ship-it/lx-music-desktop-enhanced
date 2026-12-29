@@ -242,7 +242,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 ● MCP 就绪	● MCP ready
 ✓ 保持展开	✓ Keep open
 ⠿ 拖动侧边栏	⠿ Drag the sidebar
-「{}」不再自动更新	"{}" is no longer updated at start
+「{}」不再和平台自动同步	"{}" no longer syncs with the platform
 「{}」不能再运行程序	“{}” can no longer run programs
 「{}」中重复的歌曲	Songs "{}" holds twice
 「{}」只能是 true 或 false	“{}” can only be true or false
@@ -656,7 +656,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 只能在运行播放器的电脑上允许	This can only be allowed on the computer that runs the player
 只能在运行播放器的电脑上打开。位置：{}	It can only be opened on the computer that runs the player. Place: {}
 只能按 name、artist、album、duration 或 platform 排序	Sort by name, artist, album, duration or platform
-只能清空最近播放和待播清单	Only history and the queue can be cleared
+只能清空本地歌单	Only lists of your library can be cleared
 只能调整自己歌单里的顺序	Only your own playlists can be reordered
 只能转换本地或已下载的歌曲，请先下载	Only local and downloaded songs can be converted. Download it first
 只读取当前目录中的音乐文件，切换目录后需重新连接。凭据仅在内存中保留，关闭曲库插件即断开。	Only reads music in this folder. The password stays in memory and is forgotten when the plugin is turned off.
@@ -721,7 +721,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 启动方式	When it starts
 启动时全屏显示歌词	Start with full screen lyrics
 启动时加 --web 开启	Turn on with --web at the start
-启动时自动更新	Update at every start
+和平台自动同步	Sync with the platform
 启用	Turn on
 启用 ACRCloud（可识别翻唱与现场版）	Use ACRCloud (also covers and live versions)
 启用前请填写完整的主机、Access Key 和 Access Secret。	Enter host, access key and access secret first.
@@ -775,7 +775,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 在播放器所在电脑出声	Playing on the computer of the player
 在播放栏和歌词页显示内嵌图片、同目录封面或平台专辑图。	Shows covers from files, folders or platforms in the playback bar and on the lyrics page.
 在曲库中打开	Open in the library
-在本机保存收藏、历史、待播清单和自建歌单。	Keeps favorites, history, queue and your playlists on this computer.
+在本机保存收藏、历史、下一首播放和自建歌单。	Keeps favorites, history, the songs to play next and your playlists on this computer.
 在本机记录最近的搜索词，条数可在设置中调整，可清空或关闭。	Remembers recent searches on this computer. Choose how many in Settings.
 在歌曲列表里标出来自哪个平台	Shows in lists which platform a song is from
 在歌曲旁边存一个同名的 .lrc 文件，给不显示内嵌歌词的播放器用	An .lrc file with the same name beside the song, for players that do not show lyrics from inside
@@ -1000,8 +1000,8 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 已删除自建歌单	Playlist deleted
 已删除该条识别记录	Deleted
 已加入下载: {}{}	Downloading: {}{}
-已加入待播清单（下一首优先播放）：{}	Plays next: {}
-已加入待播清单：「{}」	Added to the queue: "{}"
+已加入「下一首播放」：{}	Plays next: {}
+已加入「下一首播放」：「{}」	Plays next: "{}"
 已加载 {} 首远程歌曲	Loaded {} songs
 已加载「{}」（{} 首）	Loaded "{}" ({} songs)
 已卸载/停用	off
@@ -1018,11 +1018,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 已唱颜色	Sung color
 已在 WebDAV 新建歌单备份	Created a backup on WebDAV
 已在下载列表中	Already in the list
-已在待播清单中	Already in the queue
+已在「下一首播放」中	Already set to play next
 已在手机上取消登录	Canceled on the phone
 已在编辑器打开 plugins/{}（保存后自动热重载）	Opened plugins/{} in the editor. It reloads when saved
 已在编辑器打开脚本 plugins/{}（保存后自动热重载）	Opened the script plugins/{} in the editor. It reloads when saved
-已备份原生收藏、待播和自建歌单	Backed up favorites, queue and playlists
+已备份原生收藏、下一首播放和自建歌单	Backed up favorites, the songs to play next and playlists
 已复制「{}」	Copied "{}"
 已复制测试结果	Results copied
 已完成	Done
@@ -1212,8 +1212,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 录音设备没有准备好	The recording device is not ready
 录音设置…	Recording settings…
 录音（仅识别时）	Records while recognizing
-待播 {}	Queue {}
-待播清单	Queue
 微信	WeChat
 微信登录未返回授权码	WeChat returned no code
 微信登录票据交换失败	WeChat did not accept the ticket
@@ -1944,7 +1942,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 每按一次，歌词提前或延后多少毫秒	Milliseconds the lyrics move with one press
 每日推荐	Daily songs
 每日推荐 · {}	Daily songs · {}
-每次启动时会更新「{}」	"{}" is updated at every start
+正在和平台同步「{}」，歌单内容会和平台一致…	Syncing "{}". It becomes the same as on the platform…
 每次移动多少	Step
 每次询问	Always ask
 每行一个参数	One argument per line
@@ -2680,7 +2678,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 这个文件夹里没有原版 LX Music 的数据	This folder has no data of the original LX Music
 这个时间不能作为一段的开头	A part can't begin here
 这个歌单不是从平台收藏的，无法更新	This playlist was not saved from a platform and can't be updated
-这个歌单不是从平台收藏的，无法自动更新	This playlist was not saved from a platform and can't be updated
+这个歌单不是从平台收藏的，无法和平台同步	This playlist was not saved from a platform and can't sync with one
 这个系统没有可以自动安装的 MPV	There is no MPV to install automatically on this system
 这个系统需要 ffmpeg 才能转换为该格式	This system needs ffmpeg for this format
 这个视频服务器不支持跳转	This video server does not support jumping to a position
@@ -3650,3 +3648,32 @@ MPV 视频引擎	MPV video engine
 {} 次下载	{} downloads
 近 7 天 {} 次	{} in 7 days
 累计 {} 次	{} in all
+怎么更新	How to update
+下载新的镜像，放到 docker-compose.yml 旁边，在那里依次运行：	Download the new image into the folder of docker-compose.yml and run there:
+docker load -i 镜像文件名	docker load -i image-file
+歌单和设置会保留	Playlists and settings stay
+下载新的 .ipa，用原来的签名工具和苹果账号签名，直接覆盖安装，不要先删掉旧的。歌单和设置会保留	Download the new .ipa, sign it with the same tool and Apple account as before and install it over the old one. Do not delete the old one first. Playlists and settings stay
+取最新的代码重新编译，再替换原来的程序。歌单和设置会保留	Build the latest source and put the new program in place of the old one. Playlists and settings stay
+下载新的安装包，退出播放器后替换原来的程序。歌单和设置会保留	Download the new package, quit the player and replace the old program. Playlists and settings stay
+这里只提醒，不会自己下载	This player only tells you and does not download
+{}，已停止和平台同步，想恢复可在菜单里重新勾选	{}. It no longer syncs with the platform. To go on, tick it again in the menu
+「{}」的歌曲在其他设备上移除过，已停止和平台同步，想恢复可在菜单里重新勾选	Songs of "{}" were removed on another device. It no longer syncs with the platform. To go on, tick it again in the menu
+上次同步失败：{}	Last sync failed: {}
+上次同步失败：{}插件已停用，请在插件中心启用	Last sync failed: the plugin {} is off. Turn it on in Plugins
+更新失败：「{}」{}	Update of "{}" failed: {}
+更新失败：「{}」{}插件已停用，请在插件中心启用	Update of "{}" failed: the plugin {} is off. Turn it on in Plugins
+选择	Select
+取消全选	Select none
+清空歌单	Clear list
+音乐文件会保留。	The files stay.
+清空「{}」的 {} 首歌曲？音乐文件会保留。	Clear "{}" with {} songs? The files stay.
+音乐文件会保留。其他设备上也会清空。	The files stay. It is cleared on your other devices too.
+清空「{}」的 {} 首歌曲？音乐文件会保留。其他设备上也会清空。	Clear "{}" with {} songs? The files stay. It is cleared on your other devices too.
+音乐文件会保留。会停止和平台自动同步，平台上的歌单不受影响。	The files stay. It stops syncing with the platform; the playlist there stays as it is.
+清空「{}」的 {} 首歌曲？音乐文件会保留。会停止和平台自动同步，平台上的歌单不受影响。	Clear "{}" with {} songs? The files stay. It stops syncing with the platform; the playlist there stays as it is.
+音乐文件会保留。其他设备上也会清空。会停止和平台自动同步，平台上的歌单不受影响。	The files stay. It is cleared on your other devices too. It stops syncing with the platform; the playlist there stays as it is.
+清空「{}」的 {} 首歌曲？音乐文件会保留。其他设备上也会清空。会停止和平台自动同步，平台上的歌单不受影响。	Clear "{}" with {} songs? The files stay. It is cleared on your other devices too. It stops syncing with the platform; the playlist there stays as it is.
+已调整顺序	Order changed
+请指定要移动的歌曲	Choose songs to move
+旁边的那首歌已不在这个歌单里，顺序没有改变	The song next to it is no longer in this playlist. The order was not changed
+position、before 和 after 要填一个，也只能填一个	Give exactly one of position, before and after

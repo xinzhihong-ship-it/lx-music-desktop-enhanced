@@ -304,6 +304,13 @@
   .t-thumb { width: 42px; height: 42px; border-radius: 9px; }
   .t-name { font-weight: var(--semi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; } .t-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .track-row.cur .t-name { color: var(--accent); }
+  /* The order of a list is changed at the grip with a finger, anywhere on a row with the mouse. Lines without a picture: there may be hundreds. */
+  .sortable .t-grip { grid-row: 1; grid-column: 5; align-self: stretch; touch-action: none; cursor: grab; visibility: hidden; margin: -6px -10px -6px 0; background: linear-gradient(var(--text-muted), var(--text-muted)) center calc(50% - 5px) / 16px 2px no-repeat, linear-gradient(var(--text-muted), var(--text-muted)) center / 16px 2px no-repeat, linear-gradient(var(--text-muted), var(--text-muted)) center calc(50% + 5px) / 16px 2px no-repeat; }
+  .sortable .t-time { grid-row: 1; grid-column: 5; } .sortable .track-row { user-select: none; -webkit-user-select: none; } .sortable .track-row:hover .t-grip { visibility: visible; } .sortable .track-row:hover .t-time { visibility: hidden; }
+  .sort-line { position: fixed; z-index: 72; left: 0; top: 0; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+  .sort-held { position: fixed; z-index: 71; left: 0; top: 0; max-width: 420px; display: flex; align-items: center; gap: 12px; padding: 6px 14px 6px 8px; border-radius: 12px; background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 6px 22px rgba(0,0,0,.28), 0 0 0 1px var(--hairline); pointer-events: none; }
+  .sort-held > div:nth-child(2) { flex: 1; min-width: 0; } .sort-held b { color: var(--accent); font-size: 13px; white-space: nowrap; }
+  .sorting .stage, .sorting .track-row { cursor: grabbing; } .sorting .track-row:hover:not(.cur):not(.on) { background: none; }
   .p-badge { font-size: 10.5px; padding: 2px 7px; border-radius: 99px; background: var(--fill); color: var(--text-secondary); font-weight: 500; flex-shrink: 0; }
   .t-sub { font-size: 13px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .t-alb { font-size: 12px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -457,7 +464,7 @@
   .job-head, .job-foot { display: flex; align-items: center; gap: 8px; } .job-head strong { flex: 1; font-weight: var(--semi); } .job-head b { color: var(--accent); font-weight: var(--semi); font-variant-numeric: tabular-nums; }
   .job-bar { height: 5px; margin: 9px 0 7px; border-radius: 3px; background: var(--hairline); overflow: hidden; } .job-bar i { display: block; height: 100%; min-width: 5px; border-radius: 3px; background: var(--accent); transition: width .5s linear; }
   .job-foot span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
-  .job.failed strong { color: var(--accent); } .job.ask .job-foot span { -webkit-line-clamp: 2; display: -webkit-box; -webkit-box-orient: vertical; margin-bottom: 5px; } .job.ask .btn { text-decoration: none; }
+  .job.failed strong { color: var(--accent); } .job.ask .job-foot span { -webkit-line-clamp: 2; display: -webkit-box; -webkit-box-orient: vertical; margin-bottom: 5px; } .job.by-hand .job-foot span { -webkit-line-clamp: 6; } .job.ask .btn { text-decoration: none; }
   .playing-page ~ .jobs .job.ask, .drive .job.ask { display: none; }
   .job.failed .job-foot, .job.ask .job-foot { flex-wrap: wrap; justify-content: flex-end; margin-top: 6px; } .job.failed .job-foot span, .job.ask .job-foot span { flex: 1 1 100%; white-space: normal; line-height: 1.5; }
   .job-small { justify-self: end; border: 1px solid var(--hairline); border-radius: 16px; padding: 7px 14px; background: var(--bg-surface); color: var(--accent); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; box-shadow: 0 6px 20px rgba(0,0,0,.25); cursor: pointer; }
@@ -657,6 +664,7 @@
     .jobs, .shell.bar-bottom ~ .jobs { left: 12px; right: 12px; width: auto; bottom: calc(144px + var(--safe-bottom)); } .jobs:not(:empty) ~ .toast, .shell.bar-bottom ~ .jobs:not(:empty) ~ .toast { bottom: calc(156px + var(--jobs-high, 90px) + var(--safe-bottom)); }
     .playing-page ~ .jobs { bottom: auto; top: calc(56px + var(--safe-top)); }
     .track-row { grid-template-columns: 46px minmax(0, 1fr) auto; min-height: 58px; padding: 5px 2px 5px 4px; } .t-thumb { width: 46px; height: 46px; }
+    .sortable .track-row { grid-template-columns: 46px minmax(0, 1fr) auto 30px; } .sortable .t-grip { grid-column: 4; visibility: visible; margin: -5px -2px -5px -12px; }
     .t-alb, .t-time, .t-tools .icon-mini:not(:last-child) { display: none; } .t-state, .t-tools { grid-column: 3; } .t-tools .icon-mini { width: 40px; height: 44px; font-size: 15px; } .picking .t-state { padding-right: 8px; }
     .page-h1 { font-size: 32px; margin-bottom: 14px; } .page-h1 > .list-tools { width: 100%; } .list-tools .play-all, .list-tools .shuffle-all { flex: 1 1 calc(50% - 4px); justify-content: center; padding: 12px 0; font-size: 15px; } .list-tools .p-input { flex: 1 1 40%; max-width: none; } .page-h1 > .p-actions:has(.p-input) { width: 100%; } .p-actions > .p-input { flex: 1; max-width: none; } .pill-btn { white-space: nowrap; flex: none; }
     .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; } .seg button { white-space: nowrap; flex: none; padding: 8px 15px; font-size: 14px; }
@@ -697,6 +705,8 @@
   }
   /* A tablet has room for everything, but fingers and bars of its own. */
   @media (hover: none) and (min-width: 761px) and (max-width: 1100px) { .track-row { grid-template-columns: 44px minmax(0, 1fr) auto 44px; } .t-alb { display: none; } .t-state, .t-tools { grid-column: 3; } }
+  @media (hover: none) and (min-width: 761px) { .sortable .track-row { grid-template-columns: 44px minmax(0, 1.7fr) minmax(0, 1fr) 150px 44px 40px; } .sortable .t-grip, .sortable .track-row:hover .t-grip { grid-column: 6; visibility: visible; } .sortable .track-row:hover .t-time { visibility: visible; } }
+  @media (hover: none) and (min-width: 761px) and (max-width: 1100px) { .sortable .track-row { grid-template-columns: 44px minmax(0, 1fr) auto 44px 40px; } .sortable .t-time { grid-column: 4; } .sortable .t-grip, .sortable .track-row:hover .t-grip { grid-column: 5; } }
   @media (hover: none) and (min-width: 761px) {
     .ctl-btn { width: 42px; height: 42px; } .icon-mini { min-width: 36px; min-height: 36px; } .nav-item { padding-top: 9px; padding-bottom: 9px; } .btn, .pill-btn { min-height: 36px; }
     .on-phone .part[data-part=mcp] { display: none; }
@@ -765,6 +775,7 @@
   .drive.car .lcd { height: 84px; grid-template-columns: 70px 1fr auto; } .drive.car .lcd-art { width: 68px; height: 68px; border-radius: 10px; } .drive.car .lcd-title { font-size: 21px; } .drive.car .lcd-sub { font-size: 16px; } .drive.car .lcd-prog, .drive.car .lcd-prog-track { height: 4px; }
   .drive.car .ctl-btn { width: 78px; height: 78px; } .drive.car .ctl-btn svg { width: 38px; height: 38px; } .drive.car .topbar .icon-mini { width: 68px; height: 68px; } .drive.car .topbar .icon-mini svg { width: 32px; height: 32px; } .drive.car .topbar .list-btn { height: 60px; font-size: 17px; padding: 0 16px; }
   .drive.car .stage { font-size: 18px; } .drive.car .page-h1 { font-size: 32px; } .drive.car .track-row { min-height: 76px; grid-template-columns: 64px minmax(0, 1fr) auto; } .drive.car .t-thumb { width: 58px; height: 58px; } .drive.car .t-name { font-size: 20px; } .drive.car .track-row small, .drive.car .t-art { font-size: 16px; } .drive.car .t-alb, .drive.car .t-time, .drive.car .t-tools .icon-mini:not(:last-child) { display: none; } .drive.car .t-state, .drive.car .t-tools { grid-column: 3; } .drive.car .t-tools .icon-mini { width: 60px; height: 64px; }
+  .drive.car .sortable .track-row { grid-template-columns: 64px minmax(0, 1fr) auto 56px; } .drive.car .sortable .t-grip, .drive.car .sortable .track-row:hover .t-grip { grid-column: 4; visibility: visible; } .drive.car .sort-held { min-height: 76px; font-size: 20px; }
   .drive.car .btn, .drive.car .pill-btn, .drive.car .seg button { font-size: 17px; padding: 11px 18px; } .drive.car .tb-select, .drive.car .p-input, .drive.car .search-input { font-size: 18px; padding: 11px 16px; height: auto; } .drive.car .tb-select { padding-right: 34px; } .drive.car .search-input { padding-left: 46px; } .drive.car .nav-item { font-size: 18px; padding: 14px; } .drive.car .s-row { min-height: 68px; font-size: 18px; } .drive.car .s-row small, .drive.car .p-note { font-size: 15px; }
   .drive.car .p-tiles { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 22px 20px; } .drive.car .p-tile strong { font-size: 18px; } .drive.car .q-row { min-height: 72px; font-size: 18px; } .drive.car .menu-pane button { min-height: 60px; font-size: 19px; }
   .drive.car .topbar .list-btn svg { width: 30px; height: 30px; } .drive.car .topbar .btn { white-space: nowrap; } .drive.car .lyr-icon { width: 60px; height: 56px; margin-top: -6px; } .drive.car .lyr-icon svg { width: 36px; height: 36px; } .drive.car .lyr-top .tb-select { padding-right: 34px; } .drive.car .shell ~ .toast, .drive.car .shell ~ .jobs:not(:empty) ~ .toast { bottom: calc(108px + var(--safe-bottom)); font-size: 17px; } .drive.car .playing-page ~ .toast { bottom: auto; top: calc(80px + var(--safe-top)); }
@@ -1210,18 +1221,18 @@ async function saveEditor(){
 function trackRowsHtml(tracks){
   if(!tracks.length) return `<p style="color:var(--text-muted)">${snap.catalog_loading?'正在加载曲目…':html(!snap.active_playlist_id?snap.status_message||snap.active_playlist_title:snap.active_playlist_id==='native:favorites'&&!snap.playlist_filter?'还没有喜欢的歌曲，点歌曲旁的爱心就会出现在这里':snap.playlist_filter?'没有符合筛选的歌曲':'这里还没有歌曲')}</p>`;
   const bar = pickBar();
-  return `<div class="${bar?'picking':''}">${tracks.length>LONG ? '<div class="rows-long"></div>' : `<div class="rows">${rowsHtml(tracks, 0, tracks.length)}</div>`}${bar}</div>`;
+  return `<div class="${bar?'picking':''} ${sortable()?'sortable':''}">${tracks.length>LONG ? '<div class="rows-long"></div>' : `<div class="rows">${rowsHtml(tracks, 0, tracks.length)}</div>`}${bar}</div>`;
 }
 const rowsHtml = (tracks, from, to) => rowList(tracks, from, to).join('');
 function rowList(tracks, from, to){
-  const cur = snap.playback.current_track, removable = ownList() || platformList();
+  const cur = snap.playback.current_track, removable = ownList() || platformList(), sorts = sortable();
   // What the styles hide with little room and in a car is not made at all: more than half of a row.
   const lean = narrow.matches || carView() && document.documentElement.classList.contains('drive');
   return tracks.slice(from, to).map((t,n)=>{
     const i = from+n;
     const isC = cur && cur.id===t.id;
     const esc = html(JSON.stringify(t.id));
-    return `<div class="track-row ${isC?'cur':''} ${picked.ids.has(t.id)?'on':''}" onclick="trackClick(event,${esc})" oncontextmenu="event.preventDefault();songMenu(picked.ids.has(${esc})?chosen():[${esc}])">
+    return `<div class="track-row ${isC?'cur':''} ${picked.ids.has(t.id)?'on':''}" ${sorts?`data-id="${html(t.id)}" `:''}onclick="trackClick(event,${esc})" oncontextmenu="event.preventDefault();songMenu(picked.ids.has(${esc})?chosen():[${esc}])">
         <div class="art t-thumb" style="${coverStyle(t.cover,i,true)}"></div>
         <div style="min-width:0">
           <div class="t-name"><span>${html(t.title)}</span>${t.platform_badge?`<span class="p-badge">${html(t.platform_badge)}</span>`:''}</div>
@@ -1236,7 +1247,7 @@ function rowList(tracks, from, to){
           ${removable?`<button class="icon-mini" title="从歌单移除" onclick="removeTracks([${esc}])">${ICONS.remove}</button>`:''}`}
           <button class="icon-mini" title="更多" onclick="songMenu([${esc}])">${ICONS.more}</button>
         </div>
-        ${lean?'':`<div class="t-time">${t.duration_sec?fmtSec(t.duration_sec):'–'}</div>`}
+        ${lean?'':`<div class="t-time">${t.duration_sec?fmtSec(t.duration_sec):'–'}</div>`}${sorts?'<span class="t-grip"></span>':''}
       </div>`;
   });
 }
@@ -1317,7 +1328,7 @@ addEventListener('unhandledrejection', e=>{
 });
 const wrongPage = text => `<div class="page-h1"><span>这个页面没有显示出来</span></div><p class="p-note">其他页面不受影响。把下面的内容拍下来反馈，就能找到原因。</p><pre class="ask-text" data-raw>${html(text)}</pre>`;
 function render(){
-  if(!snap || desk.drag || fingerOn) return;
+  if(!snap || desk.drag || fingerOn || sorting?.on) return;
   const box=document.getElementById('stage');
   if(placeNow!==null) places.set(placeNow, box.scrollTop);
   document.documentElement.classList.toggle('still', !snap.options.animations);
@@ -1371,7 +1382,7 @@ function drawSide(){
   if(!searchSrc) searchSrc = snap.last_search_source || 'wy';
 
   // Custom sidebar navigation items
-  const listed = snap.layout.show_sidebar_playlists && snap.playlists.some(l=>l.id===snap.active_playlist_id);
+  const listed = snap.layout.show_sidebar_playlists && sideLists().some(l=>l.id===snap.active_playlist_id);
   setHtml(document.getElementById('customSidebarNav'), (snap.layout.sidebar_items||[]).filter(i=>i.visible||desk.on).map(it=>`
     <div class="nav-item ${page===it.id&&(it.id!=='library'||!listed)||page==='shelf'&&it.id==='library'?'active':''} ${it.visible?'':'away'}" data-nav="${it.id}" onclick="goTo('${it.id}')">
       <span class="nav-left"><span style="display:grid">${NAV_ICONS[it.id]||NAV_ICONS.library}</span><span>${html(it.label)}</span></span>
@@ -1379,7 +1390,7 @@ function drawSide(){
   document.querySelectorAll('.nav-item[data-page]').forEach(el=>el.classList.toggle('active', el.dataset.page===page));
 
   document.getElementById('playlistSecWrap').style.display = snap.layout.show_sidebar_playlists ? '' : 'none';
-  setHtml(document.getElementById('playlistNav'), snap.playlists.map((pl,i)=>`
+  setHtml(document.getElementById('playlistNav'), sideLists().map(pl=>[pl,snap.playlists.indexOf(pl)]).map(([pl,i])=>`
     <div class="nav-item ${page==='library'&&snap.active_playlist_id===pl.id?'active':''}" onclick="openPlaylist('${pl.id.replace(/'/g,"\\'")}')" oncontextmenu="event.preventDefault();listMenu(${html(JSON.stringify(pl.id))})">
       <span class="nav-left">${pl.id==='native:favorites'?`<span class="pl-mini love">${listIcon(pl,17)}</span>`:`<span class="pl-mini" style="background:${GRADS[(i+1)%GRADS.length]}"></span>`}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${html(pl.name)}</span></span>
       <span class="nav-cnt">${pl.updating?'↻':pl.count}${pl.id.startsWith('native:')?` <span class="nav-more" title="更多" onclick="event.stopPropagation();listMenu(${html(JSON.stringify(pl.id))})">${ICONS.more}</span>`:''}</span>
@@ -1463,11 +1474,13 @@ function drawPage(){
         ${searchLists && snap.search_songlists.some(s=>snap.active_playlist_id===`songlist:${s.source}:${s.id}`)?`<button class="back-btn" onclick="setPage('search')">‹ 搜索结果</button>`:''}
         ${snap.active_playlist_id.startsWith('account:')?`<button class="back-btn" onclick="setPage('accounts')">‹ 平台音乐</button>`:''}
         ${snap.playlists.some(l=>l.id===snap.active_playlist_id)?`<button class="back-btn" onclick="setPage('shelf')">‹ 我的曲库</button>`:''}
-        <span style="margin-right:auto;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">${html(snap.active_playlist_title)}<small style="font-size:12.5px;font-weight:400;color:var(--text-muted)">${html(listNote())}</small></span>
+        <span style="margin-right:auto;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">${html(snap.active_playlist_title)}<small style="font-size:12.5px;font-weight:400;color:var(--text-muted)">${html(listNote())}</small>${listTrouble()}</span>
         <div class="list-tools" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           ${playAll(snap.tracks.length)}
           <input class="p-input" placeholder="歌单内检索..." value="${html(snap.playlist_filter||'')}" onchange="sendCmd({cmd:'filter-current-playlist',keyword:this.value})" style="width:150px" />
           ${snap.tracks.length&&!snap.active_playlist_id.startsWith('native:')?`<button class="btn" onclick="sendCmd(listsCmd('keep'))">收藏为歌单</button>`:''}
+          ${snap.tracks.length&&ownList()?`<button class="btn" onclick="pickSongs([])">选择</button>`:''}
+          ${snap.playlists.some(l=>l.id===snap.active_playlist_id&&l.count)?`<button class="btn" onclick="clearList(snap.active_playlist_id)">清空</button>`:''}
           <button class="btn" style="width:34px;height:34px;padding:0;display:grid;place-items:center" title="更多" aria-label="更多" onclick="libraryMenu()">${ICONS.more}</button>
         </div>
       </div>

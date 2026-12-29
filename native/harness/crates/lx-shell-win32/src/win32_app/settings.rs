@@ -974,11 +974,14 @@ fn updates(snap: &KernelSnapshot) -> Vec<Line> {
         _ => (u.now.clone(), vec![run("检查更新", Act::Check)]),
     };
     let mut lines = vec![line("软件更新", Control::Buttons(buttons)).note(note)];
+    if u.state == "found" && !u.how.is_empty() {
+        lines.push(line("怎么更新", Control::Nothing).note(u.how.clone()));
+    }
     if matches!(u.state.as_str(), "found" | "loading" | "ready") && !u.notes.is_empty() {
         lines.push(line("更新内容", Control::Nothing).note(u.notes.replace('\n', " · ")));
     }
     let ways = [("auto", "自动下载"), ("tell", "先问我"), ("off", "不检查")];
-    lines.push(line("有新版本时", Control::Choice(ways.iter().map(|(id, name)| (name.to_string(), *id == snap.options.update, HitAction::Run(tray::options(json!({ "update": id }))))).collect())).note("自动下载的在退出时装好。走插件市场的线路，国内国外都能下，核对过签名和校验值才会安装"));
+    lines.push(line("有新版本时", Control::Choice(ways.iter().map(|(id, name)| (name.to_string(), *id == snap.options.update, HitAction::Run(tray::options(json!({ "update": id }))))).collect())).note(if u.how.is_empty() { "自动下载的在退出时装好。走插件市场的线路，国内国外都能下，核对过签名和校验值才会安装" } else { "这里只提醒，不会自己下载" }));
     if plugin(snap, "source.lx-sandbox") {
         lines.push(line("音源有新版本时", Control::Choice(market::SOURCE_NEWS.iter().map(|(id, name)| (name.to_string(), *id == snap.options.source_update, HitAction::Run(tray::options(json!({ "source_update": id }))))).collect())).note("每 12 小时到导入音源的网址查一次。音源的服务器说脚本太旧时，马上查"));
     }

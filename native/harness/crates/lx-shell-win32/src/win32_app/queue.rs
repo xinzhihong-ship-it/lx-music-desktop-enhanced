@@ -187,7 +187,7 @@ unsafe fn line(p: &mut Pane, r: RECT, t: &Track, no: &str, now: bool, play: Opti
 }
 
 /// Shows that a song can be taken by the mouse.
-unsafe fn grip(p: &mut Pane, r: RECT, color: &str) {
+pub(super) unsafe fn grip(p: &mut Pane, r: RECT, color: &str) {
     let side = p.px(15);
     popup::draw_svg(p.g, "<path d=\"M4 8h16M4 12h16M4 16h16\"/>", (r.left + (p.px(38) - side) / 2) as f32, ((r.top + r.bottom - side) / 2) as f32, side as f32, argb(color, 255));
 }
@@ -272,7 +272,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
     if !q.later.is_empty() {
         let r = rc(body.right - p.px(52), y + p.px(4), p.px(48), p.px(24));
         head(&mut p, &mut y, "下一首播放", false);
-        p.button(r, "清空", kit::Tone::Quiet, Some(run(QueueAction::ClearLater)));
+        p.button(r, "清空", kit::Tone::Quiet, lists::clearing(snap, "native:queue"));
         let held = hold(&mut p, true, y, q.later.len());
         lifted = lifted.or(held.map(|h| h.1));
         let top = y;

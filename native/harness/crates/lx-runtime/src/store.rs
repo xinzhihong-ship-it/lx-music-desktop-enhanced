@@ -6,7 +6,7 @@ use crate::lists::{info_of, same_origin, same_song, Origin};
 use crate::sync::data::{track_id, Lists, Track, UserList};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -23,6 +23,13 @@ const SYSTEM: [&str; 4] = [LOVE, HISTORY, QUEUE, TRIAL];
 
 pub fn is_system(id: &str) -> bool {
     SYSTEM.contains(&id)
+}
+
+/// What the list of `QUEUE` is called on the screen. Libraries, backups and links keep the name it had before.
+pub const QUEUE_NAME: &str = "下一首播放";
+pub const QUEUE_ONCE: &str = "待播清单";
+pub fn shown_name(id: &str, name: String) -> String {
+    if id == QUEUE { QUEUE_NAME.into() } else { name }
 }
 
 static WRITER: Mutex<()> = Mutex::new(());
@@ -170,8 +177,8 @@ impl Store {
             return Err("歌单名称需要 1 至 64 个字符".into());
         }
         let lock = writing();
-        let taken = "SELECT 1 FROM albums WHERE name=?1 AND id IS NOT ?2";
-        if self.0.query_row(taken, params![name, id], |_| Ok(())).optional()?.is_some() {
+        let taken = "SELECT 1 FROM albums WHERE name=?1 AND id IS NOT ?2 AND id<>'queue'";
+        if name == QUEUE_NAME || self.0.query_row(taken, params![name, id], |_| Ok(())).optional()?.is_some() {
             return Err("已有同名歌单".into());
         }
         let id = self.name_as(id, name)?;
@@ -391,6 +398,7 @@ impl Store {
     pub(crate) fn share(&self, old: &Lists, new: &Lists, lock: &Writing) -> Result<()> {
         let tx = self.change()?;
         let fill = |id: &str, songs: &[Track]| -> Result<()> {
+            let before = self.keys(id, "")?;
             tx.execute("DELETE FROM tracks WHERE album=?1", [id])?;
             let mut stmt = tx.prepare_cached("INSERT OR IGNORE INTO tracks(album,identity,song,info) VALUES(?1,?2,?3,?4)")?;
             for raw in songs {
@@ -402,6 +410,8 @@ impl Store {
                     stmt.execute(params![id, format!("id:{}", track_id(raw)), text, info])?;
                 }
             }
+            let after: HashSet<String> = self.keys(id, "")?.into_iter().collect();
+            self.lost_elsewhere(id, before.into_iter().filter(|k| !after.contains(k)).collect())?;
             Ok(())
         };
         if old.trial != new.trial {
