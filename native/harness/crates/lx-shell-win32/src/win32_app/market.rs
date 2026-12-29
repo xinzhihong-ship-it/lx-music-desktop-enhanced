@@ -321,7 +321,9 @@ unsafe fn card(p: &mut Pane, snap: &KernelSnapshot, e: &MarketEntryDto, r: RECT,
     let news = Some(&i.news).filter(|n| SHOW.get() == NEW && !n.is_empty()).map(|n| format!("{}：{n}", language::say("更新内容")));
     p.plain(SMALL, rc(x, r.top + p.px(36), w, p.px(42)), news.as_ref().unwrap_or(&i.description), &th.text_secondary, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
     let version = if e.update { format!("{} → {}", e.installed, i.version) } else { i.version.clone() };
-    let count = metric.map(|n| format!("{n} 次下载")).unwrap_or_default();
+    // All versions together. What was only counted on this computer says little, so it is shown when it is asked for.
+    let taken = metric.or(i.downloads.filter(|_| !snap.market.local_stats)).filter(|n| *n > 0);
+    let count = taken.map(|n| language::say(&if ORDER.get() == 1 { format!("近 7 天 {n} 次") } else { format!("{n} 次下载") }).into_owned()).unwrap_or_default();
     let facts = [count, if busy { language::say("正在下载…").into_owned() } else { version }, if i.author.is_empty() { String::new() } else { format!("{}{}", language::say("作者："), i.author) }, size(i.size), i.updated.clone()];
     p.plain(CAPTION, rc(x, r.top + p.px(82), w, p.px(18)), &facts.into_iter().filter(|f| !f.is_empty()).collect::<Vec<_>>().join(" · "), &th.text_muted, LEFT);
     let row = |p: &Pane, x: i32, w: i32| rc(x, r.bottom - p.px(38), w, p.px(26));

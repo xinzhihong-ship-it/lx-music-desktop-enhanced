@@ -3645,3 +3645,8 @@ MPV 视频引擎	MPV video engine
 请输入连接码或密码	Enter the code or password
 连接码或密码不对，也可能已经用过或过期。请核对后再输入，或者重新扫码	Wrong code or password, or the code was used or has expired. Check it and enter it again, or scan again
 连接码在另一台设备的「设备同步」里查看；单独部署的同步服务，填你在它那里设置的密码。用链接，或者以前连接过的设备，可以不填。	The code is shown under Device Sync on the other device. For a sync server of your own, enter the password you set there. Not needed with a link, or for a device that was connected before.
+市场下载	Market downloads
+本机下载	Downloads here
+{} 次下载	{} downloads
+近 7 天 {} 次	{} in 7 days
+累计 {} 次	{} in all

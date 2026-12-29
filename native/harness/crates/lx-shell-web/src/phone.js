@@ -2,6 +2,7 @@
 // The app answers with `phoneSays`, `phoneEdges` and `phoneBack`, see apps/lx-mobile.
 const onPhone = () => ['android', 'ios'].includes(snap?.system)
 const html0 = document.documentElement
+html0.classList.toggle('light', /Android|LXMusicCar|Tesla|QtCarBrowser/.test(navigator.userAgent))
 
 // Held sideways a phone has no room above and below the list, and in a car everything has to be big.
 const byFinger = /LXMusicApp/.test(navigator.userAgent) && /Android|iPhone|iPad/.test(navigator.userAgent)

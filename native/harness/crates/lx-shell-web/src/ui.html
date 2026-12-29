@@ -176,9 +176,10 @@
   #freeParts { position: fixed; inset: 0; z-index: 44; pointer-events: none; }
   #freeParts .part { position: absolute; pointer-events: auto; padding: 7px 9px; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--hairline); box-shadow: 0 8px 26px rgba(0,0,0,.26); } #freeParts .part[data-part=now] { width: 340px; }
   .play-all { display: inline-flex; align-items: center; gap: 6px; }
-  .play-over { position: absolute; right: 10px; bottom: 10px; z-index: 2; width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(255,255,255,.26); -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6); color: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.18); cursor: pointer; opacity: 0; transform: translateY(6px); transition: opacity .15s, transform .15s; }
+  /* On every card of a page that scrolls: a blur here is worked out again for each of them with every frame. */
+  .play-over { position: absolute; right: 10px; bottom: 10px; z-index: 2; width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(255,255,255,.3); color: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.18); cursor: pointer; opacity: 0; transform: translateY(6px); transition: opacity .15s, transform .15s; }
   .chart-card:hover .play-over, .p-cover:hover .play-over, .p-tile:hover .play-over, .play-over:focus-visible { opacity: 1; transform: none; } @media (hover: none) { .play-over { opacity: 1; transform: none; width: 34px; height: 34px; } }
-  .play-over:hover { background: rgba(255,255,255,.42); } .shelf-card .play-over { background: var(--fill); color: var(--accent); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; } .shelf-card .play-over:hover { background: var(--fill-more); }
+  .play-over:hover { background: rgba(255,255,255,.42); } .shelf-card .play-over { background: var(--fill); color: var(--accent); box-shadow: none; } .shelf-card .play-over:hover { background: var(--fill-more); }
   .p-cover { position: relative; aspect-ratio: 1; border-radius: var(--round); box-shadow: 0 4px 16px rgba(0,0,0,.12); transition: filter .15s; } .p-cover > .blank { position: absolute; inset: 0; margin: auto; color: rgba(255,255,255,.55); } .p-cover > span.blank { display: grid; place-items: center; } .p-cover > span.blank svg { width: 40px; height: 40px; } .p-cover .own-sign { font-size: 30px; line-height: 1; }
   #queuePanel { position: fixed; z-index: 46; top: calc(var(--bar-h, 56px) + 10px); bottom: 10px; right: 10px; border-radius: 22px; overflow: hidden; width: min(348px, 100vw); display: flex; flex-direction: column; background: var(--glass); -webkit-backdrop-filter: blur(36px) saturate(1.8); backdrop-filter: blur(36px) saturate(1.8); box-shadow: 0 0 0 .5px var(--hairline), 0 18px 60px rgba(0,0,0,.32); } #queuePanel[hidden], #deskBar[hidden] { display: none; }
   .shell.bar-bottom ~ #queuePanel { top: 10px; bottom: calc(var(--bar-h, 62px) + 10px); }
@@ -266,7 +267,8 @@
 
   .back-btn { flex-basis: 100%; justify-self: start; text-align: left; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 14px; font-weight: 500; letter-spacing: 0; cursor: pointer; }
   .art { position: relative; overflow: hidden; display: grid; place-items: center; color: #fff; font-weight: 700; }
-  .art::after { content: ""; position: absolute; width: 70%; height: 70%; border-radius: 50%; top: -20%; right: -20%; background: rgba(255,255,255,0.22); filter: blur(12px); pointer-events: none; }
+  /* A gradient and no `filter`: every row of a list has one. */
+  .art::after { content: ""; position: absolute; inset: 0; background: radial-gradient(85% 85% at 85% 15%, rgba(255,255,255,.13), rgba(255,255,255,.075) 40%, rgba(255,255,255,.02) 75%, transparent); pointer-events: none; }
   .chart-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; }
   .one-row { grid-template-rows: auto; grid-auto-rows: 0; row-gap: 0 !important; overflow: hidden; }
   .chart-tabs { display: flex; gap: 8px; margin: 0 0 16px; overflow-x: auto; scrollbar-width: none; }
@@ -283,7 +285,11 @@
     align-items: center; gap: 12px; min-height: var(--row-h); padding: 6px 10px; border-radius: 12px; cursor: pointer;
   }
   /* Its rows are exchanged while it scrolls: the browser must not hold on to one of them. */
-  .rows-long { overflow-anchor: none; }
+  /* Web views of old give everything that has a place of its own in a page that scrolls a layer, and put all of them together
+     with every frame: 1400 for the charts. What lies in a group with its own order gets one for the group. The page as a whole
+     must not be such a group, as a video and the editor have to rise above the bars. */
+  .rows, .rows-long, .own-songs, .chart-grid, .p-tiles, .shelf { position: relative; z-index: 0; }
+  .rows-long { overflow-anchor: none; } .track-row { contain: layout style; }
   .t-state, .t-tools { grid-column: 4; grid-row: 1; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
   .t-tools { gap: 0; opacity: 0; pointer-events: none; }
   .t-time { text-align: right; font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
@@ -400,7 +406,9 @@
   .lyr.sing .lyr-body { grid-template-columns: 100%; padding: 56px 28px 0; } .lyr.sing .lyr-song { display: none; }
   /* The buttons take as many rows as they need; the words get the rest. */
   .lyr-play.lyr-sing { display: flex; flex-direction: column; } .lyr-play.lyr-sing canvas { position: static; flex: 1 1 0; height: 0; min-height: 0; }
-  .lyr-play .sing-keys { position: static; flex: none; display: flex; flex-wrap: wrap; align-items: center; padding: 7px 0; margin: 0 -4px; text-align: left; } .sing-keys > * { margin: 4px; } .sing-keys > small { margin-left: auto; font-size: 12.5px; color: rgba(255,255,255,.55); } .sing-keys .btn { border: 0; border-radius: 99px; background: rgba(255,255,255,.13); color: #fff; white-space: nowrap; } .sing-keys .btn:hover { background: rgba(255,255,255,.24); } .sing-keys .btn.on { background: rgba(255,255,255,.3); color: #fff; }
+  .lyr-play .sing-keys { position: static; flex: none; display: flex; flex-wrap: wrap; align-items: center; padding: 7px 0; margin: 0 -4px; text-align: left; } .sing-keys > * { margin: 4px; } .sing-keys > small { margin-left: auto; font-size: 12.5px; color: rgba(255,255,255,.55); }
+  /* What it says changes while the song runs. It takes the room that is left, however long it is, so the row never gets higher and pushes the page. */
+  .sing-keys > small:not(.trouble):not(.long) { flex: 1 1 0; min-width: 84px; min-height: 1.4em; line-height: 1.4; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .sing-keys .btn { border: 0; border-radius: 99px; background: rgba(255,255,255,.13); color: #fff; white-space: nowrap; } .sing-keys .btn:hover { background: rgba(255,255,255,.24); } .sing-keys .btn.on { background: rgba(255,255,255,.3); color: #fff; }
   .mic-level { display: inline-block; flex: none; width: 72px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, #34C759 70%, #FFCC00 88%, #FF453A) no-repeat left / 72px 100%; position: relative; overflow: hidden; } .mic-level::after { content: ''; position: absolute; inset: 0; left: calc(var(--level, 0) * 100%); background: #77777d; }
   .mic-pick { display: inline-flex; align-items: center; gap: 7px; } .mic-pick .mic-level { width: 34px; background-size: 34px 100%; } .mic-pick span { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sing-tune { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; } .sing-tune em { font-style: normal; font-size: 13px; margin-right: 4px; color: rgba(255,255,255,.7); } .sing-tune .btn { min-width: 34px; padding-left: 8px; padding-right: 8px; font-variant-numeric: tabular-nums; } .sing-tune .btn:disabled { opacity: .35; }
@@ -576,6 +584,9 @@
   #motion > * { display: block; width: 100%; height: 100%; object-fit: cover; }
   #motion::after { content: ''; position: absolute; inset: 0; background: var(--bg-canvas); opacity: var(--dim); }
   .moving *, .moving *::before { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+  /* Phones with Android and boxes in cars: what slides below blurred glass is blurred again with every frame, and many cannot keep up. */
+  .light { --glass: var(--bg-surface); }
+  .light *, .light *::before { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } .light .menu-pane { background: var(--bg-surface); }
   .pictured aside, .pictured .sidebar { background: color-mix(in srgb, var(--bg-sidebar) 60%, transparent); }
   .pictured .s-card, .pictured .p-card, .pictured .set-card { background: color-mix(in srgb, var(--bg-surface) 82%, transparent); }
   .s-row input[type=range] { accent-color: var(--accent); cursor: pointer; } .s-row input[type=color] { width: 40px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: none; cursor: pointer; }
@@ -1199,54 +1210,73 @@ async function saveEditor(){
 function trackRowsHtml(tracks){
   if(!tracks.length) return `<p style="color:var(--text-muted)">${snap.catalog_loading?'正在加载曲目…':html(!snap.active_playlist_id?snap.status_message||snap.active_playlist_title:snap.active_playlist_id==='native:favorites'&&!snap.playlist_filter?'还没有喜欢的歌曲，点歌曲旁的爱心就会出现在这里':snap.playlist_filter?'没有符合筛选的歌曲':'这里还没有歌曲')}</p>`;
   const bar = pickBar();
-  return `<div class="${bar?'picking':''}">${tracks.length>LONG ? '<div class="rows-long"></div>' : rowsHtml(tracks, 0, tracks.length)}${bar}</div>`;
+  return `<div class="${bar?'picking':''}">${tracks.length>LONG ? '<div class="rows-long"></div>' : `<div class="rows">${rowsHtml(tracks, 0, tracks.length)}</div>`}${bar}</div>`;
 }
-function rowsHtml(tracks, from, to){
+const rowsHtml = (tracks, from, to) => rowList(tracks, from, to).join('');
+function rowList(tracks, from, to){
   const cur = snap.playback.current_track, removable = ownList() || platformList();
+  // What the styles hide with little room and in a car is not made at all: more than half of a row.
+  const lean = narrow.matches || carView() && document.documentElement.classList.contains('drive');
   return tracks.slice(from, to).map((t,n)=>{
     const i = from+n;
     const isC = cur && cur.id===t.id;
     const esc = html(JSON.stringify(t.id));
-    return `
-      <div class="track-row ${isC?'cur':''} ${picked.ids.has(t.id)?'on':''}" onclick="trackClick(event,${esc})" oncontextmenu="event.preventDefault();songMenu(picked.ids.has(${esc})?chosen():[${esc}])">
-        <div class="art t-thumb" style="${coverStyle(t.cover,i)}"></div>
+    return `<div class="track-row ${isC?'cur':''} ${picked.ids.has(t.id)?'on':''}" onclick="trackClick(event,${esc})" oncontextmenu="event.preventDefault();songMenu(picked.ids.has(${esc})?chosen():[${esc}])">
+        <div class="art t-thumb" style="${coverStyle(t.cover,i,true)}"></div>
         <div style="min-width:0">
           <div class="t-name"><span>${html(t.title)}</span>${t.platform_badge?`<span class="p-badge">${html(t.platform_badge)}</span>`:''}</div>
           <div class="t-sub">${html([t.artist,t.playable_hint].filter(Boolean).join(' · '))}</div>
         </div>
-        <div class="t-alb">${html(t.album)}</div>
+        ${lean?'':`<div class="t-alb">${html(t.album)}</div>`}
         <div class="t-state">${t.liked?`<span class="liked">${ICONS.liked}</span>`:''}${t.quality?`<span class="q-pill">${html(t.quality)}</span>`:''}</div>
         <div class="t-tools" onclick="event.stopPropagation()">
-          <button class="icon-mini" title="下一首播放" onclick="sendCmd({cmd:'add-to-play-queue',track_id:${esc}})">${ICONS.queue}</button>
+          ${lean?'':`<button class="icon-mini" title="下一首播放" onclick="sendCmd({cmd:'add-to-play-queue',track_id:${esc}})">${ICONS.queue}</button>
           <button class="icon-mini ${t.liked?'liked':''}" title="${t.liked?'取消喜欢':'喜欢'}" onclick="sendCmd({cmd:'toggle-like',track_id:${esc}})">${t.liked?ICONS.liked:ICONS.like}</button>
           <button class="icon-mini" title="${t.platform==='local'?'转换格式':'下载'}" onclick="${t.platform==='local'?'convertTrack':'downloadTrack'}(${esc})">${t.platform==='local'?ICONS.convert:ICONS.download}</button>
-          ${removable?`<button class="icon-mini" title="从歌单移除" onclick="removeTracks([${esc}])">${ICONS.remove}</button>`:''}
+          ${removable?`<button class="icon-mini" title="从歌单移除" onclick="removeTracks([${esc}])">${ICONS.remove}</button>`:''}`}
           <button class="icon-mini" title="更多" onclick="songMenu([${esc}])">${ICONS.more}</button>
         </div>
-        <div class="t-time">${t.duration_sec?fmtSec(t.duration_sec):'–'}</div>
+        ${lean?'':`<div class="t-time">${t.duration_sec?fmtSec(t.duration_sec):'–'}</div>`}
       </div>`;
-  }).join('');
+  });
 }
 // Of a long list only the rows that are seen are drawn, and some around them. All at once, a thousand songs are
 // thirty thousand elements, and the computer of a car stands still for many seconds.
 const LONG = 120, AROUND = 14;
-function fillRows(){
+function fillRows(slides){
   const box = document.querySelector('#stage .rows-long'), all = snap.tracks;
   if(!box) return;
-  if(!box.firstElementChild){ box.innerHTML = box.has = rowsHtml(all, 0, 4); box.from = 0; box.to = 4; }
+  if(!box.firstElementChild) putRows(box, rowList(all, 0, 4), 0);
   const stage = document.getElementById('stage'), high = (box.lastElementChild.getBoundingClientRect().bottom - box.firstElementChild.getBoundingClientRect().top) / box.children.length;
   if(!(high > 0)) return;
   const above = stage.getBoundingClientRect().top - box.getBoundingClientRect().top, most = Math.ceil(stage.clientHeight/high);
   const first = Math.max(0, Math.min(all.length-most, Math.floor(above/high))), last = Math.min(all.length, first+most+1);
-  if(first<box.from || last>box.to || box.to>all.length || box.to-box.from>most+3*AROUND){ box.from = Math.max(0, first-AROUND); box.to = Math.min(all.length, last+AROUND); }
-  const body = rowsHtml(all, box.from, box.to);
-  if(box.has!==body) box.innerHTML = box.has = body;
-  const pad = `${Math.round(box.from*high)}px 0 ${Math.round((all.length-box.to)*high)}px`;
+  let from = box.from, to = from+box.rows.length;
+  // New ones are there before the finger gets to them, a few at a time.
+  if(from>0 && first-AROUND+2<from || to<all.length && last+AROUND-2>to || to>all.length || to-from>most+3*AROUND){ from = Math.max(0, first-AROUND); to = Math.min(all.length, last+AROUND); }
+  else if(slides) return;
+  putRows(box, rowList(all, from, to), from);
+  const pad = `${Math.round(from*high)}px 0 ${Math.round((all.length-to)*high)}px`;
   if(box.pad!==pad) box.style.padding = box.pad = pad;
 }
+/** Rows that stay are not touched. All of them made anew while a finger slides is a jerk each time, and their pictures are read again. */
+function putRows(box, rows, from){
+  const was = box.rows, to = from+rows.length;
+  if(!was || from>=box.from+was.length || to<=box.from){ box.innerHTML = rows.join(''); box.rows = rows; box.from = from; return; }
+  for(; box.from<from; box.from++){ box.firstElementChild.remove(); was.shift(); }
+  while(box.from+was.length>to){ box.lastElementChild.remove(); was.pop(); }
+  const before = rows.slice(0, box.from-from), after = rows.slice(before.length+was.length);
+  was.forEach((row,i)=>{ const now = rows[before.length+i]; if(row!==now) box.children[i].outerHTML = now; });
+  if(before.length) box.insertAdjacentHTML('afterbegin', before.join(''));
+  if(after.length) box.insertAdjacentHTML('beforeend', after.join(''));
+  box.rows = rows; box.from = from;
+}
 let rowsDue = 0;
-document.getElementById('stage').addEventListener('scroll', ()=>{ rowsDue = rowsDue || requestAnimationFrame(()=>{ rowsDue = 0; if(snap) tryDraw(fillRows); }); }, {passive:true});
-addEventListener('resize', ()=>{ if(snap) tryDraw(fillRows); });
+document.getElementById('stage').addEventListener('scroll', ()=>{ rowsDue = rowsDue || requestAnimationFrame(()=>{ rowsDue = 0; if(snap) tryDraw(()=>fillRows(true)); }); }, {passive:true});
+// While a page slides under a finger, or goes on by itself, nothing on it is made anew.
+let slidAt = 0;
+document.addEventListener('scroll', e=>{ if(page!=='lyrics' && e.target.closest?.('#stage')) slidAt = Date.now(); }, {capture:true, passive:true});
+addEventListener('resize', ()=>{ if(snap) tryDraw(()=>fillRows()); });
 
 // Every page and list goes on where it was left.
 let placeNow=null; const places=new Map();
@@ -1294,12 +1324,12 @@ function render(){
   phoneLook();
   const top=box.scrollTop;
   tryDraw(marketAsk);
-  tryDraw(()=>keepInner(false)); draw(); tryDraw(fillRows); tryDraw(()=>Own.pass()); tryDraw(()=>keepInner(true));
+  tryDraw(()=>keepInner(false)); draw(); tryDraw(()=>fillRows()); tryDraw(()=>Own.pass()); tryDraw(()=>keepInner(true));
   const place=page==='library'?`library ${snap.active_playlist_id}`:page==='search'?`search ${searchSrc} ${searchLists} ${snap.last_search_query}`:page==='settings'?`settings ${settingsTab}`:page;
   if(place!==placeNow){ placeNow=place; box.scrollTop=page==='lyrics'?0:places.get(place)||0; }
   else if(page!=='lyrics' && box.scrollTop<top) box.scrollTop=top;
   else return;
-  tryDraw(fillRows);
+  tryDraw(()=>fillRows());
 }
 // What did not change is left alone: the page is looked over every second, and each touch costs a slow device time.
 function setHtml(el, body){ if(el.has!==body){ el.has=body; el.innerHTML=body; } }
@@ -1474,6 +1504,7 @@ setInterval(()=>{
     || document.getElementById('createModal').classList.contains('open') || !!menuOpen;
   if(webOut && document.visibilityState!=='visible') return load();
   if(document.visibilityState!=='visible' || desk.drag) return;
+  if(Date.now()-slidAt<300) return load(true);
   if(editingPath===null && !modalOpen && (document.activeElement?.id==='globalSearch' || !['INPUT','SELECT','TEXTAREA'].includes(actTag))) Own.look() || load();
   else load(true);
 }, 1000);

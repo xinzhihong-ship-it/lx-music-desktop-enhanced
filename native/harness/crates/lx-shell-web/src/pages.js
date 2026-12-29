@@ -69,12 +69,19 @@ const findSome = async (all, size) => {
     part.forEach((url, i) => some[i] ? found.set(url, some[i]) : setTimeout(() => found.delete(url), 120000))
     for (const el of document.querySelectorAll('[style*="find:"]')) {
       const url = el.style.getPropertyValue('--of').trim().replace(/^"|"$/g, ''), seed = el.style.getPropertyValue('--seed')
-      if (found.get(url)) el.style.cssText = coverStyle(url, +seed).replaceAll('&quot;', '"')
+      if (found.get(url)) el.style.cssText = coverStyle(url, +seed, el.classList.contains('t-thumb')).replaceAll('&quot;', '"')
     }
   }
 }
-const coverStyle = (from, i) => {
-  const url = coverOf(from)
+// The picture of a row is as big as a thumb: a big one takes a phone longer to read than all the rest of the row.
+const sized = (url, small) => {
+  if (/\.music\.126\.net\//.test(url)) return url.includes('?') ? url : `${url}?param=${small ? '240y240' : '500y500'}`
+  if (!small) return url
+  if (/\.hdslb\.com\//.test(url) && !url.includes('@')) return url + '@240w_240h_1c.jpg'
+  return url.replace('R500x500M000', 'R150x150M000').replace('~c5_500x500', '~c5_240x240').replace(/kuwo\.cn\/.*\/albumcover\/500\//, s => s.replace(/500\/$/, '150/')).replace(/kugou\.com\/.*\/480\//, s => s.replace(/480\/$/, '240/'))
+}
+const coverStyle = (from, i, small) => {
+  const url = sized(coverOf(from), small)
   if (!url && /^find:/.test(from || '')) return `--of:&quot;${html(from)}&quot;;--seed:${i};background:${GRADS[i % GRADS.length]}`
   const picture = /^https?:\/\//.test(url || '') ? `center/cover url("${html(encodeURI(url.replace(/^http:/, 'https:')).replace(/%25([0-9A-Fa-f]{2})/g, '%$1'))}"), ` : ''
   return `background:${picture}${GRADS[i % GRADS.length]}`.replaceAll('"', '&quot;')
@@ -743,7 +750,7 @@ const singKeys = s => {
   const which = !s.record.enabled || !micHere() ? '' : `<button class="btn mic-pick" title="麦克风：录音和音高都用这一个" onclick="micMenu()">${micMeter}<span data-raw>${html(micName(s.record))}</span> ▾</button>`
   const v = s.sing.voice, state = s.effects.scanning && !v.path ? `正在扫描插件 ${s.effects.scanning}` : v.on && v.state ? v.state : s.sing.busy ? '正在听音高…' : s.sing.error || (s.sing.heard ? '音高由程序听出，仅供参考' : s.sing.lines.length ? '歌曲缓冲完后显示音高' : '')
   const tape = !s.record.enabled ? '' : `<button class="btn ${s.record.on ? 'on' : ''}" title="在运行播放器的设备上录音，保存位置在「设置」里" data-cmd="${html(JSON.stringify(recordAct('toggle')))}">${s.record.on ? `<span>停止</span> <span data-recording data-raw>${recordTime(s.record)}</span>` : '录音'}</button>${s.record.on ? '' : `<button class="btn" title="选择录什么" onclick="recordMenu()">${RECORDS.find(r => r[0] === s.record.settings.what)?.[1] || ''} ▾</button>`}`
-  return `<div class="sing-keys">${tune}${voiceKeys(v)}${which}${mic}${tape}${s.playback.current_track ? '<button class="btn" onclick="findBacking()">找伴奏</button>' : ''}<button class="btn" title="字和音高区的大小" onclick="singSizes()">大小 ▾</button><small class="${v.on && v.trouble ? 'trouble' : ''}">${html(state)}</small></div>`
+  return `<div class="sing-keys">${tune}${voiceKeys(v)}${which}${mic}${tape}${s.playback.current_track ? '<button class="btn" onclick="findBacking()">找伴奏</button>' : ''}<button class="btn" title="字和音高区的大小" onclick="singSizes()">大小 ▾</button><small class="${v.on && v.trouble ? 'trouble' : state && state === s.sing.error ? 'long' : ''}" title="${html(state)}">${html(state)}</small></div>`
 }
 // The lyrics page on the whole screen. All of the page goes there, so that messages, the list and the
 // menus are seen as well, with a bar of its own for the player: the user may have taken parts out of the other.

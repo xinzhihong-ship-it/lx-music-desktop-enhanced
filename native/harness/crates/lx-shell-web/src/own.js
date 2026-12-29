@@ -158,7 +158,7 @@ const Own = (() => {
     return `<input class="p-input" ${c.number ? 'type="number" step="any"' : ''} value="${html(c.value ?? '')}" placeholder="${html(c.hint)}"${off}${act(c.act)}>${c.unit ? `<span class="p-note">${html(c.unit)}</span>` : ''}`
   }
   const rowHtml = b => `<div class="s-row ${act(b.act) ? 'own-link' : ''}"${act(b.act)}><div class="own-name">${icon(b.icon, b.cover)}<div><span>${html(b.name)}</span>${b.note ? `<small>${html(b.note)}</small>` : ''}</div></div><div class="p-actions">${b.controls.map(control).join('')}${act(b.act) ? '<span class="own-go">›</span>' : ''}</div></div>`
-  const songHtml = (s, i, at) => `<div class="track-row" data-own-song="${at}:${i}"><div class="art t-thumb" style="${coverStyle(s.cover, i)}"></div><div style="min-width:0"><div class="t-name"><span>${html(s.name)}</span></div><div class="t-sub">${html(s.singer || '')}</div></div><div class="t-alb">${html(s.album || '')}</div><div class="t-state"></div><div class="t-tools"></div><div class="t-time">${s.duration ? fmtSec(Math.round(s.duration)) : '–'}</div></div>`
+  const songHtml = (s, i, at) => `<div class="track-row" data-own-song="${at}:${i}"><div class="art t-thumb" style="${coverStyle(s.cover, i, true)}"></div><div style="min-width:0"><div class="t-name"><span>${html(s.name)}</span></div><div class="t-sub">${html(s.singer || '')}</div></div><div class="t-alb">${html(s.album || '')}</div><div class="t-state"></div><div class="t-tools"></div><div class="t-time">${s.duration ? fmtSec(Math.round(s.duration)) : '–'}</div></div>`
   let shownSongs = []
   const frames = new Map()
   const block = b => {
