@@ -85,6 +85,23 @@ try {
   const quiet = await js(`const all = []; const o = new MutationObserver(l => l.forEach(m => all.push((m.target.id || m.target.className || m.target.nodeName) + ' ' + (m.attributeName || m.type))))
     o.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true }); await new Promise(r => setTimeout(r, 3200)); o.disconnect(); return all`)
   assert.deepEqual(quiet, [], 'the page is changed again and again')
+
+  // ---- Sliding is cheap: rows that stay are not made anew, and nothing that slides is blurred ----
+  const kept = await js(`const st = document.getElementById('stage'), box = document.querySelector('.rows-long'); st.scrollTop = 9000; await new Promise(r => setTimeout(r, 300))
+    const was = [...box.children], high = was[0].offsetHeight; st.scrollTop += high * 5; await new Promise(r => setTimeout(r, 300)); const now = [...box.children]
+    return { was: was.length, same: now.filter(e => was.includes(e)).length, moved: now[0] !== was[0] }`)
+  assert.ok(kept.moved && kept.same >= kept.was - 8, 'only some rows are exchanged: ' + JSON.stringify(kept))
+  assert.deepEqual(await js(`setPage('charts'); await new Promise(r => setTimeout(r, 300)); const all = [...document.querySelectorAll('.chart-grid, .chart-grid *')]
+    return { cards: document.querySelectorAll('.chart-card').length > 20, blurred: all.filter(e => ['', '::before', '::after'].some(p => { const c = getComputedStyle(e, p || null); return c.filter !== 'none' || c.backdropFilter !== 'none' })).length, group: getComputedStyle(all[0]).zIndex }`), { cards: true, blurred: 0, group: '0' })
+  assert.deepEqual(await js(`return ['https://p1.music.126.net/a.jpg', 'https://y.gtimg.cn/music/photo_new/T002R500x500M000x.jpg', 'https://img1.kuwo.cn/star/albumcover/500/a.jpg', 'https://imge.kugou.com/stdmusic/480/2023/a.jpg', 'https://example.com/500/a.jpg'].map(u => sized(u, true))`),
+    ['https://p1.music.126.net/a.jpg?param=240y240', 'https://y.gtimg.cn/music/photo_new/T002R150x150M000x.jpg', 'https://img1.kuwo.cn/star/albumcover/150/a.jpg', 'https://imge.kugou.com/stdmusic/240/2023/a.jpg', 'https://example.com/500/a.jpg'])
+
+  // ---- Below the pitch of a song: what is said there changes, and the row stays as high as it was ----
+  const rows = await js(`const box = Object.assign(document.createElement('div'), { className: 'lyr-play lyr-sing' }), out = []; box.style.cssText = 'position:fixed;left:0;top:0;height:auto'; document.body.append(box)
+    const say = sing => { box.innerHTML = singKeys({ ...snap, sing: { ...snap.sing, error: '', busy: false, heard: false, lines: [{}], ...sing } }); return box.querySelector('.sing-keys').offsetHeight }
+    for (let w = 770; w <= 1500; w += 10) { box.style.width = w + 'px'; const all = [say({ busy: true }), say({ heard: true }), say({}), say({ lines: [] })]; if (new Set(all).size > 1) out.push([w, ...all]) }
+    box.remove(); return out`)
+  assert.deepEqual(rows, [], 'the row changes its height')
   assert.deepEqual(wrong, [])
   console.log('long lists ok')
 } finally {
