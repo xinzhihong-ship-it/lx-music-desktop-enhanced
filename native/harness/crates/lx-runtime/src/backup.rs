@@ -339,7 +339,7 @@ impl Work {
             }
             Self::All(path) => {
                 export_all(&path, db)?;
-                return Ok("已备份原生收藏、待播和自建歌单".into());
+                return Ok("已备份原生收藏、下一首播放和自建歌单".into());
             }
             Self::WebDav {
                 url,

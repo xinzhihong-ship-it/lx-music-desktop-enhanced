@@ -231,7 +231,7 @@ impl PluginBundle for OfficialPresetBundle {
                 group: PluginGroup::Library,
                 runtime: PluginRuntime::NativeBuiltin,
                 author: "LX Official".into(),
-                description: "在本机保存收藏、历史、待播清单和自建歌单。".into(),
+                description: "在本机保存收藏、历史、下一首播放和自建歌单。".into(),
                 provides: vec!["storage.library".into(), "storage.playlists".into()],
                 requires: vec![],
                 permissions: vec![Permission::FsWriteOwnData],

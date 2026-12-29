@@ -81,6 +81,69 @@ try {
   assert.equal(await js(`return document.querySelectorAll('.track-row').length === document.querySelectorAll('.track-row.on').length`), true)
   await js('unpick()')
 
+  // ---- Songs are put elsewhere: with the mouse anywhere on a row, with a finger at the grip ----
+  const all = () => js(`return (await (await fetch('/api/snapshot')).json()).tracks.map(t => +t.id.replace('id:wy_', ''))`)
+  const spot = (n, part = '') => js(`const row = [...document.querySelectorAll('.track-row')].find(r => r.dataset.id === 'id:wy_${n}'), r = (${JSON.stringify(part)} ? row.querySelector(${JSON.stringify(part)}) : row).getBoundingClientRect(); return [r.x + Math.min(r.width / 2, 300), r.y + r.height / 2, r.height]`)
+  const mouse = (type, [x, y], more = {}) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...more })
+  const finger = (type, p) => send('Input.dispatchTouchEvent', { type, touchPoints: p ? [{ x: p[0], y: p[1] }] : [] })
+  const drag = async (from, to, how = mouse, end = true) => {
+    const [down, move, up] = how === mouse ? ['mousePressed', 'mouseMoved', 'mouseReleased'] : ['touchStart', 'touchMove', 'touchEnd']
+    await how(down, from); for (const part of [.2, .6, 1]) { await how(move, [to[0], from[1] + (to[1] - from[1]) * part]); await sleep(30) }
+    await sleep(60); if (end) { await how(up, how === mouse ? to : undefined); await sleep(250) }
+  }
+  const top = async () => { await js(`document.getElementById('stage').scrollTop = 0`); await sleep(200) }
+  const nothingLeft = async () => assert.deepEqual(await js(`return [!!sorting, document.querySelectorAll('.sort-held, .sort-line').length, document.documentElement.classList.contains('sorting')]`), [false, 0, false])
+  const size = async height => { await send('Emulation.setDeviceMetricsOverride', { width: 1024, height, deviceScaleFactor: 1, mobile: false }); await sleep(300) }
+  await size(1000); await top()
+  await js(`window.sent = []; const was = sendCmd; sendCmd = p => { sent.push(p.cmd + (p.action?.op ? ' ' + p.action.op : '')); return was(p) }`)
+  const sentNow = async () => { const v = await js('return sent.splice(0)'); return v }
+  // The first below the fourth.
+  let a = await spot(0), b = await spot(3)
+  await drag(a, [b[0], b[1] + b[2] * .3]); assert.deepEqual((await all()).slice(0, 5), [1, 2, 3, 0, 4]); assert.deepEqual(await sentNow(), ['lists place'], 'no song starts'); await nothingLeft()
+  assert.deepEqual((await see()).seen.slice(0, 5), [1, 2, 3, 0, 4], 'the page shows it')
+  // Back where it was, by Esc, and without moving: nothing is sent, a plain click still plays.
+  a = await spot(2); await drag(a, [a[0], a[1] + a[2] * .4]); assert.deepEqual(await sentNow(), [])
+  await drag(a, [a[0], a[1] + a[2] * 2.2], mouse, false); assert.equal(await js(`return document.querySelectorAll('.sort-held').length`), 1)
+  for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await mouse('mouseReleased', a); await sleep(200); assert.deepEqual(await sentNow(), []); await nothingLeft(); assert.deepEqual((await all()).slice(0, 5), [1, 2, 3, 0, 4])
+  // Three that do not lie together, taken at one of them.
+  await js(`pickSongs(['id:wy_1', 'id:wy_3', 'id:wy_4'])`); await sleep(150); a = await spot(3); b = await spot(6)
+  await drag(a, [b[0], b[1] + b[2] * .3]); assert.deepEqual((await all()).slice(0, 7), [2, 0, 5, 6, 1, 3, 4]); assert.equal(await js('return chosen().length'), 3); await js('unpick()'); await sentNow()
+  // Held at the lower edge the page goes on, to songs that were not there before.
+  await size(600); a = await spot(2); const stage = await js(`const r = document.getElementById('stage').getBoundingClientRect(); return [r.top, r.bottom]`)
+  await drag(a, [a[0], stage[1] - 12], mouse, false); await until('the page goes on', `document.getElementById('stage').scrollTop > 4000`)
+  await mouse('mouseMoved', [a[0], (stage[0] + stage[1]) / 2]); await sleep(150); const around = await js(`const l = parseFloat(document.querySelector('.sort-line').style.transform.split(',')[1]), rows = [...document.querySelectorAll('.track-row')].map(r => [+r.dataset.id.slice(6), r.getBoundingClientRect()]); return [rows.filter(r => r[1].bottom < l + 8).pop()[0], rows.find(r => r[1].top > l - 8)[0]]`)
+  assert.ok(around[0] > 40, 'far down: ' + around); await mouse('mouseReleased', [a[0], (stage[0] + stage[1]) / 2]); await sleep(300)
+  let order = await all(); const at = order.indexOf(2); assert.deepEqual([order[at - 1], order[at + 1]], around); assert.deepEqual([order.length, new Set(order).size], [MANY, MANY], 'no song is lost'); await sentNow()
+  // A filter hides songs: they stay behind the one before them.
+  await js(`await sendCmd({ cmd: 'filter-current-playlist', keyword: 'S12' })`); await sleep(200); await top(); await sentNow()
+  let shown = await js(`return snap.tracks.map(t => +t.id.slice(6))`); a = await spot(shown[3]); b = await spot(shown[0])
+  await drag(a, [b[0], b[1] + b[2] * .3]); shown.splice(1, 0, ...shown.splice(3, 1)); assert.deepEqual((await all()).slice(0, 6), shown.slice(0, 6))
+  await js(`await sendCmd({ cmd: 'filter-current-playlist', keyword: '' })`); order = await all(); assert.equal(order.indexOf(shown[1]), order.indexOf(shown[0]) + 1); assert.equal(order.length, MANY); await sentNow()
+  // A finger: the grip takes the song, anywhere else the page slides.
+  for (const [width, height] of [[390, 800], [1024, 600]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true }); await send('Emulation.setTouchEmulationEnabled', { enabled: true }); await sleep(400); await top(); await sentNow()
+    order = await all(); a = await spot(order[0], '.t-grip'); b = await spot(order[2], '.t-grip'); assert.ok(a[2] >= 40 && a[0] < width, `${width}: a grip for a finger`)
+    await drag([a[0] - 0, a[1]], [a[0], b[1] + b[2] * .3], finger); assert.deepEqual((await all()).slice(0, 4), [order[1], order[2], order[0], order[3]], width + ' by the grip'); assert.deepEqual(await sentNow(), ['lists place']); await nothingLeft()
+    a = await spot(order[5]); await drag(a, [a[0], a[1] - 150], finger); await sleep(300); assert.ok((await see()).top > 60, width + ': the page slides'); assert.deepEqual(await sentNow(), []); await nothingLeft()
+    // Interrupted, as by a call.
+    await top(); a = await spot(order[1], '.t-grip'); await drag(a, [a[0], a[1] + 130], finger, false); await finger('touchCancel'); await sleep(200); assert.deepEqual(await sentNow(), []); await nothingLeft()
+  }
+  await send('Emulation.setTouchEmulationEnabled', { enabled: false }); await send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 600, deviceScaleFactor: 1, mobile: false }); await sleep(1500)
+  // The mouse rests in a corner: what it lies on looks different.
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+  // The grip takes no room of its own: rows are as high as those of a list that has none, and all of a row is on one line.
+  for (const [width, height, mobile] of [[1440, 900, false], [900, 700, false], [1024, 600, true], [1280, 800, true], [390, 800, true]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile }); await send('Emulation.setTouchEmulationEnabled', { enabled: mobile }); await sleep(1300)
+    const [own, other, out] = await js(`const box = document.querySelector('.sortable'), row = box.querySelector('.track-row'), r = row.getBoundingClientRect(), high = row.offsetHeight
+      const out = [...row.children].filter(e => { const q = e.getBoundingClientRect(); return q.width && (q.top < r.top - 1 || q.bottom > r.bottom + 1 || q.right > r.right + 1 || Math.abs(q.top + q.bottom - r.top - r.bottom) > 6) }).map(e => e.className)
+      box.classList.remove('sortable'); const plain = row.cloneNode(true); plain.querySelector('.t-grip').remove(); row.before(plain); const was = plain.offsetHeight; plain.remove(); box.classList.add('sortable'); return [high, was, out]`)
+    assert.deepEqual([own, out], [other, []], `${width}${mobile ? ' touch' : ''}: a row with a grip`)
+  }
+  await send('Emulation.setTouchEmulationEnabled', { enabled: false }); await send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 600, deviceScaleFactor: 1, mobile: false }); await sleep(1500)
+  // Those played last go by time, charts and searches by others.
+  assert.deepEqual(await js(`const was = [snap.active_playlist_id, page], out = []; for (const [id, p] of [['native:history', 'library'], ['doubles:favorites', 'library'], ['chart:kg:1', 'library'], [was[0], 'search'], [was[0], 'home'], [was[0], 'library']]) { snap.active_playlist_id = id; page = p; out.push(sortable()) } [snap.active_playlist_id, page] = was; return out`), [false, false, false, false, false, true])
+
   // ---- At rest nothing is touched ----
   const quiet = await js(`const all = []; const o = new MutationObserver(l => l.forEach(m => all.push((m.target.id || m.target.className || m.target.nodeName) + ' ' + (m.attributeName || m.type))))
     o.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true }); await new Promise(r => setTimeout(r, 3200)); o.disconnect(); return all`)
@@ -103,7 +166,7 @@ try {
     box.remove(); return out`)
   assert.deepEqual(rows, [], 'the row changes its height')
   assert.deepEqual(wrong, [])
-  console.log('long lists ok')
+  console.log('long lists ok, songs can be dragged')
 } finally {
   browser?.kill(); app.kill(); await sleep(400)
   await rm(root, { recursive: true, force: true, maxRetries: 10 }).catch(() => {})

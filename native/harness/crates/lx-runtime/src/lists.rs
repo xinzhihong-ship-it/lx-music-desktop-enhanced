@@ -106,12 +106,27 @@ pub(crate) fn same_origin(source: &str, a: &str, b: &str) -> bool {
 /// What this computer alone remembers of a list that follows a platform.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Follow {
-    /// Read again at every start.
+    /// Read again at once and at every start.
     #[serde(default)]
     pub auto: bool,
     /// Seconds since 1970.
     #[serde(default)]
     pub updated: u64,
+    /// Grows whenever songs are taken out. What a platform was asked for before that is not written any more.
+    #[serde(default)]
+    pub cut: u64,
+    /// Songs that other devices took out while `auto` was on. Whether somebody or the platform did, only the platform can tell.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
+}
+/// What became of the songs a platform sent, see `Store::refresh`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Refreshed {
+    Done,
+    /// The list has changed since the platform was asked. Nothing was written.
+    Stale,
+    /// The user took songs out on another device, so the list follows no longer. Nothing was written.
+    Stopped,
 }
 const FOLLOWS: &str = "list_updates";
 
@@ -165,6 +180,13 @@ impl Store {
     }
     pub fn set_follow(&self, id: &str, change: impl FnOnce(&mut Follow)) -> Result<()> {
         let _lock = writing();
+        let tx = self.change()?;
+        self.note(id, change)?;
+        tx.commit()?;
+        Ok(())
+    }
+    /// For callers that already hold the writer lock and have begun a change.
+    fn note(&self, id: &str, change: impl FnOnce(&mut Follow)) -> Result<()> {
         let mut all = self.follows();
         change(all.entry(id.into()).or_default());
         // Lists that are gone take their note with them.
@@ -172,14 +194,56 @@ impl Store {
         all.retain(|id, _| known.contains(id));
         self.set(FOLLOWS, &serde_json::to_string(&all)?)
     }
+    /// What the user takes out of a list: these songs, or all of them. A list from a platform follows it no longer,
+    /// or they would come back. Returns how many went, and whether it did follow until now.
+    pub fn take_out(&self, id: &str, keys: Option<&[String]>) -> Result<(usize, bool)> {
+        let lock = writing();
+        let tx = self.change()?;
+        let mut n = 0;
+        match keys {
+            None => n = tx.execute("DELETE FROM tracks WHERE album=?1", [id])?,
+            Some(keys) => {
+                for key in keys {
+                    n += tx.execute("DELETE FROM tracks WHERE album=?1 AND identity=?2", params![id, key])?;
+                }
+            }
+        }
+        let mut stopped = false;
+        if (n > 0 || keys.is_none()) && self.origin(id)?.is_some() {
+            self.note(id, |f| {
+                stopped = std::mem::take(&mut f.auto);
+                f.cut += 1;
+                f.removed.clear();
+            })?;
+        }
+        tx.commit()?;
+        if n > 0 || stopped {
+            lock.touched(id);
+        }
+        Ok((n, stopped))
+    }
+    /// Another device sent this list without these songs. The caller has begun the change.
+    pub(crate) fn lost_elsewhere(&self, id: &str, keys: Vec<String>) -> Result<()> {
+        if keys.is_empty() || self.origin(id)?.is_none() {
+            return Ok(());
+        }
+        self.note(id, |f| {
+            f.cut += 1;
+            if f.auto {
+                let new: Vec<String> = keys.into_iter().filter(|k| !f.removed.contains(k)).collect();
+                f.removed.extend(new);
+            }
+        })
+    }
 
     fn rows(&self, id: &str) -> Result<Vec<Row>> {
         let mut stmt = self.0.prepare("SELECT identity,song,info FROM tracks WHERE album=?1 ORDER BY seq")?;
         let rows = stmt.query_map([id], |r| Ok(Row { key: r.get(0)?, song: r.get(1)?, info: r.get(2)? }))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
-    /// Puts the songs of a list into the order given by `arrange`.
-    fn rearrange(&self, id: &str, arrange: impl FnOnce(Vec<Row>) -> Result<Vec<Row>>) -> Result<()> {
+    /// Puts the songs of a list into the order given by `arrange`. A list from a platform follows it no longer, or its
+    /// order would come back. Returns whether it did follow until now.
+    fn rearrange(&self, id: &str, arrange: impl FnOnce(Vec<Row>) -> Result<Vec<Row>>) -> Result<bool> {
         if id == HISTORY {
             return Err("最近播放按时间排列，不能更改顺序".into());
         }
@@ -189,35 +253,60 @@ impl Store {
             .prepare("SELECT seq FROM tracks WHERE album=?1 ORDER BY seq")?
             .query_map([id], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<i64>>>()?;
-        let rows = arrange(self.rows(id)?)?;
+        let old = self.rows(id)?;
+        let before: Vec<String> = old.iter().map(|r| r.key.clone()).collect();
+        let rows = arrange(old)?;
         debug_assert_eq!(rows.len(), places.len());
+        if rows.iter().map(|r| &r.key).eq(&before) {
+            return Ok(false);
+        }
         tx.execute("DELETE FROM tracks WHERE album=?1", [id])?;
         let mut stmt = tx.prepare("INSERT INTO tracks(seq,album,identity,song,info) VALUES(?1,?2,?3,?4,?5)")?;
         for (seq, row) in places.iter().zip(rows) {
             stmt.execute(params![seq, id, row.key, row.song, row.info])?;
         }
         drop(stmt);
+        let mut stopped = false;
+        if self.origin(id)?.is_some() {
+            self.note(id, |f| {
+                stopped = std::mem::take(&mut f.auto);
+                f.cut += 1;
+                f.removed.clear();
+            })?;
+        }
         tx.commit()?;
         lock.touched(id);
-        Ok(())
+        Ok(stopped)
     }
-    /// The songs take the place `position`, counted from 0, in the order given.
-    pub fn put_at(&self, id: &str, keys: &[String], position: usize) -> Result<()> {
+    /// Takes the songs out in the order given and puts them back where `find` says, given the others.
+    fn put(&self, id: &str, keys: &[String], find: impl FnOnce(&[Row]) -> Result<usize>) -> Result<bool> {
         self.rearrange(id, |rows| {
+            let places: HashMap<&str, usize> = keys.iter().enumerate().map(|(i, k)| (k.as_str(), i)).collect();
             let mut wanted: Vec<Option<Row>> = keys.iter().map(|_| None).collect();
             let mut rest = Vec::with_capacity(rows.len());
             for row in rows {
-                match keys.iter().position(|k| *k == row.key) {
-                    Some(i) => wanted[i] = Some(row),
+                match places.get(row.key.as_str()) {
+                    Some(i) => wanted[*i] = Some(row),
                     None => rest.push(row),
                 }
             }
-            let at = position.min(rest.len());
+            let at = find(&rest)?;
             rest.splice(at..at, wanted.into_iter().flatten());
             Ok(rest)
         })
     }
-    pub fn sort(&self, id: &str, by: By, order: Order) -> Result<()> {
+    /// The songs take the place `position`, counted from 0, in the order given. Returns what `rearrange` does.
+    pub fn put_at(&self, id: &str, keys: &[String], position: usize) -> Result<bool> {
+        self.put(id, keys, |rest| Ok(position.min(rest.len())))
+    }
+    /// The same, right before or after the song `other`.
+    pub fn put_beside(&self, id: &str, keys: &[String], other: &str, after: bool) -> Result<bool> {
+        self.put(id, keys, |rest| {
+            let at = rest.iter().position(|r| r.key == other).ok_or("旁边的那首歌已不在这个歌单里，顺序没有改变")?;
+            Ok(at + usize::from(after))
+        })
+    }
+    pub fn sort(&self, id: &str, by: By, order: Order) -> Result<bool> {
         self.rearrange(id, |rows| {
             let songs = rows.iter().map(|r| serde_json::from_str::<Song>(&r.song)).collect::<std::result::Result<Vec<_>, _>>()?;
             let mut slots: Vec<_> = rows.into_iter().map(Some).collect();
@@ -225,19 +314,41 @@ impl Store {
         })
     }
     /// Out of one list, into another. Returns how many were new there.
-    pub fn move_songs(&self, from: &str, to: &str, keys: &[String]) -> Result<usize> {
+    /// The second is that of `take_out`.
+    pub fn move_songs(&self, from: &str, to: &str, keys: &[String]) -> Result<(usize, bool)> {
         if from == to {
-            return Ok(0);
+            return Ok((0, false));
         }
         let songs = self.fetch(from, keys.iter())?;
         let added = self.add(to, &songs)?;
-        self.remove_keys(from, keys)?;
-        Ok(added)
+        Ok((added, self.take_out(from, Some(keys))?.1))
     }
-    /// The songs of a list become these. What is known of the qualities of a song stays when the new entry lacks it.
-    pub fn overwrite(&self, id: &str, songs: &[Song]) -> Result<()> {
+    /// The songs of a list become those its platform sent, unless somebody took songs out since `cut` was read.
+    /// `auto`: the user did not ask for just this, so it counts only while the list follows its platform.
+    /// What is known of the qualities of a song stays when the new entry lacks it.
+    pub fn refresh(&self, id: &str, songs: &[Song], cut: u64, auto: bool) -> Result<Refreshed> {
         let lock = writing();
         let tx = self.change()?;
+        if !self.known(id) {
+            return Err("歌单已删除".into());
+        }
+        let now = self.follows().remove(id).unwrap_or_default();
+        if now.cut != cut || auto && !now.auto {
+            return Ok(Refreshed::Stale);
+        }
+        if auto && !now.removed.is_empty() {
+            let here: HashSet<String> = self.keys(id, "")?.into_iter().collect();
+            let sent: HashSet<String> = songs.iter().map(Song::key).collect();
+            // The platform still has it, so it was the user who took it out.
+            if now.removed.iter().any(|k| sent.contains(k) && !here.contains(k)) {
+                self.note(id, |f| {
+                    f.auto = false;
+                    f.removed.clear();
+                })?;
+                tx.commit()?;
+                return Ok(Refreshed::Stopped);
+            }
+        }
         let old: HashMap<String, Row> = self.rows(id)?.into_iter().map(|r| (r.key.clone(), r)).collect();
         tx.execute("DELETE FROM tracks WHERE album=?1", [id])?;
         let mut stmt = tx.prepare("INSERT OR IGNORE INTO tracks(album,identity,song) VALUES(?1,?2,?3)")?;
@@ -257,9 +368,14 @@ impl Store {
             stmt.execute(params![id, key, serde_json::to_string(&song)?])?;
         }
         drop(stmt);
+        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        self.note(id, |f| {
+            f.updated = time;
+            f.removed.clear();
+        })?;
         tx.commit()?;
         lock.touched(id);
-        Ok(())
+        Ok(Refreshed::Done)
     }
     /// Moves a list of the user among the others, counted from 0.
     pub fn arrange(&self, id: &str, position: usize) -> Result<()> {
@@ -485,16 +601,27 @@ mod tests {
         db.put_at(&id, &[key(1)], 99).unwrap();
         assert_eq!(ids(&id), "321");
         assert!(db.put_at(HISTORY, &[], 0).is_err());
+        // Beside another song, several at once in the order given. One that is gone changes nothing.
+        db.put_beside(&id, &[key(1), key(3)], &key(2), true).unwrap();
+        assert_eq!(ids(&id), "213");
+        db.put_beside(&id, &[key(3)], &key(2), false).unwrap();
+        assert_eq!(ids(&id), "321");
+        for other in [key(9), key(3)] {
+            assert!(db.put_beside(&id, &[key(3)], &other, true).is_err());
+        }
+        assert!(db.put_beside(HISTORY, &[key(1)], &key(2), true).is_err());
+        assert_eq!(ids(&id), "321");
         db.add(LOVE, &[song(2, "a", "", "")]).unwrap();
-        assert_eq!(db.move_songs(&id, LOVE, &[key(3), key(2)]).unwrap(), 1);
+        assert_eq!(db.move_songs(&id, LOVE, &[key(3), key(2)]).unwrap(), (1, false));
         assert_eq!((ids(&id), ids(LOVE)), ("1".into(), "32".into()));
 
         let mut rich = song(9, "x", "", "");
         if let Source::Online(v) = &mut rich.source {
             v["meta"]["_qualitys"] = json!({ "flac": {} });
         }
-        db.overwrite(&id, &[rich]).unwrap();
-        db.overwrite(&id, &[song(8, "y", "", ""), song(9, "x", "", "")]).unwrap();
+        let cut = db.follows()[&id].cut;
+        assert_eq!(db.refresh(&id, &[rich], cut, false).unwrap(), Refreshed::Done);
+        assert_eq!(db.refresh(&id, &[song(8, "y", "", ""), song(9, "x", "", "")], cut, false).unwrap(), Refreshed::Done);
         assert_eq!(ids(&id), "89");
         assert!(db.entries(&id).unwrap()[1].2["meta"]["_qualitys"]["flac"].is_object());
 
@@ -509,6 +636,86 @@ mod tests {
         db.set_follow(&a, |f| f.updated = 5).unwrap();
         db.delete(&a).unwrap();
         db.set_follow(&id, |f| f.updated = 6).unwrap();
-        assert_eq!(db.follows(), HashMap::from([(id, Follow { auto: true, updated: 6 })]));
+        assert_eq!(db.follows(), HashMap::from([(id, Follow { auto: true, updated: 6, cut, removed: vec![] })]));
+    }
+    #[test]
+    fn songs_taken_out_do_not_come_back_from_the_platform() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        let all = [song(1, "a", "", ""), song(2, "b", "", ""), song(3, "c", "", "")];
+        let id = db.adopt("榜", &Origin::chart("wy", 7), &all).unwrap();
+        let key = |n: u32| format!("id:wy_{n}");
+        let (cut, count) = (|| db.follows().get(&id).map_or(0, |f| f.cut), || db.keys(&id, "").unwrap().len());
+        let follows = || db.follows()[&id].auto;
+        // Nobody asked for it, and the list does not follow.
+        assert_eq!(db.refresh(&id, &all[..1], cut(), true).unwrap(), Refreshed::Stale);
+        db.set_follow(&id, |f| f.auto = true).unwrap();
+        // Taking out what is not there changes nothing.
+        assert_eq!(db.take_out(&id, Some(&[key(9)])).unwrap(), (0, false));
+        assert!(follows());
+        // The platform was asked before the song went, also when the user asked for the update.
+        let before = cut();
+        assert_eq!(db.take_out(&id, Some(&[key(1)])).unwrap(), (1, true));
+        assert!(!follows());
+        for auto in [true, false] {
+            assert_eq!(db.refresh(&id, &all, before, auto).unwrap(), Refreshed::Stale);
+        }
+        // Ticked again at once: the old answer still does not count, the new one does.
+        db.set_follow(&id, |f| f.auto = true).unwrap();
+        assert_eq!(db.refresh(&id, &all, before, true).unwrap(), Refreshed::Stale);
+        assert_eq!(db.refresh(&id, &all, cut(), true).unwrap(), Refreshed::Done);
+        assert_eq!((count(), follows()), (3, true));
+        assert_eq!(db.move_songs(&id, LOVE, &[key(2)]).unwrap(), (1, true));
+        // All of them. The list and where it came from stay.
+        db.set_follow(&id, |f| f.auto = true).unwrap();
+        assert_eq!(db.take_out(&id, None).unwrap(), (2, true));
+        assert_eq!(db.take_out(&id, None).unwrap(), (0, false));
+        assert_eq!((count(), db.origin(&id).unwrap().unwrap().id.as_str()), (0, "board__wy__7"));
+        assert_eq!(db.keys(LOVE, "").unwrap(), [key(2)]);
+        // An order of one's own ends it too, one that changes nothing does not.
+        assert_eq!(db.refresh(&id, &all, cut(), false).unwrap(), Refreshed::Done);
+        db.set_follow(&id, |f| f.auto = true).unwrap();
+        let before = cut();
+        assert!(!db.put_beside(&id, &[key(2)], &key(1), true).unwrap());
+        assert!(follows());
+        assert!(db.put_beside(&id, &[key(3)], &key(1), false).unwrap());
+        assert!(!follows());
+        assert_eq!(db.refresh(&id, &all, before, false).unwrap(), Refreshed::Stale);
+        assert_eq!(db.keys(&id, "").unwrap(), [key(3), key(1), key(2)]);
+        // Own lists have nothing to stop.
+        assert_eq!(db.take_out(LOVE, None).unwrap(), (1, false));
+        assert!(!db.follows().contains_key(LOVE));
+        // What an earlier version wrote.
+        assert_eq!(serde_json::from_str::<Follow>(r#"{"auto":true,"updated":6}"#).unwrap(), Follow { auto: true, updated: 6, ..Default::default() });
+    }
+    #[test]
+    fn songs_other_devices_took_out_stop_it_only_if_the_platform_still_has_them() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        let all = [song(1, "a", "", ""), song(2, "b", "", ""), song(3, "c", "", "")];
+        let id = db.adopt("榜", &Origin::chart("wy", 7), &all).unwrap();
+        db.set_follow(&id, |f| f.auto = true).unwrap();
+        let count = || db.keys(&id, "").unwrap().len();
+        let without_last = || {
+            let old = db.shared().unwrap();
+            let mut new = old.clone();
+            new.user[0].songs.pop();
+            db.share(&old, &new, &writing()).unwrap();
+        };
+        let before = db.follows()[&id].cut;
+        without_last();
+        let now = db.follows()[&id].clone();
+        assert_eq!((count(), now.auto, now.removed.as_slice()), (2, true, &["id:wy_3".to_string()][..]));
+        // What was on its way when it came does not count.
+        assert_eq!(db.refresh(&id, &all, before, true).unwrap(), Refreshed::Stale);
+        // Gone from the platform too: on as before.
+        assert_eq!(db.refresh(&id, &all[..2], now.cut, true).unwrap(), Refreshed::Done);
+        assert_eq!((count(), db.follows()[&id].auto, db.follows()[&id].removed.len()), (2, true, 0));
+        // The platform has it still: the user took it out.
+        without_last();
+        let cut = db.follows()[&id].cut;
+        assert_eq!(db.refresh(&id, &all[..2], cut, true).unwrap(), Refreshed::Stopped);
+        assert_eq!((count(), db.follows()[&id].auto), (1, false));
+        // Asking for an update by hand is another thing.
+        assert_eq!(db.refresh(&id, &all, cut, false).unwrap(), Refreshed::Done);
+        assert_eq!((count(), db.follows()[&id].auto), (3, false));
     }
 }

@@ -169,7 +169,7 @@ pub(super) fn handle(shared: &Shared, op: &str, params: &Value) -> Reply {
             let id = desk.writable(&id)?;
             let gone: std::collections::HashSet<&str> = gone.iter().filter_map(Value::as_str).collect();
             let keys: Vec<String> = desk.store()?.entries(&id)?.into_iter().filter(|e| gone.contains(id_of(&e.2))).map(|e| e.0).collect();
-            desk.store()?.remove_keys(&id, &keys)?;
+            desk.store()?.take_out(&id, Some(&keys))?;
             desk.edited()
         }
         "likedIds" => Ok(desk.entries("love")?.iter().map(|e| id_of(&e.2)).collect()),
@@ -640,6 +640,14 @@ mod tests {
         ask("listRemove", json!({ "listId": "love", "ids": ["a", "zz"] }));
         assert_eq!(ask("likedIds", json!({})), json!(["b"]));
         assert_eq!(ask("listMusics", json!({ "listId": "love" })), json!([song("b")]));
+        // A list that follows its platform does so no longer, or the song would come back.
+        let db = Store::open(&path).unwrap();
+        let of = |id: &str| Song::from_info(song(id)).unwrap();
+        let chart = db.adopt("榜", &crate::lists::Origin::chart("wy", 7), &[of("a"), of("b")]).unwrap();
+        db.set_follow(&chart, |f| f.auto = true).unwrap();
+        ask("listRemove", json!({ "listId": chart, "ids": ["a"] }));
+        assert_eq!((db.keys(&chart, "").unwrap().len(), db.follows()[&chart].auto), (1, false));
+        db.delete(&chart).unwrap();
         let missing = handle(&shared, "listAdd", &json!({ "listId": "nope", "musicInfos": [] })).unwrap_err();
         assert_eq!(missing.code, "not-found");
         ask("play", json!({ "target": "list", "listId": "love", "musicId": "b" }));
@@ -656,7 +664,7 @@ mod tests {
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         assert_eq!(
             runtime.join().unwrap(),
-            ["edited", "edited", "native:favorites 0/1", "edited", "native:default 0/1", "folia__queue 1/2", "later true", "later false", "Seek(1500)", "Mode(3)"]
+            ["edited", "edited", "edited", "native:favorites 0/1", "edited", "native:default 0/1", "folia__queue 1/2", "later true", "later false", "Seek(1500)", "Mode(3)"]
         );
         let _ = std::fs::remove_dir_all(dir);
     }

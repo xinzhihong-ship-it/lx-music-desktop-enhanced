@@ -3,6 +3,7 @@ mod canvas;
 mod motion;
 mod parts;
 mod queue;
+mod reorder;
 mod typography;
 mod tray;
 mod popup;
@@ -499,6 +500,9 @@ struct UiState {
     now: RECT,
     arrange: arrange::Arrange,
     queue: queue::Queue,
+    reorder: reorder::Reorder,
+    /// Something held was let go with Esc: the button that comes up later is no click.
+    let_go: bool,
     plugin_query: String,
     /// The groups in the plugin centre: how far moved, and where they are.
     hub_side: i32,
@@ -1290,7 +1294,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         icon: own::Picture::Usual(nav_icon_for(&item.id)),
         // The library is all lists; one that has an entry below is shown there.
         on: match item.id.as_str() {
-            "library" => st.page == "shelf" || st.page == "library" && !(lay.show_sidebar_playlists && snap.playlists.iter().any(|l| l.id == snap.active_playlist_id)),
+            "library" => st.page == "shelf" || st.page == "library" && !(lay.show_sidebar_playlists && snap.playlists.iter().any(|l| l.id == snap.active_playlist_id && lists::beside(l))),
             id => st.page == id,
         },
         action: HitAction::SwitchPage(if item.id == "library" { "shelf".into() } else { item.id.clone() }),
@@ -1353,11 +1357,11 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         st.hits.push(HitBox { rect: new_pl_r, action: HitAction::CreateQuickPlaylist });
         ny += s(21, dpi);
 
-        let lists = snap.playlists.iter().filter(|l| !own::hidden(&l.name)).collect::<Vec<_>>();
+        let lists = snap.playlists.iter().enumerate().filter(|(_, l)| lists::beside(l) && !own::hidden(&l.name)).collect::<Vec<_>>();
         let visible=((bottom_util_y-s(7,dpi)-ny)/s(29,dpi)).max(0) as usize;
         st.list_offset=st.list_offset.min(lists.len().saturating_sub(visible));
         st.list_region=rc(side_x,ny,sidebar_w,bottom_util_y-ny);
-        for (idx, pl) in lists.into_iter().enumerate().skip(st.list_offset) {
+        for (idx, pl) in lists.into_iter().skip(st.list_offset) {
             if ny + s(28, dpi) > bottom_util_y - s(8, dpi) {
                 break;
             }
@@ -2844,7 +2848,7 @@ unsafe extern "system" fn wndproc(
             0
         }
         WM_TIMER if wparam == queue::TIMER => {
-            let held = STATE.with(|cell| cell.try_borrow_mut().ok().and_then(|mut st| st.as_mut().map(|st| st.queue.creep(st.dpi))));
+            let held = STATE.with(|cell| cell.try_borrow_mut().ok().and_then(|mut st| st.as_mut().map(|st| st.queue.creep(st.dpi).or_else(|| reorder::creep(st)))));
             match held {
                 Some(None) => _ = KillTimer(hwnd, queue::TIMER),
                 Some(Some(true)) => _ = InvalidateRect(hwnd, null(), 0),
@@ -2914,7 +2918,8 @@ unsafe extern "system" fn wndproc(
                 STATE.with(|cell| {
                     if let std::result::Result::Ok(mut guard) = cell.try_borrow_mut() {
                         if let Some(st) = guard.as_mut() {
-                            if st.arrange.cancel() || st.queue.cancel() {
+                            if st.arrange.cancel() || st.queue.cancel() || st.reorder.cancel() {
+                                st.let_go = true;
                                 ReleaseCapture();
                             } else if st.popover != ActivePopover::None {
                                 st.popover = ActivePopover::None;
@@ -2954,7 +2959,7 @@ unsafe extern "system" fn wndproc(
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
             if embedded::film::pointer(x, y, "tap") { return 0; }
-            let held = STATE.with(|cell| cell.try_borrow_mut().ok().and_then(|mut guard| guard.as_mut().map(|st| arrange::press(hwnd, st, x, y) || slide::press(hwnd, st, x, y) || queue::press(hwnd, st, x, y))));
+            let held = STATE.with(|cell| cell.try_borrow_mut().ok().and_then(|mut guard| guard.as_mut().map(|st| { st.let_go = false; arrange::press(hwnd, st, x, y) || slide::press(hwnd, st, x, y) || queue::press(hwnd, st, x, y) || reorder::press(hwnd, st, x, y) })));
             if held == Some(true) {
                 InvalidateRect(hwnd, null(), 0);
                 return 0;
@@ -2965,7 +2970,7 @@ unsafe extern "system" fn wndproc(
         WM_CAPTURECHANGED => {
             // Another window took the mouse away in the middle of a drag.
             STATE.with(|cell| if let std::result::Result::Ok(mut guard) = cell.try_borrow_mut() {
-                if let Some(st) = guard.as_mut() { st.drag = None; st.arrange.cancel(); st.queue.cancel(); InvalidateRect(hwnd, null(), 0); }
+                if let Some(st) = guard.as_mut() { st.drag = None; st.arrange.cancel(); st.queue.cancel(); st.reorder.cancel(); InvalidateRect(hwnd, null(), 0); }
             });
             0
         }
@@ -2985,7 +2990,7 @@ unsafe extern "system" fn wndproc(
                             InvalidateRect(hwnd, null(), 0);
                         }
                         st.hover_pt = Some((x, y));
-                        if arrange::moved(st, x, y) || slide::moved(st, x, y) || st.queue.moved(y, st.dpi) {
+                        if arrange::moved(st, x, y) || slide::moved(st, x, y) || st.queue.moved(y, st.dpi) || st.reorder.moved(y, st.dpi) {
                             InvalidateRect(hwnd, null(), 0);
                         }
                         if st.screen.moved_to(x, y) {
@@ -3112,10 +3117,13 @@ unsafe extern "system" fn wndproc(
                 let mut post: Option<PostAction> = None;
                 if let std::result::Result::Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(st) = guard.as_mut() {
+                        if std::mem::take(&mut st.let_go) {
+                            return (true, None);
+                        }
                         if let Some(post) = arrange::release(st) {
                             return (true, post);
                         }
-                        if slide::release(st) || queue::release(st) {
+                        if slide::release(st) || queue::release(st) || reorder::release(st) {
                             return (true, None);
                         }
                         let found = st
@@ -3867,6 +3875,8 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
                 now: RECT::default(),
                 arrange: Default::default(),
                 queue: Default::default(),
+                reorder: Default::default(),
+                let_go: false,
                 plugin_query: String::new(),
                 hub_side: 0,
                 hub_region: rc(0, 0, 0, 0),

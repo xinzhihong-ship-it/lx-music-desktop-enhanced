@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 pub const UPDATER: &str = "integration.updater";
 /// Counts the releases, whatever their versions are called. It grows with every one, before it is built.
-pub const RELEASE: u32 = 9;
+pub const RELEASE: u32 = 10;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -11,6 +11,8 @@ pub struct UpdateDto {
     pub enabled: bool,
     /// What a package for this device is called, empty where the player cannot replace itself.
     pub kind: String,
+    /// What the user does instead, there.
+    pub how: String,
     /// What runs now.
     pub now: String,
     /// `""` before anything was asked, `checking`, `latest`, `found`, `loading`, `ready` or `failed`.

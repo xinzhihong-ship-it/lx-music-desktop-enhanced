@@ -106,6 +106,8 @@ const listIcon = (l, size) => LIST_ICONS[l.id] && `<svg width="${size}" height="
 const NOTE = '<svg class="blank" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17.500V6l10-2v11.500"/><circle cx="6.500" cy="17.500" r="2.500"/><circle cx="16.500" cy="15.500" r="2.500"/></svg>'
 const openList = l => ({ cmd: 'open-playlist', playlist_id: l.id })
 const playList = l => l.count ? `<button class="play-over" title="播放全部" aria-label="播放全部" data-cmd="${html(JSON.stringify(listsCmd('play', { list_id: l.id })))}"><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>` : ''
+/** The sidebar leaves out these two while nothing is in them. The library shows them all the same. */
+const sideLists = () => snap.playlists.filter(l => l.count || !['native:queue', 'native:default'].includes(l.id))
 const listMenuAt = l => l.id.startsWith('native:') ? ` oncontextmenu="event.preventDefault();listMenu(${html(JSON.stringify(l.id))})"` : ''
 const shelfHtml = s => {
   const base = s.playlists.filter(l => !l.removable), kept = s.playlists.filter(l => l.removable && l.platform), own = s.playlists.filter(l => l.removable && !l.platform)
@@ -180,11 +182,11 @@ function drawJobs(jobs = []) {
     const fold = title => `<button class="icon-mini" title="${title}" onclick="jobsSmall=!jobsSmall;drawJobs(snap.jobs)">▾</button>`
     const ends = j => j.state === 'ask' ? offerEnds(j.id) : j.id === 'player' ? `<button class="btn" onclick="sendCmd(updateCmd('cancel'))">取消</button>` : j.state === 'failed' ? `<button class="btn" onclick="mpvCmd('stop')">关闭</button><button class="btn btn-accent" onclick="mpvCmd('again')">重试</button>`
       : j.id === 'mpv' ? `<button class="btn" onclick="mpvCmd('stop')">取消</button>` : `<button class="btn" onclick="setPage('downloads')">查看</button>`
-    box.innerHTML = small ? '<button class="job-small" title="显示下载进度" onclick="jobsSmall=false;drawJobs(snap.jobs)"></button>' : all.map((j, i) => `<div class="job ${j.state}" role="status">
+    box.innerHTML = small ? '<button class="job-small" title="显示下载进度" onclick="jobsSmall=false;drawJobs(snap.jobs)"></button>' : all.map((j, i) => `<div class="job ${j.state}${j.id === 'player' && snap.update.how ? ' by-hand' : ''}" role="status">
       <div class="job-head"><strong></strong>${j.state === 'running' ? '<b></b>' + (i ? '' : fold('收起')) : ''}</div>
       ${j.state === 'running' ? '<div class="job-bar"><i></i></div>' : ''}${j.state === 'done' ? '' : `<div class="job-foot"><span></span>${ends(j)}</div>`}</div>`).join('')
   }
-  const put = (e, text) => { if (e && e.dataset.now !== text) { e.dataset.now = text; e.innerHTML = html(text) } }
+  const put = (e, text) => { if (e && e.dataset.now !== text) { e.dataset.now = text; e.innerHTML = html(text).replace(/\n/g, '<br>') } }
   if (small) put(box.firstElementChild, `↓ ${all[0].percent}%`)
   else all.forEach((j, i) => {
     const card = box.children[i], bar = card.querySelector('i')
@@ -1266,9 +1268,9 @@ function pickBar() {
   if (!picking()) return ''
   const n = chosen().length
   const b = (name, act, cls = '') => `<button class="btn ${cls}" onclick="${act}">${name}</button>`
-  return `<div class="pick-bar"><span>${n ? `已选 ${n} 首` : '点击歌曲来选择'}</span>${b('全选', 'pickSongs(chosen().length===snap.tracks.length?[]:snap.tracks.map(t=>t.id))', 'quiet')}` + (n
+  return `<div class="pick-bar"><span>${n ? `已选 ${n} 首` : '点击歌曲来选择'}</span>${b(n && n === snap.tracks.length ? '取消全选' : '全选', 'pickSongs(chosen().length===snap.tracks.length?[]:snap.tracks.map(t=>t.id))', 'quiet')}` + (n
     ? b('下一首播放', "withPicked(ids=>sendCmd(listsCmd('queue',{track_ids:ids})))") + b('添加到…', 'menu(\'添加到歌单\',targets(chosen(),false))')
-      + (ownList() || platformList() ? b('移除', 'removeTracks(chosen())') : '') + b('更多…', 'songMenu(chosen())') : '') + b('完成', 'unpick()', 'btn-accent') + '</div>'
+      + (ownList() || platformList() ? b('移除', 'removeTracks(chosen(),true)') : '') + b('更多…', 'songMenu(chosen())') : '') + b('完成', 'unpick()', 'btn-accent') + '</div>'
 }
 function targets(ids, move) {
   const add = args => sendCmd(listsCmd('add', { track_ids: ids, move, ...args })).then(unpick)
@@ -1276,8 +1278,9 @@ function targets(ids, move) {
   return [['新建歌单…', async () => { const name = await ask('歌单名称'); if (name?.trim()) add({ new_list: name.trim() }) }], null,
     ...snap.playlists.filter(l => l.id.startsWith('native:') && !['native:history', 'native:queue', here].includes(l.id)).map(l => [l.name, () => add({ list_id: l.id }), undefined, SONGS_ICON])]
 }
-async function removeTracks(ids) {
-  const text = platformList() ? `从平台歌单移除 ${ids.length} 首歌曲？其他设备上也会一起移除。` : ids.length > 1 ? `从歌单移除 ${ids.length} 首歌曲？音乐文件会保留。` : ''
+/** `asks`: even about one song. */
+async function removeTracks(ids, asks) {
+  const text = platformList() ? `从平台歌单移除 ${ids.length} 首歌曲？其他设备上也会一起移除。` : asks || ids.length > 1 ? `从歌单移除 ${ids.length} 首歌曲？音乐文件会保留。` : ''
   if (!text || await sure(text)) sendCmd(listsCmd('remove', { track_ids: ids })).then(unpick)
 }
 function songMenu(ids) {
@@ -1296,7 +1299,7 @@ function songMenu(ids) {
     .map(p => [`${p.name} · ${a.nickname}`, () => sendCmd({ cmd: 'account', action: { op: 'add', id: a.id, playlist: p.id, tracks: ids } }).then(unpick), undefined, SONGS_ICON]))
   if (onPlatform.length) items.push(['加入平台歌单', onPlatform])
   if (ownList() || platformList()) items.push(['从歌单移除', () => removeTracks(ids)])
-  if (/^native:(?!history)/.test(snap.active_playlist_id)) items.push(['调整位置…', async () => { const n = parseInt(await ask('移到第几位', snap.tracks.indexOf(t) + 1, 'type="number" min="1"')); if (n > 0) many('place', { position: n })() }])
+  if (/^native:(?!history)/.test(snap.active_playlist_id)) items.push(['调整位置…', async () => { const n = parseInt(await ask('移到第几位', snap.tracks.indexOf(t) + 1, 'type="number" min="1"')); if (n > 0) snap.playlist_filter ? sendSorted(ids, n - 1) : many('place', { position: n })() }])
   items.push(null)
   if (one && t.id === snap.playback.current_track?.id && snap.song_key.enabled) items.push(['歌曲调性…', () => openKey()])
   if (local && one && pluginOn('dsp.wav-converter')) items.push(['转换格式…', () => convertTrack(t.id)])
@@ -1336,11 +1339,19 @@ function loadList() {
     toast(d.ok ? d.message : d.error)
   })
 }
+/** Whether what happens to a list happens on other devices too. */
+const shares = l => !['native:history', 'native:queue'].includes(l.id) && (snap.sync.enabled && snap.sync.role !== 'off' && snap.sync.kinds.includes('list') || snap.cloud.enabled && snap.cloud.auto && !!snap.cloud.url)
+const clearText = l => `清空「${l.name}」的 ${l.count} 首歌曲？音乐文件会保留。${shares(l) ? '其他设备上也会清空。' : ''}${l.follow ? '会停止和平台自动同步，平台上的歌单不受影响。' : ''}`
+/** `least`: so many are known to be in it, should the state be a moment behind. */
+async function clearList(id, least = 0) {
+  const l = snap.playlists.find(p => p.id === id)
+  if (l && await sure(clearText({ ...l, count: Math.max(l.count, least) }))) sendCmd(listsCmd('clear', { list_id: id })).then(unpick)
+}
 function listItems(l) {
   if (!l.id.startsWith('native:')) return []
   const raw = l.id.slice(7), items = [], act = (op, args = {}) => () => sendCmd(listsCmd(op, { list_id: l.id, ...args }))
   if (l.platform) {
-    items.push([`从${PLATFORM_NAMES[l.platform] || '平台'}更新`, act('update')], ['启动时自动更新', act('follow', { on: !l.follow }), l.follow])
+    items.push([`从${PLATFORM_NAMES[l.platform] || '平台'}更新`, act('update')], ['和平台自动同步', act('follow', { on: !l.follow }), l.follow])
     if (l.page) items.push(['在网页中打开', () => open(l.page, '_blank', 'noopener')])
     items.push(null)
   }
@@ -1359,7 +1370,8 @@ function listItems(l) {
     if (at > 0) items.push(['上移', act('arrange', { position: at })])
     if (at + 1 < own.length) items.push(['下移', act('arrange', { position: at + 2 })])
     items.push(['删除歌单', async () => { if (await sure(`删除歌单「${l.name}」？音乐文件会保留。`)) sendCmd({ cmd: 'delete-playlist', playlist_id: l.id }) }])
-  } else if (['history', 'queue'].includes(raw) && l.count) items.push([`清空${l.name}`, async () => { if (await sure(`清空「${l.name}」的 ${l.count} 首歌曲？`)) act('clear')() }])
+  }
+  if (l.count) items.push(['清空歌单…', () => clearList(l.id)])
   return items
 }
 const listMenu = id => { const l = snap.playlists.find(p => p.id === id); if (!l) return; const items = listItems(l); menu(l.name, items.some(Boolean) ? items : [['还没有歌曲']], { kind: 'list', about: { list: l.id } }) }
@@ -1379,6 +1391,8 @@ function libraryMenu() {
 }
 const since = at => { const s = Date.now() / 1000 - at; return s < 120 ? '刚刚更新' : s < 3600 ? `${s / 60 | 0} 分钟前更新` : s < 86400 ? `${s / 3600 | 0} 小时前更新` : `${s / 86400 | 0} 天前更新` }
 const listNote = () => { const l = snap.playlists.find(p => p.id === snap.active_playlist_id); return [`${snap.tracks.length} 首`, ...(l?.platform ? [PLATFORM_NAMES[l.platform], l.updating ? '正在更新…' : l.updated ? since(l.updated) : ''] : [])].filter(Boolean).join(' · ') }
+
+const listTrouble = () => { const l = snap.playlists.find(p => p.id === snap.active_playlist_id); return l?.failed && !l.updating ? `<small style="font-size:12.5px;font-weight:400;color:var(--text-muted)">${html(`上次同步失败：${l.failed}`)}</small>` : '' }
 
 const LEVELS = [['128k', '128K 标准'], ['320k', '320K 高品'], ['flac', 'FLAC 无损'], ['hires', 'Hi-Res 24bit'], ['atmos', '臻品音质'], ['atmos_plus', '臻品音质 2.0'], ['master', '臻品母带']]
 const transfer = (op, args = {}) => ({ cmd: 'download', action: { op, ...args } })
@@ -1731,8 +1745,8 @@ function updateRows(s) {
     ready: [`${u.title} 已经下载好`, here ? '<button class="btn btn-accent" onclick="fetch(\'/api/window?do=install-update\',{method:\'POST\'})">安装</button>' : u.kind === 'android' ? '' : `<button class="btn btn-accent" onclick="updateNow()">重启并更新</button>`],
   }[u.state] || [u.now, check]
   return [
-    row('软件更新', act, note), ['found', 'loading', 'ready'].includes(u.state) && u.notes && row('更新内容', '', u.notes.replace(/\n/g, ' · ')),
-    row('有新版本时', choose(s.options.update, u.kind && u.kind !== 'android' ? [['auto', '自动下载，退出时装好'], ['tell', '先问我'], ['off', '不检查']] : [...(u.kind ? [['auto', '自动下载']] : []), ['tell', '先问我'], ['off', '不检查']], options(), 'action.settings.update'), '安装包走插件市场的下载线路，国内国外都能下。核对过签名和校验值才会安装'),
+    row('软件更新', act, note), u.state === 'found' && u.how && row('怎么更新', '', u.how).replace(/\n/g, '<br>'), ['found', 'loading', 'ready'].includes(u.state) && u.notes && row('更新内容', '', u.notes.replace(/\n/g, ' · ')),
+    row('有新版本时', choose(s.options.update, u.kind && u.kind !== 'android' ? [['auto', '自动下载，退出时装好'], ['tell', '先问我'], ['off', '不检查']] : [...(u.kind ? [['auto', '自动下载']] : []), ['tell', '先问我'], ['off', '不检查']], options(), 'action.settings.update'), u.how ? '这里只提醒，不会自己下载' : '安装包走插件市场的下载线路，国内国外都能下。核对过签名和校验值才会安装'),
     pluginOn('integration.plugin-market') && row('插件有新版本时', button('检查', { cmd: 'market', action: { op: 'check' } }) + choose(s.options.plugin_update, PLUGIN_NEWS, options(), 'action.settings.plugin_update'), '启动时查一次，以后每 3 小时查一次。新版本要更多权限时，总会先问你'),
     pluginOn('source.lx-sandbox') && row('音源有新版本时', button('检查', { cmd: 'sources', action: { op: 'check' } }) + choose(s.options.source_update, SOURCE_NEWS, options(), 'action.settings.source_update'), '每 12 小时到导入音源的网址查一次。音源的服务器说脚本太旧时，马上查'),
     pluginOn('integration.plugin-market') && row('下载线路', '<button class="btn" onclick="openLines()">管理…</button>', 'GitHub 连不上时换用的镜像站，可以自己添加和测速'),

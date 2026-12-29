@@ -78,6 +78,18 @@ pub fn kind() -> Option<&'static str> {
     }
     None
 }
+/// How the user puts a new version in place, where the player cannot.
+pub fn by_hand() -> &'static str {
+    if std::env::var_os("LX_DOCKER").is_some() {
+        "下载新的镜像，放到 docker-compose.yml 旁边，在那里依次运行：\ndocker load -i 镜像文件名\ndocker compose up -d\n歌单和设置会保留"
+    } else if cfg!(target_os = "ios") {
+        "下载新的 .ipa，用原来的签名工具和苹果账号签名，直接覆盖安装，不要先删掉旧的。歌单和设置会保留"
+    } else if cfg!(target_os = "linux") {
+        "取最新的代码重新编译，再替换原来的程序。歌单和设置会保留"
+    } else {
+        "下载新的安装包，退出播放器后替换原来的程序。歌单和设置会保留"
+    }
+}
 static ASIDE: AtomicBool = AtomicBool::new(false);
 /// This process only serves another program, while the player itself may run too. It leaves updates to that one.
 pub fn aside() {

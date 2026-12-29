@@ -72,6 +72,15 @@
 
 页面 `shelf` 是所有列表的总览，`library` 是单个列表。侧栏和手机底栏的条目 id 仍是 `library`，点击时打开 `shelf`（网页 `goTo`，Windows 在 `win32_app.rs` 里换），这样已保存的布局不用改。网页内容在 `pages.js` 的 `shelfHtml`，Windows 在 `win32_app/lists.rs` 的 `shelf`。`PlaylistSummary.cover` 是列表第一首歌的封面，没有就留空；有 `platform` 且可删除的算收藏的歌单。
 
+- **「下一首播放」就是以前的「待播清单」**（编号 `queue`）。只有显示时换名：`store.rs` 的 `shown_name`。数据库、备份和导出的文件里仍是旧名，`Store::lists()`、`details()` 也返回旧名，要给用户看的地方都要过一遍 `shown_name`。旧名字的链接在 `links.rs` 里兼容，用户自己有同名歌单时先打开自己的。
+- 空的 `queue` 和 `default` 只在侧栏里藏起来（网页 `sideLists`，Windows `lists::beside`），快照里一直有。
+- **用户拿走歌曲一律用 `Store::take_out`**（`None` 是清空），不要用 `remove_keys`、`remove`：它在同一个事务里关掉「和平台自动同步」并给 `Follow::cut` 加一。程序自己的清理（`drop_samples`、播放后移出「下一首播放」）才用后两个。
+- **拖动排序**：网页在 `desk.js`（`sorting`、`sendSorted`），Windows 在 `win32_app/reorder.rs`。拖动时只画一条线和一个跟手的小块，不逐行移动；长列表的行随时会换掉，所以只认歌曲编号（`data-id`），指针由 `#stage` 接住。落点用 `ListsAction::Place` 的 `before`／`after` 发出去，筛选时也不会错；`position` 是整张歌单里的位置。`Store::rearrange` 真的改了顺序才写入，并和 `take_out` 一样停止平台同步。
+- **和平台自动同步**：打勾只记在本机（偏好 `list_updates`，结构是 `Follow`），默认关。`Updates` 排队时记下 `cut`，写入用 `Store::refresh`，在同一个事务里再比一次：`cut` 变了就整份作废，所以慢的回答不会把刚移走的歌填回来。
+- 其他设备移走的歌：协议里分不出是用户删的还是平台下架，`share` 把它们记进 `Follow::removed`。下次自动同步时，平台上还有就说明是用户删的，停止同步并提示；平台上也没有就照常同步。
+- 启动时的失败不弹提示，原因在 `PlaylistSummary.failed`，写在歌单页面上。
+- 清空前的问句由网页 `clearText`、Windows `lists::clearing` 生成，两边的文字要一样（语言文件里按整句翻译）。MCP 要带 `user_agreed=true`。
+
 ### 桌面歌词和歌词岛
 
 - 两个平台共用：`lx-contract/src/overlay.rs`（显示哪几行、有哪些按钮、按钮的图形）和 `lx-contract/src/scene.rs`（流动、阶梯、倾诉里每个字在哪）。它们只算位置，文字宽度由各平台通过 `Measure` 提供。
@@ -171,7 +180,7 @@ iPhone 上快点两下只来一个 `click` 和一个 `dblclick`，别的浏览�
 - **插件市场** `lx-contract/src/market.rs`（格式）、`lx-kernel/src/market.rs`（所有检查和安装）、`lx-runtime/src/market.rs`（下载和 zip）、网页 `market.js`、Windows `win32_app/market.rs`。先下载到内存，`waiting` 里写明内容，`confirm` 才写文件；先放进 `.incoming`，全部成功才换上，旧文件留在 `.removed`。脚本插件不能用这个命令。每个包装了哪些文件记在 `active-plugins.json` 的 `packages`。市场是单独的仓库，里面的 `tools/market.py` 做检查和列表。测试是 `verify_market.mjs`。
 - 「本地导入」在插件中心每个分类的标题栏：网页 `market.js` 的 `pluginFile(分类)`，窗口 `market.rs` 的 `Do::File(分类)`，走和市场「导入」相同的确认。自己建的分类里导入后再用 `category` 的 `put` 放进去。停用插件市场也能用。`verify_import.mjs` 用真浏览器检查。
 - **下载线路** `lx-contract/src/lines.rs`：内置镜像、用户的线路（设置项 `lines`、`lines_off`、`lines_first`），`Lines::to(网址, 上次连上的)` 给出要试的地址。市场、软件更新、MPV 安装共用。大文件用 `lx-runtime/src/mirror.rs` 下载：断点续传，太慢、断开、给错文件时换下一个地址，最后核对校验值。jsDelivr 类线路只能给仓库里的文件，不能给 Release 附件。会变的小文件（市场的 `index.json`、`update.json`）用 `newest_of` 同时问所有线路，第一条答完再等 1.5 秒，取最新的一份：列表看 `made`（`market.py` 写的时间，没有就比插件版本），更新清单看 `release`。除了各条线路，还问 GitHub 的接口（`GITHUB_API`）：raw 留 5 分钟，接口只留 1 分钟，但每小时限 60 次，所以只是多一条路。插件包这类不变的文件仍用 `first_of`，一条不行再问下一条。
-- **软件更新** `lx-contract/src/update.rs`（`RELEASE` 是发布序号，每次发布必须加一）、`lx-runtime/src/update.rs`（验签、解包、试运行、替换、重启）、`lx-plugins-official/src/runtime/update.rs`（何时检查和下载）。清单 `update.json` 在市场仓库的根目录，用 `tools/update-index.mjs` 生成：RSA 签名，私钥不在仓库里，丢了旧版本就再也不能自动更新，泄露了别人就能给所有人推送程序。Windows 的包是 zip（`lx-harness.exe` 在最外层或一个文件夹里），Mac 的包是装着 `.app` 的 tar.gz，安卓是 apk。新程序放在程序旁边的 `.lx-update`，先用 `--help` 启动一次，再改名替换；旧文件留作 `.old`，新版本运行 40 秒后删除。测试：`verify_update.mjs`（环境变量 `LX_UPDATE_KEY`、`LX_UPDATE_LIST`、`LX_UPDATE_SOON` 只为测试）。
+- **软件更新** `lx-contract/src/update.rs`（`RELEASE` 是发布序号，每次发布必须加一）、`lx-runtime/src/update.rs`（验签、解包、试运行、替换、重启）、`lx-plugins-official/src/runtime/update.rs`（何时检查和下载）。清单 `update.json` 在市场仓库的根目录，用 `tools/update-index.mjs` 生成：RSA 签名，私钥不在仓库里，丢了旧版本就再也不能自动更新，泄露了别人就能给所有人推送程序。Windows 的包是 zip（`lx-harness.exe` 在最外层或一个文件夹里），Mac 的包是装着 `.app` 的 tar.gz，安卓是 apk。新程序放在程序旁边的 `.lx-update`，先用 `--help` 启动一次，再改名替换；旧文件留作 `.old`，新版本运行 40 秒后删除。不能换掉自己的平台（`kind` 为空：iOS、Docker、Linux、Mac 服务版）由 `by_hand()` 给出手动更新的步骤，放在快照的 `update.how`，提醒卡片、设置页和 MCP 都用它；发布方式变了要一起改。测试：`verify_update.mjs`（环境变量 `LX_UPDATE_KEY`、`LX_UPDATE_LIST`、`LX_UPDATE_SOON` 只为测试）。
 - **播放引擎** `lx-runtime/src/foreign.rs` 和 `player.rs` 的 `Player::Own`：每首歌有一个 `turn`，旧歌迟到的消息不算数。
 - **外部调用**：`/api/interfaces`、`/api/call`、MCP 的 `lx_call`，插件提供的 `mcp` 接口会成为单独的工具。调用时不能锁着内核，插件可能要用它。
 
@@ -267,6 +276,7 @@ for f in verify_*.mjs; do node "$f"; done
 - 需要 NDK（用过 r30）、build-tools 36、`platforms/android-36` 和 JDK 21，不用 Gradle，也没有第三方 Java 库。最低安卓 8（API 26）。
 - 库要分两次编译，每次一种处理器，因为 `cdylib` 只在命令行指定：`cargo rustc --release -p lx-mobile --crate-type cdylib --target aarch64-linux-android`，再换成 `armv7-linux-androideabi`。`CARGO_TARGET_…_LINKER`、`CC_…`、`AR_…` 指向 NDK 里 API 26 的 clang。
 - 把两个 `liblxmobile.so` 放进 `库文件夹/arm64-v8a` 和 `库文件夹/armeabi-v7a`，再运行 `node apps/lx-mobile/android/build.mjs --libs 库文件夹`，环境变量 `ANDROID_HOME`、`JAVA_HOME` 指向工具。`LX_BUILD` 是安装时比较新旧的编号，每次发布要加大。
+- 安装包约 64 MB：64 位和 32 位各一份库，都不压缩，系统直接从包里运行。压缩后约 28 MB，但安装时要解压；用户 2026-12-29 决定保持现状，不压缩、不拆包。
 - 签名用 `LX_KEYSTORE` 和 `LX_KEYSTORE_PASS`（写着密码的文件）。换了签名就不能覆盖安装，签名文件要备份，不要放进仓库。没有设置时用临时的测试签名。
 
 - `verify_android.mjs` 在模拟器里自动检查权限、播放、锁屏卡片、按键、来电、息屏、录音、悬浮歌词和重新打开。它要 `--debug` 打的包（库照样可以是正式版），会先清空这个应用的数据，只对模拟器或测试机使用。

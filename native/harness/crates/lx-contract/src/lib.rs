@@ -572,9 +572,12 @@ pub struct PlaylistSummary {
     pub page: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cover: String,
-    /// Updated at every start.
+    /// Kept like the list of its platform, see `ListsAction::Follow`.
     #[serde(default)]
     pub follow: bool,
+    /// Why the platform could not be read the last time.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub failed: String,
     /// Seconds since 1970, 0 when it was never updated.
     #[serde(default)]
     pub updated: u64,

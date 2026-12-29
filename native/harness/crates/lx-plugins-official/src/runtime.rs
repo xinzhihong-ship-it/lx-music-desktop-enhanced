@@ -581,7 +581,7 @@ impl OfficialRuntime {
         let name = || {
             let id = last.list.strip_prefix("native:")?;
             let lists = Store::open(self.store_path.as_ref()?).ok()?.lists().ok()?;
-            lists.into_iter().find(|l| l.id == id).map(|l| (l.id, l.name))
+            lists.into_iter().find(|l| l.id == id).map(|l| (store::shown_name(&l.id, l.name), l.id)).map(|(name, id)| (id, name))
         };
         let shown = match name() {
             Some((id, name)) => self.load_native_list(&id, &name).is_ok(),
@@ -678,7 +678,7 @@ impl OfficialRuntime {
         0
     }
 
-    /// The first song of `待播清单` that may play. `take` removes it there.
+    /// The first song of `QUEUE` that may play. `take` removes it there.
     fn queued_song(&self, gate: &dyn PluginGate, take: bool) -> Option<Song> {
         if self.queue_count() == 0 {
             return None;
@@ -766,7 +766,7 @@ impl OfficialRuntime {
         let Some(id) = self.own_list().map(str::to_owned) else { return };
         let Some(path) = self.store_path.clone() else { return };
         let list = Store::open(&path).and_then(|db| db.lists()).unwrap_or_default().into_iter().find(|l| l.id == id);
-        let (id, name) = list.map_or_else(|| (LOVE.to_owned(), "我喜欢".to_owned()), |l| (l.id, l.name));
+        let (name, id) = list.map_or_else(|| ("我喜欢".to_owned(), LOVE.to_owned()), |l| (store::shown_name(&l.id, l.name), l.id));
         if self.active_playlist_id.starts_with(DOUBLES) {
             if let Ok(songs) = Library::Saved(path.clone(), id.clone()).search("").and_then(|v| v.all_songs()) {
                 self.show_doubles(&id, &name, songs);
@@ -820,7 +820,9 @@ impl OfficialRuntime {
             }
         }
         let db = self.library(gate)?;
-        let named = |id: &str| db.lists().map_err(error)?.into_iter().find(|l| l.id == id).map(|l| l.name).ok_or_else(|| "没有这个歌单".to_owned());
+        let named = |id: &str| db.lists().map_err(error)?.into_iter().find(|l| l.id == id).map(|l| store::shown_name(&l.id, l.name)).ok_or_else(|| "没有这个歌单".to_owned());
+        // Told only where a list did follow its platform.
+        let told = |news: String, stopped: bool| if stopped { format!("{news}，{}", lists::STOPPED) } else { news };
         let what = |songs: &[Song]| if let [song] = songs { format!("「{}」", song.name) } else { format!("{} 首歌曲", songs.len()) };
         let message = match action {
             Add { list_id, new_list, track_ids, take } => {
@@ -834,18 +836,19 @@ impl OfficialRuntime {
                 if from.as_deref() == Some(to.as_str()) {
                     return Err("歌曲已经在这个歌单里".into());
                 }
-                let added = match &from {
+                let (added, stopped) = match &from {
                     Some(from) => db.move_songs(from, &to, &songs.iter().map(Song::key).collect::<Vec<_>>()),
-                    None => db.add(&to, &songs),
+                    None => db.add(&to, &songs).map(|n| (n, false)),
                 }
                 .map_err(error)?;
-                match (from.is_some(), added) {
+                let news = match (from.is_some(), added) {
                     (false, 0) => format!("「{name}」里已经有了"),
                     (moved, added) => {
                         let have = if added < songs.len() && !moved { format!("，{} 首已经有了", songs.len() - added) } else { String::new() };
                         format!("已将{}{}「{name}」{have}", what(&songs), if moved { "移动到" } else { "添加到" })
                     }
-                }
+                };
+                told(news, stopped)
             }
             Put { list_id, track_id, on } => {
                 let id = raw(list_id);
@@ -854,15 +857,16 @@ impl OfficialRuntime {
                 }
                 let name = named(&id)?;
                 let songs = self.shown_songs(std::slice::from_ref(track_id))?;
+                let mut stopped = false;
                 if *on {
                     db.add(&id, &songs).map_err(error)?;
                 } else {
-                    db.remove_keys(&id, std::slice::from_ref(track_id)).map_err(error)?;
+                    stopped = db.take_out(&id, Some(std::slice::from_ref(track_id))).map_err(error)?.1;
                 }
                 if id == LOVE {
                     self.refresh_favorites_cache();
                 }
-                if *on { format!("已收藏到「{name}」") } else { format!("已从「{name}」移除") }
+                if *on { format!("已收藏到「{name}」") } else { told(format!("已从「{name}」移除"), stopped) }
             }
             Remove { track_ids } => {
                 let id = self.own_list().ok_or("当前不是本地歌单，无法移除曲目")?.to_owned();
@@ -870,8 +874,8 @@ impl OfficialRuntime {
                     return Err("请指定要移除的歌曲".into());
                 }
                 let songs = self.shown_songs(track_ids)?;
-                db.remove_keys(&id, track_ids).map_err(error)?;
-                format!("已从歌单移除{}", what(&songs))
+                let stopped = db.take_out(&id, Some(track_ids)).map_err(error)?.1;
+                told(format!("已从歌单移除{}", what(&songs)), stopped)
             }
             // The two songs that come along are no list of the library.
             Play { list_id, .. } if !list_id.starts_with("native:") => {
@@ -893,7 +897,7 @@ impl OfficialRuntime {
             Queue { track_ids } => {
                 let songs = self.shown_songs(track_ids)?;
                 let added = db.add(QUEUE, &songs).map_err(error)?;
-                if added == 0 { "已在待播清单中".into() } else { format!("已加入待播清单（下一首优先播放）：{}", what(&songs)) }
+                if added == 0 { "已在「下一首播放」中".into() } else { format!("已加入「下一首播放」：{}", what(&songs)) }
             }
             Dislike { track_ids } => {
                 if !gate.is_plugin_enabled("library.dislike-list") {
@@ -906,14 +910,27 @@ impl OfficialRuntime {
                 *self.rules = Rules::edit(&db, |r| songs.iter().for_each(|s| r.add(&s.name, &s.artist))).map_err(error)?;
                 format!("已屏蔽{}，可在设置中恢复", what(&songs))
             }
-            Place { track_ids, position } => {
+            Place { track_ids, position, before, after } => {
                 let id = self.active_playlist_id.strip_prefix("native:").ok_or("只能调整自己歌单里的顺序")?.to_owned();
                 let songs = self.shown_songs(track_ids)?;
-                if *position == 0 || track_ids.is_empty() {
-                    return Err("位置从 1 开始".into());
+                if track_ids.is_empty() {
+                    return Err("请指定要移动的歌曲".into());
                 }
-                db.put_at(&id, track_ids, position - 1).map_err(error)?;
-                format!("已将{}移到第 {} 位", what(&songs), (*position).min(self.current_songs.len()))
+                match (position, before, after) {
+                    (Some(0), None, None) => return Err("位置从 1 开始".into()),
+                    (Some(n), None, None) => {
+                        let stopped = db.put_at(&id, track_ids, n - 1).map_err(error)?;
+                        told(format!("已将{}移到第 {} 位", what(&songs), (*n).min(self.current_songs.len())), stopped)
+                    }
+                    (None, Some(other), None) | (None, None, Some(other)) => {
+                        // The list shows it, so it is told only when something else changed as well.
+                        match db.put_beside(&id, track_ids, other, after.is_some()).map_err(error)? {
+                            true => told("已调整顺序".into(), true),
+                            false => String::new(),
+                        }
+                    }
+                    _ => return Err("position、before 和 after 要填一个，也只能填一个".into()),
+                }
             }
             Sort { list_id, by, order } => {
                 let id = raw(list_id);
@@ -932,18 +949,22 @@ impl OfficialRuntime {
                     "platform" => By::Platform,
                     _ => return Err("只能按 name、artist、album、duration 或 platform 排序".into()),
                 };
-                db.sort(&id, by, order).map_err(error)?;
-                format!("已为「{name}」重新排序")
+                let stopped = db.sort(&id, by, order).map_err(error)?;
+                told(format!("已为「{name}」重新排序"), stopped)
             }
             Clear { list_id } => {
                 let id = raw(list_id);
-                if ![HISTORY, QUEUE].contains(&id.as_str()) {
-                    return Err("只能清空最近播放和待播清单".into());
+                if id.contains(':') {
+                    return Err("只能清空本地歌单".into());
                 }
-                let keys = db.keys(&id, "").map_err(error)?;
-                db.remove_keys(&id, &keys).map_err(error)?;
-                self.updates.touch();
-                format!("已清空「{}」", named(&id)?)
+                let name = named(&id)?;
+                let stopped = db.take_out(&id, None).map_err(error)?.1;
+                // These two are not followed while they play, see `follow_list`.
+                if self.playback_list == format!("native:{id}") && [HISTORY, QUEUE].contains(&id.as_str()) {
+                    self.playback_view = Library::Saved(self.store_path.clone().unwrap_or_default(), id.clone()).search("").ok();
+                    self.folia.hub.list_changed();
+                }
+                told(format!("已清空「{name}」"), stopped)
             }
             Doubles { list_id } => {
                 let id = raw(list_id);
@@ -975,7 +996,9 @@ impl OfficialRuntime {
                 let name = if name.trim().is_empty() { self.active_playlist_title.clone() } else { name.trim().to_owned() };
                 let id = db.adopt(&name, &origin, &self.current_songs).map_err(error)?;
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                db.set_follow(&id, |f| f.updated = now).map_err(error)?;
+                // The same playlist may have been here before.
+                db.set_follow(&id, |f| *f = lx_runtime::lists::Follow { updated: now, cut: f.cut + 1, ..Default::default() }).map_err(error)?;
+                self.updates.forget_trouble(&id);
                 format!("已收藏为歌单「{name}」（{} 首），可随时从平台更新", self.current_songs.len())
             }
             Update { list_id } => {
@@ -984,23 +1007,40 @@ impl OfficialRuntime {
                 let first = wanted.first().ok_or("没有从平台收藏的歌单")?;
                 if wanted.len() == 1 {
                     let source = &first.origin.as_ref().ok_or("这个歌单不是从平台收藏的，无法更新")?.source;
-                    if !lists::allowed(gate, source) {
-                        return Err(format!("{}插件已停用，请在插件中心启用", catalog::platform_label(source)));
+                    if let Some(why) = lists::closed(gate, source) {
+                        return Err(why);
                     }
                 }
                 let text = if wanted.len() == 1 { format!("正在更新「{}」…", first.name) } else { format!("正在更新 {} 个歌单…", wanted.len()) };
                 let ids = wanted.into_iter().filter(|l| l.origin.as_ref().is_some_and(|o| lists::allowed(gate, &o.source))).map(|l| l.id).collect();
-                self.updates.start(self.store_path.clone().unwrap_or_default(), ids, true);
+                self.updates.start(self.store_path.clone().unwrap_or_default(), ids, false, true);
                 text
             }
             Follow { list_id, on } => {
                 let id = raw(list_id);
                 let name = named(&id)?;
-                if *on && db.origin(&id).map_err(error)?.is_none() {
-                    return Err("这个歌单不是从平台收藏的，无法自动更新".into());
+                let origin = db.origin(&id).map_err(error)?;
+                if *on && origin.is_none() {
+                    return Err("这个歌单不是从平台收藏的，无法和平台同步".into());
                 }
-                db.set_follow(&id, |f| f.auto = *on).map_err(error)?;
-                if *on { format!("每次启动时会更新「{name}」") } else { format!("「{name}」不再自动更新") }
+                db.set_follow(&id, |f| {
+                    f.auto = *on;
+                    f.removed.clear();
+                })
+                .map_err(error)?;
+                self.updates.forget_trouble(&id);
+                match origin.filter(|_| *on).map(|o| lists::closed(gate, &o.source)) {
+                    None => format!("「{name}」不再和平台自动同步"),
+                    // The mark stays: the user wants it, and it goes on once the plugin is back.
+                    Some(Some(why)) => {
+                        self.updates.fail(&id, why.clone());
+                        format!("更新失败：「{name}」{why}")
+                    }
+                    Some(None) => {
+                        self.updates.start(self.store_path.clone().unwrap_or_default(), vec![id], true, true);
+                        format!("正在和平台同步「{name}」，歌单内容会和平台一致…")
+                    }
+                }
             }
             AddFiles { list_id, paths } => {
                 if !gate.is_plugin_enabled("library.local-folder") {
@@ -1022,11 +1062,13 @@ impl OfficialRuntime {
             Export { list_id, path } => {
                 let id = raw(list_id);
                 let name = named(&id)?;
+                // In the file it has the name it always had.
+                let kept = if id == QUEUE { store::QUEUE_ONCE } else { &name };
                 if !Path::new(path).is_absolute() {
                     return Err("请填写完整的保存路径".into());
                 }
                 let view = Library::Saved(self.store_path.clone().unwrap_or_default(), id.clone()).search("").map_err(error)?;
-                backup::export_view(Path::new(path), &name, db.origin(&id).map_err(error)?.as_ref(), &view).map_err(error)?;
+                backup::export_view(Path::new(path), kept, db.origin(&id).map_err(error)?.as_ref(), &view).map_err(error)?;
                 format!("已导出「{name}」的 {} 首歌曲", view.len())
             }
             AddFirst { on } => {
@@ -1038,7 +1080,7 @@ impl OfficialRuntime {
         self.updates.touch();
         self.refresh_favorites_cache();
         self.show_again();
-        Ok(Some(message))
+        Ok(Some(message).filter(|m| !m.is_empty()))
     }
 
     /// Follow changes of the list that plays: new songs come up, removed ones do not.
@@ -1209,7 +1251,7 @@ impl OfficialRuntime {
             if let Ok(db) = Store::open(p) {
                 if let Ok(lists) = db.lists() {
                     if let Some(non_empty) = lists.into_iter().find(|l| l.count > 0) {
-                        if self.load_native_list(&non_empty.id, &non_empty.name).is_ok() {
+                        if self.load_native_list(&non_empty.id, &store::shown_name(&non_empty.id, non_empty.name)).is_ok() {
                             return true;
                         }
                     }
@@ -1316,8 +1358,9 @@ impl OfficialRuntime {
                             cover: l.first.as_ref().map(|s| self.song_to_track(s).cover).unwrap_or_default(),
                             page: l.origin.as_ref().and_then(|o| o.page()).unwrap_or_default(),
                             platform: l.origin.map(|o| o.source).unwrap_or_default(),
+                            failed: self.updates.trouble(&l.id),
                             id: format!("native:{}", l.id),
-                            name: l.name,
+                            name: store::shown_name(&l.id, l.name),
                             count: l.count,
                             provider_plugin: "library.native-sqlite".into(),
                         });
@@ -2650,8 +2693,8 @@ impl CapabilityRuntime for OfficialRuntime {
                 let list_name = if db
                     .lists()
                     .unwrap_or_default()
-                    .iter()
-                    .any(|l| l.name == clean_title)
+                    .into_iter()
+                    .any(|l| store::shown_name(&l.id, l.name) == clean_title)
                 {
                     let ts = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)

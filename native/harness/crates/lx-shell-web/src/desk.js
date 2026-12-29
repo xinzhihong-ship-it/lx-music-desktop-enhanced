@@ -272,7 +272,7 @@ async function drawQueue() {
   box.innerHTML = `<div class="q-head"><div class="p-main"><strong>播放列表</strong><small>${q.total} 首 · ${html(snap.playback_modes[p.active_mode_idx] || '')}</small></div><button class="icon-mini" title="关闭" onclick="showQueue(false)">${ICONS.remove}</button></div>
     <div class="q-list">
     ${q.now === null && p.current_track ? `<div class="q-sec">正在播放</div><div class="q-row cur"><span class="q-no">${p.playing ? '▶' : '❚❚'}</span><div class="p-main"><strong data-raw>${html(p.current_track.title)}</strong><small data-raw>${html(p.current_track.artist)}</small></div></div>` : ''}
-    ${q.later.length ? `<div class="q-sec"><span>下一首播放</span><button class="link-btn" data-cmd="${html(JSON.stringify(queueCmd('clear-later')))}">清空</button></div>${q.later.map((t, i) => line(t, i + 1, queueCmd('play-later', { track_id: t.id }), queueCmd('remove-later', { track_id: t.id }), false)).join('')}` : ''}
+    ${q.later.length ? `<div class="q-sec"><span>下一首播放</span><button class="link-btn" onclick="clearList('native:queue',${q.later.length})">清空</button></div>${q.later.map((t, i) => line(t, i + 1, queueCmd('play-later', { track_id: t.id }), queueCmd('remove-later', { track_id: t.id }), false)).join('')}` : ''}
     ${q.title && q.total ? `<div class="q-sec"><span data-raw>${html(q.title)}</span></div>` : ''}
     ${q.first ? `<button class="q-more" onclick="moreQueue(-100)">前面还有 ${q.first} 首</button>` : ''}
     ${q.songs.map((t, i) => line(t, q.first + i + 1, queueCmd('play', { place: q.first + i, track_id: t.id }), queueCmd('remove', { place: q.first + i, track_id: t.id }), q.first + i === q.now)).join('') || (q.later.length ? '' : '<p class="p-note" style="padding:12px 16px">播放一首歌或一个歌单后，这里显示接下来的歌曲</p>')}
@@ -362,6 +362,102 @@ function moreQueue(by) {
   if (q.songs.length === 500 && by > 0) queueBox.first = Math.min(q.total - 500, q.first + 100)
   drawQueue()
 }
+
+// Songs of a list of the user in another order: with the mouse anywhere on a row, with a finger at its grip.
+// Rows come and go while a long list slides, so songs are known by their names here, and never by their rows.
+let sorting = null
+const sortable = () => page === 'library' && snap.tracks.length > 1 && /^native:(?!history$)/.test(snap.active_playlist_id)
+/** The songs go to the place `at` among the others that are seen. Those a filter hides stay behind the one before them. */
+function sendSorted(ids, at) {
+  const all = snap.tracks.map(t => t.id), moving = new Set(ids), rest = all.filter(id => !moving.has(id))
+  at = Math.min(at, rest.length)
+  const then = rest.slice(0, at).concat(ids, rest.slice(at))
+  if (!rest.length || then.every((id, i) => id === all[i])) return
+  return sendCmd(listsCmd('place', { track_ids: ids, ...(at ? { after: rest[at - 1] } : { before: rest[0] }) }))
+}
+const sortStage = document.getElementById('stage')
+sortStage.addEventListener('pointerdown', e => {
+  const row = e.target.closest('.sortable .track-row[data-id]')
+  if (!row || e.button || sorting || e.ctrlKey || e.metaKey || e.shiftKey || e.target.closest('.t-tools')) return
+  if (e.pointerType !== 'mouse' && !e.target.closest('.t-grip')) return
+  const { id } = row.dataset
+  sorting = { id, list: snap.active_playlist_id, ids: picked.ids.has(id) ? chosen() : [id], pointer: e.pointerId, y: e.clientY, start: e.clientY, x: row.getBoundingClientRect(), grip: e.clientY - row.getBoundingClientRect().top, row, mouse: e.pointerType === 'mouse' }
+})
+// How much of the page can be seen: bars lie over its lower end.
+function sortRoom() {
+  const r = sortStage.getBoundingClientRect(), x = (r.left + r.right) / 2
+  const low = Math.min(r.bottom, innerHeight)
+  // Between two bars a strip of the page can be seen, which is no room.
+  let end = low
+  for (let y = low - 2; y > r.top + 120 && end - y < 50; y -= 6) {
+    const on = document.elementFromPoint(x, y)
+    if (!on || !sortStage.contains(on) || on.closest('.pick-bar')) end = y - 6
+  }
+  return { top: Math.max(0, r.top), bottom: end }
+}
+function beginSort() {
+  const d = sorting, held = d.held = document.createElement('div'), t = snap.tracks.find(t => t.id === d.id)
+  d.on = true
+  // The page itself holds the pointer: the row may be gone by the time the list has moved on.
+  try { sortStage.setPointerCapture(d.pointer) } catch {}
+  d.room = sortRoom()
+  held.className = 'sort-held'; held.style.width = Math.min(420, d.x.width - 12) + 'px'
+  held.innerHTML = `${d.row.firstElementChild.outerHTML}<div><div class="t-name"><span data-raw>${html(t.title)}</span></div><div class="t-sub" data-raw>${html(t.artist)}</div></div>${d.ids.length > 1 ? `<b>${d.ids.length} 首</b>` : ''}`
+  d.line = document.createElement('div'); d.line.className = 'sort-line'; d.line.style.width = d.x.width - 8 + 'px'
+  document.body.append(d.line, held)
+  document.documentElement.classList.add('sorting')
+  sortOn()
+}
+function drawSort() {
+  const d = sorting, rows = [...sortStage.querySelectorAll('.track-row[data-id]')]
+  if (!rows.length) return
+  const top = rows[0].getBoundingClientRect().top, high = (rows[rows.length - 1].getBoundingClientRect().bottom - top) / rows.length
+  const y = Math.max(d.room.top, Math.min(d.room.bottom, d.y)), gap = Math.max(0, Math.min(rows.length, Math.round((y - top) / high)))
+  d.next = rows.slice(gap).map(r => r.dataset.id); d.before = rows.slice(0, gap).map(r => r.dataset.id)
+  d.line.style.transform = `translate(${d.x.left + 4}px, ${Math.max(d.room.top, Math.min(d.room.bottom - 3, top + gap * high - 1))}px)`
+  d.held.style.transform = `translate(${d.x.left + 6}px, ${Math.max(d.room.top - 8, Math.min(d.room.bottom - high + 8, d.y - d.grip))}px)`
+}
+// Near an edge the page goes on by itself, faster the nearer.
+function sortOn() {
+  const d = sorting
+  if (!d?.on || d.done) return
+  const near = 56, up = d.room.top + near - d.y, down = d.y - (d.room.bottom - near)
+  if (up > 0 || down > 0) sortStage.scrollTop += up > 0 ? -Math.min(up, near) / 4 : Math.min(down, near) / 4
+  drawSort()
+  requestAnimationFrame(sortOn)
+}
+addEventListener('pointermove', e => {
+  const d = sorting
+  if (!d || e.pointerId !== d.pointer || d.done) return
+  d.y = e.clientY
+  if (!d.on && Math.abs(d.y - d.start) >= 5) beginSort()
+})
+async function dropSort(keep) {
+  const d = sorting
+  if (!d || d.done) return
+  if (!d.on) { sorting = null; return }
+  d.done = true
+  // Letting go is no click on the song.
+  const still = e => { e.stopPropagation(); e.preventDefault() }
+  addEventListener('click', still, true); setTimeout(() => removeEventListener('click', still, true))
+  // The place is known by the songs around it. What lies beyond those that are drawn did not move.
+  let at = -1
+  if (keep && d.next && d.list === snap.active_playlist_id) {
+    drawSort()
+    const moving = new Set(d.ids), rest = snap.tracks.map(t => t.id).filter(id => !moving.has(id)), here = ids => ids.find(id => !moving.has(id) && rest.includes(id))
+    const last = here(d.before.reverse()), next = here(d.next)
+    at = last !== undefined ? rest.indexOf(last) + 1 : next !== undefined ? rest.indexOf(next) : -1
+  }
+  sorting = { done: true }
+  d.held.remove(); d.line.remove(); document.documentElement.classList.remove('sorting')
+  try { if (at >= 0) await sendSorted(d.ids, at) } finally { sorting = null; render() }
+}
+addEventListener('pointerup', e => { if (e.pointerId === sorting?.pointer) dropSort(true) })
+addEventListener('pointercancel', e => { if (e.pointerId === sorting?.pointer) dropSort(false) })
+addEventListener('blur', () => dropSort(false))
+addEventListener('keydown', e => { if (e.key === 'Escape' && sorting?.on) { e.stopImmediatePropagation(); e.preventDefault(); dropSort(false) } }, true)
+// Holding the grip for long is no wish for the menu.
+document.addEventListener('contextmenu', e => { if (sorting && (sorting.on || !sorting.mouse)) { e.stopPropagation(); e.preventDefault() } }, true)
 
 // How the list goes on, in the order of the player.
 const modeIcon = body => (size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`
