@@ -367,6 +367,9 @@ function moreQueue(by) {
 // Rows come and go while a long list slides, so songs are known by their names here, and never by their rows.
 let sorting = null
 const sortable = () => page === 'library' && snap.tracks.length > 1 && /^native:(?!history$)/.test(snap.active_playlist_id)
+/** One grip for all rows, where fingers move them. */
+const stripped = () => sortable() && (narrow.matches || carView() && document.documentElement.classList.contains('drive') || matchMedia('(hover: none)').matches)
+const rowAt = y => [...sortStage.querySelectorAll('.track-row[data-id]')].find(r => { const q = r.getBoundingClientRect(); return y >= q.top && y < q.bottom })
 /** The songs go to the place `at` among the others that are seen. Those a filter hides stay behind the one before them. */
 function sendSorted(ids, at) {
   const all = snap.tracks.map(t => t.id), moving = new Set(ids), rest = all.filter(id => !moving.has(id))
@@ -377,11 +380,16 @@ function sendSorted(ids, at) {
 }
 const sortStage = document.getElementById('stage')
 sortStage.addEventListener('pointerdown', e => {
-  const row = e.target.closest('.sortable .track-row[data-id]')
+  const grip = e.target.closest('.t-grips'), row = grip ? rowAt(e.clientY) : e.target.closest('.sortable .track-row[data-id]')
   if (!row || e.button || sorting || e.ctrlKey || e.metaKey || e.shiftKey || e.target.closest('.t-tools')) return
-  if (e.pointerType !== 'mouse' && !e.target.closest('.t-grip')) return
+  if (e.pointerType !== 'mouse' && !grip && !e.target.closest('.t-grip')) return
   const { id } = row.dataset
   sorting = { id, list: snap.active_playlist_id, ids: picked.ids.has(id) ? chosen() : [id], pointer: e.pointerId, y: e.clientY, start: e.clientY, x: row.getBoundingClientRect(), grip: e.clientY - row.getBoundingClientRect().top, row, mouse: e.pointerType === 'mouse' }
+})
+// The grip lies over the rows. What is no dragging is for the one below.
+for (const type of ['click', 'contextmenu']) sortStage.addEventListener(type, e => {
+  if (!e.target.closest('.t-grips')) return
+  e.preventDefault(); rowAt(e.clientY)?.dispatchEvent(new MouseEvent(type, e))
 })
 // How much of the page can be seen: bars lie over its lower end.
 function sortRoom() {

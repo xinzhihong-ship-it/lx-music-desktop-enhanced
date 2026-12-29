@@ -299,18 +299,22 @@
   .t-tools .icon-mini { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; font-size: 11px; }
   .t-tools .icon-mini:hover { background: var(--fill-more); }
   @media (hover: none) { .t-tools { opacity: 1; pointer-events: auto; } .t-state { visibility: hidden; } }
-  .track-row:hover { background: var(--fill); }
-  .track-row.cur { background: var(--fill); }
+  .track-row:hover { background-color: var(--fill); }
+  .track-row.cur { background-color: var(--fill); }
   .t-thumb { width: 42px; height: 42px; border-radius: 9px; }
   .t-name { font-weight: var(--semi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; } .t-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .track-row.cur .t-name { color: var(--accent); }
-  /* The order of a list is changed at the grip with a finger, anywhere on a row with the mouse. Lines without a picture: there may be hundreds. */
+  /* The order of a list is changed at the grip with a finger, anywhere on a row with the mouse. For fingers there is one grip for
+     all rows, and its lines are part of what lies behind a row: one more element in each of them was felt in cars with web views of old. */
+  .sort-rows { position: relative; z-index: 0; }
+  .t-grips { position: absolute; top: 0; right: 0; bottom: 0; width: 50px; touch-action: none; cursor: grab; -webkit-touch-callout: none; }
+  .strip .track-row { padding-right: 62px; background-image: linear-gradient(var(--text-muted) 2px, transparent 2px, transparent 5px, var(--text-muted) 5px, var(--text-muted) 7px, transparent 7px, transparent 10px, var(--text-muted) 10px); background-size: 16px 12px; background-position: right 17px center; background-repeat: no-repeat; }
   .sortable .t-grip { grid-row: 1; grid-column: 5; align-self: stretch; touch-action: none; cursor: grab; visibility: hidden; margin: -6px -10px -6px 0; background: linear-gradient(var(--text-muted), var(--text-muted)) center calc(50% - 5px) / 16px 2px no-repeat, linear-gradient(var(--text-muted), var(--text-muted)) center / 16px 2px no-repeat, linear-gradient(var(--text-muted), var(--text-muted)) center calc(50% + 5px) / 16px 2px no-repeat; }
-  .sortable .t-time { grid-row: 1; grid-column: 5; } .sortable .track-row { user-select: none; -webkit-user-select: none; } .sortable .track-row:hover .t-grip { visibility: visible; } .sortable .track-row:hover .t-time { visibility: hidden; }
+  .sortable:not(.strip) .t-time { grid-row: 1; grid-column: 5; } .sortable .track-row, .t-grips { user-select: none; -webkit-user-select: none; } .sortable .track-row:hover .t-grip { visibility: visible; } .sortable:not(.strip) .track-row:hover .t-time { visibility: hidden; }
   .sort-line { position: fixed; z-index: 72; left: 0; top: 0; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
   .sort-held { position: fixed; z-index: 71; left: 0; top: 0; max-width: 420px; display: flex; align-items: center; gap: 12px; padding: 6px 14px 6px 8px; border-radius: 12px; background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 6px 22px rgba(0,0,0,.28), 0 0 0 1px var(--hairline); pointer-events: none; }
   .sort-held > div:nth-child(2) { flex: 1; min-width: 0; } .sort-held b { color: var(--accent); font-size: 13px; white-space: nowrap; }
-  .sorting .stage, .sorting .track-row { cursor: grabbing; } .sorting .track-row:hover:not(.cur):not(.on) { background: none; }
+  .sorting .stage, .sorting .track-row { cursor: grabbing; } .sorting .track-row:hover:not(.cur):not(.on) { background-color: transparent; }
   .p-badge { font-size: 10.5px; padding: 2px 7px; border-radius: 99px; background: var(--fill); color: var(--text-secondary); font-weight: 500; flex-shrink: 0; }
   .t-sub { font-size: 13px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .t-alb { font-size: 12px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -542,7 +546,7 @@
   .key-pop .key-now small, .key-pop .key-sync small, .key-pop .key-hint, .key-pop .find-tabs span { color: var(--text-muted); } .key-pop .btn { background: color-mix(in srgb, var(--text-primary) 8%, transparent); color: var(--text-primary); } .key-pop .btn:hover { background: color-mix(in srgb, var(--text-primary) 14%, transparent); }
   .key-pop .key-mode { background: color-mix(in srgb, var(--text-primary) 7%, transparent); } .key-pop .key-mode button { color: var(--text-secondary); } .key-pop .btn.on, .key-pop .key-mode button.on { background: var(--accent); color: var(--accent-text, #fff); } .key-pop input[type=range] { width: 100%; accent-color: var(--accent); }
   @supports not (backdrop-filter: blur(1px)) { @supports not (-webkit-backdrop-filter: blur(1px)) { .menu-pane { background: var(--bg-surface); } } }
-  .track-row.on, .track-row.on:hover { background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
+  .track-row.on, .track-row.on:hover { background-color: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
   .picking .t-tools { display: none; } .picking .track-row .t-state { visibility: visible !important; }
   .pick-bar { position: sticky; bottom: 12px; z-index: 5; width: max-content; max-width: 100%; margin: 14px auto 0; padding: 8px 10px 8px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border: 1px solid var(--hairline); border-radius: 14px; background: var(--bg-surface); box-shadow: 0 8px 28px rgba(0,0,0,.28); font-size: 13.5px; } .pick-bar span { margin-right: 8px; } .pick-bar .quiet { background: none; border-color: transparent; }
   .nav-more { display: inline-grid; place-items: center; width: 22px; height: 22px; margin: -4px -6px -4px 2px; border-radius: 6px; vertical-align: middle; } .nav-more:hover { background: var(--bg-surface-hover); }
@@ -664,7 +668,7 @@
     .jobs, .shell.bar-bottom ~ .jobs { left: 12px; right: 12px; width: auto; bottom: calc(144px + var(--safe-bottom)); } .jobs:not(:empty) ~ .toast, .shell.bar-bottom ~ .jobs:not(:empty) ~ .toast { bottom: calc(156px + var(--jobs-high, 90px) + var(--safe-bottom)); }
     .playing-page ~ .jobs { bottom: auto; top: calc(56px + var(--safe-top)); }
     .track-row { grid-template-columns: 46px minmax(0, 1fr) auto; min-height: 58px; padding: 5px 2px 5px 4px; } .t-thumb { width: 46px; height: 46px; }
-    .sortable .track-row { grid-template-columns: 46px minmax(0, 1fr) auto 30px; } .sortable .t-grip { grid-column: 4; visibility: visible; margin: -5px -2px -5px -12px; }
+    .strip .track-row { padding-right: 44px; background-position: right 14px center; } .t-grips { width: 44px; }
     .t-alb, .t-time, .t-tools .icon-mini:not(:last-child) { display: none; } .t-state, .t-tools { grid-column: 3; } .t-tools .icon-mini { width: 40px; height: 44px; font-size: 15px; } .picking .t-state { padding-right: 8px; }
     .page-h1 { font-size: 32px; margin-bottom: 14px; } .page-h1 > .list-tools { width: 100%; } .list-tools .play-all, .list-tools .shuffle-all { flex: 1 1 calc(50% - 4px); justify-content: center; padding: 12px 0; font-size: 15px; } .list-tools .p-input { flex: 1 1 40%; max-width: none; } .page-h1 > .p-actions:has(.p-input) { width: 100%; } .p-actions > .p-input { flex: 1; max-width: none; } .pill-btn { white-space: nowrap; flex: none; }
     .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; } .seg button { white-space: nowrap; flex: none; padding: 8px 15px; font-size: 14px; }
@@ -705,8 +709,6 @@
   }
   /* A tablet has room for everything, but fingers and bars of its own. */
   @media (hover: none) and (min-width: 761px) and (max-width: 1100px) { .track-row { grid-template-columns: 44px minmax(0, 1fr) auto 44px; } .t-alb { display: none; } .t-state, .t-tools { grid-column: 3; } }
-  @media (hover: none) and (min-width: 761px) { .sortable .track-row { grid-template-columns: 44px minmax(0, 1.7fr) minmax(0, 1fr) 150px 44px 40px; } .sortable .t-grip, .sortable .track-row:hover .t-grip { grid-column: 6; visibility: visible; } .sortable .track-row:hover .t-time { visibility: visible; } }
-  @media (hover: none) and (min-width: 761px) and (max-width: 1100px) { .sortable .track-row { grid-template-columns: 44px minmax(0, 1fr) auto 44px 40px; } .sortable .t-time { grid-column: 4; } .sortable .t-grip, .sortable .track-row:hover .t-grip { grid-column: 5; } }
   @media (hover: none) and (min-width: 761px) {
     .ctl-btn { width: 42px; height: 42px; } .icon-mini { min-width: 36px; min-height: 36px; } .nav-item { padding-top: 9px; padding-bottom: 9px; } .btn, .pill-btn { min-height: 36px; }
     .on-phone .part[data-part=mcp] { display: none; }
@@ -775,7 +777,7 @@
   .drive.car .lcd { height: 84px; grid-template-columns: 70px 1fr auto; } .drive.car .lcd-art { width: 68px; height: 68px; border-radius: 10px; } .drive.car .lcd-title { font-size: 21px; } .drive.car .lcd-sub { font-size: 16px; } .drive.car .lcd-prog, .drive.car .lcd-prog-track { height: 4px; }
   .drive.car .ctl-btn { width: 78px; height: 78px; } .drive.car .ctl-btn svg { width: 38px; height: 38px; } .drive.car .topbar .icon-mini { width: 68px; height: 68px; } .drive.car .topbar .icon-mini svg { width: 32px; height: 32px; } .drive.car .topbar .list-btn { height: 60px; font-size: 17px; padding: 0 16px; }
   .drive.car .stage { font-size: 18px; } .drive.car .page-h1 { font-size: 32px; } .drive.car .track-row { min-height: 76px; grid-template-columns: 64px minmax(0, 1fr) auto; } .drive.car .t-thumb { width: 58px; height: 58px; } .drive.car .t-name { font-size: 20px; } .drive.car .track-row small, .drive.car .t-art { font-size: 16px; } .drive.car .t-alb, .drive.car .t-time, .drive.car .t-tools .icon-mini:not(:last-child) { display: none; } .drive.car .t-state, .drive.car .t-tools { grid-column: 3; } .drive.car .t-tools .icon-mini { width: 60px; height: 64px; }
-  .drive.car .sortable .track-row { grid-template-columns: 64px minmax(0, 1fr) auto 56px; } .drive.car .sortable .t-grip, .drive.car .sortable .track-row:hover .t-grip { grid-column: 4; visibility: visible; } .drive.car .sort-held { min-height: 76px; font-size: 20px; }
+  .drive.car .strip .track-row { padding-right: 78px; background-position: right 25px center; } .drive.car .t-grips { width: 66px; } .drive.car .sort-held { min-height: 76px; font-size: 20px; }
   .drive.car .btn, .drive.car .pill-btn, .drive.car .seg button { font-size: 17px; padding: 11px 18px; } .drive.car .tb-select, .drive.car .p-input, .drive.car .search-input { font-size: 18px; padding: 11px 16px; height: auto; } .drive.car .tb-select { padding-right: 34px; } .drive.car .search-input { padding-left: 46px; } .drive.car .nav-item { font-size: 18px; padding: 14px; } .drive.car .s-row { min-height: 68px; font-size: 18px; } .drive.car .s-row small, .drive.car .p-note { font-size: 15px; }
   .drive.car .p-tiles { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 22px 20px; } .drive.car .p-tile strong { font-size: 18px; } .drive.car .q-row { min-height: 72px; font-size: 18px; } .drive.car .menu-pane button { min-height: 60px; font-size: 19px; }
   .drive.car .topbar .list-btn svg { width: 30px; height: 30px; } .drive.car .topbar .btn { white-space: nowrap; } .drive.car .lyr-icon { width: 60px; height: 56px; margin-top: -6px; } .drive.car .lyr-icon svg { width: 36px; height: 36px; } .drive.car .lyr-top .tb-select { padding-right: 34px; } .drive.car .shell ~ .toast, .drive.car .shell ~ .jobs:not(:empty) ~ .toast { bottom: calc(108px + var(--safe-bottom)); font-size: 17px; } .drive.car .playing-page ~ .toast { bottom: auto; top: calc(80px + var(--safe-top)); }
@@ -1220,12 +1222,12 @@ async function saveEditor(){
 
 function trackRowsHtml(tracks){
   if(!tracks.length) return `<p style="color:var(--text-muted)">${snap.catalog_loading?'正在加载曲目…':html(!snap.active_playlist_id?snap.status_message||snap.active_playlist_title:snap.active_playlist_id==='native:favorites'&&!snap.playlist_filter?'还没有喜欢的歌曲，点歌曲旁的爱心就会出现在这里':snap.playlist_filter?'没有符合筛选的歌曲':'这里还没有歌曲')}</p>`;
-  const bar = pickBar();
-  return `<div class="${bar?'picking':''} ${sortable()?'sortable':''}">${tracks.length>LONG ? '<div class="rows-long"></div>' : `<div class="rows">${rowsHtml(tracks, 0, tracks.length)}</div>`}${bar}</div>`;
+  const bar = pickBar(), rows = tracks.length>LONG ? '<div class="rows-long"></div>' : `<div class="rows">${rowsHtml(tracks, 0, tracks.length)}</div>`;
+  return `<div class="${bar?'picking':''} ${sortable()?'sortable':''} ${stripped()?'strip':''}">${stripped()?`<div class="sort-rows">${rows}<div class="t-grips"></div></div>`:rows}${bar}</div>`;
 }
 const rowsHtml = (tracks, from, to) => rowList(tracks, from, to).join('');
 function rowList(tracks, from, to){
-  const cur = snap.playback.current_track, removable = ownList() || platformList(), sorts = sortable();
+  const cur = snap.playback.current_track, removable = ownList() || platformList(), sorts = sortable(), grips = sorts && !stripped();
   // What the styles hide with little room and in a car is not made at all: more than half of a row.
   const lean = narrow.matches || carView() && document.documentElement.classList.contains('drive');
   return tracks.slice(from, to).map((t,n)=>{
@@ -1247,7 +1249,7 @@ function rowList(tracks, from, to){
           ${removable?`<button class="icon-mini" title="从歌单移除" onclick="removeTracks([${esc}])">${ICONS.remove}</button>`:''}`}
           <button class="icon-mini" title="更多" onclick="songMenu([${esc}])">${ICONS.more}</button>
         </div>
-        ${lean?'':`<div class="t-time">${t.duration_sec?fmtSec(t.duration_sec):'–'}</div>`}${sorts?'<span class="t-grip"></span>':''}
+        ${lean?'':`<div class="t-time">${t.duration_sec?fmtSec(t.duration_sec):'–'}</div>`}${grips?'<span class="t-grip"></span>':''}
       </div>`;
   });
 }

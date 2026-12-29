@@ -110,7 +110,8 @@ try {
 
     way = 'gone'
     await install()
-    s = await until('no server', s => s.mpv.failed)
+    // The card of the task follows a moment later.
+    s = await until('no server', s => s.mpv.failed && s.jobs[0]?.state !== 'running')
     assert.equal(s.jobs[0].state, 'failed')
     assert.match(s.mpv.note, /503.*代理/)
     console.log('a wrong or missing file is refused')

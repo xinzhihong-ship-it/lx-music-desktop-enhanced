@@ -84,6 +84,7 @@ try {
   // ---- Songs are put elsewhere: with the mouse anywhere on a row, with a finger at the grip ----
   const all = () => js(`return (await (await fetch('/api/snapshot')).json()).tracks.map(t => +t.id.replace('id:wy_', ''))`)
   const spot = (n, part = '') => js(`const row = [...document.querySelectorAll('.track-row')].find(r => r.dataset.id === 'id:wy_${n}'), r = (${JSON.stringify(part)} ? row.querySelector(${JSON.stringify(part)}) : row).getBoundingClientRect(); return [r.x + Math.min(r.width / 2, 300), r.y + r.height / 2, r.height]`)
+  const gripOf = async n => { const [, y, high] = await spot(n), x = await js(`const r = document.querySelector('.t-grips').getBoundingClientRect(); return r.x + r.width / 2`); return [x, y, high] }
   const mouse = (type, [x, y], more = {}) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...more })
   const finger = (type, p) => send('Input.dispatchTouchEvent', { type, touchPoints: p ? [{ x: p[0], y: p[1] }] : [] })
   const drag = async (from, to, how = mouse, end = true) => {
@@ -123,11 +124,15 @@ try {
   // A finger: the grip takes the song, anywhere else the page slides.
   for (const [width, height] of [[390, 800], [1024, 600]]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true }); await send('Emulation.setTouchEmulationEnabled', { enabled: true }); await sleep(400); await top(); await sentNow()
-    order = await all(); a = await spot(order[0], '.t-grip'); b = await spot(order[2], '.t-grip'); assert.ok(a[2] >= 40 && a[0] < width, `${width}: a grip for a finger`)
+    order = await all(); a = await gripOf(order[0]); b = await gripOf(order[2]); assert.ok(a[2] >= 40 && a[0] < width && await js(`return document.querySelector('.t-grips').offsetWidth >= 44 && !document.querySelector('.t-grip')`), `${width}: a grip for a finger`)
+    // Held for long it must not mark text: an iPhone then opens its menu for copying.
+    assert.equal(await js(`return getComputedStyle(document.querySelector('.t-grips')).userSelect`), 'none')
     await drag([a[0] - 0, a[1]], [a[0], b[1] + b[2] * .3], finger); assert.deepEqual((await all()).slice(0, 4), [order[1], order[2], order[0], order[3]], width + ' by the grip'); assert.deepEqual(await sentNow(), ['lists place']); await nothingLeft()
     a = await spot(order[5]); await drag(a, [a[0], a[1] - 150], finger); await sleep(300); assert.ok((await see()).top > 60, width + ': the page slides'); assert.deepEqual(await sentNow(), []); await nothingLeft()
     // Interrupted, as by a call.
-    await top(); a = await spot(order[1], '.t-grip'); await drag(a, [a[0], a[1] + 130], finger, false); await finger('touchCancel'); await sleep(200); assert.deepEqual(await sentNow(), []); await nothingLeft()
+    await top(); a = await gripOf(order[1]); await drag(a, [a[0], a[1] + 130], finger, false); await finger('touchCancel'); await sleep(200); assert.deepEqual(await sentNow(), []); await nothingLeft()
+    // A touch that moves nothing is one of the song below.
+    await js(`window.clicked = []; window.wasClick = trackClick; trackClick = (e, id) => clicked.push(id)`); await finger('touchStart', a); await finger('touchEnd'); await sleep(400); assert.deepEqual(await js(`trackClick = wasClick; return clicked`), ['id:wy_' + order[1]], width + ': a touch at the grip'); await nothingLeft()
   }
   await send('Emulation.setTouchEmulationEnabled', { enabled: false }); await send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 600, deviceScaleFactor: 1, mobile: false }); await sleep(1500)
   // The mouse rests in a corner: what it lies on looks different.
@@ -136,8 +141,8 @@ try {
   for (const [width, height, mobile] of [[1440, 900, false], [900, 700, false], [1024, 600, true], [1280, 800, true], [390, 800, true]]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile }); await send('Emulation.setTouchEmulationEnabled', { enabled: mobile }); await sleep(1300)
     const [own, other, out] = await js(`const box = document.querySelector('.sortable'), row = box.querySelector('.track-row'), r = row.getBoundingClientRect(), high = row.offsetHeight
-      const out = [...row.children].filter(e => { const q = e.getBoundingClientRect(); return q.width && (q.top < r.top - 1 || q.bottom > r.bottom + 1 || q.right > r.right + 1 || Math.abs(q.top + q.bottom - r.top - r.bottom) > 6) }).map(e => e.className)
-      box.classList.remove('sortable'); const plain = row.cloneNode(true); plain.querySelector('.t-grip').remove(); row.before(plain); const was = plain.offsetHeight; plain.remove(); box.classList.add('sortable'); return [high, was, out]`)
+      const out = [...row.children].filter(e => { const q = e.getBoundingClientRect(); return q.width && (q.top < r.top - 1 || q.bottom > r.bottom + 1 || q.right > (box.querySelector('.t-grips')?.getBoundingClientRect().x + 14 || r.right + 1) || Math.abs(q.top + q.bottom - r.top - r.bottom) > 6) }).map(e => e.className)
+      box.classList.remove('sortable'); const plain = row.cloneNode(true); plain.querySelector('.t-grip')?.remove(); row.before(plain); const was = plain.offsetHeight; plain.remove(); box.classList.add('sortable'); return [high, was, out]`)
     assert.deepEqual([own, out], [other, []], `${width}${mobile ? ' touch' : ''}: a row with a grip`)
   }
   await send('Emulation.setTouchEmulationEnabled', { enabled: false }); await send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 600, deviceScaleFactor: 1, mobile: false }); await sleep(1500)
