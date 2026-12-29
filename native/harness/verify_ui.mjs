@@ -162,7 +162,10 @@ try {
       }
       return { seen, rest: Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, v.rest])) }`)
     // The first time some pages still wait for what the platforms say.
-    await all(); await sleep(1500)
+    await all()
+    // The search for a new version and the words searched for most come when they come: what is compared below has to be there by then.
+    for (const end = Date.now() + 60000; await run(`await load(); return snap.update.state === 'checking' || !!snap.search.hot_loading`) && Date.now() < end;) await sleep(500)
+    await sleep(1500)
     const before = (await all()).seen
     const things = Object.values(before).flat()
     assert.ok(new Set(things.map(t => t.name)).size > 150, String(things.length))
