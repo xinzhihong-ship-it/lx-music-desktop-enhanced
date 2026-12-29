@@ -125,6 +125,8 @@ try {
   for (const [width, height] of [[390, 800], [1024, 600]]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true }); await send('Emulation.setTouchEmulationEnabled', { enabled: true }); await sleep(400); await top(); await sentNow()
     order = await all(); a = await gripOf(order[0]); b = await gripOf(order[2]); assert.ok(a[2] >= 40 && a[0] < width && await js(`return document.querySelector('.t-grips').offsetWidth >= 44 && !document.querySelector('.t-grip')`), `${width}: a grip for a finger`)
+    // Held for long it must not mark text: an iPhone then opens its menu for copying.
+    assert.equal(await js(`return getComputedStyle(document.querySelector('.t-grips')).userSelect`), 'none')
     await drag([a[0] - 0, a[1]], [a[0], b[1] + b[2] * .3], finger); assert.deepEqual((await all()).slice(0, 4), [order[1], order[2], order[0], order[3]], width + ' by the grip'); assert.deepEqual(await sentNow(), ['lists place']); await nothingLeft()
     a = await spot(order[5]); await drag(a, [a[0], a[1] - 150], finger); await sleep(300); assert.ok((await see()).top > 60, width + ': the page slides'); assert.deepEqual(await sentNow(), []); await nothingLeft()
     // Interrupted, as by a call.

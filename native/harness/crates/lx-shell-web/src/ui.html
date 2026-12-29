@@ -307,10 +307,10 @@
   /* The order of a list is changed at the grip with a finger, anywhere on a row with the mouse. For fingers there is one grip for
      all rows, and its lines are part of what lies behind a row: one more element in each of them was felt in cars with web views of old. */
   .sort-rows { position: relative; z-index: 0; }
-  .t-grips { position: absolute; top: 0; right: 0; bottom: 0; width: 50px; touch-action: none; cursor: grab; }
+  .t-grips { position: absolute; top: 0; right: 0; bottom: 0; width: 50px; touch-action: none; cursor: grab; -webkit-touch-callout: none; }
   .strip .track-row { padding-right: 62px; background-image: linear-gradient(var(--text-muted) 2px, transparent 2px, transparent 5px, var(--text-muted) 5px, var(--text-muted) 7px, transparent 7px, transparent 10px, var(--text-muted) 10px); background-size: 16px 12px; background-position: right 17px center; background-repeat: no-repeat; }
   .sortable .t-grip { grid-row: 1; grid-column: 5; align-self: stretch; touch-action: none; cursor: grab; visibility: hidden; margin: -6px -10px -6px 0; background: linear-gradient(var(--text-muted), var(--text-muted)) center calc(50% - 5px) / 16px 2px no-repeat, linear-gradient(var(--text-muted), var(--text-muted)) center / 16px 2px no-repeat, linear-gradient(var(--text-muted), var(--text-muted)) center calc(50% + 5px) / 16px 2px no-repeat; }
-  .sortable:not(.strip) .t-time { grid-row: 1; grid-column: 5; } .sortable .track-row { user-select: none; -webkit-user-select: none; } .sortable .track-row:hover .t-grip { visibility: visible; } .sortable:not(.strip) .track-row:hover .t-time { visibility: hidden; }
+  .sortable:not(.strip) .t-time { grid-row: 1; grid-column: 5; } .sortable .track-row, .t-grips { user-select: none; -webkit-user-select: none; } .sortable .track-row:hover .t-grip { visibility: visible; } .sortable:not(.strip) .track-row:hover .t-time { visibility: hidden; }
   .sort-line { position: fixed; z-index: 72; left: 0; top: 0; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
   .sort-held { position: fixed; z-index: 71; left: 0; top: 0; max-width: 420px; display: flex; align-items: center; gap: 12px; padding: 6px 14px 6px 8px; border-radius: 12px; background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 6px 22px rgba(0,0,0,.28), 0 0 0 1px var(--hairline); pointer-events: none; }
   .sort-held > div:nth-child(2) { flex: 1; min-width: 0; } .sort-held b { color: var(--accent); font-size: 13px; white-space: nowrap; }
