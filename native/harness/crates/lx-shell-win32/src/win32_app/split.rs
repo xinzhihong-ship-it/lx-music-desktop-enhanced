@@ -25,6 +25,8 @@ pub(super) struct Split {
     turned: usize,
     /// How far it is away in the last picture.
     away: i32,
+    /// What `room` was asked with then: all pages, all there is, a row and the lists.
+    fits: (i32, i32, i32, i32),
 }
 /// How much room the pages get. `away` is what the user wants, all in the pixels of the window.
 fn room(pages: i32, away: i32, all: i32, row: i32, lists: i32) -> i32 {
@@ -37,11 +39,17 @@ impl Split {
         let (row, all) = (s(ROW, dpi), count as i32 * s(ROW, dpi));
         let wanted = self.held.as_ref().filter(|h| h.moved).map_or(s(kept.abs(), dpi) * kept.signum(), |h| h.now);
         // At the usual place the pages go first, and the lists take what is left.
-        let height = if wanted == 0 { all } else { room(all, wanted, area.bottom - area.top, row, s(LISTS, dpi)) };
-        self.away = height - all;
+        self.fits = (all, area.bottom - area.top, row, s(LISTS, dpi));
+        self.away = self.reach(wanted);
+        let height = all + self.away;
         self.pages = RECT { bottom: area.top + height, ..area };
         self.turned = self.turned.min(count.saturating_sub((height / row).max(1) as usize));
         (height, self.turned)
+    }
+    /// How far away it can be, if the user wants it so far.
+    fn reach(&self, wanted: i32) -> i32 {
+        let (all, whole, row, lists) = self.fits;
+        if wanted == 0 { 0 } else { room(all, wanted, whole, row, lists) - all }
     }
     pub fn cancel(&mut self) -> bool {
         self.held.take().is_some()
@@ -92,6 +100,8 @@ pub(super) unsafe fn release(st: &mut UiState) -> bool {
     let Some(held) = st.split.held.take() else { return false };
     ReleaseCapture();
     if held.moved {
+        // The last move may not be in a picture yet.
+        st.split.away = st.split.reach(held.now);
         keep(st, (st.split.away as f32 * 96. / st.dpi.max(1) as f32).round() as i32);
     }
     true
@@ -118,6 +128,9 @@ fn pages_keep_a_row_and_the_lists_theirs() {
     split.held = Some(Held { from: 300, base: 0, moved: false, now: 0 });
     assert!(!split.moved(302, 96) && split.moved(350, 96));
     assert_eq!(split.place(area, 9, 0, 96).0, 338);
+    // Let go before it was drawn: where it was moved to counts, as far as there is room.
+    assert!(split.moved(390, 96));
+    assert_eq!((split.away, split.reach(90), split.reach(900), split.reach(0)), (50, 90, 146, 0));
     assert!(split.moved(304, 96));
     assert_eq!(split.place(area, 9, 0, 96).0, 288);
 }
