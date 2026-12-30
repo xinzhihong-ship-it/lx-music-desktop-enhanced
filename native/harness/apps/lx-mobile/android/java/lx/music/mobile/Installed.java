@@ -88,7 +88,9 @@ public final class Installed extends BroadcastReceiver {
     /** The card about the new version shows it, with other ways to install it. */
     static void say(Context context, String why) {
         // The system may have ended the player while it asked. Then it is told at the next start.
-        kept(context).edit().putString(WHY, why).commit();
+        synchronized (WHY) {
+            kept(context).edit().putString(WHY, why).commit();
+        }
         Context app = context.getApplicationContext();
         Core.later(() -> tell(app));
     }
@@ -101,9 +103,13 @@ public final class Installed extends BroadcastReceiver {
 
     /** Tells the player what was kept for it, once it runs. */
     static void tell(Context app) {
-        String why = Core.url == null ? null : kept(app).getString(WHY, null);
-        if (why == null) return;
-        kept(app).edit().remove(WHY).apply();
+        if (Core.url == null) return;
+        String why;
+        synchronized (WHY) {
+            why = kept(app).getString(WHY, null);
+            if (why == null) return;
+            kept(app).edit().remove(WHY).apply();
+        }
         try {
             Core.send(new JSONObject().put("cmd", "update").put("action", new JSONObject().put("op", "refused").put("why", why)).toString());
         } catch (JSONException e) {

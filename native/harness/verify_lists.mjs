@@ -195,6 +195,7 @@ async function atHome() {
     assert.deepEqual([s.playback.current_track.id, s.playback.list.len], [last, 3], 'the song liked last is the first')
     assert.equal(s.active_playlist_id, 'native:history')
     await fails(command('play-all', { list_id: 'chart:1' }), /不存在/)
+    await fails(command('play-all', { list_id: 'native:gone' }), /歌单不存在/)
     await tool('lx_play_queue', { op: 'play-all', list_id: 'native:default' })
     s = await until('the list of the AI', s => s.playback.playing && s.playback.current_track.id === s.home.tracks[0].id)
 

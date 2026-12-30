@@ -493,7 +493,7 @@ public final class MainActivity extends Activity implements Core.Listener {
 
     private void savePackage() {
         new Thread(() -> {
-            String name = "LX-Music-update.apk", said;
+            String name = free("LX-Music-update.apk"), said;
             try (InputStream in = new java.io.FileInputStream(Installed.apk(this)); OutputStream out = create(name, "application/vnd.android.package-archive")) {
                 byte[] part = new byte[65536];
                 for (int n; (n = in.read(part)) > 0; ) out.write(part, 0, n);
@@ -630,7 +630,7 @@ public final class MainActivity extends Activity implements Core.Listener {
                 wire.setRequestProperty("Cookie", cookie);
                 wire.setRequestProperty("User-Agent", agent);
                 String named = wire.getHeaderField("Content-Disposition");
-                String name = named(named == null ? disposition : named, url, mime);
+                String name = free(named(named == null ? disposition : named, url, mime));
                 try (InputStream in = wire.getInputStream(); OutputStream out = create(name, mime)) {
                     byte[] part = new byte[65536];
                     for (int n; (n = in.read(part)) > 0; ) out.write(part, 0, n);
@@ -651,6 +651,16 @@ public final class MainActivity extends Activity implements Core.Listener {
         int at = disposition == null ? -1 : disposition.toUpperCase(java.util.Locale.ROOT).indexOf(mark.toUpperCase(java.util.Locale.ROOT));
         String name = at < 0 ? URLUtil.guessFileName(url, disposition, mime) : Uri.decode(disposition.substring(at + mark.length()).split(";")[0].trim());
         return name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_");
+    }
+
+    /** Newer systems find another name by themselves when a file has it already. */
+    private static String free(String name) {
+        if (Build.VERSION.SDK_INT >= 29) return name;
+        File folder = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+        int dot = name.lastIndexOf('.'), end = dot > 0 ? dot : name.length();
+        String now = name;
+        for (int i = 1; new File(folder, now).exists(); i++) now = name.substring(0, end) + " (" + i + ")" + name.substring(end);
+        return now;
     }
 
     private OutputStream create(String name, String mime) throws java.io.IOException {

@@ -11,7 +11,13 @@ impl OfficialRuntime {
         let (view, list) = match list_id.strip_prefix("native:") {
             None if !list_id.is_empty() => return Err("歌单不存在".into()),
             None => (self.current_view.clone(), self.active_playlist_id.clone()),
-            Some(id) => self.library(gate).map(|_| (Library::Saved(self.store_path.clone().unwrap_or_default(), id.into()).search("").ok(), list_id.to_owned()))?,
+            Some(id) => {
+                let error = |e: Box<dyn std::error::Error>| e.to_string();
+                if !self.library(gate)?.lists().map_err(error)?.iter().any(|l| l.id == id) {
+                    return Err("歌单不存在".into());
+                }
+                (Some(Library::Saved(self.store_path.clone().unwrap_or_default(), id.into()).search("").map_err(error)?), list_id.to_owned())
+            }
         };
         let view = view.filter(|v| !v.is_empty()).ok_or("列表里还没有歌曲")?;
         // Mixed, one song over and over, or stopping after one song is not the whole list.
