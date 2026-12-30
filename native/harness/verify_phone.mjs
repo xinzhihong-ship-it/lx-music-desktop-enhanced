@@ -82,7 +82,10 @@ try {
     assert.deepEqual(await run(`return [snap.playback.current_track.id===snap.home.tracks[0].id,snap.active_playlist_id,page]`), [true, 'native:history', 'home'])
     await run(`songMenu([snap.home.tracks[0].id])`); await sleep(150)
     const homeMenu = await run(`return document.querySelector('.menu').innerText`); assert.match(homeMenu, /下一首播放/); assert.doesNotMatch(homeMenu, /从歌单移除|调整位置|移动到歌单/); await run('phoneBack()')
-    await run(`pickSongs(onScreen().map(t=>t.id))`); assert.match(await run(`return document.querySelector('.pick-bar').innerText`), new RegExp('已选 ' + songsAt[2] + ' 首')); await run('unpick()')
+    await run(`pickSongs(onScreen().map(t=>t.id))`); assert.match(await run(`return document.querySelector('.pick-bar').innerText`), new RegExp('已选 ' + songsAt[2] + ' 首'))
+    // Chrome 61 draws what sticks to the lower edge without counting the padding there, see `.stage` in ui.html.
+    assert.deepEqual(await run(`phoneEdges(24,0,48,0); document.querySelector('.home-part[data-part=songs]').scrollIntoView(); await new Promise(r=>setTimeout(r,100)); const e=document.querySelector('.pick-bar'), up=Math.min(...[...document.querySelectorAll('.tabs, .topbar')].map(b=>b.getBoundingClientRect().top)), r=[getComputedStyle(document.getElementById('stage')).paddingBottom, e.getBoundingClientRect().bottom<=up, parseFloat(getComputedStyle(e).bottom)>=48]; phoneEdges(0,0,0,0); document.getElementById('stage').scrollTop=0; return r`), ['0px', true, true], 'the bar for chosen songs is free')
+    await run('unpick()')
     await run(`document.querySelector('.home-part[data-part=songs] .link-btn').click()`); await sleep(400)
     assert.deepEqual(await run(`return [page,snap.active_playlist_id]`), ['library', 'native:default'])
     console.log('home ok')
