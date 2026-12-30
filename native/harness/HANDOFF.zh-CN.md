@@ -29,7 +29,8 @@
 - 播放栏、快捷栏和主页由 16 个部件组成，名称和能放的区域在 `lx-contract/src/layout.rs`（`LAYOUT_PARTS`、`LAYOUT_ZONES`）。布局插件的 `slots` 写每个区域里有哪些部件，`free` 写悬浮部件的位置（0～1）。
 - `LayoutTokens::settle` 保证每个部件正好出现一次：漏写的回到默认位置，重复和不认识的忽略。所以加新部件时，旧的布局文件不用改。
 - 网页的部件是真实元素，由 `desk.js` 移动，不重新生成；Windows 的部件在 `parts.rs` 绘制，拖动在 `arrange.rs`。加部件时两边都要做，再加进 MCP 的说明。
-- 松开后发 `layout` 命令，内核写进当前布局插件的文件。
+- 松开后发 `layout` 命令，内核写进当前布局插件的文件。播放器自己写的文件不提示「插件文件已更新」（`reload_by_hand`）。
+- 侧栏里「我的歌单」的上下位置是布局的 `lists_shift`（像素，0 是默认）：窗口在 `win32_app/split.rs`，网页在 `desk.js` 的 `splitSide`。上下两边都至少留一行，放不下的部分滚动。测试：`.scratch/work/bili/split.py`、`web-split.mjs`。
 
 ### 启动方式和图标
 
@@ -57,6 +58,7 @@
 - `lx-contract/src/sing.rs`：`SingDto` 和 `sing_sheet`（去掉作词作曲行，没有逐字时间时估算）。时间都是歌词时间，和 `position_ms + lyric_offset_ms` 比较。
 - `lx-runtime/src/sing.rs`：`hear` 从歌曲里听出主唱旋律（自写 FFT，中置减两侧，泛音叠加找突出的音，两遍最平滑路径，第二遍以歌手的音区为中心，最后减去整体音准偏移）。`Tune::delay` 算歌声比歌词晚多少，整张谱跟着移动。`notes_of_a_file` 是对真实歌曲打分用的（`LX_SING`、`LX_SING_WORDS`）。四首儿歌 384 个字里 285 个和乐谱一致，差的大多是平台歌词最后两个字给得太早。
 - `lx-plugins-official/src/runtime/sing.rs`：插件 `lyrics.sing`，只在 `lyric_view == "sing"` 时工作，离开就清空。
+- 窗口里平时只重画歌词那一块（`stage::quick`）。播放列表、下载卡片这些盖在上面时（`stage::below`）要画整张，否则会被歌词盖掉。
 - 画面：网页 `sing.js`，窗口 `win32_app/sing.rs`，两边数字相同，改一边要改另一边。麦克风音高：网页 `Voice`（WebAudio），窗口 `lx-runtime/src/voice.rs`（cpal，和听歌识曲共用 `capture::open`）。设了 `LX_NULL_AUDIO` 时窗口不开麦克风，用固定的 60 号音代替，测试不会碰到用户的麦克风。
 - 逐字 LRC（`<mm:ss.xx>` 或行内 `[mm:ss.xx]`）在 `synced::build` 里由 `lyrics::enhanced` 转换，所有来源的歌词都经过那里。
 - `verify_sing.mjs` 用合成的歌检查音高、自己导入的歌词和开关插件。
@@ -112,6 +114,7 @@
 ### 字体
 
 - 名称从字体文件的 `name` 表读（`lx-contract/src/fonts.rs`），系统字体的列表在 `lx-runtime/src/fonts.rs`，三个系统各一种办法。选择和导入在 `lx-kernel/src/fonts.rs`。检查用 `verify_fonts.mjs`。
+- Windows 窗口：默认的微软雅黑用 GDI+ 画，其他字体一律用 GDI（`typography::family`），因为 GDI+ 不认识没有安装的字体，有些字体还会画得又细又断。「字重」是布局的 `font_weight`；Windows 把每种粗细列成单独的字体名，由 `typography::face` 找最接近的，网页是 `ui.html` 的 `weigh`。比较用 `.scratch/work/i46/fam.py`。
 
 ### 视频
 
@@ -133,6 +136,16 @@
 - 分组 `video-engine`：`video.system`、`video.mpv`（Windows 和 Linux，默认）。`runtime.rs` 的 `poll` 用 `film::choose` 告诉 `lx-runtime/src/film.rs` 用哪个：`mpv`、空（系统），或用户插件的编号。`ready()` 为假时页面自己放。用户的引擎走 `film/guest.rs`，命令和回报与音频引擎同一套（`foreign.rs`），多一个 `window`。报了 `position` 才算开始：MPV 一启动就会说「没有暂停」，那时还什么都没有。
 - 分组 `video-player`：`video.player` 是 `film.js` 里原来的控制条；用户的由 `lx.videoPlayer` 交来，放在快照的 `ui.players`，`film.js` 的 `wear` 把它装进隔离的框，`report` 告诉它状态，`ordered` 听它的命令。画面、解码和出错提示不在里面，所以每个平台都能用。
 - 换引擎：窗口在快照变化时调用 `film.use(编号)`（`own.js` 的 `chosen`，Windows 是 `embedded.rs` 的 `CHOSEN`），`change` 从原来的位置接着放。选了系统解码却放不了时，`aid()` 提出换成 `video.mpv`；为视频装 MPV 一律 `then_use: false`，不动音乐的引擎。
+- 声音从哪里出（用户要求：所有视频都跟随播放器选的输出设备，播放中也能换）。`runtime.rs` 的 `poll` 把设备名交给 `film::output`，之后分三种：
+  - MPV 和用户的视频引擎：直接告诉它（`film.rs` 的 `Theater::device`，`film/guest.rs` 的 `device`）。引擎没有写 `device` 时，`prelude.js` 报 `deaf`。
+  - Windows 的 WebView2：`sound-out.js` 的 `lxSink` 按名称找到设备再 `setSinkId`。浏览器只有在允许麦克风时才肯说设备的名称，所以选了设备时 `embedded.rs` 的 `may_choose` 给外层页面 `https://lx-view.invalid` 这个权限；外层从来不开麦克风，插件的框是隔离的，拿不到。
+    权限生效后才打开页面（`attach`）。即使这样，Chromium 第一次出声仍可能走默认设备，所以 `film.js` 让视频先静音，等它真正播放时再指定一次设备（`again`）。
+  - Mac 和 Linux 的窗口：WebKit 不列出输出设备，所以 `lxSink.by = 'player'`，网页把声音切成小段发到 `/api/loud`（只收应用自己的窗口），由 `player/page.rs` 播放，延迟约 0.1 秒。跨站的视频取不出声音，因此这时一律改走 `/api/episode?…&always`。
+  - 插件自己的 `{ html }` 是隔离的，不能选设备：`lxSoundFrame` 在它的脚本之前装进去，把 `<video>`、`<audio>`、`AudioContext` 的声音交给外层（`lxSoundHost`）播放。没有选设备时什么都不动。
+  - WebKit 只交出从网址来的媒体的声音，`blob:`、`data:`、MediaSource 一律给静音，顶层页面也一样；一接上 `createMediaElementSource` 就再也不会自己出声。所以 `lxSoundFrame` 先用一小段听不见的声音试（`probe`），取不到就不接，照常出声并经 `unheard` 提示。Mac 27.4 上还试过打开全部扬声器开关、私有的 `_webView:checkUserMediaPermissionForURL:…`，都列不出输出设备，不用再试。
+  - WebKit 的隔离框也打不开 MediaSource 的 `blob:` 地址（`NotSupportedError`，默认设备下也一样），但接受 `video.srcObject = mediaSource`。`own.js` 的 `mediaSources` 替插件换成这种接法，别的浏览器不接受就照旧用地址，插件不用改；iPhone 只有 `ManagedMediaSource`，也给它起了 `MediaSource` 这个名字。测试：`.scratch/work/bili/mse.mjs`、`tone.mjs`。
+  - 做不到就经 `film::trouble()` 或 `lxSink.lost` 提示。普通浏览器里不处理，设置里写明。测试：`.scratch/work/bili/winout.py <exe> mpv|web|frame`（要有第二个输出设备）。
+- MPV 的音量是立方曲线，其他引擎是直线，所以交给 MPV 的音量都先经过 `mpv::volume`，两个引擎模板里也有同样的换算（`loud`）。
 - 真窗口测试：`.scratch/work/film/engines.py <程序的完整路径>`，约 45 秒，五种情况轮流换。
 
 播不了时给什么办法由 `film.js` 的 `aid()` 决定：窗口给 `api.mpv`（查看、安装、停止，用的就是播放引擎那套 `mpv/install.rs`），手机给 `api.other`，浏览器只有 `api.copy` 和 `api.visit`。只有原因是 `decode` 或 `source` 才给；`missing`（地址失效）不给，免得白装。Chromium 对两种情况给同一个错误号 4：地址失效有文字 `Format error`，不认识格式时文字是空的；Safari 都是空的，所以算 `source`，两种可能都说。从视频安装用 `then_use: false`，失败后重试用 `MpvAction::Again`，都不改变音乐的引擎。测试：`.scratch/work/film/help.py <exe> mpv|view`（真窗口，真下载）、`webhelp.run.mjs`。
@@ -261,7 +274,7 @@ for f in verify_*.mjs; do node "$f"; done
 在 Windows 上用 `cargo-zigbuild` 交叉编译过 `x86_64-unknown-linux-gnu.2.36`，需要 zig、对应的 Rust 标准库（`--sysroot`）和 `libasound` 的开发文件。做出来的程序（早于汽水音乐、歌单合并和拖动布局）在 QEMU 的 Debian 12 里实际运行过：24.3 MB，较早一版测得内存约 21 MB、空闲 CPU 约 0.15%。2026-12-22 的最终版本在里面试过界面语言、脚本插件、歌曲索引、播放和酷我搜索。
 
 ### Docker
-
+ 2026-12-30 又这样测过一次（`.scratch/vm/vm7.sh`，页面用 `.scratch/work/bili/lin.mjs`）：字重、插件视频、哔哩哔哩都正常，内存 18 MB，空闲 CPU 0.3%。
 2026-12-22 在 QEMU 的 Debian 12 里装 Docker 实际构建并运行过，镜像压缩后约 42 MB。测过网页、搜索、MCP、保存、重启恢复和健康检查，空闲 CPU 约 0.25%。没有在真正的 NAS 上运行过，也没有做 ARM 镜像。
 
 2026-12-24 的版本又测过一次：程序用 `cargo-zigbuild` 在 Windows 上交叉编译（只用 Docker 实际会拿到的文件），放进 `Dockerfile` 的第二阶段，用 `docker-compose` 启动。网页、手机、车机界面，浏览器播放，六个平台搜索，MCP，健康检查，重建容器后歌单还在，都正常；镜像压缩后 43 MB，空闲内存 6–15 MB。第一阶段（在镜像里编译）这次没有运行。
@@ -336,7 +349,8 @@ for f in verify_*.mjs; do node "$f"; done
 - 音源查找的顺序在 `attempts.rs`：换音源、降音质、换平台，由用户排序。`Place.spare` 是同一文件的备用地址。
 - 逐行歌词里同一时间出现两三次，第二行是译文，第三行是罗马音（`synced.rs`）。
 - QQ 音乐会间歇限流（2001），程序退而显示联想结果。
-- 哔哩哔哩拒绝了开发时所用的网络，没有绕过。在另一台 Mac 上实测过：能搜索、出声，画面在系统的网页组件（WKWebView）里能播放。不显示的 WKWebView 不加载视频，测试时窗口要真的在屏幕上。
+- 哔哩哔哩的文件服务器（2026-12-30 实测）：`*.bilivideo.com` 没有 `Range` 就回 567；`*.akamaized.net` 对 `bytes=0-` 和整个文件回 403，只给写明结尾的一段。所以都经 `video.rs` 的 `Remote` 分段取（8 MB 一段），MPV 只会要「从某处到最后」，给它之前先用 `answering` 找一个肯答的地址。
+- 哔哩哔哩以前拒绝过开发时所用的网络，没有绕过。在另一台 Mac 上实测过：能搜索、出声，画面在系统的网页组件（WKWebView）里能播放。不显示的 WKWebView 不加载视频，测试时窗口要真的在屏幕上。
 - 汽水音乐（`soda.rs`，代号 `qs`）播放只用它公开分享页的接口，不做签名、不解密。登录（`account/qs.rs`）用它网站的扫码登录，只带 Cookie 读自己的歌单；要求额外安全验证（2046）时如实报错，不绕过。真实账号登录后的数据格式还没有验证过。会员歌曲那里只有 30～60 秒试听，程序按时长认出来并报错，让“换平台”接手，不要当成完整歌曲播放。歌单广场（`catalog/plaza.rs`）和歌单搜索也只用公开接口。搜索只有一页，接口的翻页参数不起作用；搜索结果里翻唱很多。它的编号超过 2^53，网页里会失真，所以榜单在这里用 1～4 编号，歌单和歌曲编号一律当文字传。
 - 原版的歌单由 `original::lists_once` 在后台合并一次，偏好 `original_lists` 记下合并过的文件夹，因此在这里删掉的歌不会回来。`SongSource::List` 只为读取旧版本存下的记录而保留。
 

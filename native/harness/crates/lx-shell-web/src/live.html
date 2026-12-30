@@ -19,7 +19,7 @@ async function look() {
     if (s.lines) song = { key: s.key, lines: s.lines.map((l, line) => ({ ...l, line })), texts: s.lines }
     now = s; seen = performance.now()
     canvas.style.fontFamily = s.font; canvas.style.opacity = s.opacity / 100
-    const own = s.fonts.map(f => `@font-face{font-family:${JSON.stringify(f.family)};src:url("/api/font?id=${encodeURIComponent(f.plugin)}")}`).join('')
+    const own = s.fonts.map(f => `@font-face{font-family:${JSON.stringify(f.family)};src:url("/api/font?id=${encodeURIComponent(f.plugin)}")${f.variable ? ';font-weight:100 900' : ''}}`).join('')
     if (own !== faces) { faces = own; document.head.append(Object.assign(document.createElement('style'), { textContent: own })) }
   } catch { now = null }
   setTimeout(look, 400)

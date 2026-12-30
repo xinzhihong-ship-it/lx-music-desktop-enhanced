@@ -307,8 +307,8 @@ fn addresses(v: &Value) -> Vec<String> {
         list.extend(v[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned));
     }
     list.retain(|u| u.starts_with("http"));
-    // Peer-to-peer nodes often refuse players; use them last.
-    list.sort_by_key(|u| u.contains(".mcdn.bilivideo.cn"));
+    // Peer-to-peer nodes often refuse players; use them last. The servers of Akamai give pieces only, which MPV does not ask for.
+    list.sort_by_key(|u| if u.contains(".mcdn.bilivideo.cn") { 2 } else { u8::from(u.contains(".akamaized.net/")) });
     list.dedup();
     list
 }
@@ -344,7 +344,8 @@ pub(crate) fn audio_urls(info: &Value) -> Result<Vec<String>> {
 /// Why a media server refused, in words the listener can act on.
 pub(crate) fn refusal(status: u16) -> String {
     match status {
-        403 | 412 | 567 => LIMITED.into(),
+        412 => LIMITED.into(),
+        403 | 567 => format!("哔哩哔哩的服务器拒绝了请求（HTTP {status}），请稍后再试或登录账号"),
         _ => format!("音频服务器返回 HTTP {status}"),
     }
 }
@@ -359,8 +360,9 @@ pub fn media_headers(url: &str) -> Option<String> {
 
 pub struct Video {
     pub quality: String,
-    pub video: String,
-    pub audio: Option<String>,
+    /// Where the picture and the sound are, the best place first. No sound of its own when the picture has it.
+    pub video: Vec<String>,
+    pub audio: Vec<String>,
     /// Every quality this account may watch, best first.
     pub qualities: Vec<String>,
 }
@@ -376,7 +378,7 @@ pub fn video(song: &Song, wanted: &str, page: bool) -> Result<Video> {
     }
     let ceiling = VIDEO.iter().position(|q| q.1 == wanted).unwrap_or(0);
     let v = stream(&info, if wanted.is_empty() { 80 } else { VIDEO[ceiling].0 })?;
-    let sound = audio(&v, &lx_source::preferred_quality()).map(|a| a.1[0].clone());
+    let sound = audio(&v, &lx_source::preferred_quality()).map(|a| a.1).unwrap_or_default();
     let mut all = Vec::new();
     for row in v["dash"]["video"].as_array().into_iter().flatten() {
         let Some(at) = VIDEO.iter().position(|q| Some(q.0 as u64) == row["id"].as_u64()) else { continue };
@@ -390,15 +392,17 @@ pub fn video(song: &Song, wanted: &str, page: bool) -> Result<Video> {
     if all.is_empty() {
         // Old uploads come as one file with sound.
         let urls = v["durl"].as_array().and_then(|l| l.first()).map(addresses).unwrap_or_default();
-        let url = urls.into_iter().next().ok_or("该视频没有可用的视频流")?;
+        if urls.is_empty() {
+            return Err("该视频没有可用的视频流".into());
+        }
         let quality = VIDEO.iter().find(|q| Some(q.0 as u64) == v["quality"].as_u64()).map_or("480p", |q| q.1).to_owned();
-        return Ok(Video { qualities: vec![quality.clone()], quality, video: url, audio: None });
+        return Ok(Video { qualities: vec![quality.clone()], quality, video: urls, audio: Vec::new() });
     }
     all.sort();
     let mut qualities = all.iter().map(|a| VIDEO[a.0].1.to_owned()).collect::<Vec<_>>();
     qualities.dedup();
     let best = all.iter().find(|a| a.0 >= ceiling).unwrap_or(&all[all.len() - 1]);
-    Ok(Video { quality: VIDEO[best.0].1.into(), video: best.2[0].clone(), audio: sound, qualities })
+    Ok(Video { quality: VIDEO[best.0].1.into(), video: best.2.clone(), audio: sound, qualities })
 }
 
 /// `《song》- singer` in a video title.
@@ -481,6 +485,9 @@ mod tests {
         assert_eq!(audio(&v, "320k").unwrap().1[0], "https://b/2");
         assert_eq!(audio(&v, "128k").unwrap().1, ["https://a/1"]);
         assert!(audio(&json!({}), "128k").is_none());
+        // MPV gets everything from the first of these, but nothing from the second.
+        let v = json!({"dash":{"audio":[{"id":30280,"bandwidth":190,"baseUrl":"https://upos-hz.akamaized.net/1","backupUrl":["https://upos-sz.bilivideo.com/2"]}]}});
+        assert_eq!(audio(&v, "320k").unwrap().1, ["https://upos-sz.bilivideo.com/2", "https://upos-hz.akamaized.net/1"]);
     }
     #[test]
     #[ignore = "contacts Bilibili"]
@@ -491,7 +498,7 @@ mod tests {
         let url = audio_urls(&info).unwrap().remove(0);
         assert!(media_headers(&url).is_some(), "{url}");
         let mv = video(&songs[0], "", false).unwrap();
-        println!("video {} of {:?}, separate sound {}", mv.quality, mv.qualities, mv.audio.is_some());
+        println!("video {} of {:?}, separate sound {}", mv.quality, mv.qualities, !mv.audio.is_empty());
         println!("lyrics {:?}", lyrics(&info).map(|t| t[0].chars().take(80).collect::<String>()));
     }
 }

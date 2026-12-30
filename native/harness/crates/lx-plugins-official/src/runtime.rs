@@ -1151,6 +1151,7 @@ impl OfficialRuntime {
             quality: self.preferred_quality.clone(),
             lyric: self.lyric_text.clone(),
         };
+        self.folia.hub.set_view(self.playback_view.clone());
         self.folia.hub.publish(now, self.position_at);
     }
     fn serve_folia(&mut self, order: &lx_runtime::folia::Order, gate: &dyn PluginGate) -> Result<(), String> {
@@ -2027,6 +2028,10 @@ impl CapabilityRuntime for OfficialRuntime {
         if let Some(news) = news {
             self.status_message = Some(news);
         }
+        lx_runtime::film::output(if self.active_device == DEFAULT_OUTPUT { "" } else { &self.active_device });
+        if let Some(news) = lx_runtime::film::trouble() {
+            self.status_message = Some(news);
+        }
         if let Some(wanted) = self.video.poll(gate, self.current_song.as_ref()) {
             let _ = self.player_tx.send(PlayerCmd::Video(wanted));
         }
@@ -2606,7 +2611,10 @@ impl CapabilityRuntime for OfficialRuntime {
                 if let Some(quality) = self.video.apply(action, gate)?.map(str::to_owned) {
                     self.save_pref(video::PREF, &quality);
                 }
-                Ok(None)
+                Ok(self.video.lacks().map(|why| {
+                    self.status_message = Some(why.clone());
+                    why
+                }))
             }
             KernelCommand::Sources { action } => {
                 let (pref, message) = self.sources.apply(action, gate)?;
@@ -3727,7 +3735,7 @@ impl CapabilityRuntime for OfficialRuntime {
             let all = lx_runtime::fonts::installed().into_iter().filter(|f| lx_contract::is_font_name(&f.family));
             let mut all: Vec<_> = all.map(|f| {
                 let name = lx_contract::names_in(&f.names).map(|n| n.name).filter(|n| !n.is_ascii()).unwrap_or(f.name);
-                lx_contract::FontDto { family: f.family, name, chinese: f.chinese, plugin: String::new() }
+                lx_contract::FontDto { family: f.family, name, chinese: f.chinese, plugin: String::new(), variable: false }
             }).collect();
             all.sort_by_key(|f| (!f.chinese, f.name.is_ascii(), f.name.to_lowercase()));
             all
@@ -3736,10 +3744,10 @@ impl CapabilityRuntime for OfficialRuntime {
     fn font_file(&self, path: &Path, on: bool) {
         lx_runtime::fonts::file(path, on);
     }
-    fn episode(&self, url: &str) -> Option<lx_contract::OpenEpisode> {
+    fn episode(&self, url: &str, always: bool) -> Option<lx_contract::OpenEpisode> {
         let url = url.to_owned();
         Some(Box::new(move || {
-            let film = lx_runtime::film::relabel::open(&url).map_err(|e| e.to_string())?;
+            let film = lx_runtime::film::relabel::open(&url, always).map_err(|e| e.to_string())?;
             Ok(film.map(|f| lx_contract::SoundFile { length: f.length(), bytes: Box::new(f), mime: "video/mp4" }))
         }))
     }

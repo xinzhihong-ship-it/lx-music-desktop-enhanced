@@ -466,6 +466,9 @@ fn default_sidebar_pos() -> String {
 pub struct LayoutTokens {
     #[serde(default="default_font_size")]
     pub font_size:u32,
+    /// How heavy usual text is: 300 thin, 400, 500, 600 heavy. Headings change by as much.
+    #[serde(default="default_font_weight")]
+    pub font_weight:u32,
     #[serde(default)]
     pub font_family:String,
     pub sidebar_width: u32,
@@ -485,6 +488,9 @@ pub struct LayoutTokens {
     pub show_platform_tabs: bool,
     #[serde(default = "default_true")]
     pub show_sidebar_playlists: bool,
+    /// How far the lists in the sidebar are below (or above, less than 0) their usual place.
+    #[serde(default)]
+    pub lists_shift: i32,
     #[serde(default = "default_transport_pos")]
     pub transport_position: String, // "top" (Apple) | "bottom" (Classic LX)
     pub density: String,
@@ -499,11 +505,13 @@ pub struct LayoutTokens {
 }
 
 fn default_font_size()->u32{16}
+fn default_font_weight()->u32{400}
 
 impl Default for LayoutTokens {
     fn default() -> Self {
         Self {
             font_size:default_font_size(),
+            font_weight:default_font_weight(),
             font_family:String::new(),
             sidebar_width: 224,
             sidebar_position: "left".into(),
@@ -515,6 +523,7 @@ impl Default for LayoutTokens {
             show_charts_shelf: true,
             show_platform_tabs: true,
             show_sidebar_playlists: true,
+            lists_shift: 0,
             transport_position: "top".into(),
             density: "apple".into(),
             sidebar_items: default_sidebar_items(),
@@ -1310,7 +1319,7 @@ pub trait CapabilityRuntime: Send {
         None
     }
     /// A video a plugin shows, under the name the decoder of Apple knows for its pictures.
-    fn episode(&self, _url: &str) -> Option<OpenEpisode> {
+    fn episode(&self, _url: &str, _always: bool) -> Option<OpenEpisode> {
         None
     }
     /// Does its part of moving in and says what the plugin host has to do.

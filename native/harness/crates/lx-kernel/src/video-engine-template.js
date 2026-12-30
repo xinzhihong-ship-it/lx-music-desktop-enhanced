@@ -8,16 +8,22 @@
  * 第一次使用要在插件中心点「允许」。脚本改过以后，需要重新允许。
  *
  * lx.engine({ … }) 播放器要引擎做的事：
- *   load({ url, position, paused, volume, speed, window, system })   放一个视频，从 position 秒开始。
+ *   load({ url, position, paused, volume, speed, device, window, system })   放一个视频，从 position 秒开始。
  *       window 是窗口的编号，程序必须画在这个窗口里，不能自己开窗口。system 是 windows 或 linux
+ *       device 是用户在播放器里选的输出设备的名称，空的是系统默认
  *   pause(是否暂停)  seek(秒)  volume(0 到 100)  speed(倍数)  stop()
+ *   device(名称)   用户换了输出设备，正在放的也要跟着换。不写的话，播放器会告诉用户声音不在所选的设备上
  * lx.playing({ position, duration, paused, waiting, ended, width, height, error })   告诉播放器现在怎样，只写有变化的
  *   waiting 是正在缓冲。选集、连播、进度条和全屏由播放器负责，放完时说 ended，它会接着 load 下一集
  */
-let mpv = null, at = 0, due = 0, fresh = false, shown = false
+let mpv = null, device = '', at = 0, due = 0, fresh = false, shown = false
 const say = (...command) => mpv?.send({ command })
 // 每秒说四次就够了。最后一次不能漏，不然拖动后马上暂停，显示的还是原来的位置
 const where = () => { if (shown) due ||= setTimeout(() => { due = 0; if (mpv) lx.playing({ position: at }) }, 250) }
+
+// MPV 用编号认设备，先问它有哪些，再按名称找
+const speaker = name => { device = name; say_id(8, 'get_property', 'audio-device-list') }
+const say_id = (request_id, ...command) => mpv?.send({ command, request_id })
 
 function open(window, system) {
   if (mpv) return
@@ -26,6 +32,10 @@ function open(window, system) {
   mpv = lx.program('mpv', [...output, '--wid=' + window, '--idle=yes', '--force-window=yes', '--keep-open=yes', '--hwdec=auto-safe', '--no-config', '--no-terminal', '--osc=no', '--osd-level=0', '--input-default-bindings=no', '--input-vo-keyboard=no', '--input-cursor=no', '--input-ipc-server=$pipe'])
   mpv.on('line', text => {
     const e = JSON.parse(text)
+    if (e.request_id === 8) {
+      const one = (e.data || []).find(d => d.description === device)
+      return say('set_property', 'audio-device', one ? one.name : 'auto')
+    }
     // 换集时，前一集的消息可能还在路上
     if (e.event === 'start-file') fresh = true
     else if (!fresh) return
@@ -47,20 +57,24 @@ function open(window, system) {
   for (const name of ['time-pos', 'duration', 'pause', 'paused-for-cache', 'eof-reached', 'video-params']) say('observe_property', 1, name)
 }
 
+// MPV takes the third power of its volume. This makes it as loud as the other engines.
+const loud = percent => 100 * Math.cbrt(percent / 100)
 lx.engine({
-  load({ url, position, paused, volume, speed, window, system }) {
+  load({ url, position, paused, volume, speed, device: name, window, system }) {
     open(window, system)
+    if (name !== device) speaker(name)
     fresh = shown = false
     clearTimeout(due); due = 0
     say('set_property', 'start', String(position))
-    say('set_property', 'volume', volume)
+    say('set_property', 'volume', loud(volume))
     say('set_property', 'speed', speed)
     say('set_property', 'pause', paused)
     say('loadfile', url, 'replace')
   },
   pause: on => say('set_property', 'pause', on),
   seek: to => say('seek', to, 'absolute+exact'),
-  volume: to => say('set_property', 'volume', to),
+  volume: to => say('set_property', 'volume', loud(to)),
   speed: to => say('set_property', 'speed', to),
-  stop() { const old = mpv; mpv = null; old?.stop() },
+  device: speaker,
+  stop() { const old = mpv; mpv = null; device = ''; old?.stop() },
 })

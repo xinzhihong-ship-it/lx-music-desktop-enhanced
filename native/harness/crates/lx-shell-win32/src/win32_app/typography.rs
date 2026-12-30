@@ -27,6 +27,89 @@ struct GlyphCache {
 }
 
 thread_local! { static CACHE: RefCell<GlyphCache> = RefCell::new(GlyphCache::default()); }
+/// The font everything is measured for. GDI+ draws it well.
+pub(super) const USUAL: &str = "Microsoft YaHei UI";
+// Not so with every other font: it takes the wrong weight of some, and knows nothing of those that are not installed.
+// GDI draws all of them.
+thread_local! {
+    static OTHER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How much heavier than usual the user wants all text.
+    static MORE: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+    static CHOSEN: RefCell<HashMap<(String, i32), (String, i32)>> = RefCell::default();
+}
+pub(super) fn family(name: &str, weight: u32) {
+    let more = weight as i32 - 400;
+    OTHER.set(more != 0 || !name.eq_ignore_ascii_case(USUAL));
+    MORE.set(more);
+    CHOSEN.with_borrow_mut(HashMap::clear);
+}
+const WEIGHTS: [(&str, i32); 17] = [
+    ("thin", 100), ("extralight", 200), ("ultralight", 200), ("light", 300), ("demilight", 350), ("semilight", 350), ("regular", 400), ("normal", 400), ("book", 400),
+    ("medium", 500), ("semibold", 600), ("demibold", 600), ("bold", 700), ("extrabold", 800), ("ultrabold", 800), ("black", 900), ("heavy", 900),
+];
+/// `Noto Sans SC Medium` is `Noto Sans SC` with a weight of 500.
+fn split(family: &str) -> (&str, Option<i32>) {
+    let last = family.rsplit_once(' ').and_then(|(stem, word)| Some((stem, WEIGHTS.iter().find(|(name, _)| word.eq_ignore_ascii_case(name))?.1)));
+    last.map_or((family, None), |(stem, weight)| (stem, Some(weight)))
+}
+/// The nearest of the weights there are. Between two, the one further from the usual.
+fn nearest(all: &[(String, i32)], wanted: i32) -> Option<&(String, i32)> {
+    all.iter().min_by_key(|(_, w)| ((w - wanted).abs(), if wanted < 400 { *w } else { -*w }))
+}
+/// Windows puts the weights of a font into families of their own, each with its usual one and a bold one. This finds
+/// the one for `weight` as the user wants it.
+pub(super) unsafe fn face(family: &str, weight: i32) -> (String, i32) {
+    if MORE.get() == 0 {
+        return (family.into(), weight);
+    }
+    let key = (family.to_string(), weight);
+    if let Some(known) = CHOSEN.with_borrow(|c| c.get(&key).cloned()) {
+        return known;
+    }
+    let (stem, own) = split(family);
+    let wanted = (if weight == 400 { own.unwrap_or(400) } else { weight } + MORE.get()).clamp(100, 900);
+    let all: Vec<_> = faces("").into_iter().filter(|(name, _)| split(name).0.eq_ignore_ascii_case(stem)).flat_map(|(name, _)| faces(&name)).collect();
+    // Without a bold one Windows makes it bolder, as it does for the usual headings.
+    let found = nearest(&all, wanted).map_or((family.into(), wanted), |(name, w)| (name.clone(), if wanted >= 600 && *w < 550 { 700 } else { *w }));
+    CHOSEN.with_borrow_mut(|c| c.insert(key, found.clone()));
+    found
+}
+/// The weights of a family, or every family.
+unsafe fn faces(family: &str) -> Vec<(String, i32)> {
+    use windows_sys::Win32::Graphics::Gdi::EnumFontFamiliesExW;
+    unsafe extern "system" fn found(font: *const LOGFONTW, _: *const TEXTMETRICW, _: u32, list: isize) -> i32 {
+        let raw = &(*font).lfFaceName;
+        (*(list as *mut Vec<(String, i32)>)).push((String::from_utf16_lossy(&raw[..raw.iter().position(|c| *c == 0).unwrap_or(raw.len())]), (*font).lfWeight));
+        1
+    }
+    let mut ask: LOGFONTW = std::mem::zeroed();
+    ask.lfCharSet = DEFAULT_CHARSET;
+    for (to, from) in ask.lfFaceName[..31].iter_mut().zip(family.encode_utf16()) {
+        *to = from;
+    }
+    let mut all = Vec::new();
+    let dc = CreateCompatibleDC(null_mut());
+    EnumFontFamiliesExW(dc, &ask, Some(found), &mut all as *mut _ as isize, 0);
+    DeleteDC(dc);
+    all.sort();
+    all.dedup();
+    all
+}
+#[test]
+fn finds_the_weight_the_user_wants() {
+    assert_eq!((split("Noto Sans SC Medium"), split("Microsoft YaHei UI"), split("Light")), (("Noto Sans SC", Some(500)), ("Microsoft YaHei UI", None), ("Light", None)));
+    let all = [("A Light".to_string(), 290), ("A".to_string(), 400), ("A".to_string(), 700)];
+    let of = |w| nearest(&all, w).map(|f| f.1).unwrap();
+    assert_eq!([300, 400, 500, 600, 900].map(of), [290, 400, 400, 700, 700]);
+    unsafe {
+        family(USUAL, 400);
+        assert_eq!(face(USUAL, 700), (USUAL.into(), 700));
+        family(USUAL, 600);
+        let (name, weight) = face(USUAL, 400);
+        assert!(split(&name).0 == USUAL && weight >= 600, "{name} {weight}");
+        family(USUAL, 400);
+    }
+}
 
 pub(super) fn clear() {
     CACHE.with(|cell| *cell.borrow_mut() = GlyphCache::default());
@@ -229,6 +312,9 @@ pub(super) unsafe fn draw(
     color: u32,
     flags: u32,
 ) -> bool {
+    if OTHER.get() {
+        return false;
+    }
     let w = rect.right - rect.left;
     let h = rect.bottom - rect.top;
     let pixels = w as usize * h as usize;

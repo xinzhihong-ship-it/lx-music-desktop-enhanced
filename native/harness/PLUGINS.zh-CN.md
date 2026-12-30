@@ -189,6 +189,7 @@
     "footer_height": 64,
     "row_height": 50,
     "font_size": 16,
+    "font_weight": 400,
     "density": "apple",
     "slots": {
       "left": ["now"],
@@ -211,6 +212,10 @@
 | `side` | 侧边栏底部 |
 | `home` | 主页，从上到下 |
 | `hidden` | 收起来，不显示 |
+
+`font_weight` 是整个界面文字的粗细：300 细、400 标准、500 中、600 粗，标题跟着一起变。字体没有这一档时用最接近的。
+
+`lists_shift` 写侧边栏里「我的歌单」离平常位置多远，单位是像素：大于 0 往下，小于 0 往上（上面的菜单放不下时可以滚动），0 是平常的位置。
 
 `free` 写悬浮在窗口里的部件，两个数字是从左到右、从上到下的位置，0 到 1。没有写到的部件留在平常的位置。
 
@@ -494,6 +499,7 @@ lx.page({ id: 'watch', name: '看视频', show: async ({ series }) => {
 - 一页里只放一个视频。
 - 谁来解码由用户在「设置 › 播放 › 视频引擎」里选：「系统解码」在每个平台都能用，「MPV 视频引擎」只在 Windows 和 Linux 桌面版上，是那里的默认（没装时先用系统解码，出错时会问要不要装）。都优先用显卡或芯片，不行才用处理器。你的插件不用管这些。
 - 视频下方的控制条也是插件，用户可以换，见「新增视频播放器」。
+- 声音从用户在「设置 › 播放 › 输出设备」里选的设备出来，播放中换设备也马上跟着换，你的插件不用管。`{ html }` 里自己放的 `<video>`、`<audio>` 和 `AudioContext` 也一样。做不到时会提示用户，声音先从系统默认设备出来：在别的电脑的浏览器里打开时用那个浏览器自己的设备；Mac 和 Linux 上的 `m3u8` 暂时不行；Mac 上 `{ html }` 里自己放的 `<video>`、`<audio>` 也不行（系统的 WebKit 不交出 `blob:`、`data:` 和 MediaSource 的声音，也不列出输出设备）。想在 Mac 上也跟着走，就把视频网址交给播放器放（`{ video }`），或者用 `AudioContext` 自己解码播放。
 - 只放自己有权播放的内容。
 
 ### 自己处理的视频
@@ -666,8 +672,8 @@ lx.playing({ ended: true })                  // 放完了，播放器接着放�
 
 ```js
 lx.engine({
-  load({ url, position, paused, volume, speed, window, system }) { /* 把画面画进编号为 window 的窗口 */ },
-  pause(on) {}, seek(seconds) {}, volume(percent) {}, speed(times) {}, stop() {},
+  load({ url, position, paused, volume, speed, device, window, system }) { /* 把画面画进编号为 window 的窗口 */ },
+  pause(on) {}, seek(seconds) {}, volume(percent) {}, speed(times) {}, device(name) {}, stop() {},
 })
 lx.playing({ position: 0, duration: 90, width: 1920, height: 1080 })
 lx.playing({ waiting: true })   // 正在缓冲
@@ -679,6 +685,7 @@ lx.playing({ error: '打不开' }) // 原样显示给用户
 - 程序必须画在 `window` 里，不能自己开窗口。用 MPV 时，`system` 是 `linux` 就加上 `--vo=gpu,xv,x11`：没有显卡时，它会改用自己开窗口的输出方式。鼠标和键盘由播放器处理，关掉程序自己的控制条和快捷键。
 - 选集、连播、进度条、全屏、出错后的提示都由播放器负责。`waiting` 要说准，`position` 在画面出来以后再报。
 - 换引擎时，正在放的视频会从原来的位置接着放。
+- `device` 是用户选的输出设备的名称，空的是系统默认；播放中换设备时会调用 `device(name)`。没有写 `device` 的引擎，播放器会告诉用户声音没有跟着走。
 
 ## 新增视频播放器
 

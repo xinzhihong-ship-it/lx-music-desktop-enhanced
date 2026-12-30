@@ -249,6 +249,10 @@ impl Hub {
         drop(board);
         self.shared.changed.notify_all();
     }
+    /// Before `publish`: Folia asks for the songs as soon as it hears that the list is another one, and only then.
+    pub fn set_view(&self, view: Option<View>) {
+        self.shared.board().access.view = view;
+    }
     pub fn set_access(&self, access: Access) {
         self.shared.board().access = access;
     }

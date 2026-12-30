@@ -134,7 +134,23 @@ pub(super) unsafe fn from_bar(h: HWND) {
         }
         !(there && on)
     }));
-    tray::run(h, command(VideoAction::Show { on }));
+    if on { first(h) } else { tray::run(h, command(VideoAction::Show { on })) }
+}
+/// Shows the picture, after MPV was fetched if there is none. The song goes on meanwhile.
+pub(super) unsafe fn first(h: HWND) {
+    let Some(m) = picked::state().map(|snap| snap.mpv) else { return };
+    let go = m.found || m.installing || {
+        let note = if m.megabytes > 0 { format!("从 mpv 官方下载，约 {} MB，装好后自动显示画面。下载时可以继续听歌。", m.megabytes) } else { m.offer.clone() };
+        let yes = if m.megabytes > 0 { "下载安装" } else { "好" };
+        form::show(h, "看视频需要 MPV，要现在安装吗？", &note, yes, vec![], &|_| Result::Ok(())).is_some() && m.megabytes > 0
+    };
+    if !go {
+        return;
+    }
+    if !m.found && !m.installing {
+        tray::run(h, KernelCommand::Mpv { action: lx_contract::MpvAction::Install { then_use: false } });
+    }
+    tray::run(h, command(VideoAction::Show { on: true }));
 }
 pub(super) fn command(action: VideoAction) -> KernelCommand {
     KernelCommand::Video { action }

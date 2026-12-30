@@ -195,6 +195,9 @@ fn main() {
     if let Some(before) = args.iter().position(|a| a == "--after").and_then(|i| args.get(i + 1)?.parse().ok()) {
         lx_runtime::update::after(before);
     }
+    // The window of the app on these is a web view that knows no output devices.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    lx_shell_web::hears(|from, rate, samples| lx_runtime::player::page::play(from, rate, samples).map_err(|e| e.to_string()));
     // A window of its own when it lies in `LX Music.app`.
     #[cfg(target_os = "macos")]
     if mac::is_app(&args) {

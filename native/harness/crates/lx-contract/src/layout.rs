@@ -131,8 +131,10 @@ impl LayoutTokens {
         }
         let mut new: Self = serde_json::from_value(all).map_err(|e| format!("布局无效：{e}"))?;
         new.font_size = new.font_size.clamp(15, 18);
+        new.font_weight = new.font_weight.clamp(300, 600).div_ceil(100) * 100;
         new.sidebar_width = new.sidebar_width.clamp(180, 320);
         new.row_height = new.row_height.clamp(38, 68);
+        new.lists_shift = new.lists_shift.clamp(-900, 2000);
         if !["left", "right"].contains(&new.sidebar_position.as_str()) || !["top", "bottom"].contains(&new.transport_position.as_str()) {
             return Err("侧边栏只能在左侧或右侧，播放栏只能在顶部或底部".into());
         }
@@ -202,6 +204,8 @@ mod tests {
     fn changes_are_checked() {
         let l = new();
         let set = |v| l.with(&v);
+        assert_eq!((l.font_weight, set(json!({ "font_weight": 500 })).unwrap().font_weight, set(json!({ "font_weight": 1 })).unwrap().font_weight), (400, 500, 300));
+        assert_eq!((l.lists_shift, set(json!({ "lists_shift": -40 })).unwrap().lists_shift, set(json!({ "lists_shift": 90000 })).unwrap().lists_shift), (0, -40, 2000));
         let wide = set(json!({ "sidebar_width": 900, "sidebar_position": "right" })).unwrap();
         assert_eq!((wide.sidebar_width, wide.sidebar_position.as_str(), wide.row_height), (320, "right", l.row_height));
         assert!(set(json!({ "sidebar_position": "up" })).is_err() && set(json!([])).is_err() && set(json!({ "slots": 5 })).is_err());

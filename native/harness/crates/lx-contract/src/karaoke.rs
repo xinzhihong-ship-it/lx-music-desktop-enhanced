@@ -240,6 +240,7 @@ impl Board {
             pen.bar([0., (top + head + field * i as f64 / 4.).round(), w, 1.], 0., WHITE, 0.07 * level);
         }
         let mut free = f64::MIN;
+        let noted = w - if o.note.is_empty() { 0. } else { 12. + pen.width(Cut::Usual, &o.note.into()) * 12. };
         for line in &self.lines {
             if place(line.end) < -60. {
                 continue;
@@ -252,7 +253,8 @@ impl Board {
             if x >= 0. {
                 pen.bar([x - 0.5, top + 6., 1., floor - top - 2.], 0., WHITE, if line.at > at { 0.5 } else { 0.16 } * level);
             }
-            if line.at > at {
+            // Not where the note stands, in the same row at the right.
+            if line.at > at && x < noted - 56. {
                 let text = (o.say)(&format!("{:.1} 秒", (line.at - at) / 1000.));
                 // Outlines of numbers that change all the time are not worth keeping.
                 let mut left = x + 6.;
@@ -310,8 +312,7 @@ impl Board {
         }
         if !o.note.is_empty() {
             let text: Rc<str> = o.note.into();
-            let wide = pen.width(Cut::Usual, &text) * 12.;
-            pen.text(Cut::Usual, 12., w - 12. - wide, top + 13., &text, WHITE, 0.8 * level);
+            pen.text(Cut::Usual, 12., noted, top + 13., &text, WHITE, 0.8 * level);
         }
     }
 }

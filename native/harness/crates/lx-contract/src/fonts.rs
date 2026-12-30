@@ -13,6 +13,9 @@ pub struct FontDto {
     /// Of a plugin, which can be removed. Empty for those of the system.
     #[serde(default)]
     pub plugin: String,
+    /// One file with every weight.
+    #[serde(default)]
+    pub variable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,6 +45,8 @@ pub struct FontNames {
     pub family: String,
     pub name: String,
     pub wide: String,
+    /// One file with every weight. Its own name is often that of the thinnest, so `family` is that of the whole.
+    pub variable: bool,
 }
 pub fn font_names(file: &[u8]) -> Option<FontNames> {
     let two = |at: usize| Some(u16::from_be_bytes(file.get(at..at + 2)?.try_into().ok()?) as usize);
@@ -51,11 +56,15 @@ pub fn font_names(file: &[u8]) -> Option<FontNames> {
     if ![&[0, 1, 0, 0][..], b"OTTO", b"true"].contains(&file.get(start..start + 4)?) {
         return None;
     }
-    let table = (0..two(start + 4)?).map(|i| start + 12 + i * 16).find(|at| file.get(*at..at + 4) == Some(b"name"))?;
-    names_in(file.get(four(table + 8)?..)?)
+    let rows = two(start + 4)?;
+    let table = |name: &[u8]| (0..rows).map(|i| start + 12 + i * 16).find(|at| file.get(*at..at + 4) == Some(name));
+    read(file.get(four(table(b"name")? + 8)?..)?, table(b"fvar").is_some())
 }
 /// The names in the `name` table of a font.
 pub fn names_in(file: &[u8]) -> Option<FontNames> {
+    read(file, false)
+}
+fn read(file: &[u8], variable: bool) -> Option<FontNames> {
     let two = |at: usize| Some(u16::from_be_bytes(file.get(at..at + 2)?.try_into().ok()?) as usize);
     let texts = two(4)?;
     let mut found: Vec<(usize, usize, String)> = Vec::new();
@@ -80,8 +89,13 @@ pub fn names_in(file: &[u8]) -> Option<FontNames> {
     found.retain(|(_, _, name)| is_font_name(name));
     let of = |kind: usize, languages: &[usize]| languages.iter().find_map(|l| found.iter().find(|f| f.0 == kind && f.1 == *l)).map(|f| f.2.clone());
     let family = of(1, &[0x409]).or_else(|| found.iter().find(|f| f.0 == 1).map(|f| f.2.clone()))?;
+    let wide = of(16, &[0x409]).unwrap_or_else(|| family.clone());
+    if variable {
+        let name = of(16, &[0x804, 0x404, 0xC04]).unwrap_or_else(|| wide.clone());
+        return Some(FontNames { family: wide.clone(), name, wide, variable });
+    }
     let name = of(1, &[0x804, 0x404, 0xC04]).or_else(|| of(16, &[0x804, 0x404])).unwrap_or_else(|| family.clone());
-    Some(FontNames { wide: of(16, &[0x409]).unwrap_or_else(|| family.clone()), family, name })
+    Some(FontNames { family, name, wide, variable })
 }
 /// `Family` in front of the fonts of a theme, which have what it lacks.
 pub fn font_list(first: &[&str], rest: &str) -> String {
@@ -124,7 +138,13 @@ mod tests {
     #[test]
     fn reads_the_names_of_a_font() {
         let names = font_names(&font(&[(1, 0, 1, "Wen Kai Light"), (3, 0x409, 1, "Wen Kai Light"), (3, 0x804, 1, "文楷 细"), (3, 0x409, 16, "Wen Kai"), (3, 0x409, 4, "x")])).unwrap();
-        assert_eq!(names, FontNames { family: "Wen Kai Light".into(), name: "文楷 细".into(), wide: "Wen Kai".into() });
+        assert_eq!(names, FontNames { family: "Wen Kai Light".into(), name: "文楷 细".into(), wide: "Wen Kai".into(), variable: false });
+        // One file with every weight goes by the name of the whole.
+        let mut every = font(&[(3, 0x409, 1, "Noto Thin"), (3, 0x804, 1, "思源 细"), (3, 0x409, 16, "Noto"), (3, 0x804, 16, "思源")]);
+        every[5] = 2;
+        every.splice(28..28, *b"fvar\0\0\0\0\0\0\0\0\0\0\0\0");
+        every[23] += 16;
+        assert_eq!(font_names(&every).unwrap(), FontNames { family: "Noto".into(), name: "思源".into(), wide: "Noto".into(), variable: true });
         let plain = font_names(&font(&[(1, 0, 1, "Mono")])).unwrap();
         assert_eq!((plain.family.as_str(), plain.name.as_str(), plain.wide.as_str()), ("Mono", "Mono", "Mono"));
         // Names that would break out of a style sheet, other files, and files that end early.

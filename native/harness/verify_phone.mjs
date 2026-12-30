@@ -26,7 +26,7 @@ try {
   const chrome = [process.env.LX_CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(p => p && existsSync(p))
   if (!chrome) { console.log('no browser here, skipped'); process.exitCode = 0 }
   else {
-    browser = spawn(chrome, ['--headless=new', '--use-mock-keychain', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'chrome')}`, 'about:blank'])
+    browser = spawn(chrome, ['--headless=new', '--use-mock-keychain', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'chrome')}`, 'about:blank'])
     const ws = await new Promise(r => { let t = ''; browser.stderr.on('data', d => { t += d; const m = t.match(/ws:\/\/\S+/); if (m) r(m[0]) }) })
     const tab = (await (await fetch(`http://127.0.0.1:${new URL(ws).port}/json/list`)).json()).find(t => t.type === 'page')
     const wire = new WebSocket(tab.webSocketDebuggerUrl); await once(wire, 'open')
@@ -202,6 +202,39 @@ try {
     all = await texts()
     for (const word of ['开机后自动启动', '读取全部文件']) assert.ok(!all.includes(word), word)
     assert.ok(all.includes('车机模式'))
+    // The keyboard of an iPhone lies over the page: what is asked and its buttons stay above it, also held sideways.
+    await open('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) LXMusicApp/0.1.0', 844, 390, 'ios')
+    for (const keys of [0, 288]) {
+      const end = await run(`html0.style.setProperty('--keys', '${keys}px'); const asked = askAll('插件资料', '别人安装前会看到这些', [['名称', 'a'], ['作者', ''], ['说明', ''], ['版本', '1']])
+        await new Promise(r => setTimeout(r, 300)); const box = document.querySelector('dialog.pick[open]'), all = [...box.querySelectorAll('.pick-end .btn')].map(b => b.getBoundingClientRect())
+        const out = { top: box.getBoundingClientRect().top, low: Math.max(...all.map(r => r.bottom)), least: Math.min(...all.map(r => r.height)) }; box.close(); html0.style.removeProperty('--keys'); return out`)
+      assert.ok(end.top >= 0 && end.low <= 390 - keys && end.least > 28, keys + ' ' + JSON.stringify(end))
+    }
+    // The window of the app on a computer plays the sound of videos through the player, a phone does not.
+    const by = () => run(`setPage('own:nobody/page'); await new Promise(r => setTimeout(r, 100)); return lxSink.by`)
+    assert.equal(await by(), '')
+    await open('LXMusicApp/0.1.0', 1100, 720, 'macos')
+    assert.equal(await by(), 'player')
+    // In the page of a plugin the player takes the sound of a video only where the web view hands it on. WebKit gives
+    // silence for those: there it has to go on sounding by itself, and the user is told.
+    const heard = deaf => run(`const choose = lxSink.choose, lost = lxSink.lost, loud = window.fetch; let told = 0, sent = 0, state
+      lxSink.by = 'player'; choose('X'); lxSink.choose = () => {}; lxSink.lost = () => told++
+      window.fetch = (u, o) => String(u).startsWith('/api/loud') ? (sent += o.body.size, Promise.resolve({ ok: true })) : loud(u, o)
+      const page = () => { const n = 32000, b = new DataView(new ArrayBuffer(44 + n)), w = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)))
+        w(0, 'RIFF'); b.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 8000, true); b.setUint32(28, 16000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, 'data'); b.setUint32(40, n, true)
+        for (let i = 0; i < n / 2; i++) b.setInt16(44 + 2 * i, Math.sin(i / 4) * 9000, true)
+        const a = document.querySelector('audio'); a.loop = true; a.src = URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' })); a.play(); setInterval(() => parent.postMessage({ taken: !!window.taken, plays: !a.paused && a.currentTime > 0 }, '*'), 100) }
+      const quiet = () => { const real = AudioContext.prototype.createMediaElementSource; AudioContext.prototype.createMediaElementSource = function (el) { if (el.isConnected) window.taken = true; const g = this.createGain(); g.gain.value = 0; real.call(this, el).connect(g); return g } }
+      const f = document.createElement('iframe'), s = '<' + 'script>', e = '</' + 'script>'; f.sandbox = 'allow-scripts'
+      f.srcdoc = (${deaf} ? s + '(' + quiet + ')()' + e : '') + s + lxSoundScript() + e + '<audio></audio>' + s + '(' + page + ')()' + e
+      const hear = m => { if (m.source === f.contentWindow && 'taken' in m.data) state = m.data }, end = lxSoundHost(f, () => lxSink.lose())
+      addEventListener('message', hear, true); document.body.append(f)
+      for (let i = 0; i < 80 && !((told || sent) && state && state.plays); i++) await new Promise(r => setTimeout(r, 100))
+      await new Promise(r => setTimeout(r, 300))
+      end(); f.remove(); removeEventListener('message', hear, true); window.fetch = loud; lxSink.choose = choose; lxSink.lost = lost; choose('')
+      return { told, sent: sent > 0, ...state }`)
+    assert.deepEqual(await heard(false), { told: 0, sent: true, taken: false, plays: true })
+    assert.deepEqual(await heard(true), { told: 1, sent: false, taken: false, plays: true })
     await open('', 1300, 800, 'windows')
     assert.equal(await run(`return html0.classList.contains('on-phone')||html0.classList.contains('car')`), false)
     // The browser of a car that says nothing about itself.

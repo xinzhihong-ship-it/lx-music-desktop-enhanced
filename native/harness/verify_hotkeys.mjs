@@ -38,6 +38,8 @@ const wav = Buffer.alloc(44 + 160000)
 wav.write('RIFF', 0); wav.writeUInt32LE(160036, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22)
 wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(160000, 40)
 
+// The keys of the window are with Command on a Mac, as in every program there.
+const usual = key => process.platform === 'darwin' ? key.replace('ctrl+', 'win+') : key
 try {
   const music = join(root, 'music')
   await mkdir(music)
@@ -46,15 +48,15 @@ try {
   await run(async({ state, command, keys, ok, fails, mcp }) => {
     let s = await state()
     assert.deepEqual([s.hotkeys.local_on, s.hotkeys.global_on, s.hotkeys.media, s.hotkeys.list.length], [true, false, true, 21])
-    assert.deepEqual([of(s, 'next').local, of(s, 'next').global], ['ctrl+right', 'ctrl+alt+right'])
+    assert.deepEqual([of(s, 'next').local, of(s, 'next').global], [usual('ctrl+right'), 'ctrl+alt+right'])
 
     // One key, one action.
     s = await ok(keys('set', { scope: 'local', action: 'mute', key: 'Mod+ArrowRight' }))
-    assert.deepEqual([of(s, 'next').local, of(s, 'mute').local], ['', 'ctrl+right'])
+    assert.deepEqual([of(s, 'next').local, of(s, 'mute').local], ['', usual('ctrl+right')])
     assert.match(s.status_message, /下一首.*静音/)
     s = await ok(keys('set', { scope: 'local', action: 'mute' }))
     assert.equal(of(s, 'mute').local, '')
-    await fails(keys('set', { scope: 'global', action: 'mute', key: 'm' }), /Ctrl/)
+    await fails(keys('set', { scope: 'global', action: 'mute', key: 'm' }), /Ctrl|⌃/)
     await fails(keys('set', { scope: 'global', action: 'mute', key: 'ctrl+?' }), /无效/)
     await fails(keys('set', { scope: 'global', action: 'x', key: 'ctrl+m' }), /没有/)
     s = await ok(keys('set', { scope: 'global', action: 'volume-up', key: 'ctrl+shift+f9' }))
@@ -100,9 +102,9 @@ try {
   })
   await run(async({ state, command, keys, ok, fails }) => {
     let s = await state()
-    assert.deepEqual([of(s, 'love').local, of(s, 'next').local, of(s, 'prev').local, of(s, 'volume-up').global, s.hotkeys.global_on], ['ctrl+d', '', 'ctrl+left', 'ctrl+shift+f9', true])
+    assert.deepEqual([of(s, 'love').local, of(s, 'next').local, of(s, 'prev').local, of(s, 'volume-up').global, s.hotkeys.global_on], ['ctrl+d', '', usual('ctrl+left'), 'ctrl+shift+f9', true])
     s = await ok(keys('reset'))
-    assert.deepEqual([of(s, 'love').local, of(s, 'next').local, s.hotkeys.global_on], ['', 'ctrl+right', false])
+    assert.deepEqual([of(s, 'love').local, of(s, 'next').local, s.hotkeys.global_on], ['', usual('ctrl+right'), false])
     await ok(command('toggle-plugin', { plugin_id: 'integration.tray-hotkeys' }))
     await fails(keys('press', { action: 'mute' }), /停用/)
   })

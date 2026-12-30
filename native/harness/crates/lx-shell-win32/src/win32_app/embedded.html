@@ -1,9 +1,10 @@
 <!doctype html><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'self' about:; worker-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'self' about:; worker-src 'self'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'">
 <style>body{margin:0;background:#111}iframe{display:block;width:100%;height:100vh;border:0}</style>
 <body><script>
 'use strict'
 __BRIDGE__
+__SOUND__
 const host = window.chrome.webview
 const view = document.createElement('iframe')
 view.sandbox = 'allow-scripts'
@@ -14,8 +15,10 @@ addEventListener('message', event => {
   if (event.source === view.contentWindow && event.data && Object.hasOwn(event.data,'lx'))
     host.postMessage({value:event.data.lx})
 })
-host.addEventListener('message', event => view.contentWindow.postMessage(event.data, '*'))
+lxSink.lost = name => host.postMessage({ unrouted: name })
+lxSoundHost(view, () => lxSink.lose())
+host.addEventListener('message', ({ data }) => { if (data && typeof data === 'object' && 'lxOutput' in data) lxSink.choose(data.lxOutput); else view.contentWindow.postMessage(data, '*') })
 const content = __CONTENT__
-view.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:"><style>:root{color-scheme:dark;--text-primary:#fff;--accent:#64bddf}body{margin:0;font:14px sans-serif;color:var(--text-primary)}</style><script>${content.includes('data-lx-hevc') ? lxVideoHost(view) : ''}window.lx={send:v=>parent.postMessage({lx:v},'*'),on:f=>addEventListener('message',e=>{if(e.source===parent)f(e.data)})}</`+'script>'+content
+view.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:"><style>:root{color-scheme:dark;--text-primary:#fff;--accent:#64bddf}body{margin:0;font:14px sans-serif;color:var(--text-primary)}</style><script>${lxSoundScript()}${content.includes('data-lx-hevc') ? lxVideoHost(view) : ''}window.lx={send:v=>parent.postMessage({lx:v},'*'),on:f=>addEventListener('message',e=>{if(e.source===parent)f(e.data)})}</`+'script>'+content
 document.body.append(view)
 </script>

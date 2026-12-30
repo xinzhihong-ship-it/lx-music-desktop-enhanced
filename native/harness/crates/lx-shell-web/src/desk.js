@@ -74,8 +74,8 @@ function deskBar() {
 }
 /** Sends a change and keeps what was before it, so that it can be taken back. */
 async function deskSend(cmd) {
-  const { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, font_size, row_height, density } = snap.layout
-  const before = { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, font_size, row_height, density }
+  const { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, lists_shift, font_size, row_height, density } = snap.layout
+  const before = { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, lists_shift, font_size, row_height, density }
   const done = await sendCmd(cmd)
   if (done.ok) desk.before = [...desk.before.slice(-29), before]
   deskBar(); render()
@@ -231,6 +231,43 @@ addEventListener('pointercancel', () => letGo(false))
 addEventListener('keydown', e => { if (e.key === 'Escape' && desk.on && !document.querySelector('dialog[open]')) { e.stopImmediatePropagation(); desk.drag ? letGo(false) : arrange(false) } }, true)
 // Nothing else reacts while parts are moved.
 document.addEventListener('click', e => { if (desk.on && !e.target.closest('#deskBar, dialog, .side-foot')) { e.stopImmediatePropagation(); e.preventDefault() } }, true)
+
+// The heading of the lists in the sidebar can be pulled up and down. The pages above it get less room, and scroll by
+// themselves then, or there is more space in between. The same as `split.rs` in the window.
+const split = { from: 0, base: 0, now: null, held: false }
+function splitSide() {
+  const nav = document.getElementById('customSidebarNav'), shift = split.now ?? snap.layout.lists_shift ?? 0, on = !!shift && snap.layout.show_sidebar_playlists
+  nav.parentElement.classList.toggle('split', on)
+  const height = on ? Math.max(34, splitPages(nav) + shift) + 'px' : ''
+  if (nav.style.height !== height) nav.style.height = height
+}
+const splitPages = nav => { const last = [...nav.children].reverse().find(c => c.offsetHeight); return last ? last.offsetTop + last.offsetHeight - nav.firstElementChild.offsetTop : 0 }
+const splitAway = () => { const nav = document.getElementById('customSidebarNav'); return nav.parentElement.classList.contains('split') ? nav.offsetHeight - splitPages(nav) : 0 }
+const splitKeep = shift => { const cmd = arrangeCmd('set', { layout: { lists_shift: Math.round(shift) } }); return desk.on ? deskSend(cmd) : sendCmd(cmd) }
+document.addEventListener('pointerdown', e => {
+  const head = e.button || document.querySelector('dialog[open]') ? null : e.target.closest('.split-grip')
+  if (!head || e.target.closest('button')) return
+  e.preventDefault()
+  Object.assign(split, { from: e.clientY, base: splitAway(), held: head })
+  head.classList.add('held')
+})
+addEventListener('pointermove', e => {
+  if (!split.held || split.now === null && Math.abs(e.clientY - split.from) < 4) return
+  const to = split.base + e.clientY - split.from
+  split.now = Math.abs(to) < 6 ? 0 : to
+  splitSide()
+})
+async function splitEnd(keep) {
+  if (!split.held) return
+  split.held.classList.remove('held'); split.held = false
+  // What there was no room for is not kept.
+  if (keep && split.now !== null) { split.now = splitAway(); await splitKeep(split.now) }
+  split.now = null
+  splitSide()
+}
+addEventListener('pointerup', () => splitEnd(true))
+addEventListener('pointercancel', () => splitEnd(false))
+document.addEventListener('dblclick', e => { if (e.target.closest('.split-grip') && !e.target.closest('button')) splitKeep(0) })
 
 /** The parts whose look depends on the state. */
 const partHtml = (id, body) => { const p = partOf(id); if (p.shown !== body) { p.shown = body; p.innerHTML = body } }

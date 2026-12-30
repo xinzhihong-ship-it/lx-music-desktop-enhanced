@@ -36,6 +36,34 @@ pub fn choose(engine: &str) {
     }
 }
 
+/// The output device chosen for all sound, by the name the player shows. Empty for the usual one.
+static OUTPUT: Mutex<String> = Mutex::new(String::new());
+static TROUBLE: Mutex<Option<String>> = Mutex::new(None);
+pub(crate) fn chosen_output() -> String {
+    OUTPUT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+/// Videos are heard there, also the one that plays now.
+pub fn output(device: &str) {
+    let mut now = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+    if *now == device {
+        return;
+    }
+    *now = device.into();
+    drop(now);
+    guest::output(device);
+    let _ = with(|t| t.device(device));
+}
+/// The sound of a video cannot go to the chosen device.
+pub fn unrouted(device: &str) {
+    if !device.is_empty() {
+        *TROUBLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("视频没法使用输出设备「{device}」，先从系统默认设备出声"));
+    }
+}
+/// What there is to tell about that, once.
+pub fn trouble() -> Option<String> {
+    TROUBLE.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 /// The window for the picture, 0 when it goes away.
 pub fn lend(window: isize) {
@@ -156,6 +184,25 @@ impl Theater {
     fn set(&mut self, name: &str, value: Value) -> Result<()> {
         self.say(json!(["set_property", name, value]))
     }
+    /// MPV has names of its own for the devices, which it tells first.
+    fn device(&mut self, name: &str) -> Result<()> {
+        if name.is_empty() {
+            return self.set("audio-device", json!("auto"));
+        }
+        writeln!(self.writer, "{}", json!({ "command": ["get_property", "audio-device-list"], "request_id": DEVICES }))?;
+        Ok(())
+    }
+    fn devices(&mut self, all: &Value) -> Result<()> {
+        let name = chosen_output();
+        if name.is_empty() {
+            return Ok(());
+        }
+        let found = all.as_array().into_iter().flatten().find(|d| d["description"] == name).map(|d| d["name"].clone());
+        if found.is_none() {
+            unrouted(&name);
+        }
+        self.set("audio-device", found.unwrap_or_else(|| json!("auto")))
+    }
     fn load(&mut self, name: &str, url: &str, how: &str) -> Result<()> {
         self.last += 1;
         self.asked.insert(self.last, name.into());
@@ -187,6 +234,9 @@ impl Theater {
         self.load(&name, &url, "replace")
     }
     fn hear(&mut self, e: &Value) -> Result<()> {
+        if e["request_id"].as_i64() == Some(DEVICES) {
+            return self.devices(&e["data"]);
+        }
         if let (Some(id @ (FRAME | DROPPED)), Some(n)) = (e["request_id"].as_i64(), e["data"].as_u64()) {
             *(if id == FRAME { &mut self.state.frame } else { &mut self.state.dropped }) = n;
             return Ok(());
@@ -266,6 +316,7 @@ impl Theater {
 /// Numbers of the questions for these two, which MPV does not tell by itself.
 const FRAME: i64 = 1;
 const DROPPED: i64 = 2;
+const DEVICES: i64 = 8;
 /// MPV tells these when they change, so not when the next episode has the same, such as the same length.
 const SAME: [(i64, &str); 5] = [(3, "duration"), (4, "hwdec-current"), (5, "video-format"), (6, "dwidth"), (7, "dheight")];
 
@@ -298,6 +349,20 @@ fn start(run: u64) -> Result<Theater> {
     let reader = writer.try_clone()?;
     let (tx, events) = mpsc::channel::<Value>();
     std::thread::spawn(move || mpv::read_events(reader, tx));
+    let mut t = Theater { process, writer, state: State::default(), names: HashMap::new(), asked: HashMap::new(), last: 1000, next: None, now: Default::default(), short: None, lost: None, looked: Instant::now(), run };
+    let device = chosen_output();
+    if !device.is_empty() {
+        // Before the first sound, or that would come from another one.
+        t.device(&device)?;
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            let e = events.recv_timeout(until.saturating_duration_since(Instant::now()))?;
+            t.hear(&e)?;
+            if e["request_id"].as_i64() == Some(DEVICES) {
+                break;
+            }
+        }
+    }
     std::thread::spawn(move || loop {
         let wait = if stage().as_ref().and_then(|s| s.theater.as_ref()).is_some_and(|t| t.lost.is_some()) { 200 } else { 5000 };
         let event = events.recv_timeout(Duration::from_millis(wait));
@@ -318,7 +383,6 @@ fn start(run: u64) -> Result<Theater> {
             return;
         }
     });
-    let mut t = Theater { process, writer, state: State::default(), names: HashMap::new(), asked: HashMap::new(), last: 1000, next: None, now: Default::default(), short: None, lost: None, looked: Instant::now(), run };
     for (i, name) in WATCHED.iter().enumerate() {
         t.say(json!(["observe_property", i + 1, name]))?;
     }
@@ -353,7 +417,7 @@ pub fn act(a: &Value) -> Result<()> {
             (t.looked, t.next) = (Instant::now(), None);
             t.names.clear();
             (t.now, t.lost) = ((text("name").to_owned(), text("url").to_owned()), None);
-            t.set("volume", json!(number("volume").unwrap_or(100.).clamp(0., 100.)))?;
+            t.set("volume", json!(mpv::volume(number("volume").unwrap_or(100.))))?;
             t.set("mute", json!(a["muted"] == true))?;
             t.set("speed", json!(number("rate").unwrap_or(1.).clamp(0.25, 4.)))?;
             t.set("start", json!(number("at").filter(|n| *n > 0.).map_or("none".into(), |n| n.to_string())))?;
@@ -376,7 +440,7 @@ pub fn act(a: &Value) -> Result<()> {
         }
         "pause" => with(|t| t.set("pause", json!(a["on"] == true))),
         "seek" => { let to = number("to").ok_or("位置不对")?.max(0.); with(|t| { t.state.position = to; t.state.ended = false; if let Some(l) = &mut t.lost { l.at = to } t.say(json!(["seek", to, "absolute+exact"])) }) }
-        "volume" => with(|t| { t.set("volume", json!(number("volume").unwrap_or(100.).clamp(0., 100.)))?; t.set("mute", json!(a["muted"] == true)) }),
+        "volume" => with(|t| { t.set("volume", json!(mpv::volume(number("volume").unwrap_or(100.))))?; t.set("mute", json!(a["muted"] == true)) }),
         "rate" => with(|t| t.set("speed", json!(number("rate").unwrap_or(1.).clamp(0.25, 4.)))),
         "place" => {
             let four = |key: &str| -> Vec<f64> { a[key].as_array().into_iter().flatten().filter_map(Value::as_f64).map(|n| n.clamp(-1e5, 1e5)).collect() };

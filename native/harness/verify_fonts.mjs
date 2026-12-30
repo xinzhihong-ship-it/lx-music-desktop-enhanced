@@ -60,6 +60,13 @@ try {
     // Again it is the same one, and only known kinds of files are taken.
     assert.equal((await font({ op: 'import', path: sample, apply: false })).ok, true)
     assert.equal((await state()).appearance.fonts.length, 1)
+    // One file with every weight.
+    const every = 'C:/Windows/Fonts/bahnschrift.ttf'
+    if (existsSync(every)) {
+      assert.equal((await font({ op: 'import', path: every, apply: false })).ok, true)
+      assert.deepEqual((await state()).appearance.fonts.map(f => [f.family === 'Bahnschrift', f.variable]).sort(), [[false, false], [true, true]])
+      await post('/api/command', { cmd: 'remove-user-plugin', plugin_id: (await state()).appearance.fonts.find(f => f.variable).plugin })
+    }
     await writeFile(join(root, 'no.ttf'), 'not a font at all, only some text')
     assert.match((await font({ op: 'import', path: join(root, 'no.ttf') })).error, /不是可用的字体/)
     assert.match((await font({ op: 'import', path: join(root, 'no.exe') })).error, /\.ttf/)

@@ -27,7 +27,10 @@ const lxFilm = (box, api) => {
   // Apple's decoder may only dislike the name the file has for its pictures: the shell can change that on the way.
   const tried = new Set()
   let mends = false
-  const addressOf = source => api.mend && (mends || tried.has(source.url)) ? api.mend(source.url) : source.url
+  const addressOf = source => route && !/\.m3u8([?#]|$)/i.test(source.url) ? api.own(source.url) : api.mend && (mends || tried.has(source.url)) ? api.mend(source.url) : source.url
+  // The player plays the sound of the web view: that is let out only of what comes from the page's own address, and
+  // stays so for a video element that was used like this once. Streams in pieces are not let out at all.
+  let route = null, routed = false
   // One this device has failed to decode makes way for another of the same episode.
   const cannot = new Set()
   const sourceOf = item => { const all = sourcesOf(item), can = all.filter(s => !cannot.has(s.url)); return can.find(s => s.name === set.source) || can[0] || all[0] }
@@ -41,13 +44,25 @@ const lxFilm = (box, api) => {
 
   // ---- The decoder of the web view: two of them, one plays while the other gets ready.
   const web = (() => {
-    let at = 0, names = ['', ''], failed = '', refused = '', unlocked = false
+    let at = 0, names = ['', ''], failed = '', refused = '', unlocked = false, sink = ''
+    // Chromium accepts the device before the first sound and may still begin with the usual one. Told again while it
+    // plays it moves for certain; until then the element is silent.
+    const moved = new WeakSet(), unsure = v => !!sink && !!v.setSinkId && !moved.has(v)
+    const again = async v => {
+      if (!unsure(v)) return
+      moved.add(v)
+      try { await v.setSinkId(''); await v.setSinkId(sink) } catch (e) { if (api.lost) api.lost() }
+      v.volume = set.volume / 100
+    }
     const now = () => videos[at], spare = () => videos[1 - at]
     const drop = i => { names[i] = ''; videos[i].removeAttribute('src'); videos[i].load() }
     const show = () => videos.forEach((v, i) => v.classList.toggle('on', i === at))
-    const dress = v => { v.volume = set.volume / 100; v.muted = set.muted; v.defaultPlaybackRate = v.playbackRate = set.rate }
-    const go = v => { const p = v.play(); if (p) p.catch(e => { if (v === now() && e.name === 'NotAllowedError') { paused = true; blocked = true; draw() } }) }
+    const dress = v => { v.volume = unsure(v) ? 0 : set.volume / 100; v.muted = set.muted; v.defaultPlaybackRate = v.playbackRate = set.rate }
+    const go = v => { hand(v); const p = v.play(); if (p) p.catch(e => { if (v === now() && e.name === 'NotAllowedError') { paused = true; blocked = true; draw() } }) }
+    const hand = v => { if (!routed) return; if (v.src.startsWith(location.origin)) route.starts(v); else api.lost() }
     let blocked = false
+    // The device its sound comes from, as the browser calls it.
+    const place = v => { if (v.setSinkId && v.sinkId !== sink) v.setSinkId(sink).catch(() => { if (api.lost) api.lost() }) }
     // Not found and not understood have the same number. What browsers say about it differs: Chromium has words only
     // for the first, Safari for neither.
     const why = v => {
@@ -68,6 +83,7 @@ const lxFilm = (box, api) => {
       show(); setTimeout(() => { if (at !== old && was && names[old] === was) { videos[old].pause(); drop(old) } }, 400)
     }
     videos.forEach((v, i) => {
+      v.addEventListener('playing', () => again(v))
       v.addEventListener('error', () => { if (i === at && names[i] && v.error) failed = why(v); else if (i !== at && !names[i].startsWith('open')) { refused = names[i]; names[i] = '' } })
       v.addEventListener('ended', () => { if (i === at && names[1 - i] && !names[1 - i].startsWith('open') && videos[1 - i].readyState >= 2 && set.auto) turn() })
       v.addEventListener('loadeddata', () => { if (i !== at && names[i] && names[i].startsWith('open')) { names[i] = names[i].slice(5); turn() } })
@@ -96,6 +112,8 @@ const lxFilm = (box, api) => {
       pause(on) { blocked = false; on ? videos.forEach(v => v.pause()) : go(now()) },
       seek(to) { now().currentTime = to },
       sound() { dress(now()) },
+      output(id) { sink = id; videos.forEach(v => { if (!v.paused && v.readyState > 2) moved.add(v); else dress(v); place(v) }) },
+      tap() { for (const v of videos) if (!v.paused && v.src) hand(v) },
       close() { drop(0); drop(1) },
       state() {
         const wait = names.findIndex(n => n.startsWith('open')), v = wait >= 0 ? videos[wait] : now(), b = v.buffered
@@ -513,6 +531,18 @@ const lxFilm = (box, api) => {
     /** Controls of a plugin, `{ html, height }`, or nothing for the usual ones. */
     wear,
     pause: () => { if (!paused) pause(true) },
+    /** Where the web view sends the sound: an id of its own for a device, or '' for the usual one. An engine of the shell knows by itself. */
+    output(id) {
+      if (id !== 'player') { if (route) route.set(''); if (!routed) web.output(id); routed = false; return }
+      if (routed || !api.own) return
+      const post = lxSoundPost(() => { routed = false; route.set(''); api.lost() })
+      routed = true
+      route = route || lxSoundFrame({ say: what => { if (what && what.pcm) post(what) } })
+      if (!route) { routed = false; return api.lost() }
+      route.set('post')
+      if (engine === web && opened && !error) open(state.position || wantedAt, true)
+      web.tap()
+    },
     /** The shell lets it begin without a click. */
     play: () => { if (paused && state.blocked) pause(false) },
     pointer(what) { if (what === 'tap') touch(); else { const hidden = box.classList.contains('film-idle'); stir(); if (hidden) draw() } },

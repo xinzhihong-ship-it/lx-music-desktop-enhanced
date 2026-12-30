@@ -3688,3 +3688,19 @@ position、before 和 after 要填一个，也只能填一个	Give exactly one o
 安装被取消，或者被手机系统拦下了。可以重试，或者换一种办法安装	The installation was cancelled, or the phone blocked it. Try again, or another way below
 系统安装器打不开。可以保存安装包，再从文件管理器里安装	The system installer does not open. Save the package and install it from a file manager
 还没有允许 LX Music 安装应用。可以重试，或者保存安装包再从文件管理器里安装	LX Music may not install apps yet. Try again, or save the package and install it from a file manager
+哔哩哔哩的服务器拒绝了请求（HTTP {}），请稍后再试或登录账号	Bilibili's server refused the request (HTTP {}). Try again later or sign in
+视频没法使用输出设备「{}」，先从系统默认设备出声	Videos can't use the output device “{}” and play from the system default
+视频没法使用所选的输出设备，先从系统默认设备出声	Videos can't use the chosen output device and play from the system default
+看视频需要 MPV，先只播放声音。可以在设置的「播放」里下载安装，装好后自动显示画面	Videos need MPV. Playing sound only for now. Install it in Settings, Playback, and the picture appears by itself
+看视频需要 MPV，先只播放声音。安装 mpv 后自动显示画面	Videos need MPV. Playing sound only for now. Once mpv is installed the picture appears by itself
+看视频需要 MPV，先只播放声音。在终端运行 {}，装好后自动显示画面	Videos need MPV. Playing sound only for now. Run {} in a terminal, and the picture appears by itself
+看视频需要 MPV，要现在安装吗？	Videos need MPV. Install it now?
+这是播放器那台电脑的设备。网页里的视频从这个浏览器自己的设备出声	This is a device of the computer that runs the player. Videos in web pages are heard from this browser's own device
+从 mpv 官方下载，约 {} MB，装好后自动显示画面。下载时可以继续听歌。	From the makers of mpv, about {} MB. The picture appears by itself once it is installed. The music goes on meanwhile.
+上下拖动调整位置，双击恢复	Drag up or down to move it, double-click to put it back
+字重	Weight
+细	Thin
+中	Medium
+粗	Bold
+字体没有这一档时，用最接近的	If the font has no such weight, the nearest is used
+这台设备的浏览器太旧，只能显示这个字体的默认粗细。字太细时，请导入单一字重的字体文件	The browser of this device is too old and shows this font only in its default weight. If it looks too thin, import a font file with a single weight

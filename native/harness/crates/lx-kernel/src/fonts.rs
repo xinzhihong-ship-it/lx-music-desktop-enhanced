@@ -32,7 +32,7 @@ impl Kernel {
             let m = &r.manifest;
             m.config["font_file"].as_str()?;
             let family = m.config["font_family"].as_str().filter(|n| is_font_name(n))?.to_owned();
-            Some(FontDto { family, name: m.name.clone(), chinese: true, plugin: m.id.clone() })
+            Some(FontDto { family, name: m.name.clone(), chinese: true, plugin: m.id.clone(), variable: m.config["font_variable"] == true })
         }).collect()
     }
     /// For a page, which does not have the font by itself.
@@ -94,6 +94,11 @@ impl Kernel {
                 }
                 let raw = std::fs::read(from).map_err(|e| format!("读取失败: {e}"))?;
                 let names = font_names(&raw).ok_or("这个文件不是可用的字体")?;
+                // The same file from a time when a font with every weight went by the name of the thinnest.
+                if let Some(old) = self.own_fonts().into_iter().find(|f| names.variable && !f.variable && self.font_file(&f.plugin).is_some_and(|p| std::fs::read(p).is_ok_and(|have| have == raw))) {
+                    self.hide_font(&old.plugin);
+                    self.execute(KernelCommand::RemoveUserPlugin { plugin_id: old.plugin })?;
+                }
                 if let Some(have) = self.own_fonts().into_iter().find(|f| f.family == names.family) {
                     if apply {
                         self.change_font(FontAction::Use { family: have.family })?;
@@ -107,6 +112,9 @@ impl Kernel {
                 let full = self.plugins_dir.join(&rel);
                 let mut manifest: PluginManifest = serde_json::from_slice(&std::fs::read(&full).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
                 manifest.config = json!({ "font_family": names.family, "font_wide": names.wide, "font_file": file });
+                if names.variable {
+                    manifest.config["font_variable"] = json!(true);
+                }
                 manifest.description = "从字体文件导入。使用后整个界面都换成它，缺少的字由主题的字体补上。".into();
                 user_plugins::write_user_plugin_file(&self.plugins_dir, &rel, &serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?)?;
                 self.reload_user_plugins();

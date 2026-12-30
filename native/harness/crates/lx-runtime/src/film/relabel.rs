@@ -292,8 +292,9 @@ fn look(url: &str) -> Result<Names> {
     done(vec![], None, (0, 0), None)
 }
 
-/// The file under the name Apple knows. Nothing if it has it already, or is no such file.
-pub fn open(url: &str) -> Result<Option<Film>> {
+/// The file under the name Apple knows. Nothing if it has it already, or is no such file, unless `always`: a page
+/// hears only what comes from its own address.
+pub fn open(url: &str, always: bool) -> Result<Option<Film>> {
     if url.chars().any(char::is_control) || !SHOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|u| u == url) {
         return Err("没有插件在放这个视频".into());
     }
@@ -321,7 +322,7 @@ pub fn open(url: &str) -> Result<Option<Film>> {
             n
         }
     };
-    if names.new.is_empty() {
+    if names.new.is_empty() && !(always && names.length > 0) {
         return Ok(None);
     }
     Ok(Some(Film { url: url.into(), names, at: 0, line: None, race: Race::new(0) }))
@@ -580,7 +581,8 @@ mod tests {
     }
     #[test]
     fn fetches_only_what_a_plugin_shows() {
-        assert!(open("https://127.0.0.1/secret.mp4").is_err());
+        assert!(open("https://127.0.0.1/secret.mp4", false).is_err());
+        assert!(open("https://127.0.0.1/secret.mp4", true).is_err());
     }
     /// Real files from the internet.
     #[test]
@@ -588,7 +590,7 @@ mod tests {
     fn relabels_a_real_film() {
         let url = "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h265/1080/Big_Buck_Bunny_1080_10s_5MB.mp4";
         shown(url);
-        let mut f = open(url).unwrap().unwrap();
+        let mut f = open(url, false).unwrap().unwrap();
         let mut all = vec![];
         f.read_to_end(&mut all).unwrap();
         assert_eq!(all.len() as u64, f.length());
@@ -603,11 +605,12 @@ mod tests {
         f.read_to_end(&mut end).unwrap();
         assert_eq!(end, all[all.len() - 9..]);
         let since = Instant::now();
-        let mut again = open(url).unwrap().unwrap();
+        let mut again = open(url, false).unwrap().unwrap();
         again.read_exact(&mut end).unwrap();
         assert!(end == all[..9] && since.elapsed() < Duration::from_millis(50));
         let plain = url.replace("h265", "h264");
         shown(&plain);
-        assert!(open(&plain).unwrap().is_none());
+        assert!(open(&plain, false).unwrap().is_none());
+        assert!(open(&plain, true).unwrap().is_some());
     }
 }

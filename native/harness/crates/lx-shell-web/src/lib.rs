@@ -21,7 +21,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-const PAGES: &str = concat!(include_str!("lang.js"), include_str!("stage.js"), include_str!("sing.js"), include_str!("film.js"), include_str!("desk.js"), include_str!("pages.js"), "const EFFECT_KINDS = `", include_str!("../../lx-contract/assets/effect-kinds.tsv"), "`\n", include_str!("fuzzy.js"), "const MENU_TABLE = `", include_str!("../../lx-contract/assets/menu-icons.tsv"), "`\nconst STARTERS = `", include_str!("../../lx-contract/assets/starters.tsv"), "`\n", include_str!("menu.js"), include_str!("market.js"), include_str!("join.js"), include_str!("../../../assets/hevc/bridge.js"), "\n", include_str!("../../../assets/hevc/ios-frame.js"), "\n", include_str!("own.js"), include_str!("phone.js"));
+const PAGES: &str = concat!(include_str!("lang.js"), include_str!("stage.js"), include_str!("sing.js"), include_str!("sound-out.js"), include_str!("film.js"), include_str!("desk.js"), include_str!("pages.js"), "const EFFECT_KINDS = `", include_str!("../../lx-contract/assets/effect-kinds.tsv"), "`\n", include_str!("fuzzy.js"), "const MENU_TABLE = `", include_str!("../../lx-contract/assets/menu-icons.tsv"), "`\nconst STARTERS = `", include_str!("../../lx-contract/assets/starters.tsv"), "`\n", include_str!("menu.js"), include_str!("market.js"), include_str!("join.js"), include_str!("../../../assets/hevc/bridge.js"), "\n", include_str!("../../../assets/hevc/ios-frame.js"), "\n", include_str!("own.js"), include_str!("phone.js"));
 const ICON: &[u8] = include_bytes!("../../../assets/icons/app.png");
 const TOUCH: &[u8] = include_bytes!("../../../assets/icons/full.png");
 /// Browsers keep the icon of an address for weeks, whatever the answer says. A new icon has a new address.
@@ -79,6 +79,12 @@ pub fn window_does(act: impl Fn(&str) -> bool + Send + Sync + 'static) {
 }
 
 type Film = Box<dyn Fn(&serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync>;
+/// Sound of the page in the window of the app: who sends it, samples a second, and the samples.
+pub type Loud = Box<dyn Fn(u64, u32, &[u8]) -> Result<(), String> + Send + Sync>;
+static LOUD: std::sync::OnceLock<Loud> = std::sync::OnceLock::new();
+pub fn hears(play: impl Fn(u64, u32, &[u8]) -> Result<(), String> + Send + Sync + 'static) {
+    let _ = LOUD.set(Box::new(play));
+}
 static FILM: std::sync::OnceLock<Film> = std::sync::OnceLock::new();
 /// The window around the page can show videos by itself. `act` does what the page asks and says how it goes.
 pub fn film_does(act: impl Fn(&serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync + 'static) {
@@ -453,6 +459,16 @@ fn handle_client(
             let said = film.map_or_else(|| Err("这里没有播放窗口".to_owned()), |act| act(&asked)).unwrap_or_else(|e| serde_json::json!({ "open": false, "error": e }));
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", said.to_string().as_bytes())
         }
+        // The page in the window of the app is heard from the chosen device.
+        ("POST", "/api/loud") => {
+            // `LOUD` is only there on systems where the window of the app is a web view.
+            let near = caller.in_app && stream.peer_addr().is_ok_and(|a| a.ip().to_canonical().is_loopback());
+            let number = |name: &str| extract_query_param(query, name).and_then(|v| v.parse::<u64>().ok()).unwrap_or_default();
+            match LOUD.get().filter(|_| near).ok_or_else(|| "只有应用自己的窗口能这样出声".to_owned()).and_then(|play| play(number("from"), number("rate") as u32, &body)) {
+                Ok(()) => stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"),
+                Err(e) => write_response(&mut stream, "409 Conflict", "text/plain; charset=utf-8", e.as_bytes()),
+            }
+        }
         // Only for who sits in front of this computer: others would not see the window.
         ("GET" | "POST", "/api/window") => {
             let window = WINDOW.get().filter(|_| stream.peer_addr().is_ok_and(|a| a.ip().to_canonical().is_loopback()));
@@ -598,7 +614,7 @@ fn handle_client(
             if !stream.peer_addr().is_ok_and(|a| a.ip().to_canonical().is_loopback()) {
                 return write_response(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"");
             }
-            let open = kernel.lock().unwrap().episode(&url);
+            let open = kernel.lock().unwrap().episode(&url, query.split('&').any(|q| q == "always"));
             match open.map_or(Ok(None), |open| open()) {
                 Ok(Some(film)) => sound::send(&mut stream, Some(Box::new(move || Ok(film))), &range, method == "HEAD"),
                 // It is fine as it is.
