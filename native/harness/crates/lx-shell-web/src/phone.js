@@ -105,6 +105,23 @@ for (const kind of ['pointerup', 'pointercancel']) document.addEventListener(kin
   if (bar) setTimeout(() => { if (fingerOn === bar) { fingerOn = null; render() } }, 60)
 }, true)
 
+// The cover and the words lie side by side: a finger that goes across changes from one to the other, as the button does.
+{
+  let from = null
+  const still = 'input, select, .menu, dialog, .sing-keys, .find, .talk, .lyr-top'
+  document.addEventListener('touchstart', e => {
+    const t = e.touches[0]
+    from = e.touches.length === 1 && page === 'lyrics' && narrow.matches && !carView() && e.target.closest?.('.lyr') && !e.target.closest(still) ? [t.clientX, t.clientY, Date.now()] : null
+  }, { passive: true })
+  document.addEventListener('touchend', e => {
+    if (!from || e.touches.length) return
+    const t = e.changedTouches[0], x = t.clientX - from[0], y = t.clientY - from[1], quick = Date.now() - from[2] < 800
+    from = null
+    if (!quick || Math.abs(x) < 50 || Math.abs(x) < 2 * Math.abs(y) || phoneWords === x < 0 || snap.comments.open || snap.lyric_finder.open || snap.song_key.open) return
+    phoneWords = x < 0; lyricShown = -1; render()
+  }, { passive: true })
+}
+
 /** What the playing page has no room for on a phone and in a car. */
 function playingMenu() {
   const p = snap.playback, t = p.current_track, talk = snap.comments, find = snap.lyric_finder, step = snap.options.lyric_step, at = p.lyric_offset_ms || 0

@@ -93,9 +93,10 @@ static CONVERTER: [Field; 3] = [
     field("format", One(FORMATS), L, "转换成什么格式"),
     field("delete_source", Switch, L, "转换后删除原文件"),
 ];
-static LIBRARY: [Field; 2] = [
+static LIBRARY: [Field; 3] = [
     field("add_first", Switch, Own, "新收藏的歌曲放在列表最前面"),
     field("show_platform", Switch, O, "在歌曲列表里标出来自哪个平台"),
+    field("keep_tried", Switch, O, "在搜索、排行榜和歌单广场里点播的歌，自动加入「试听列表」"),
 ];
 static SEARCHED: [Field; 2] = [
     field("history", Number(0, 50), O, "记住多少条搜索，0 为不记录"),

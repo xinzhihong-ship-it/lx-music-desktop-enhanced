@@ -488,7 +488,7 @@ const paintRange = r => {
 const paintRanges = () => document.querySelectorAll('.vol-range, .s-row input[type=range], .fx-row input[type=range], .key-pop input[type=range]').forEach(paintRange)
 document.addEventListener('input', e => { if (e.target.classList?.contains('drawn')) paintRange(e.target) })
 // The whole list at once.
-const playAll = (n = 1) => n ? `<button class="btn btn-accent play-all" data-cmd="${html(JSON.stringify({ cmd: 'play-all', shuffle: false }))}">${PLAY_ICON}播放全部</button><button class="btn play-all shuffle-all" data-cmd="${html(JSON.stringify({ cmd: 'play-all', shuffle: true }))}">${MODE_ICONS[2]('15')}随机播放</button>` : ''
+const playAll = (n = 1, list_id = '') => n ? `<button class="btn btn-accent play-all" data-cmd="${html(JSON.stringify({ cmd: 'play-all', shuffle: false, list_id }))}">${PLAY_ICON}播放全部</button><button class="btn play-all shuffle-all" data-cmd="${html(JSON.stringify({ cmd: 'play-all', shuffle: true, list_id }))}">${MODE_ICONS[2]('15')}随机播放</button>` : ''
 const PLAY_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.500v15L20 12z"/></svg>'
 const playOver = cmd => `<button class="play-over" title="播放全部" aria-label="播放全部" data-cmd="${html(JSON.stringify({ ...cmd, play: true }))}">${PLAY_ICON.replace('width="12" height="12"', 'width="18" height="18"')}</button>`
 

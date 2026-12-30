@@ -79,6 +79,7 @@
     </service>
 
     <receiver android:name=".Installed" android:exported="false" />
+    <provider android:name=".Package" android:authorities="lx.music.mobile.package" android:exported="false" android:grantUriPermissions="true" />
 
     <receiver android:name=".Boot" android:exported="true">
       <intent-filter>

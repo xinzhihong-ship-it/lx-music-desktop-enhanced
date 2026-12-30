@@ -357,6 +357,8 @@
 
   .stage.lyr-mode { position: relative; padding: 0; overflow: hidden; background: #2a1a20; color: #fff; }
   .stage.lyr-mode > div { height: 100%; }
+  /* A finger that goes across the page of the player changes it. The browser would go back instead. */
+  html, body { overscroll-behavior-x: none; }
   .lyr { position: relative; height: 100%; isolation: isolate; overflow: hidden; }
   .lyr-bg { position: absolute; inset: -80px; z-index: -1; filter: blur(70px) saturate(1.4) brightness(.42); }
   .lyr-top { position: absolute; left: 28px; right: 28px; top: 16px; display: flex; align-items: center; gap: 8px; z-index: 2; }
@@ -683,6 +685,7 @@
     .pick { width: min(340px, calc(100vw - 32px)); } .pick .p-input { max-width: none; }
     .hub { grid-template-columns: 100%; grid-template-rows: auto minmax(0, 1fr); } .hub-nav { flex-direction: row; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none; border: 0; padding: calc(12px + var(--safe-top)) 16px 6px; } .hub-nav .nav-item { padding: 9px 15px; border-radius: 99px; background: var(--fill); font-size: 14px; } .hub-nav .nav-item.active { background: var(--accent-soft); color: var(--accent); } .hub-nav > * { flex: none; white-space: nowrap; } .hub-nav > :not(.nav-item):not(.hub-find) { display: none; } .hub-nav .search-input.hub-find { width: 130px; height: 40px; margin: 0; } .hub-nav .nav-cnt { margin-left: 6px; } .hub-main { padding: 14px 16px var(--dock); } .drawer { position: fixed; inset: 0; width: 100%; z-index: 59; padding-top: calc(16px + var(--safe-top)); }
     /* The player. */
+    .lyr { touch-action: pan-y; } .lyr-top { touch-action: pan-x; }
     .playing-page .topbar, .playing-page .tabs { display: none; } .playing-page .stage { grid-row: 1 / 5 !important; padding: 0; }
     .lyr-top { left: 14px; right: 14px; top: calc(8px + var(--safe-top)); align-items: center; overflow-x: auto; scrollbar-width: none; } .lyr-top .btn { flex: none; padding: 7px 13px; }
     .lyr-body { display: flex; flex-direction: column; gap: 0; padding: calc(58px + var(--safe-top)) 24px calc(16px + var(--safe-bottom)); }
@@ -1010,7 +1013,7 @@ async function submitOnlineSource(){
 const togglePlayWebAware = () => sendCmd({cmd:'toggle-play'});
 const setSpeedWebAware = sp => sendCmd({cmd:'set-speed', speed_percent:sp});
 const setVolWebAware = v => sendCmd({cmd:'set-volume', volume:v});
-const playTrackWebAware = trackId => sendCmd({cmd:'play-track', track_id:trackId});
+const playTrackWebAware = trackId => sendCmd(page==='home'?listsCmd('play',{list_id:snap.home.list_id, track_id:trackId}):{cmd:'play-track', track_id:trackId});
 function triggerPickLxJs(){ document.getElementById('lxJsPicker').click(); }
 async function uploadLxSourceFile(input){
   const f = input.files && input.files[0];
@@ -1221,7 +1224,7 @@ async function saveEditor(){
 }
 
 function trackRowsHtml(tracks){
-  if(!tracks.length) return `<p style="color:var(--text-muted)">${snap.catalog_loading?'正在加载曲目…':html(!snap.active_playlist_id?snap.status_message||snap.active_playlist_title:snap.active_playlist_id==='native:favorites'&&!snap.playlist_filter?'还没有喜欢的歌曲，点歌曲旁的爱心就会出现在这里':snap.playlist_filter?'没有符合筛选的歌曲':'这里还没有歌曲')}</p>`;
+  if(!tracks.length) return `<p style="color:var(--text-muted)">${page!=='home'&&snap.catalog_loading?'正在加载曲目…':html(page==='home'?'这里还没有歌曲':!snap.active_playlist_id?snap.status_message||snap.active_playlist_title:snap.active_playlist_id==='native:favorites'&&!snap.playlist_filter?'还没有喜欢的歌曲，点歌曲旁的爱心就会出现在这里':snap.playlist_filter?'没有符合筛选的歌曲':'这里还没有歌曲')}</p>`;
   const bar = pickBar(), rows = tracks.length>LONG ? '<div class="rows-long"></div>' : `<div class="rows">${rowsHtml(tracks, 0, tracks.length)}</div>`;
   return `<div class="${bar?'picking':''} ${sortable()?'sortable':''} ${stripped()?'strip':''}">${stripped()?`<div class="sort-rows">${rows}<div class="t-grips"></div></div>`:rows}${bar}</div>`;
 }

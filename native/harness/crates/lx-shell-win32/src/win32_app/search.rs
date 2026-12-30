@@ -48,7 +48,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     if !query.is_empty() && !lists && count > 0 && !snap.catalog_loading {
         let r = rc(right - p.px(92), row.top + p.px(3), p.px(92), p.px(28));
         p.button(r, "存为歌单", Tone::Soft, Some(HitAction::Run(KernelCommand::SaveCurrentToPlaylist { name: None })));
-        right = p.play_all(r.left - p.px(8), row.top + p.px(3)) - p.px(4);
+        right = p.play_all(r.left - p.px(8), row.top + p.px(3), "") - p.px(4);
     }
     if lists && !query.is_empty() {
         let v = &snap.search;

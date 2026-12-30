@@ -3070,7 +3070,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 浏览、安装和更新别人做的插件。安装前会写明插件访问哪些网站、要不要运行程序。只在打开市场时联网，可以换成自己的市场地址。	Browse, install and update plugins made by others. Before installing you see which websites a plugin uses and whether it runs programs. It only goes online when you open the market, and you can use a market of your own.
 退出，换上新版本	Closing to switch to the new version
 更新没有装上: {}	The update was not installed: {}
-请允许 LX Music 安装应用，再点一次「安装」	Allow LX Music to install apps, then tap Install again
 内置插件和音源留在原来的分类里	Built-in plugins and sources stay in their own group
 不能移到这个分类	It cannot be moved to this group
 「{}」已移到「{}」	“{}” moved to “{}”
@@ -3677,3 +3676,15 @@ docker load -i 镜像文件名	docker load -i image-file
 请指定要移动的歌曲	Choose songs to move
 旁边的那首歌已不在这个歌单里，顺序没有改变	The song next to it is no longer in this playlist. The order was not changed
 position、before 和 after 要填一个，也只能填一个	Give exactly one of position, before and after
+试听的歌自动加入「试听列表」	Add songs I try to "Trial list"
+在搜索、排行榜和歌单广场里点歌播放时	When a song is played from a search, a chart or a playlist of a platform
+在搜索、排行榜和歌单广场里点播的歌，自动加入「试听列表」	Songs played from a search, a chart or a playlist of a platform go into "Trial list"
+全部 {} 首 ›	All {} songs ›
+{} 还没有装上	{} is not installed yet
+保存安装包	Save the package
+用系统安装器打开	Open with the system installer
+请允许 LX Music 安装应用，返回后会接着安装	Allow LX Music to install apps. The installation goes on when you come back
+系统没有弹出安装窗口，可能被手机拦下了。可以换一种办法安装	The system did not show its installer. The phone may have blocked it. Try another way below
+安装被取消，或者被手机系统拦下了。可以重试，或者换一种办法安装	The installation was cancelled, or the phone blocked it. Try again, or another way below
+系统安装器打不开。可以保存安装包，再从文件管理器里安装	The system installer does not open. Save the package and install it from a file manager
+还没有允许 LX Music 安装应用。可以重试，或者保存安装包再从文件管理器里安装	LX Music may not install apps yet. Try again, or save the package and install it from a file manager

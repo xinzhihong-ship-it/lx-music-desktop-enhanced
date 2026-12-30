@@ -3334,12 +3334,13 @@ unsafe extern "system" fn wndproc(
                                     // The mouse message tells which keys were held.
                                     const SHIFT: usize = 4;
                                     const CONTROL: usize = 8;
+                                    let snap = st.kernel.lock().unwrap().snapshot("");
+                                    let snap = if st.page == "home" { snap.at_home() } else { snap };
                                     if wparam & (SHIFT | CONTROL) != 0 || st.picked.active() {
-                                        let snap = st.kernel.lock().unwrap().snapshot("");
                                         st.picked.click(&snap, &tid, wparam & SHIFT != 0);
                                         return (true, None);
                                     }
-                                    let _ = st.kernel.lock().unwrap().execute(KernelCommand::PlayTrack { track_id: tid });
+                                    let _ = st.kernel.lock().unwrap().execute(snap.play(&tid));
                                 }
                                 HitAction::AddToQueue(tid) => {
                                     let _ = st.kernel.lock().unwrap().execute(KernelCommand::AddToPlayQueue { track_id: tid });

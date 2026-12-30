@@ -7,16 +7,25 @@ import android.content.Intent;
 import android.content.pm.PackageInstaller;
 import android.os.Build;
 import android.util.Log;
-import android.widget.Toast;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 /** Hands a new version of this app to the system, and hears what became of it. */
 public final class Installed extends BroadcastReceiver {
+    static File apk(Context app) {
+        return new File(app.getFilesDir(), "lx-native/update/LX-Music.apk");
+    }
+
+    /** Counts the times something came before the player. The question of the system does. */
+    static volatile int covered;
+
     static void begin(Context app, File apk) {
+        say("");
         PackageInstaller installer = app.getPackageManager().getPackageInstaller();
         int id = -1;
         try {
@@ -36,7 +45,7 @@ public final class Installed extends BroadcastReceiver {
         } catch (IOException | RuntimeException e) {
             Log.w(Core.TAG, "install", e);
             if (id >= 0) installer.abandonSession(id);
-            say(app, e.getMessage());
+            failed(e.getMessage());
         }
     }
 
@@ -45,18 +54,39 @@ public final class Installed extends BroadcastReceiver {
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent question = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-            if (question == null) return;
+            if (question == null) {
+                failed(null);
+                return;
+            }
+            int before = covered;
             try {
                 context.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             } catch (RuntimeException e) {
-                say(context, e.getMessage());
+                failed(e.getMessage());
+                return;
             }
-        } else if (status != PackageInstaller.STATUS_SUCCESS && status != PackageInstaller.STATUS_FAILURE_ABORTED) {
-            say(context, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+            // Some systems keep the question back and tell nobody.
+            Core.main.postDelayed(() -> {
+                if (covered == before) say("系统没有弹出安装窗口，可能被手机拦下了。可以换一种办法安装");
+            }, 4000);
+        } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
+            // The user said no, or the system did in their name.
+            say("安装被取消，或者被手机系统拦下了。可以重试，或者换一种办法安装");
+        } else if (status != PackageInstaller.STATUS_SUCCESS) {
+            failed(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
         }
     }
 
-    private static void say(Context app, String why) {
-        Core.main.post(() -> Toast.makeText(app, Core.words("没有装上新版本")[0] + (why == null ? "" : ": " + why), Toast.LENGTH_LONG).show());
+    private static void failed(String why) {
+        say(why == null ? Core.words("没有装上新版本")[0] : Core.words("没有装上新版本：{}")[0].replace("{}", why));
+    }
+
+    /** The card about the new version shows it, with other ways to install it. */
+    static void say(String why) {
+        try {
+            Core.send(new JSONObject().put("cmd", "update").put("action", new JSONObject().put("op", "refused").put("why", why)).toString());
+        } catch (JSONException e) {
+            Log.w(Core.TAG, "install", e);
+        }
     }
 }

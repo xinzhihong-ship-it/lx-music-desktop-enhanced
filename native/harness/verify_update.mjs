@@ -103,6 +103,12 @@ try {
   assert.ok(asked.some(a => /player\.zip bytes=\d{6,}-/.test(a)), 'it goes on where it broke')
   assert.equal(await fileSum(exe), await fileSum(source), 'nothing changes before the end')
 
+  // On a phone the system installs it. When it does not, the card says why.
+  await ok(command('update', { action: { op: 'refused', why: '被手机系统拦下了' } }))
+  u = await state(); assert.deepEqual([u.state, u.note], ['ready', '被手机系统拦下了'])
+  assert.deepEqual((await snap()).jobs.filter(j => j.id === 'player-ready').map(j => [j.state, j.title, j.detail]), [['ask', '预览版 900 还没有装上', '被手机系统拦下了']])
+  await ok(command('update', { action: { op: 'refused', why: '' } })); assert.equal((await state()).note, '')
+
   // The AI asks first. Then the new one comes up at the same address with the same settings.
   assert.match(await mcp({ op: 'install' }), /user_agreed/)
   await ok(update('install'))

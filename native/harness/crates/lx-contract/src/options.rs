@@ -42,6 +42,8 @@ pub struct OptionsDto {
     pub sing_band: u16,
     /// Which platform a song in a list is from.
     pub show_platform: bool,
+    /// A song that is played from a search, a chart or a playlist of a platform goes into 试听列表.
+    pub keep_tried: bool,
     /// How many searches are remembered, 0 for none.
     pub history: u8,
     /// Leaving the search page empties the box.
@@ -136,6 +138,7 @@ impl Default for OptionsDto {
             sing_words: 100,
             sing_band: 100,
             show_platform: true,
+            keep_tried: false,
             history: 12,
             clear_search: false,
             start_in: String::new(),

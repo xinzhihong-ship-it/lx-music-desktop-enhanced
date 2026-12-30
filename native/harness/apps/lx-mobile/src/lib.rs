@@ -270,7 +270,7 @@ pub fn play(id: &str) -> Result<String, String> {
     let (list, song) = id.split_once('\n').unwrap_or((id, ""));
     let mut kernel = hold(&phone()?.kernel);
     let done = kernel.execute(KernelCommand::OpenPlaylist { playlist_id: list.into() }).and_then(|_| {
-        kernel.execute(if song.is_empty() { KernelCommand::PlayAll { shuffle: false } } else { KernelCommand::PlayTrack { track_id: song.into() } })
+        kernel.execute(if song.is_empty() { KernelCommand::PlayAll { shuffle: false, list_id: String::new() } } else { KernelCommand::PlayTrack { track_id: song.into() } })
     });
     drop(kernel);
     turn();

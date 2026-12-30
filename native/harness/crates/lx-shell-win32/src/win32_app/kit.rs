@@ -141,13 +141,13 @@ impl<'a> Pane<'a> {
         }
         self.hit(b, HitAction::Run(cmd));
     }
-    /// The buttons that play the whole list, up to `right`. Returns where they begin.
-    pub unsafe fn play_all(&mut self, right: i32, y: i32) -> i32 {
+    /// The buttons that play the list on screen or the own list `list_id`, up to `right`. Returns where they begin.
+    pub unsafe fn play_all(&mut self, right: i32, y: i32, list_id: &str) -> i32 {
         let mut x = right;
         for (label, tone, shuffle) in [("随机播放", Tone::Plain, true), ("▶ 播放全部", Tone::Primary, false)] {
             let w = self.chip_width(label);
             x -= w;
-            self.button(rc(x, y, w, self.px(28)), label, tone, Some(HitAction::Run(KernelCommand::PlayAll { shuffle })));
+            self.button(rc(x, y, w, self.px(28)), label, tone, Some(HitAction::Run(KernelCommand::PlayAll { shuffle, list_id: list_id.into() })));
             x -= self.px(8);
         }
         x

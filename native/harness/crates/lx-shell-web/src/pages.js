@@ -138,7 +138,8 @@ const HOME = {
     const first = s.charts.filter((c, i) => s.charts.findIndex(o => o.source === c.source) === i)
     return first.length ? section('排行榜', `<button class="link-btn" onclick="setPage('charts')">全部 ${s.charts.length} 个 ›</button>`) + `<div class="chart-grid one-row">${first.map(chartCard).join('')}</div>` : ''
   },
-  songs: s => section(s.active_playlist_title, `<span class="p-actions">${playAll(s.tracks.length)}</span>`) + trackRowsHtml(desk.on ? s.tracks.slice(0, 5) : s.tracks),
+  songs: s => s.home.list_id ? section(s.home.title, s.home.count ? `<span class="p-actions">${playAll(s.home.count, s.home.list_id)}<button class="link-btn" data-cmd="${html(JSON.stringify({ cmd: 'open-playlist', playlist_id: s.home.list_id }))}" data-page-after="library">全部 ${s.home.count} 首 ›</button></span>` : '')
+    + trackRowsHtml(desk.on ? s.home.tracks.slice(0, 5) : s.home.tracks) : '',
 }
 const addMusic = () => menu('添加音乐', [
   ['导入歌单文件…', loadList], ['导入本地音乐…', () => addLocal()], ...(pluginOn('library.webdav-remote') ? [['打开 WebDAV 音乐文件夹', openDav]] : []), null, ['从网址导入音源…', openOnlineModal], ['导入音源文件…', triggerPickLxJs], ['管理音源', () => setPage('sources')],
@@ -170,13 +171,16 @@ const askMpv = () => question(`<strong>没有找到 MPV，要现在安装吗？<
 // New versions: the user has them or not. An answer counts for the versions that are new now.
 const offerEnds = id => id === 'plugins' ? `<button class="btn" onclick="marketCmd('later')">这次不更新</button><button class="btn" onclick="marketShow='new';openMarket()">查看</button><button class="btn btn-accent" onclick="marketUpdate()">更新</button>`
   : id === 'player' ? `<button class="btn" onclick="sendCmd(updateCmd('later'))">这次不更新</button>${snap.update.kind ? `<button class="btn btn-accent" onclick="sendCmd(updateCmd('download'))">更新</button>` : `<a class="btn btn-accent" href="${html(/^https:\/\//.test(snap.update.page) ? snap.update.page : SITE + '/releases')}" target="_blank" rel="noopener">打开发布页</a>`}`
-  : `<button class="btn" onclick="sendCmd(updateCmd('later'))">以后再说</button>${snap.update.kind !== 'android' ? '<button class="btn btn-accent" onclick="updateNow()">重启并更新</button>' : onPhone() && inApp ? `<button class="btn btn-accent" onclick="fetch('/api/window?do=install-update',{method:'POST'})">安装</button>` : ''}`
+  : `<button class="btn" onclick="sendCmd(updateCmd('later'))">以后再说</button>${snap.update.kind !== 'android' ? '<button class="btn btn-accent" onclick="updateNow()">重启并更新</button>' : onPhone() && inApp ? installButtons() : ''}`
+// What the system did not install can be handed to it in another way.
+const phoneDoes = what => fetch('/api/window?do=' + what, { method: 'POST' })
+const installButtons = () => (snap.update.note ? `<button class="btn" onclick="phoneMay('save').then(ok=>ok&&phoneDoes('save-update'))">保存安装包</button><button class="btn" onclick="phoneDoes('open-update')">用系统安装器打开</button>` : '') + `<button class="btn btn-accent" onclick="phoneDoes('install-update')">${snap.update.note ? '重试' : '安装'}</button>`
 // The card with what is being downloaded and what is new, on every page.
 let jobsSmall = false, jobsRun = false
 function drawJobs(jobs = []) {
   const box = document.getElementById('jobs'), all = jobs.filter(j => (j.id !== 'songs' || page !== 'downloads') && (j.id !== 'plugins' || page !== 'plugins' || pluginGroup !== 'market')), small = jobsSmall && all[0]?.state === 'running'
   jobsRun = jobs.some(j => j.state !== 'failed' && j.state !== 'ask')
-  const shape = JSON.stringify([small, ...all.map(j => [j.id, j.state])])
+  const shape = JSON.stringify([small, !!snap?.update?.note, ...all.map(j => [j.id, j.state])])
   if (box.dataset.shape !== shape) {
     box.dataset.shape = shape
     const fold = title => `<button class="icon-mini" title="${title}" onclick="jobsSmall=!jobsSmall;drawJobs(snap.jobs)">▾</button>`
@@ -1241,19 +1245,22 @@ document.addEventListener('pointerdown', () => { if (recording) { recording = nu
 // Lists as a whole and several songs at once.
 const listsCmd = (op, args = {}) => ({ cmd: 'lists', action: { op, ...args } })
 const pluginOn = id => !!snap.plugins.find(x => x.manifest.id === id)?.enabled
-const ownList = () => /^(native|doubles):/.test(snap.active_playlist_id)
-const platformList = () => snap.accounts.accounts.some(a => a.playlists.some(p => p.editable && snap.active_playlist_id === `account:${a.id}:${p.id}`))
+// The first page has songs of its own, whatever list was opened last.
+const onScreen = () => page === 'home' ? snap.home.tracks : snap.tracks
+const listId = () => page === 'home' ? 'home:' : snap.active_playlist_id
+const ownList = () => /^(native|doubles):/.test(listId())
+const platformList = () => snap.accounts.accounts.some(a => a.playlists.some(p => p.editable && listId() === `account:${a.id}:${p.id}`))
 let picked = { list: '', ids: new Set(), anchor: '', on: false }
 const picking = () => picked.on || picked.ids.size > 0
 const unpick = () => { picked = { list: '', ids: new Set(), anchor: '', on: false }; render() }
-function pickSongs(ids) { picked = { list: snap.active_playlist_id, ids: new Set(ids), anchor: ids[0] || '', on: true }; render() }
+function pickSongs(ids) { picked = { list: listId(), ids: new Set(ids), anchor: ids[0] || '', on: true }; render() }
 function trackClick(event, id) {
   if (!picking() && !event.ctrlKey && !event.metaKey && !event.shiftKey) return playTrackWebAware(id)
-  if (picked.list !== snap.active_playlist_id) picked = { list: snap.active_playlist_id, ids: new Set(), anchor: '', on: picked.on }
-  const at = x => snap.tracks.findIndex(t => t.id === x)
+  if (picked.list !== listId()) picked = { list: listId(), ids: new Set(), anchor: '', on: picked.on }
+  const at = x => onScreen().findIndex(t => t.id === x)
   if (event.shiftKey && at(picked.anchor) >= 0) {
     const [a, b] = [at(picked.anchor), at(id)].sort((x, y) => x - y)
-    snap.tracks.slice(a, b + 1).forEach(t => picked.ids.add(t.id))
+    onScreen().slice(a, b + 1).forEach(t => picked.ids.add(t.id))
   } else {
     picked.anchor = id
     if (!picked.ids.delete(id)) picked.ids.add(id)
@@ -1261,20 +1268,20 @@ function trackClick(event, id) {
   getSelection()?.removeAllRanges()
   render()
 }
-const chosen = () => snap.tracks.filter(t => picked.ids.has(t.id)).map(t => t.id)
+const chosen = () => onScreen().filter(t => picked.ids.has(t.id)).map(t => t.id)
 async function withPicked(run) { await run(chosen()); unpick() }
 function pickBar() {
-  if (picked.list !== snap.active_playlist_id && picking()) picked = { list: '', ids: new Set(), anchor: '', on: false }
+  if (picked.list !== listId() && picking()) picked = { list: '', ids: new Set(), anchor: '', on: false }
   if (!picking()) return ''
   const n = chosen().length
   const b = (name, act, cls = '') => `<button class="btn ${cls}" onclick="${act}">${name}</button>`
-  return `<div class="pick-bar"><span>${n ? `已选 ${n} 首` : '点击歌曲来选择'}</span>${b(n && n === snap.tracks.length ? '取消全选' : '全选', 'pickSongs(chosen().length===snap.tracks.length?[]:snap.tracks.map(t=>t.id))', 'quiet')}` + (n
+  return `<div class="pick-bar"><span>${n ? `已选 ${n} 首` : '点击歌曲来选择'}</span>${b(n && n === onScreen().length ? '取消全选' : '全选', 'pickSongs(chosen().length===onScreen().length?[]:onScreen().map(t=>t.id))', 'quiet')}` + (n
     ? b('下一首播放', "withPicked(ids=>sendCmd(listsCmd('queue',{track_ids:ids})))") + b('添加到…', 'menu(\'添加到歌单\',targets(chosen(),false))')
       + (ownList() || platformList() ? b('移除', 'removeTracks(chosen(),true)') : '') + b('更多…', 'songMenu(chosen())') : '') + b('完成', 'unpick()', 'btn-accent') + '</div>'
 }
 function targets(ids, move) {
   const add = args => sendCmd(listsCmd('add', { track_ids: ids, move, ...args })).then(unpick)
-  const here = snap.active_playlist_id.replace('doubles:', 'native:')
+  const here = listId().replace('doubles:', 'native:')
   return [['新建歌单…', async () => { const name = await ask('歌单名称'); if (name?.trim()) add({ new_list: name.trim() }) }], null,
     ...snap.playlists.filter(l => l.id.startsWith('native:') && !['native:history', 'native:queue', here].includes(l.id)).map(l => [l.name, () => add({ list_id: l.id }), undefined, SONGS_ICON])]
 }
@@ -1284,7 +1291,7 @@ async function removeTracks(ids, asks) {
   if (!text || await sure(text)) sendCmd(listsCmd('remove', { track_ids: ids })).then(unpick)
 }
 function songMenu(ids) {
-  const songs = snap.tracks.filter(t => ids.includes(t.id)), t = songs[0]
+  const songs = onScreen().filter(t => ids.includes(t.id)), t = songs[0]
   if (!t) return
   const one = songs.length === 1, local = songs.every(x => x.platform === 'local'), items = []
   const many = (op, args = {}) => () => sendCmd(listsCmd(op, { track_ids: ids, ...args })).then(unpick)
@@ -1299,7 +1306,7 @@ function songMenu(ids) {
     .map(p => [`${p.name} · ${a.nickname}`, () => sendCmd({ cmd: 'account', action: { op: 'add', id: a.id, playlist: p.id, tracks: ids } }).then(unpick), undefined, SONGS_ICON]))
   if (onPlatform.length) items.push(['加入平台歌单', onPlatform])
   if (ownList() || platformList()) items.push(['从歌单移除', () => removeTracks(ids)])
-  if (/^native:(?!history)/.test(snap.active_playlist_id)) items.push(['调整位置…', async () => { const n = parseInt(await ask('移到第几位', snap.tracks.indexOf(t) + 1, 'type="number" min="1"')); if (n > 0) snap.playlist_filter ? sendSorted(ids, n - 1) : many('place', { position: n })() }])
+  if (/^native:(?!history)/.test(listId())) items.push(['调整位置…', async () => { const n = parseInt(await ask('移到第几位', onScreen().indexOf(t) + 1, 'type="number" min="1"')); if (n > 0) snap.playlist_filter ? sendSorted(ids, n - 1) : many('place', { position: n })() }])
   items.push(null)
   if (one && t.id === snap.playback.current_track?.id && snap.song_key.enabled) items.push(['歌曲调性…', () => openKey()])
   if (local && one && pluginOn('dsp.wav-converter')) items.push(['转换格式…', () => convertTrack(t.id)])
@@ -1309,7 +1316,7 @@ function songMenu(ids) {
     items.push(['搜索这首歌', () => triggerOnlineSearch(`${t.title} ${t.artist}`)], ['同歌手作品', () => related(t.id, true)], ['相似歌曲', () => related(t.id, false)], null, ['选择多首', () => pickSongs([t.id])])
   }
   if (pluginOn('library.dislike-list')) items.push(['不喜欢，以后跳过', one ? () => sendCmd({ cmd: 'toggle-dislike', track_id: t.id }) : many('dislike')])
-  menu(`${songs.length} 首歌曲`, items, { kind: 'song', about: { tracks: ids }, ...(one ? { head: { cover: t.cover, i: snap.tracks.indexOf(t), title: t.title, note: t.artist } } : {}) })
+  menu(`${songs.length} 首歌曲`, items, { kind: 'song', about: { tracks: ids }, ...(one ? { head: { cover: t.cover, i: onScreen().indexOf(t), title: t.title, note: t.artist } } : {}) })
 }
 const related = (id, artist) => sendCmd({ cmd: 'load-related', track_id: id, artist_only: artist }).then(r => r.ok && setPage('library'))
 const saveFile = query => { const a = document.createElement('a'); a.href = '/api/export-list?' + query; a.download = ''; a.click() }
@@ -1620,7 +1627,7 @@ const SETTINGS = {
       o.steps.length > 0 && flag('严格音质', 'strict_quality', '实际音质低于音源所说的音质时，按上面的顺序继续尝试'),
       row('仍然失败时自动切歌', toggle(p.auto_skip_on_error, { cmd: 'set-auto-skip-on-error' }, 'enabled')),
     ]) + group('歌单与搜索', [
-      flag('显示歌曲的平台', 'show_platform', '在歌曲列表里标出来自哪个平台'), row('搜索记录', number('history', [[0, '不保存'], [12, '12 条'], [30, '30 条'], [50, '50 条']])), flag('显示热门搜索', 'hot_search'), flag('打开搜索页时定位到搜索框', 'focus_search'), flag('离开搜索页时清空搜索框', 'clear_search'),
+      flag('显示歌曲的平台', 'show_platform', '在歌曲列表里标出来自哪个平台'), flag('试听的歌自动加入「试听列表」', 'keep_tried', '在搜索、排行榜和歌单广场里点歌播放时'), row('搜索记录', number('history', [[0, '不保存'], [12, '12 条'], [30, '30 条'], [50, '50 条']])), flag('显示热门搜索', 'hot_search'), flag('打开搜索页时定位到搜索框', 'focus_search'), flag('离开搜索页时清空搜索框', 'clear_search'),
       pluginOn('library.dislike-list') && row('不喜欢的歌曲', '<button class="btn" onclick="editDislikes()">编辑…</button>', s.disliked_count ? `${s.disliked_count} 条规则` : '没有规则'),
       row('新添加的歌曲', button('放在顶部', listsCmd('add-first', { on: true }), { cls: s.lists.add_first ? 'btn-accent' : '' }) + button('放在底部', listsCmd('add-first', { on: false }), { cls: s.lists.add_first ? '' : 'btn-accent' })),
     ]) + (hasDesk() ? '' : recordGroup(s))
@@ -1742,7 +1749,7 @@ function updateRows(s) {
     checking: ['正在检查…', ''], latest: [`${u.now} · 已经是最新版本`, check], unpublished: [`${u.now} · 还没有发布可以自动更新的版本`, check + page], failed: [u.note, button('重试', updateCmd(u.title ? 'download' : 'check')) + page],
     found: u.kind ? [`有新版本：${u.title}${size}`, button('下载并安装', updateCmd('download'), { cls: 'btn-accent' }) + page] : [`有新版本：${u.title}`, page],
     loading: [`正在下载 ${u.title} · ${u.percent}%`, button('取消', updateCmd('cancel'))],
-    ready: [`${u.title} 已经下载好`, here ? '<button class="btn btn-accent" onclick="fetch(\'/api/window?do=install-update\',{method:\'POST\'})">安装</button>' : u.kind === 'android' ? '' : `<button class="btn btn-accent" onclick="updateNow()">重启并更新</button>`],
+    ready: [u.note || `${u.title} 已经下载好`, here ? installButtons() : u.kind === 'android' ? '' : `<button class="btn btn-accent" onclick="updateNow()">重启并更新</button>`],
   }[u.state] || [u.now, check]
   return [
     row('软件更新', act, note), u.state === 'found' && u.how && row('怎么更新', '', u.how).replace(/\n/g, '<br>'), ['found', 'loading', 'ready'].includes(u.state) && u.notes && row('更新内容', '', u.notes.replace(/\n/g, ' · ')),

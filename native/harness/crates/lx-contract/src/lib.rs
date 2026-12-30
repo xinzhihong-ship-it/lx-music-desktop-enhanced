@@ -813,6 +813,8 @@ pub struct KernelSnapshot {
     /// Songs played last, the newest first. Only the first ones.
     #[serde(default)]
     pub recent: Shared<Track>,
+    #[serde(default)]
+    pub home: HomeDto,
     pub charts: Shared<ChartItem>,
     pub plaza: PlazaDto,
     pub search: SearchDto,
@@ -991,6 +993,9 @@ pub enum KernelCommand {
     PlayAll {
         #[serde(default)]
         shuffle: bool,
+        /// One of the own lists, such as `native:default`, instead of the list on screen.
+        #[serde(default)]
+        list_id: String,
     },
     Queue { action: QueueAction },
     Layout { action: LayoutAction },
@@ -1088,6 +1093,7 @@ pub struct RuntimeProjection {
     pub playlist_filter: String,
     pub tracks: Shared<Track>,
     pub recent: Shared<Track>,
+    pub home: HomeDto,
     pub charts: Shared<ChartItem>,
     pub plaza: PlazaDto,
     pub search: SearchDto,

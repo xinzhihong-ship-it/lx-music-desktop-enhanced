@@ -300,7 +300,7 @@ pub(super) unsafe fn render(mut p: kit::Pane, snap: &KernelSnapshot) {
         }
     }
     if !snap.tracks.is_empty() {
-        end = p.play_all(end - p.px(8), top) + p.px(8);
+        end = p.play_all(end - p.px(8), top, "") + p.px(8);
     }
     let mut left = head.left;
     if let Some((label, page)) = back {

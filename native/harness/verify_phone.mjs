@@ -72,6 +72,30 @@ try {
     }
     console.log('views and sizes ok')
 
+    // The first page has its own songs, whatever list was opened. Rows, menus and choosing work there.
+    await open('LXMusicApp/0.1.0', 390, 844)
+    await run(`await sendCmd({cmd:'open-playlist',playlist_id:'native:history'}); setPage('home')`); await sleep(200)
+    const homeRows = () => run(`return [...document.querySelectorAll('.home-part[data-part=songs] .track-row')].length`)
+    const songsAt = await run(`return [snap.active_playlist_id,snap.home.list_id,snap.home.tracks.length,document.querySelector('.home-part[data-part=songs] .sec-h2').textContent]`)
+    assert.deepEqual([songsAt[0], songsAt[1], songsAt[3], await homeRows()], ['native:history', 'native:default', '试听列表', songsAt[2]]); assert.ok(songsAt[2] > 0)
+    await run(`document.querySelector('.home-part[data-part=songs] .track-row').click()`); await sleep(400)
+    assert.deepEqual(await run(`return [snap.playback.current_track.id===snap.home.tracks[0].id,snap.active_playlist_id,page]`), [true, 'native:history', 'home'])
+    await run(`songMenu([snap.home.tracks[0].id])`); await sleep(150)
+    const homeMenu = await run(`return document.querySelector('.menu').innerText`); assert.match(homeMenu, /下一首播放/); assert.doesNotMatch(homeMenu, /从歌单移除|调整位置|移动到歌单/); await run('phoneBack()')
+    await run(`pickSongs(onScreen().map(t=>t.id))`); assert.match(await run(`return document.querySelector('.pick-bar').innerText`), new RegExp('已选 ' + songsAt[2] + ' 首')); await run('unpick()')
+    await run(`document.querySelector('.home-part[data-part=songs] .link-btn').click()`); await sleep(400)
+    assert.deepEqual(await run(`return [page,snap.active_playlist_id]`), ['library', 'native:default'])
+    console.log('home ok')
+
+    // What the system did not install can be handed to it in another way.
+    await run(`setPage('home'); snap.system='android'; Object.assign(snap.update,{state:'ready',kind:'android',note:'拦下了',title:'预览版 900'}); drawJobs([{id:'player-ready',title:'预览版 900 还没有装上',detail:'拦下了',percent:0,state:'ask'}])`)
+    assert.deepEqual(await run(`return [...document.querySelectorAll('#jobs .job .btn')].map(b=>b.textContent)`), ['以后再说', '保存安装包', '用系统安装器打开', '重试'])
+    assert.ok(await run(`const r=document.querySelector('#jobs .job'); return r.scrollWidth<=r.clientWidth+1&&r.getBoundingClientRect().right<=innerWidth`), 'the buttons have room')
+    await run(`asked.length=0; document.querySelectorAll('#jobs .job .btn')[2].click(); document.querySelectorAll('#jobs .job .btn')[3].click()`); assert.deepEqual(await run(`return asked.filter(a=>/update/.test(a))`), ['open-update', 'install-update'])
+    await run(`snap.update.note=''; drawJobs([{id:'player-ready',title:'x',detail:'y',percent:0,state:'ask'}])`); assert.deepEqual(await run(`return [...document.querySelectorAll('#jobs .job .btn')].map(b=>b.textContent)`), ['以后再说', '安装'])
+    await run('drawJobs([])')
+    console.log('installing ok')
+
     // A finger on the progress bar: at once, however it is held. Choosers open the player's own list.
     await open('LXMusicApp/0.1.0', 390, 844)
     await run(`page!=='lyrics'&&toggleLyricsStage(); if(!snap.playback.playing) await sendCmd({cmd:'toggle-play'})`); await sleep(400)
@@ -87,6 +111,14 @@ try {
       const now = await run(`return (await (await fetch('/api/snapshot')).json()).playback.position_ms/1000`)
       assert.ok(Math.abs(now - part * 60) < 3, `${what}: ${now} s instead of ${part * 60}`)
     }
+    // Across the page to the words and back. Down the page, along the bar and from a short way it stays.
+    const words = () => run(`return document.querySelector('.lyr').classList.contains('words')`), across = async (from, to) => { await touch([from, [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2], to]); await sleep(250); return words() }
+    assert.equal(await words(), false)
+    assert.deepEqual([await across([300, 300], [60, 320]), await across([300, 300], [60, 320]), await across([200, 500], [215, 200]), await across([100, 300], [135, 300]), await across([80, 300], [320, 290]), await across([80, 300], [320, 290])], [true, true, true, true, false, false])
+    const before = await words(); await touch([[x + w * .8, y], [x + w * .5, y], [x + w * .2, y]]); await sleep(250); assert.equal(await words(), before, 'the bar is not the page')
+    await run(`document.querySelector('.now-keys button').click()`); assert.equal(await words(), true); await run(`document.querySelector('.now-keys button').click()`); assert.equal(await words(), false)
+    console.log('swiping ok')
+
     await touch([await middle('.now [data-path=quality]')]); await sleep(300)
     assert.ok(await run(`return [...document.querySelectorAll('.menu button')].some(b=>b.innerText.includes('FLAC'))`), 'the list of the player')
     await touch([await run(`const r=[...document.querySelectorAll('.menu button')].find(b=>b.innerText.includes('FLAC')).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]`)]); await sleep(300)

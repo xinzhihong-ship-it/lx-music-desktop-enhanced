@@ -6,6 +6,37 @@ pub struct ListsDto {
     pub add_first: bool,
 }
 
+/// The songs on the first page. They do not follow the list that was opened last.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HomeDto {
+    /// `native:default`, or `native:favorites` while nothing is in it. Empty without a library.
+    pub list_id: String,
+    pub title: String,
+    /// All songs of that list, `tracks` are only the first ones.
+    pub count: usize,
+    pub tracks: crate::memo::Shared<crate::Track>,
+}
+/// Id of the list on screen while the first page is shown.
+pub const HOME_LIST: &str = "home:";
+impl crate::KernelSnapshot {
+    /// What the first page shows, as the list on screen: rows, menus and choosing work as everywhere else.
+    pub fn at_home(mut self) -> Self {
+        self.tracks = self.home.tracks.clone();
+        self.active_playlist_id = HOME_LIST.into();
+        self.active_playlist_title = self.home.title.clone();
+        self.playlist_filter.clear();
+        self.catalog_loading = false;
+        self
+    }
+    /// Plays a song of the list on screen.
+    pub fn play(&self, track_id: &str) -> crate::KernelCommand {
+        if self.active_playlist_id == HOME_LIST {
+            return crate::KernelCommand::Lists { action: ListsAction::Play { list_id: self.home.list_id.clone(), track_id: track_id.into() } };
+        }
+        crate::KernelCommand::PlayTrack { track_id: track_id.into() }
+    }
+}
+
 /// Work on lists and on several songs at once. Tracks are those of the list on screen.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]

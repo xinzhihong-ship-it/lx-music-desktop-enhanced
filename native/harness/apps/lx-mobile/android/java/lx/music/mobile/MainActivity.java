@@ -131,6 +131,7 @@ public final class MainActivity extends Activity implements Core.Listener {
 
     @Override
     protected void onPause() {
+        Installed.covered++;
         // The page rests. The music does not come from it, unless it is chosen as the player.
         JSONObject s = Core.last;
         if (page != null && (s == null || s.optBoolean("here", true))) page.onPause();
@@ -453,6 +454,8 @@ public final class MainActivity extends Activity implements Core.Listener {
             darkPage = what.equals("bars-dark");
             tone();
         } else if (what.equals("install-update")) install();
+        else if (what.equals("open-update")) openPackage();
+        else if (what.equals("save-update")) savePackage();
         else if (what.equals("quit")) {
             Core.playing(false);
             finishAndRemoveTask();
@@ -463,12 +466,38 @@ public final class MainActivity extends Activity implements Core.Listener {
     /** The package the player fetched and checked. The system asks the user, and only takes one with the same signature. */
     private void install() {
         if (!getPackageManager().canRequestPackageInstalls()) {
-            toast(Core.words("请允许 LX Music 安装应用，再点一次「安装」")[0]);
+            toast(Core.words("请允许 LX Music 安装应用，返回后会接着安装")[0]);
             open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())), INSTALL, "install");
             return;
         }
         android.content.Context app = getApplicationContext();
-        Core.later(() -> Installed.begin(app, new java.io.File(app.getFilesDir(), "lx-native/update/LX-Music.apk")));
+        Core.later(() -> Installed.begin(app, Installed.apk(app)));
+    }
+
+    /** The way every system knows: its own installer opens the file. */
+    private void openPackage() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(Package.at(this), "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        } catch (RuntimeException e) {
+            Log.w(Core.TAG, "installer", e);
+            Installed.say("系统安装器打不开。可以保存安装包，再从文件管理器里安装");
+        }
+    }
+
+    private void savePackage() {
+        new Thread(() -> {
+            String name = "LX-Music-update.apk", said;
+            try (InputStream in = new java.io.FileInputStream(Installed.apk(this)); OutputStream out = create(name, "application/vnd.android.package-archive")) {
+                byte[] part = new byte[65536];
+                for (int n; (n = in.read(part)) > 0; ) out.write(part, 0, n);
+                said = Core.words("已保存到「下载」文件夹：{}")[0].replace("{}", name);
+            } catch (Exception e) {
+                Log.w(Core.TAG, "save", e);
+                said = Core.words("没有保存成功：{}")[0].replace("{}", String.valueOf(e.getMessage()));
+            }
+            String told = said;
+            Core.main.post(() -> toast(told));
+        }).start();
     }
 
     private boolean has(String permission) {
@@ -559,6 +588,10 @@ public final class MainActivity extends Activity implements Core.Listener {
     @Override
     protected void onActivityResult(int number, int result, Intent data) {
         if (number == ALL_FILES) answer("all-files", allFiles());
+        if (number == INSTALL) {
+            if (getPackageManager().canRequestPackageInstalls()) install();
+            else Installed.say("还没有允许 LX Music 安装应用。可以重试，或者保存安装包再从文件管理器里安装");
+        }
         if (number == OVERLAY) answer("overlay", Settings.canDrawOverlays(this));
         if (number != FILES || chosen == null) return;
         List<Uri> all = new ArrayList<>();

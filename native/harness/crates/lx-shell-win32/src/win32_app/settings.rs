@@ -383,6 +383,7 @@ fn play(snap: &KernelSnapshot) -> Vec<Group> {
         Group {
             title: "歌单与搜索",
             lines: vec![flag("显示歌曲的平台", "show_platform", o.show_platform).note("在歌曲列表里标出来自哪个平台"),
+                flag("试听的歌自动加入「试听列表」", "keep_tried", o.keep_tried).note("在搜索、排行榜和歌单广场里点歌播放时"),
                 line("搜索记录", number("history", o.history, &[(0, "不保存"), (12, "12 条"), (30, "30 条"), (50, "50 条")])),
                 flag("显示热门搜索", "hot_search", o.hot_search),
                 flag("打开搜索页时定位到搜索框", "focus_search", o.focus_search),

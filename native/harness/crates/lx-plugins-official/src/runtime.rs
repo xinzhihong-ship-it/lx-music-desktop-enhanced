@@ -182,6 +182,7 @@ pub struct OfficialRuntime {
     shown_tracks: Memo<TracksKey, Shared<Track>>,
     shown_lists: Memo<PlaylistsKey, Shared<PlaylistSummary>>,
     shown_recent: Memo<(u64, bool, bool, String), Shared<Track>>,
+    shown_home: Memo<(PlaylistsKey, TracksKey), lx_contract::HomeDto>,
     shown_charts: Memo<([bool; 6], u64), Shared<ChartItem>>,
     shown_downloads: Memo<u64, (Shared<DownloadTaskDto>, String)>,
     shown_conversions: Memo<u64, Shared<lx_contract::ConversionDto>>,
@@ -442,6 +443,7 @@ impl OfficialRuntime {
             shown_tracks: Default::default(),
             shown_lists: Default::default(),
             shown_recent: Default::default(),
+            shown_home: Default::default(),
             shown_charts: Default::default(),
             shown_downloads: Default::default(),
             shown_conversions: Default::default(),
@@ -880,7 +882,7 @@ impl OfficialRuntime {
             // The two songs that come along are no list of the library.
             Play { list_id, .. } if !list_id.starts_with("native:") => {
                 self.handle(&KernelCommand::OpenPlaylist { playlist_id: list_id.clone() }, gate)?;
-                return self.handle(&KernelCommand::PlayAll { shuffle: false }, gate);
+                return self.handle(&KernelCommand::PlayAll { shuffle: false, list_id: String::new() }, gate);
             }
             Play { list_id, track_id } => {
                 let view = Library::Saved(self.store_path.clone().unwrap_or_default(), raw(list_id)).search("").map_err(error)?;
@@ -1342,6 +1344,47 @@ impl OfficialRuntime {
         })
     }
 
+    fn tracks_key(&self, gate: &dyn PluginGate) -> TracksKey {
+        TracksKey {
+            songs: self.current_songs.version(),
+            liked: self.favorites_keys.version(),
+            hidden: gate.is_plugin_enabled("library.dislike-list").then(|| (self.disliked.version(), self.rules.version())),
+            filter: self.playlist_filter.trim().to_lowercase(),
+            scripts: lx_runtime::lx_source::has_active_scripts(),
+            source: self.active_lx_source.clone(),
+            quality: self.preferred_quality.clone(),
+            plugin: self.active_source_plugin.clone(),
+        }
+    }
+    /// The first songs of 试听列表, or of 我喜欢 while it is empty.
+    fn home(&self, gate: &dyn PluginGate) -> lx_contract::HomeDto {
+        const MOST: usize = 30;
+        let list = self.playlists(gate);
+        let find = |id: &str| list.iter().find(|l| l.id.strip_prefix("native:") == Some(id));
+        let Some(list) = find(store::TRIAL).filter(|l| l.count > 0).or_else(|| find(LOVE).filter(|l| l.count > 0)).or_else(|| find(store::TRIAL)) else {
+            return Default::default();
+        };
+        let lists = (store::revision(), store::queue_revision(), self.updates.revision(), self.options.show_platform);
+        let key = TracksKey { songs: 0, filter: list.id.clone(), plugin: String::new(), ..self.tracks_key(gate) };
+        self.shown_home.get((lists, key), || {
+            let id = list.id.trim_start_matches("native:");
+            let read = || -> lx_runtime::Result<Vec<Track>> {
+                let db = Store::open(self.store_path.as_ref().ok_or("")?)?;
+                let mut tracks = Vec::new();
+                // Hidden songs make room for the next ones.
+                for part in db.keys(id, "")?.chunks(MOST) {
+                    tracks.extend(db.fetch(id, part.iter())?.iter().filter(|s| !self.hides(s, gate)).map(|s| self.song_to_track(s)));
+                    if tracks.len() >= MOST {
+                        break;
+                    }
+                }
+                tracks.truncate(MOST);
+                Ok(tracks)
+            };
+            lx_contract::HomeDto { list_id: list.id.clone(), title: list.name.clone(), count: list.count, tracks: read().unwrap_or_default().into() }
+        })
+    }
+
     fn build_playlists(&self, gate: &dyn PluginGate) -> Vec<PlaylistSummary> {
         let mut out = Vec::new();
         if gate.is_plugin_enabled("library.native-sqlite") {
@@ -1521,6 +1564,16 @@ impl OfficialRuntime {
         }
     }
 
+    /// Puts a song the user tried into 试听列表, if that is wanted. Songs of the own lists are in the library already.
+    fn keep_tried(&self, song: &Song, gate: &dyn PluginGate) {
+        if !self.options.keep_tried || self.own_list().is_some() || song.info().is_err() || !gate.is_plugin_enabled(lists::LIBRARY) {
+            return;
+        }
+        if let Some(db) = self.store_path.as_ref().and_then(|p| Store::open(p).ok()) {
+            let _ = db.add(store::TRIAL, std::slice::from_ref(song));
+        }
+    }
+
     fn record_history(&self, song: &Song) {
         if let Some(ref p) = self.store_path {
             if let Ok(db) = Store::open(p) {
@@ -1603,7 +1656,16 @@ impl OfficialRuntime {
             };
         }
         let known: std::collections::HashMap<String, &Song> = self.current_songs.iter().chain(&self.current_song).map(|s| (s.key(), s)).collect();
-        ids.iter().map(|id| known.get(id).map(|s| (*s).clone()).ok_or_else(|| "未找到目标歌曲".to_owned())).collect()
+        ids.iter().map(|id| known.get(id).map(|s| (*s).clone()).or_else(|| self.song_at_home(id)).ok_or_else(|| "未找到目标歌曲".to_owned())).collect()
+    }
+    /// A song on screen, or the playing one.
+    fn shown_song(&self, id: &str) -> Option<Song> {
+        self.current_songs.iter().chain(&self.current_song).find(|s| s.key() == id).cloned().or_else(|| self.song_at_home(id))
+    }
+    /// The first page has songs of its own, beside the list that is open.
+    fn song_at_home(&self, id: &str) -> Option<Song> {
+        let db = Store::open(self.store_path.as_ref()?).ok()?;
+        [store::TRIAL, LOVE].iter().find_map(|list| db.fetch(list, std::iter::once(&id.to_owned())).ok()?.pop())
     }
     fn download(&mut self, action: &lx_contract::DownloadAction, gate: &dyn PluginGate) -> Result<Option<String>, String> {
         use lx_contract::DownloadAction::*;
@@ -2209,7 +2271,7 @@ impl CapabilityRuntime for OfficialRuntime {
                     if let Some(start) = self.play_after.take() {
                         let done = match start {
                             Start::At(place) => self.play_shown(place, gate),
-                            Start::All => self.play_all(false, gate),
+                            Start::All => self.play_all(false, "", gate),
                         };
                         if let Err(e) = done {
                             self.status_message = Some(e);
@@ -2271,17 +2333,7 @@ impl CapabilityRuntime for OfficialRuntime {
     }
 
     fn projection(&self, gate: &dyn PluginGate) -> RuntimeProjection {
-        let key = TracksKey {
-            songs: self.current_songs.version(),
-            liked: self.favorites_keys.version(),
-            hidden: gate.is_plugin_enabled("library.dislike-list").then(|| (self.disliked.version(), self.rules.version())),
-            filter: self.playlist_filter.trim().to_lowercase(),
-            scripts: lx_runtime::lx_source::has_active_scripts(),
-            source: self.active_lx_source.clone(),
-            quality: self.preferred_quality.clone(),
-            plugin: self.active_source_plugin.clone(),
-        };
-        let tracks = self.shown_tracks.get(key, || {
+        let tracks = self.shown_tracks.get(self.tracks_key(gate), || {
             let filter_kw = self.playlist_filter.trim().to_lowercase();
             let tracks: Vec<Track> = self
                 .current_songs
@@ -2325,6 +2377,7 @@ impl CapabilityRuntime for OfficialRuntime {
         RuntimeProjection {
             playlists: self.playlists(gate),
             recent: self.recent(gate),
+            home: self.home(gate),
             active_playlist_id: self.active_playlist_id.clone(),
             active_playlist_title: self.active_playlist_title.clone(),
             playlist_filter: self.playlist_filter.clone(),
@@ -2474,9 +2527,11 @@ impl CapabilityRuntime for OfficialRuntime {
                 Ok(Some(message))
             }
             KernelCommand::Comments { action } => {
-                let songs = &self.current_songs;
-                let track = |id: &str| songs.iter().find(|s| s.key() == id).cloned();
-                self.comments.apply(action, gate, self.current_song.as_ref(), track)?;
+                let known = match action {
+                    lx_contract::CommentAction::Open { track_id: Some(id) } => self.shown_song(id),
+                    _ => None,
+                };
+                self.comments.apply(action, gate, self.current_song.as_ref(), |id| known.clone().filter(|s| s.key() == id))?;
                 if matches!(action, lx_contract::CommentAction::Open { .. }) {
                     self.finder.close();
                     self.song_key.close();
@@ -2503,8 +2558,11 @@ impl CapabilityRuntime for OfficialRuntime {
                     }
                     _ => serde_json::Value::Null,
                 };
-                let songs = &self.current_songs;
-                self.scripts.ui_act(action, |id| songs.iter().find(|s| s.key() == id).cloned(), list)?;
+                let named = match action {
+                    lx_contract::UiAction::Press { tracks, .. } => tracks.iter().filter_map(|id| self.shown_song(id)).collect(),
+                    _ => Vec::new(),
+                };
+                self.scripts.ui_act(action, |id| named.iter().find(|s| s.key() == id).cloned(), list)?;
                 Ok(None)
             }
             KernelCommand::Record { action } => {
@@ -2603,8 +2661,7 @@ impl CapabilityRuntime for OfficialRuntime {
                     let songs = tracks
                         .iter()
                         .map(|id| {
-                            let all = self.current_songs.iter().chain(&self.current_song);
-                            all.into_iter().find(|s| s.key() == *id).cloned().ok_or_else(|| "未找到目标歌曲".to_string())
+                            self.shown_song(id).ok_or_else(|| "未找到目标歌曲".to_string())
                         })
                         .collect::<Result<Vec<_>, _>>()?;
                     if songs.is_empty() {
@@ -2725,7 +2782,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 let edit = |change: &dyn Fn(&mut Rules)| Rules::edit(&db, change).map_err(|e| e.to_string());
                 let message = match cmd {
                     KernelCommand::ToggleDislike { track_id } => {
-                        let song = self.current_songs.iter().chain(&self.current_song).find(|s| s.key() == *track_id).cloned().ok_or("未找到歌曲")?;
+                        let song = self.shown_song(track_id).ok_or("未找到歌曲")?;
                         let old = self.disliked.remove(track_id);
                         match self.rules.blocking(&song) {
                             Some(rule) => {
@@ -2932,8 +2989,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 Ok(None)
             }
             KernelCommand::LoadRelated { track_id, artist_only } => {
-                let found = self.current_songs.iter().chain(&self.current_song).find(|s| s.key() == *track_id);
-                let song = found.cloned().ok_or("未找到目标歌曲")?;
+                let song = self.shown_song(track_id).ok_or("未找到目标歌曲")?;
                 let source = song.info().map(|info| text(&info["source"])).unwrap_or_default();
                 let own = platform_plugin(&source).ok().filter(|p| gate.is_plugin_enabled(p));
                 // Every platform that is switched on recommends songs, the artist's own are only on that of the song.
@@ -2985,9 +3041,12 @@ impl CapabilityRuntime for OfficialRuntime {
                 if self.options.fresh_shuffle {
                     self.shuffle = Default::default();
                 }
-                self.play_index(view, idx, self.active_playlist_id.clone(), gate)
+                let song = self.current_songs[idx].clone();
+                let message = self.play_index(view, idx, self.active_playlist_id.clone(), gate)?;
+                self.keep_tried(&song, gate);
+                Ok(message)
             }
-            KernelCommand::PlayAll { shuffle } => self.play_all(*shuffle, gate),
+            KernelCommand::PlayAll { shuffle, list_id } => self.play_all(*shuffle, list_id, gate),
             KernelCommand::Queue { action } => self.change_queue(action, gate),
             KernelCommand::AddToPlayQueue { track_id } => {
                 let action = lx_contract::ListsAction::Queue { track_ids: vec![track_id.clone()] };
@@ -3315,18 +3374,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 if !gate.is_plugin_enabled("library.native-sqlite") {
                     return Err("原生 SQLite 曲库插件已停用".into());
                 }
-                if let Some(song) = self
-                    .current_songs
-                    .iter()
-                    .find(|s| s.key() == *track_id)
-                    .cloned()
-                    .or_else(|| {
-                        self.current_song
-                            .as_ref()
-                            .filter(|s| s.key() == *track_id)
-                            .cloned()
-                    })
-                {
+                if let Some(song) = self.shown_song(track_id) {
                     if let Some(ref p) = self.store_path {
                         let db = Store::open(p).map_err(|e| e.to_string())?;
                         if self.favorites_keys.contains(track_id) {

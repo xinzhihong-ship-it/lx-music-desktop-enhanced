@@ -6,9 +6,14 @@ use lx_contract::{PlayQueueDto, PlayingListDto, QueueAction};
 const CHANGED: &str = "playing:";
 
 impl OfficialRuntime {
-    /// Plays the list on screen, from its first song or mixed.
-    pub(super) fn play_all(&mut self, shuffle: bool, gate: &dyn PluginGate) -> Result<Option<String>, String> {
-        let view = self.current_view.clone().filter(|v| !v.is_empty()).ok_or("列表里还没有歌曲")?;
+    /// Plays the list on screen or one of the own lists, from its first song or mixed.
+    pub(super) fn play_all(&mut self, shuffle: bool, list_id: &str, gate: &dyn PluginGate) -> Result<Option<String>, String> {
+        let (view, list) = match list_id.strip_prefix("native:") {
+            None if !list_id.is_empty() => return Err("歌单不存在".into()),
+            None => (self.current_view.clone(), self.active_playlist_id.clone()),
+            Some(id) => (Library::Saved(self.store_path.clone().unwrap_or_default(), id.into()).search("").ok(), list_id.to_owned()),
+        };
+        let view = view.filter(|v| !v.is_empty()).ok_or("列表里还没有歌曲")?;
         // Mixed, one song over and over, or stopping after one song is not the whole list.
         let mode = match self.active_mode_idx {
             _ if shuffle => 2,
@@ -26,7 +31,7 @@ impl OfficialRuntime {
         let start = if shuffle { (seed / 97) % view.len() } else { 0 };
         for at in (start..view.len()).chain(0..start) {
             if !self.hides(&view.song(at).map_err(|e| e.to_string())?, gate) {
-                return self.play_index(view, at, self.active_playlist_id.clone(), gate);
+                return self.play_index(view, at, list, gate);
             }
         }
         Err("当前列表的歌曲已全部屏蔽".into())
