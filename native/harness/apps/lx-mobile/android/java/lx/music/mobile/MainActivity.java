@@ -131,6 +131,7 @@ public final class MainActivity extends Activity implements Core.Listener {
 
     @Override
     protected void onPause() {
+        Installed.covered++;
         // The page rests. The music does not come from it, unless it is chosen as the player.
         JSONObject s = Core.last;
         if (page != null && (s == null || s.optBoolean("here", true))) page.onPause();
@@ -453,6 +454,8 @@ public final class MainActivity extends Activity implements Core.Listener {
             darkPage = what.equals("bars-dark");
             tone();
         } else if (what.equals("install-update")) install();
+        else if (what.equals("open-update")) openPackage();
+        else if (what.equals("save-update")) savePackage();
         else if (what.equals("quit")) {
             Core.playing(false);
             finishAndRemoveTask();
@@ -460,15 +463,48 @@ public final class MainActivity extends Activity implements Core.Listener {
         }
     }
 
+    private static final String NOT_ALLOWED = "还没有允许 LX Music 安装应用。可以重试，或者保存安装包再从文件管理器里安装";
+
     /** The package the player fetched and checked. The system asks the user, and only takes one with the same signature. */
     private void install() {
         if (!getPackageManager().canRequestPackageInstalls()) {
-            toast(Core.words("请允许 LX Music 安装应用，再点一次「安装」")[0]);
-            open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())), INSTALL, "install");
+            try {
+                startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())), INSTALL);
+                toast(Core.words("请允许 LX Music 安装应用，返回后会接着安装")[0]);
+            } catch (RuntimeException e) {
+                Log.w(Core.TAG, "install", e);
+                Installed.say(this, NOT_ALLOWED);
+            }
             return;
         }
         android.content.Context app = getApplicationContext();
-        Core.later(() -> Installed.begin(app, new java.io.File(app.getFilesDir(), "lx-native/update/LX-Music.apk")));
+        Core.later(() -> Installed.begin(app, Installed.apk(app)));
+    }
+
+    /** The way every system knows: its own installer opens the file. */
+    private void openPackage() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(Package.at(this), "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        } catch (RuntimeException e) {
+            Log.w(Core.TAG, "installer", e);
+            Installed.say(this, "系统安装器打不开。可以保存安装包，再从文件管理器里安装");
+        }
+    }
+
+    private void savePackage() {
+        new Thread(() -> {
+            String name = free("LX-Music-update.apk"), said;
+            try (InputStream in = new java.io.FileInputStream(Installed.apk(this)); OutputStream out = create(name, "application/vnd.android.package-archive")) {
+                byte[] part = new byte[65536];
+                for (int n; (n = in.read(part)) > 0; ) out.write(part, 0, n);
+                said = Core.words("已保存到「下载」文件夹：{}")[0].replace("{}", name);
+            } catch (Exception e) {
+                Log.w(Core.TAG, "save", e);
+                said = Core.words("没有保存成功：{}")[0].replace("{}", String.valueOf(e.getMessage()));
+            }
+            String told = said;
+            Core.main.post(() -> toast(told));
+        }).start();
     }
 
     private boolean has(String permission) {
@@ -501,6 +537,10 @@ public final class MainActivity extends Activity implements Core.Listener {
                     need.add(Manifest.permission.READ_EXTERNAL_STORAGE);
                     if (Build.VERSION.SDK_INT <= 29) need.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
                 }
+                break;
+            case "package":
+                // Newer systems let every app put files of its own there.
+                if (Build.VERSION.SDK_INT < 29) need.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
                 break;
             case "all-files":
                 if (allFiles()) break;
@@ -559,6 +599,10 @@ public final class MainActivity extends Activity implements Core.Listener {
     @Override
     protected void onActivityResult(int number, int result, Intent data) {
         if (number == ALL_FILES) answer("all-files", allFiles());
+        if (number == INSTALL) {
+            if (getPackageManager().canRequestPackageInstalls()) install();
+            else Installed.say(this, NOT_ALLOWED);
+        }
         if (number == OVERLAY) answer("overlay", Settings.canDrawOverlays(this));
         if (number != FILES || chosen == null) return;
         List<Uri> all = new ArrayList<>();
@@ -586,7 +630,7 @@ public final class MainActivity extends Activity implements Core.Listener {
                 wire.setRequestProperty("Cookie", cookie);
                 wire.setRequestProperty("User-Agent", agent);
                 String named = wire.getHeaderField("Content-Disposition");
-                String name = named(named == null ? disposition : named, url, mime);
+                String name = free(named(named == null ? disposition : named, url, mime));
                 try (InputStream in = wire.getInputStream(); OutputStream out = create(name, mime)) {
                     byte[] part = new byte[65536];
                     for (int n; (n = in.read(part)) > 0; ) out.write(part, 0, n);
@@ -607,6 +651,16 @@ public final class MainActivity extends Activity implements Core.Listener {
         int at = disposition == null ? -1 : disposition.toUpperCase(java.util.Locale.ROOT).indexOf(mark.toUpperCase(java.util.Locale.ROOT));
         String name = at < 0 ? URLUtil.guessFileName(url, disposition, mime) : Uri.decode(disposition.substring(at + mark.length()).split(";")[0].trim());
         return name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_");
+    }
+
+    /** Newer systems find another name by themselves when a file has it already. */
+    private static String free(String name) {
+        if (Build.VERSION.SDK_INT >= 29) return name;
+        File folder = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+        int dot = name.lastIndexOf('.'), end = dot > 0 ? dot : name.length();
+        String now = name;
+        for (int i = 1; new File(folder, now).exists(); i++) now = name.substring(0, end) + " (" + i + ")" + name.substring(end);
+        return now;
     }
 
     private OutputStream create(String name, String mime) throws java.io.IOException {

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 pub const UPDATER: &str = "integration.updater";
 /// Counts the releases, whatever their versions are called. It grows with every one, before it is built.
-pub const RELEASE: u32 = 11;
+pub const RELEASE: u32 = 12;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -38,6 +38,8 @@ pub enum UpdateAction {
     Cancel,
     /// Ends the player and starts the new one.
     Install,
+    /// The system was asked to install it, and this came of it. Empty when it is asked again.
+    Refused { why: String },
     /// Not this version. It is not offered by itself again.
     Later,
 }

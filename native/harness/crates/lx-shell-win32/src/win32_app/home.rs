@@ -49,6 +49,7 @@ fn featured(all: &[ChartItem], count: usize) -> Vec<&ChartItem> {
 }
 
 pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
+    let snap = &snap.clone().at_home();
     let head = p.header("主页", "");
     let th = p.th;
     let add = rc(head.right - p.px(96), head.top + p.px(3), p.px(96), p.px(28));
@@ -126,10 +127,14 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
         warning(p, y);
         sections(p, before, y + hint);
         let y = y + head;
-        if !snap.tracks.is_empty() {
-            p.play_all(p.area.right, y - p.px(3));
+        let mut more = None;
+        if snap.home.count > 0 {
+            let label = format!("全部 {} 首 ›", snap.home.count);
+            let w = language::width(p.dc, p.st.fonts[SMALL], &label) + p.px(18);
+            p.play_all(p.area.right - w, y - p.px(3), &snap.home.list_id);
+            more = Some((label, HitAction::OpenPlaylist(snap.home.list_id.clone())));
         }
-        heading(p, y, &snap.active_playlist_title, None);
+        heading(p, y, &snap.home.title, more);
         let r = rc(p.area.left - p.px(6), y - p.px(6), p.width() + p.px(12), (p.area.bottom - y).clamp(p.px(40), p.px(200)));
         p.st.arrange.spot(arrange::Grip::Home("songs".into()), r);
     });

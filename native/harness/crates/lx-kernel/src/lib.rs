@@ -1468,6 +1468,7 @@ impl Kernel {
             uninstalled: views.uninstalled,
             playlists: proj.playlists,
             recent: proj.recent,
+            home: proj.home,
             active_playlist_id: proj.active_playlist_id,
             active_playlist_title: proj.active_playlist_title,
             playlist_filter: proj.playlist_filter,

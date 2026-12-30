@@ -159,6 +159,67 @@ async function emptied() {
 }
 
 /** Lists that follow a platform, which is a proxy of this script: charts of Kugou come over plain http, everything else is refused. */
+/** The first page keeps to one list, whatever is opened, and songs that are tried go into it when that is wanted. */
+async function atHome() {
+  const home = join(root, 'home'), files = [], silence = Buffer.alloc(44 + 88200 * 20)
+  await mkdir(join(home, 'plugins'), { recursive: true })
+  silence.write('RIFF', 0); silence.writeUInt32LE(silence.length - 8, 4); silence.write('WAVEfmt ', 8); silence.writeUInt32LE(16, 16); silence.writeUInt16LE(1, 20); silence.writeUInt16LE(1, 22)
+  silence.writeUInt32LE(44100, 24); silence.writeUInt32LE(88200, 28); silence.writeUInt16LE(2, 32); silence.writeUInt16LE(16, 34); silence.write('data', 36); silence.writeUInt32LE(silence.length - 44, 40)
+  for (let i = 0; i < 35; i++) { files.push(join(home, `${10 + i}.wav`)); await writeFile(files[i], i < 3 ? silence : silence.subarray(0, 44 + 88200)) }
+  const see = s => [s.home.list_id, s.home.title, s.home.count, s.home.tracks.length], tried = ['native:default', '试听列表', 35, 30]
+  await run(async({ state, command, lists, ok, fails, until, tool }) => {
+    assert.deepEqual(see(await state()), ['native:default', '试听列表', 0, 0])
+    await ok(lists('add-files', { list_id: 'native:favorites', paths: files.slice(0, 2) }))
+    assert.deepEqual(see(await state()), ['native:favorites', '我喜欢', 2, 2], 'while nothing was tried')
+    await ok(lists('add-files', { list_id: 'native:default', paths: files }))
+    let s = await state()
+    assert.deepEqual(see(s), tried)
+    const [first, second] = s.home.tracks.map(t => t.id)
+    await ok(command('open-playlist', { playlist_id: 'native:favorites' }))
+    await ok(lists('play', { list_id: s.home.list_id, track_id: second }))
+    s = await until('it plays', s => s.playback.playing)
+    assert.deepEqual([s.playback.current_track.id, s.active_playlist_id, s.recent.length], [second, 'native:favorites', 1])
+    await ok(command('open-playlist', { playlist_id: 'native:history' }))
+    assert.deepEqual(see(await state()), tried, 'all recent songs are open')
+    // Songs of the first page that are not in the open list.
+    const last = s.home.tracks[20].id
+    await fails(command('play-track', { track_id: last }), /未在当前列表/)
+    await ok(lists('queue', { track_ids: [first, last] }))
+    s = await ok(command('toggle-like', { track_id: last }))
+    assert.deepEqual([s.home.tracks[20].liked, find(s, '我喜欢').count, find(s, '下一首播放').count], [true, 3, 2])
+    const hidden = s.home.tracks[25].id
+    s = await ok(command('toggle-dislike', { track_id: hidden }))
+    assert.deepEqual(see(s), tried, 'the next one comes up for a hidden one'); assert.ok(!s.home.tracks.some(t => t.id === hidden))
+    await ok(command('play-all', { shuffle: false, list_id: 'native:favorites' }))
+    s = await until('the other list', s => s.playback.playing && s.playback.list.id === 'native:favorites')
+    assert.deepEqual([s.playback.current_track.id, s.playback.list.len], [last, 3], 'the song liked last is the first')
+    assert.equal(s.active_playlist_id, 'native:history')
+    await fails(command('play-all', { list_id: 'chart:1' }), /不存在/)
+    await fails(command('play-all', { list_id: 'native:gone' }), /歌单不存在/)
+    await tool('lx_play_queue', { op: 'play-all', list_id: 'native:default' })
+    s = await until('the list of the AI', s => s.playback.playing && s.playback.current_track.id === s.home.tracks[0].id)
+
+    // A song of a platform.
+    const page = async(n, title) => { await ok(command('ui', { action: { op: 'songs', title, songs: [song(n, title, '甲', '03:00')] } })); return until(title, s => s.active_playlist_title === title && s.tracks.length === 1) }
+    s = await page(71, '没有要求'); assert.equal(s.options.keep_tried, false)
+    await command('play-track', { track_id: id(71) }); assert.equal((await state()).home.count, 35, 'not asked for')
+    await ok(command('options', { action: { op: 'set', settings: { keep_tried: true } } }))
+    await page(72, '试听一下'); assert.equal((await state()).home.count, 35, 'opening is not playing')
+    await command('play-track', { track_id: id(72) })
+    s = await until('it is kept', s => s.home.count === 36); assert.ok(s.home.tracks.some(t => t.id === id(72)))
+    await command('play-track', { track_id: id(72) }); assert.equal((await state()).home.count, 36, 'once')
+    await ok(command('open-playlist', { playlist_id: 'native:favorites' }))
+    await command('play-track', { track_id: (await state()).tracks[0].id }); assert.equal((await state()).home.count, 36, 'own songs are in the library')
+    await ok(lists('play', { list_id: 'native:history', track_id: (await state()).recent[0].id })); await sleep(1200)
+  }, home, { LX_NULL_AUDIO: '1' })
+  await run(async({ state, command, ok, fails }) => {
+    let s = await state()
+    assert.deepEqual([s.active_playlist_id, s.home.list_id, s.home.count, s.options.keep_tried], ['native:history', 'native:default', 36, true], 'the last song came from the recent ones')
+    s = await ok(command('toggle-plugin', { plugin_id: 'library.native-sqlite' }))
+    assert.deepEqual(see(await state()), ['', '', 0, 0])
+    await fails(command('play-all', { list_id: 'native:default' }), /曲库插件已停用/)
+  }, home, { LX_NULL_AUDIO: '1' })
+}
 async function followed() {
   const home = join(root, 'followed')
   await mkdir(join(home, 'plugins'), { recursive: true })
@@ -522,6 +583,7 @@ try {
   })
   await emptied()
   await followed()
+  await atHome()
   console.log('lists: order, doubles, several songs, platform lists, files and restart are right')
 } finally {
   await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })

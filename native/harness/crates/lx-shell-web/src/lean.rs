@@ -64,6 +64,7 @@ pub(super) fn state(mut snap: KernelSnapshot, have: &str) -> Vec<u8> {
         "sidebar_groups" sidebar_groups;
         "tracks" tracks;
         "recent" recent;
+        "home.tracks" home.tracks;
         "scripts" scripts;
         "ui.entries" ui.entries;
         "ui.changes" ui.changes;

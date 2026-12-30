@@ -119,6 +119,7 @@ impl Kernel {
         match player.state.as_str() {
             "found" if options.update == "tell" && !known("player", &player.title) => all.push(ask("player", format!("{} 可以更新了", player.title), if player.how.is_empty() { player.notes.replace('\n', " ") } else { player.how.clone() })),
             "loading" if options.update == "tell" => all.push(lx_contract::JobDto { id: "player".into(), title: format!("正在下载 {}", player.title), detail: format!("{} MB", player.megabytes), percent: player.percent, state: "running".into() }),
+            "ready" if !known("player-ready", &player.title) && !player.note.is_empty() => all.push(ask("player-ready", format!("{} 还没有装上", player.title), player.note.clone())),
             "ready" if !known("player-ready", &player.title) => {
                 let when = if player.kind == "android" { "点「安装」换上新版本" } else if options.update == "auto" { "退出时自动装上，也可以现在重启" } else { "重启就能用，播放会停几秒" };
                 all.push(ask("player-ready", format!("{} 已经下载好", player.title), when.into()));

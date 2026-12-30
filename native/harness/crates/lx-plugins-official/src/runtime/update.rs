@@ -188,6 +188,12 @@ impl Update {
                 self.stop.store(true, Ordering::Release);
                 Ok(None)
             }
+            UpdateAction::Refused { why } => {
+                if self.state == State::Ready {
+                    self.error = why.chars().take(300).collect();
+                }
+                Ok(None)
+            }
             UpdateAction::Install if self.state != State::Ready => Err("新版本还没有下载好".into()),
             UpdateAction::Install if new::kind() == Some("android") => Err("请在装着播放器的设备上点「安装」".into()),
             UpdateAction::Install => {

@@ -80,7 +80,7 @@ function phoneSays(what, ok) {
   // An older system knows one question for all files.
   for (const name of what === 'files' ? ['files', 'all-files'] : [what]) for (const done of asks[name]?.splice(0) || []) done(ok)
 }
-const REFUSED = { save: '没有存储权限，请在系统设置里允许', microphone: '没有麦克风权限，请在系统设置里允许', overlay: '没有悬浮窗权限，请在系统设置里允许', files: '没有读取音乐的权限，请在系统设置里允许', 'all-files': '没有读取文件的权限，请在系统设置里允许' }
+const REFUSED = { save: '没有存储权限，请在系统设置里允许', package: '没有存储权限，请在系统设置里允许', microphone: '没有麦克风权限，请在系统设置里允许', overlay: '没有悬浮窗权限，请在系统设置里允许', files: '没有读取音乐的权限，请在系统设置里允许', 'all-files': '没有读取文件的权限，请在系统设置里允许' }
 // Until Android 10 the folder for downloads and recordings is closed as well.
 const oldFiles = /Android ([5-9]|10)\b/.test(navigator.userAgent)
 /** The permissions that a command has no use without. */
@@ -104,6 +104,23 @@ for (const kind of ['pointerup', 'pointercancel']) document.addEventListener(kin
   // The new value is told after this.
   if (bar) setTimeout(() => { if (fingerOn === bar) { fingerOn = null; render() } }, 60)
 }, true)
+
+// The cover and the words lie side by side: a finger that goes across changes from one to the other, as the button does.
+{
+  let from = null
+  const still = 'input, select, .menu, dialog, .sing-keys, .find, .talk, .lyr-top'
+  document.addEventListener('touchstart', e => {
+    const t = e.touches[0]
+    from = e.touches.length === 1 && page === 'lyrics' && narrow.matches && !carView() && e.target.closest?.('.lyr') && !e.target.closest(still) ? [t.clientX, t.clientY, Date.now()] : null
+  }, { passive: true })
+  document.addEventListener('touchend', e => {
+    if (!from || e.touches.length) return
+    const t = e.changedTouches[0], x = t.clientX - from[0], y = t.clientY - from[1], quick = Date.now() - from[2] < 800
+    from = null
+    if (!quick || Math.abs(x) < 50 || Math.abs(x) < 2 * Math.abs(y) || phoneWords === x < 0 || snap.comments.open || snap.lyric_finder.open || snap.song_key.open) return
+    phoneWords = x < 0; lyricShown = -1; render()
+  }, { passive: true })
+}
 
 /** What the playing page has no room for on a phone and in a car. */
 function playingMenu() {

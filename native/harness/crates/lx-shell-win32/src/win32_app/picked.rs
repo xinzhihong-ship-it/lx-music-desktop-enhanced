@@ -120,7 +120,8 @@ fn lists(action: ListsAction) -> HitAction {
 pub(super) fn state() -> Option<KernelSnapshot> {
     let kernel = tray::kernel()?;
     let snap = kernel.lock().unwrap_or_else(|e| e.into_inner()).snapshot("Win32");
-    Some(snap)
+    let home = STATE.with(|c| c.try_borrow().is_ok_and(|st| st.as_ref().is_some_and(|st| st.page == "home")));
+    Some(if home { snap.at_home() } else { snap })
 }
 
 pub(super) unsafe fn act(h: HWND, op: &str) {
@@ -257,7 +258,7 @@ pub(super) fn menu(snap: &KernelSnapshot, ids: Vec<String>) -> Vec<Item> {
     if one {
         let seed = snap.tracks.iter().position(|t| t.id == first.id).unwrap_or(0);
         items.push(Head(first.title.clone(), first.artist.clone(), first.cover.clone(), seed));
-        items.push(Do("播放".into(), run(KernelCommand::PlayTrack { track_id: id() })));
+        items.push(Do("播放".into(), run(snap.play(&first.id))));
     }
     if library {
         items.push(Do("下一首播放".into(), lists(ListsAction::Queue { track_ids: ids.clone() })));
