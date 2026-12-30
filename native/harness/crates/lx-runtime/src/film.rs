@@ -329,7 +329,7 @@ fn address(url: &str) -> Result<()> {
 }
 const WATCHED: [&str; 12] = ["time-pos", "duration", "pause", "paused-for-cache", "seeking", "eof-reached", "dwidth", "dheight", "hwdec-current", "video-format", "demuxer-cache-duration", "idle-active"];
 
-fn start(run: u64) -> Result<Theater> {
+fn start(run: u64, device: &str) -> Result<Theater> {
     let window = WINDOW.load(Ordering::Acquire);
     let mut own: Vec<String> = [
         "--vid=auto", "--hwdec=auto-safe", "--osd-level=0", "--osc=no", "--input-default-bindings=no", "--input-builtin-bindings=no",
@@ -350,10 +350,9 @@ fn start(run: u64) -> Result<Theater> {
     let (tx, events) = mpsc::channel::<Value>();
     std::thread::spawn(move || mpv::read_events(reader, tx));
     let mut t = Theater { process, writer, state: State::default(), names: HashMap::new(), asked: HashMap::new(), last: 1000, next: None, now: Default::default(), short: None, lost: None, looked: Instant::now(), run };
-    let device = chosen_output();
     if !device.is_empty() {
         // Before the first sound, or that would come from another one.
-        t.device(&device)?;
+        t.device(device)?;
         let until = Instant::now() + Duration::from_secs(3);
         loop {
             let e = events.recv_timeout(until.saturating_duration_since(Instant::now()))?;
@@ -409,8 +408,12 @@ pub fn act(a: &Value) -> Result<()> {
             });
             if let Some(run) = known {
                 // Without the lock: it takes a moment, and others look meanwhile.
-                let new = start(run)?;
+                let given = chosen_output();
+                let new = start(run, &given)?;
                 if let Some(s) = stage().as_mut().filter(|s| s.runs == run) { s.theater = Some(new) }
+                // Chosen in between, when there was nobody yet to tell.
+                let device = chosen_output();
+                if device != given { with(|t| t.device(&device))? }
             }
             let mut all = stage();
             let t = all.as_mut().and_then(|s| s.theater.as_mut()).ok_or("视频已关闭")?;

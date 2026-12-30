@@ -177,3 +177,17 @@ await Promise.all([
   })(),
 ])
 console.log('film.js decides right')
+
+// The example of a video engine: a new program is told the device again, and one that is not there is said.
+{
+  const programs = [], told = []; let engine
+  const lx = { engine: e => engine = e, playing: p => told.push(p), program: () => { const p = { said: [], on: (n, f) => p[n] = f, send: m => p.said.push(m), stop() {} }; programs.push(p); return p } }
+  new Function('lx', readFileSync(new URL('./crates/lx-kernel/src/video-engine-template.js', import.meta.url), 'utf8'))(lx)
+  const load = device => engine.load({ url: 'u', position: 0, paused: false, volume: 50, speed: 1, device, window: 1, system: 'windows' })
+  const asked = p => p.said.filter(m => m.request_id === 8).length, list = p => p.line(JSON.stringify({ request_id: 8, data: [{ name: 'wasapi/1', description: 'Boxes' }] })), last = p => p.said.at(-1).command.at(-1)
+  load('Boxes'); load('Boxes'); assert.equal(asked(programs[0]), 1); list(programs[0]); assert.equal(last(programs[0]), 'wasapi/1')
+  programs[0].exit(1, ''); engine.device('Phones'); load('Phones'); assert.equal(asked(programs[1]), 1)
+  told.length = 0; list(programs[1]); assert.equal(last(programs[1]), 'auto'); assert.deepEqual(told, [{ deaf: true }])
+  told.length = 0; engine.device(''); list(programs[1]); assert.deepEqual([last(programs[1]), told], ['auto', []])
+  console.log('the example of a video engine asks for the device')
+}

@@ -76,6 +76,9 @@ try {
     assert.equal(s.layout.lists_shift, 2000)
     s = await layout('set', { layout: { font_weight: 500 } })
     assert.deepEqual([s.layout.font_weight, s.layout.lists_shift], [500, 2000])
+    // Everything the page can change it can take back.
+    const undone = (await readFile(new URL('./crates/lx-shell-web/src/desk.js', import.meta.url), 'utf8')).match(/const before = \{([^}]+)\}/)[1].split(',').map(n => n.trim())
+    for (const n of ['font_weight', 'font_size', 'lists_shift']) assert.ok(undone.includes(n), n)
     s = await layout('set', { layout: { font_weight: 9000 } })
     assert.equal(s.layout.font_weight, 600)
     // Kept in a file of the plugin, and as a preset of its own.

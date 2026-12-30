@@ -74,8 +74,8 @@ function deskBar() {
 }
 /** Sends a change and keeps what was before it, so that it can be taken back. */
 async function deskSend(cmd) {
-  const { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, lists_shift, font_size, row_height, density } = snap.layout
-  const before = { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, lists_shift, font_size, row_height, density }
+  const { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, lists_shift, font_size, font_weight, row_height, density } = snap.layout
+  const before = { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, lists_shift, font_size, font_weight, row_height, density }
   const done = await sendCmd(cmd)
   if (done.ok) desk.before = [...desk.before.slice(-29), before]
   deskBar(); render()
@@ -228,7 +228,8 @@ function letGo(keep) {
 }
 addEventListener('pointerup', () => letGo(true))
 addEventListener('pointercancel', () => letGo(false))
-addEventListener('keydown', e => { if (e.key === 'Escape' && desk.on && !document.querySelector('dialog[open]')) { e.stopImmediatePropagation(); desk.drag ? letGo(false) : arrange(false) } }, true)
+addEventListener('keydown', e => { if (e.key === 'Escape' && split.held) { e.stopImmediatePropagation(); e.preventDefault(); splitEnd(false); return }
+  if (e.key === 'Escape' && desk.on && !document.querySelector('dialog[open]')) { e.stopImmediatePropagation(); desk.drag ? letGo(false) : arrange(false) } }, true)
 // Nothing else reacts while parts are moved.
 document.addEventListener('click', e => { if (desk.on && !e.target.closest('#deskBar, dialog, .side-foot')) { e.stopImmediatePropagation(); e.preventDefault() } }, true)
 
@@ -261,7 +262,12 @@ async function splitEnd(keep) {
   if (!split.held) return
   split.held.classList.remove('held'); split.held = false
   // What there was no room for is not kept.
-  if (keep && split.now !== null) { split.now = splitAway(); await splitKeep(split.now) }
+  if (keep && split.now !== null) {
+    const mine = split.now = splitAway()
+    await splitKeep(mine)
+    // Pulled again meanwhile.
+    if (split.held || split.now !== mine) return
+  }
   split.now = null
   splitSide()
 }

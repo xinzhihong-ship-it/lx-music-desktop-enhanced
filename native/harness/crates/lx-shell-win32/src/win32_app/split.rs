@@ -2,6 +2,8 @@
 //! turned with the wheel then, or there is more space in between. A double click puts it back.
 use super::*;
 use lx_contract::LayoutAction;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+use std::time::{Duration, Instant};
 
 /// What the lists keep: the heading and one of them.
 const LISTS: i32 = 66;
@@ -16,6 +18,7 @@ struct Held {
 #[derive(Default)]
 pub(super) struct Split {
     held: Option<Held>,
+    clicked: Option<Instant>,
     pub head: RECT,
     /// The pages above it, and how many of them are turned away.
     pages: RECT,
@@ -54,6 +57,9 @@ impl Split {
         if h.now.abs() < s(6, dpi) {
             h.now = 0;
         }
+        if h.moved {
+            self.clicked = None;
+        }
         h.moved
     }
     /// The wheel over the pages that have too little room.
@@ -69,7 +75,15 @@ pub(super) unsafe fn press(h: HWND, st: &mut UiState, x: i32, y: i32) -> bool {
     if st.popover != ActivePopover::None || !pt_in(&st.split.head, x, y) {
         return false;
     }
-    st.split.held = Some(Held { from: y, base: st.split.away, moved: false, now: st.split.away });
+    // The second click of two puts it back. This window gets no message of its own for that.
+    let double = st.split.clicked.take().is_some_and(|t| t.elapsed() < Duration::from_millis(GetDoubleClickTime() as u64));
+    let away = if double { 0 } else { st.split.away };
+    if double {
+        keep(st, 0);
+    } else {
+        st.split.clicked = Some(Instant::now());
+    }
+    st.split.held = Some(Held { from: y, base: away, moved: false, now: away });
     SetCapture(h);
     true
 }
@@ -81,14 +95,6 @@ pub(super) unsafe fn release(st: &mut UiState) -> bool {
         keep(st, (st.split.away as f32 * 96. / st.dpi.max(1) as f32).round() as i32);
     }
     true
-}
-/// A double click.
-pub(super) fn back(st: &mut UiState, x: i32, y: i32) -> bool {
-    let over = pt_in(&st.split.head, x, y);
-    if over {
-        keep(st, 0);
-    }
-    over
 }
 fn keep(st: &UiState, away: i32) {
     let mut k = st.kernel.lock().unwrap();

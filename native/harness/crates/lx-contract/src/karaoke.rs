@@ -240,7 +240,7 @@ impl Board {
             pen.bar([0., (top + head + field * i as f64 / 4.).round(), w, 1.], 0., WHITE, 0.07 * level);
         }
         let mut free = f64::MIN;
-        let noted = w - if o.note.is_empty() { 0. } else { 12. + pen.width(Cut::Usual, &o.note.into()) * 12. };
+        let noted = if o.note.is_empty() { f64::MAX } else { w - 12. - pen.width(Cut::Usual, &o.note.into()) * 12. };
         for line in &self.lines {
             if place(line.end) < -60. {
                 continue;

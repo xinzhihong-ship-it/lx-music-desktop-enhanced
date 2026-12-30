@@ -2956,7 +2956,7 @@ unsafe extern "system" fn wndproc(
                 STATE.with(|cell| {
                     if let std::result::Result::Ok(mut guard) = cell.try_borrow_mut() {
                         if let Some(st) = guard.as_mut() {
-                            if st.arrange.cancel() || st.queue.cancel() || st.reorder.cancel() {
+                            if st.arrange.cancel() || st.split.cancel() || st.queue.cancel() || st.reorder.cancel() {
                                 st.let_go = true;
                                 ReleaseCapture();
                             } else if st.popover != ActivePopover::None {
@@ -3037,10 +3037,6 @@ unsafe extern "system" fn wndproc(
                     }
                 }
             });
-            0
-        }
-        WM_LBUTTONDBLCLK if STATE.with(|c| c.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(|st| split::back(st, lparam as i16 as i32, (lparam >> 16) as i16 as i32)))) == Some(true) => {
-            InvalidateRect(hwnd, null(), 0);
             0
         }
         WM_SETCURSOR => {

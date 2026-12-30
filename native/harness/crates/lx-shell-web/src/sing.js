@@ -128,7 +128,7 @@ const Sing = (() => {
     c.textBaseline = 'middle'
     let free = -1e9
     // Where the note begins, in the same row at the right.
-    font(12, 500); const noted = o.note ? w - 12 - c.measureText(o.note).width : w
+    font(12, 500); const noted = o.note ? w - 12 - c.measureText(o.note).width : Infinity
     for (const [i, line] of all.entries()) {
       if (X(line.end) < -60) continue
       if (X(line.at) > w + 60) break

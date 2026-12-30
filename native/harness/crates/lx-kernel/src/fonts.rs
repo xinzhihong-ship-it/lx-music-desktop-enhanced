@@ -96,8 +96,15 @@ impl Kernel {
                 let names = font_names(&raw).ok_or("这个文件不是可用的字体")?;
                 // The same file from a time when a font with every weight went by the name of the thinnest.
                 if let Some(old) = self.own_fonts().into_iter().find(|f| names.variable && !f.variable && self.font_file(&f.plugin).is_some_and(|p| std::fs::read(p).is_ok_and(|have| have == raw))) {
-                    self.hide_font(&old.plugin);
-                    self.execute(KernelCommand::RemoveUserPlugin { plugin_id: old.plugin })?;
+                    // It stays the same plugin, so whoever uses it goes on with it.
+                    let rel = self.records.get(&old.plugin).and_then(|r| r.manifest.source_path.clone()).ok_or("插件不存在")?;
+                    let mut manifest: PluginManifest = serde_json::from_slice(&std::fs::read(self.plugins_dir.join(&rel)).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                    manifest.name = names.name.clone();
+                    manifest.config["font_family"] = json!(names.family);
+                    manifest.config["font_wide"] = json!(names.wide);
+                    manifest.config["font_variable"] = json!(true);
+                    user_plugins::write_user_plugin_file(&self.plugins_dir, &rel, &serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?)?;
+                    self.reload_user_plugins();
                 }
                 if let Some(have) = self.own_fonts().into_iter().find(|f| f.family == names.family) {
                     if apply {

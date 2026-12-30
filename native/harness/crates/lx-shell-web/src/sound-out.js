@@ -54,16 +54,19 @@ if(l){b.set(l,this.n);b.set(r,512+this.n)}else{b.fill(0,this.n,this.n+128);b.fil
 if((this.n+=128)===512){this.to.postMessage(b,[b.buffer]);this.b=null;this.n=0}
 return true}})`
   // Where to: '' the usual device, 'port' to another worklet, 'post' in pieces to the player.
-  let on = '', main = null, code = '', count = 0
+  let on = '', main = null, code = ''
   const gates = new Map(), taps = new WeakMap(), playing = new Set()
   const tell = own ? own.say : (what, move) => parent.postMessage({ lxSound: what }, '*', move ? [move] : [])
   // All that a context plays goes through one node, behind which it is sent on or not.
   const gateOf = ctx => {
     let g = gates.get(ctx)
     if (!g) {
-      gates.set(ctx, g = { ctx, node: ctx.createGain(), tap: null, loading: null, sent: '', number: ++count })
+      const taken = new Set([...gates.values()].map(g => g.number))
+      let number = 1
+      while (taken.has(number)) number++
+      gates.set(ctx, g = { ctx, node: ctx.createGain(), tap: null, loading: null, sent: '', number })
       connect.call(g.node, ctx.destination)
-      ctx.addEventListener('statechange', () => { if (ctx.state === 'closed') gates.delete(ctx); else if (on && ctx.state === 'running') tell('wake') })
+      ctx.addEventListener('statechange', () => { if (ctx.state === 'closed') { if (gates.delete(ctx) && on) tell({ gone: g.number }) } else if (on && ctx.state === 'running') tell('wake') })
       if (on) wire(g)
     }
     return g
@@ -92,14 +95,14 @@ return true}})`
         g.loading = g.ctx.audioWorklet.addModule(code).then(() => {
           g.tap = new AudioWorkletNode(g.ctx, 'lx-tap', { outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit' })
           connect.call(g.tap, g.ctx.destination); connect.call(g.node, g.tap)
-        }).catch(() => { connect.call(g.node, g.ctx.destination); tell('failed') })
+        }).catch(() => { if (g.ctx.state === 'closed') return; connect.call(g.node, g.ctx.destination); tell('failed') })
       }
       await g.loading
     }
-    if (!g.tap || g.sent === on) return
+    if (!g.tap || g.sent === on || g.ctx.state === 'closed') return
     g.sent = on
     if (!g.tap.port) return
-    if (on) { const c = new MessageChannel(); g.tap.port.postMessage(c.port1, [c.port1]); tell({ rate: g.ctx.sampleRate }, c.port2) } else g.tap.port.postMessage(null)
+    if (on) { const c = new MessageChannel(); g.tap.port.postMessage(c.port1, [c.port1]); tell({ rate: g.ctx.sampleRate, from: g.number }, c.port2) } else g.tap.port.postMessage(null)
   }
   if (!own) {
   AudioNode.prototype.connect = function (to, ...more) {
@@ -111,7 +114,8 @@ return true}})`
     return g ? disconnect.call(this, g.node, ...more) : to === undefined ? disconnect.call(this) : disconnect.call(this, to, ...more)
   }
   }
-  const wake = () => { if (on && main && playing.size) { main.resume().catch(() => {}); tell('wake') } }
+  // What was taken once sounds only through `main`, also when it goes to the usual device again.
+  const wake = () => { if (main && playing.size) { main.resume().catch(() => {}); if (on) tell('wake') } }
   const take = el => {
     if (taps.has(el)) return
     main = main || new Context()
@@ -171,7 +175,8 @@ return true}})`
   }
   // One without sound may play without a click, which a context may not.
   const hear = el => {
-    if (!on || el.muted || !el.volume) return
+    if (el.muted || !el.volume) return
+    if (!on) { if (taps.get(el)) wake(); return }
     if (on === 'post' && !own && !taps.get(el) && passes !== true) { if (passes === null) probe(); return }
     take(el); wake()
   }
@@ -239,8 +244,8 @@ return true}})`
     outs.forEach(o => o.ctx.setSinkId(id).catch(fails))
     tell(true)
   }
-  const begin = async (rate, port) => {
-    const o = { ctx: new AudioContext({ sampleRate: rate, latencyHint: 'interactive' }) }
+  const begin = async (rate, port, from) => {
+    const o = { from, ctx: new AudioContext({ sampleRate: rate, latencyHint: 'interactive' }) }
     outs.add(o)
     try {
       await o.ctx.setSinkId(lxSink.id)
@@ -262,7 +267,9 @@ return true}})`
     else if (what === 'unheard') lost()
     else if (what === 'wake') outs.forEach(o => { if (o.ctx.state !== 'running') o.ctx.resume().catch(() => {}) })
     else if (what && what.pcm) { if (lxSink.id === 'player') post(what) }
-    else if (what && what.rate >= 8000 && what.rate <= 384000 && e.ports[0] && outs.size < 8) begin(what.rate, e.ports[0])
+    else if (what && what.gone) outs.forEach(o => { if (o.from === what.gone) { o.gone = true; outs.delete(o); o.ctx.close().catch(() => {}) } })
+    // With too many at a time all of them go to the usual device, rather than some nowhere.
+    else if (what && what.rate >= 8000 && what.rate <= 384000 && e.ports[0]) { if (outs.size < 8) begin(what.rate, e.ports[0], what.from); else fails() }
   }
   addEventListener('message', hear)
   const end = lxSink.use(to)

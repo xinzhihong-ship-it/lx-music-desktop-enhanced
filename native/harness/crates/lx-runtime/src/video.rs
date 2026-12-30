@@ -201,6 +201,7 @@ fn piece(url: &str) -> Option<u64> {
 pub(crate) struct Remote {
     url: String,
     pub length: u64,
+    pub mime: String,
     at: u64,
     piece: Option<u64>,
     body: Option<net::Response>,
@@ -213,7 +214,7 @@ impl Remote {
         let first = Self::ask(url, 0, piece)?;
         let whole = first.range().and_then(|r| r.rsplit_once('/')?.1.parse().ok());
         let length = whole.or_else(|| first.len()).ok_or("视频服务器没有说明文件大小")?;
-        Ok(Self { url: url.into(), length, at: 0, piece, body: Some(first) })
+        Ok(Self { url: url.into(), length, mime: first.mime(), at: 0, piece, body: Some(first) })
     }
     fn ask(url: &str, from: u64, piece: Option<u64>) -> Result<net::Response> {
         let head = bili::media_headers(url).unwrap_or_default();
@@ -317,7 +318,7 @@ impl Read for Online {
             }
             if self.at < self.next || self.at - self.next >= 4 * BLOCK as u64 {
                 self.next = self.at;
-                self.blocks = Mutex::new(Self::read_ahead(Remote { url: self.url.clone(), at: self.at, length: self.length, piece: piece(&self.url), body: None }));
+                self.blocks = Mutex::new(Self::read_ahead(Remote { url: self.url.clone(), at: self.at, length: self.length, mime: String::new(), piece: piece(&self.url), body: None }));
             }
             let bytes = self.blocks.get_mut().unwrap_or_else(|e| e.into_inner()).recv()
                 .map_err(|_| std::io::Error::other("视频流已断开"))??;

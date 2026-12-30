@@ -59,7 +59,8 @@ const lxFilm = (box, api) => {
     const show = () => videos.forEach((v, i) => v.classList.toggle('on', i === at))
     const dress = v => { v.volume = unsure(v) ? 0 : set.volume / 100; v.muted = set.muted; v.defaultPlaybackRate = v.playbackRate = set.rate }
     const go = v => { hand(v); const p = v.play(); if (p) p.catch(e => { if (v === now() && e.name === 'NotAllowedError') { paused = true; blocked = true; draw() } }) }
-    const hand = v => { if (!routed) return; if (v.src.startsWith(location.origin)) route.starts(v); else api.lost() }
+    // Also at the usual device again: what was taken once sounds only through `route`.
+    const hand = v => { if (route && v.src.startsWith(location.origin)) route.starts(v); else if (routed) api.lost() }
     let blocked = false
     // The device its sound comes from, as the browser calls it.
     const place = v => { if (v.setSinkId && v.sinkId !== sink) v.setSinkId(sink).catch(() => { if (api.lost) api.lost() }) }

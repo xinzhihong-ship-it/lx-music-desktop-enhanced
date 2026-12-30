@@ -138,6 +138,7 @@ fn receive(
     let resume = tag.filter(|_| old > 0 && auth.is_none()).map(|t| (old, t));
     if auth.is_none() && crate::bili::media_headers(url).is_some() {
         let from = crate::video::Remote::open(url)?;
+        is_sound(&from.mime)?;
         let total = Some(from.length);
         return store(from, path, 0, total, None, pace, progress);
     }
@@ -153,10 +154,7 @@ fn receive(
         }
         result => result?,
     }};
-    let mime = response.mime();
-    if mime.starts_with("text/") || mime.contains("json") || mime.contains("html") {
-        return Err("平台未开放该音频，请使用已授权的音源".into());
-    }
+    is_sound(&response.mime())?;
     let new_tag = response.validator();
     let (done, total) = if response.status == 206 {
         if resume.is_none() || new_tag.as_deref().is_some_and(|v| Some(v) != tag) {
@@ -170,6 +168,13 @@ fn receive(
     };
     let validator = new_tag.or_else(|| (done > 0).then_some(tag).flatten().map(str::to_owned));
     store(response, path, done, total, validator.as_deref(), pace, progress)
+}
+/// A page with an excuse is none.
+fn is_sound(mime: &str) -> Result<()> {
+    if mime.starts_with("text/") || mime.contains("json") || mime.contains("html") {
+        return Err("平台未开放该音频，请使用已授权的音源".into());
+    }
+    Ok(())
 }
 /// Writes the rest of a file, of which `done` bytes are there already.
 fn store(

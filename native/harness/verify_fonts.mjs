@@ -65,7 +65,16 @@ try {
     if (existsSync(every)) {
       assert.equal((await font({ op: 'import', path: every, apply: false })).ok, true)
       assert.deepEqual((await state()).appearance.fonts.map(f => [f.family === 'Bahnschrift', f.variable]).sort(), [[false, false], [true, true]])
-      await post('/api/command', { cmd: 'remove-user-plugin', plugin_id: (await state()).appearance.fonts.find(f => f.variable).plugin })
+      // An older player gave it the name of the thinnest. Imported again it is the same plugin, and stays chosen.
+      const { plugin } = (await state()).appearance.fonts.find(f => f.variable), file = join(root, 'plugins', (await state()).plugins.find(p => p.manifest.id === plugin).manifest.source_path)
+      const old = JSON.parse(await readFile(file, 'utf8')); old.config.font_family = 'Bahnschrift Light'; delete old.config.font_variable
+      await writeFile(file, JSON.stringify(old)); await post('/api/command', { cmd: 'reload-user-plugins' })
+      assert.equal((await font({ op: 'use', family: 'Bahnschrift Light' })).ok, true)
+      assert.equal((await font({ op: 'import', path: every, apply: false })).ok, true)
+      let s = await state()
+      assert.deepEqual([s.theme.font, s.appearance.fonts.length, s.appearance.fonts.find(f => f.variable)?.plugin], ['Bahnschrift', 2, plugin])
+      assert.equal((await font({ op: 'use', family: own.family })).ok, true)
+      await post('/api/command', { cmd: 'remove-user-plugin', plugin_id: plugin })
     }
     await writeFile(join(root, 'no.ttf'), 'not a font at all, only some text')
     assert.match((await font({ op: 'import', path: join(root, 'no.ttf') })).error, /不是可用的字体/)

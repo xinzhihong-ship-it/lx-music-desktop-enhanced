@@ -14,7 +14,7 @@
  *   pause(是否暂停)  seek(秒)  volume(0 到 100)  speed(倍数)  stop()
  *   device(名称)   用户换了输出设备，正在放的也要跟着换。不写的话，播放器会告诉用户声音不在所选的设备上
  * lx.playing({ position, duration, paused, waiting, ended, width, height, error })   告诉播放器现在怎样，只写有变化的
- *   waiting 是正在缓冲。选集、连播、进度条和全屏由播放器负责，放完时说 ended，它会接着 load 下一集
+ *   waiting 是正在缓冲。找不到所选的输出设备时说 deaf: true，播放器会告诉用户。选集、连播、进度条和全屏由播放器负责，放完时说 ended，它会接着 load 下一集
  */
 let mpv = null, device = '', at = 0, due = 0, fresh = false, shown = false
 const say = (...command) => mpv?.send({ command })
@@ -27,6 +27,8 @@ const say_id = (request_id, ...command) => mpv?.send({ command, request_id })
 
 function open(window, system) {
   if (mpv) return
+  // 新启动的程序还不知道用哪个设备
+  device = ''
   // 没有显卡时，MPV 在 Linux 上会改用自己开窗口的输出方式，所以只留下能画进这个窗口的
   const output = system === 'linux' ? ['--vo=gpu,xv,x11'] : []
   mpv = lx.program('mpv', [...output, '--wid=' + window, '--idle=yes', '--force-window=yes', '--keep-open=yes', '--hwdec=auto-safe', '--no-config', '--no-terminal', '--osc=no', '--osd-level=0', '--input-default-bindings=no', '--input-vo-keyboard=no', '--input-cursor=no', '--input-ipc-server=$pipe'])
@@ -34,6 +36,7 @@ function open(window, system) {
     const e = JSON.parse(text)
     if (e.request_id === 8) {
       const one = (e.data || []).find(d => d.description === device)
+      if (device && !one) lx.playing({ deaf: true })
       return say('set_property', 'audio-device', one ? one.name : 'auto')
     }
     // 换集时，前一集的消息可能还在路上
@@ -76,5 +79,5 @@ lx.engine({
   volume: to => say('set_property', 'volume', loud(to)),
   speed: to => say('set_property', 'speed', to),
   device: speaker,
-  stop() { const old = mpv; mpv = null; device = ''; old?.stop() },
+  stop() { const old = mpv; mpv = null; old?.stop() },
 })

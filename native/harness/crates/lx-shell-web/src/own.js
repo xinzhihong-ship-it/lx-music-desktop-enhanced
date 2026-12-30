@@ -284,7 +284,12 @@ const Own = (() => {
   }
   addEventListener('lx-window-fullscreen', e => { if (!e.detail) playing.forEach(at => at.film.left()) })
   addEventListener('lx-video-back', () => playing.forEach(at => at.film.left()))
-  new MutationObserver(() => playing.forEach(at => { if (!at.isConnected) { playing.delete(at); at.unsink(); at.film.close() } })).observe(document.body, { childList: true, subtree: true })
+  // The pages of plugins whose sound is listened to.
+  const sounding = new Set()
+  new MutationObserver(() => {
+    playing.forEach(at => { if (!at.isConnected) { playing.delete(at); at.unsink(); at.film.close() } })
+    sounding.forEach(view => { if (!view.isConnected) { sounding.delete(view); view.unheard() } })
+  }).observe(document.body, { childList: true, subtree: true })
   // One sound at a time: music that begins ends the video, once.
   const watchMusic = () => { output(); playing.forEach(chosen); const now = !!snap?.playback?.playing; if (now && !loud) playing.forEach(at => at.film.pause()); loud = now }
 
@@ -311,6 +316,12 @@ const Own = (() => {
         src.set.call(this, url)
       },
     })
+    // The usual way to let go of it.
+    const remove = Element.prototype.removeAttribute
+    HTMLMediaElement.prototype.removeAttribute = function (name) {
+      if (given.has(this) && String(name).toLowerCase() === 'src') { given.delete(this); this.srcObject = null }
+      return remove.call(this, name)
+    }
   }
 
   // Pages in HTML of the plugin: closed off from the player and the network, they only talk to their plugin.
@@ -325,7 +336,7 @@ const Own = (() => {
     view.title = b.note || b.name.slice(0, 30)
     view.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:"><style>:root{${colors};color-scheme:${document.documentElement.style.getPropertyValue('color-scheme') || 'dark'}}body{margin:0;font:14px ${document.documentElement.style.getPropertyValue('--font') || 'sans-serif'};color:var(--text-primary);background:transparent}</style><script>try{(${mediaSources})()}catch(e){}${lxSink.by ? lxSoundScript() : ''}${b.name.includes('data-lx-hevc') ? lxVideoHost(view) : ''}window.lx={send:v=>parent.postMessage({lx:v},'*'),on:f=>addEventListener('message',e=>f(e.data))}</` + `script>` + b.name
     view.act = b.act
-    if (lxSink.by) { view.unheard = lxSoundHost(view, () => lxSink.lose()) }
+    if (lxSink.by) { view.unheard = lxSoundHost(view, () => lxSink.lose()); sounding.add(view) }
     view.windowVideo = !!(videoWindow && navigator.userActivation && b.name.includes('data-lx-window-fullscreen'))
     view.onload = () => {
       view.ready = true

@@ -141,6 +141,12 @@ pub fn play(from: u64, rate: u32, bytes: &[u8]) -> Result<()> {
     };
     let sample = |b: &[u8]| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.;
     let mut q = open(&queue);
+    if q.gone {
+        // Its device went away a moment ago, and nobody takes anything from here any more.
+        drop(q);
+        ROOMS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, _, q)| !Arc::ptr_eq(q, &queue));
+        return play(from, rate, bytes);
+    }
     q.heard = Instant::now();
     q.frames.extend(bytes.chunks_exact(4).map(|b| [sample(b), sample(&b[2..])]));
     Ok(())

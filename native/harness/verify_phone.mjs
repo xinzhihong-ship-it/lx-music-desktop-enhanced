@@ -235,6 +235,23 @@ try {
       return { told, sent: sent > 0, ...state }`)
     assert.deepEqual(await heard(false), { told: 0, sent: true, taken: false, plays: true })
     assert.deepEqual(await heard(true), { told: 1, sent: false, taken: false, plays: true })
+    // What was taken once goes on sounding when the usual device is chosen again, also after a pause.
+    const again = await run(`const said = [], made = [], Real = AudioContext; window.AudioContext = function (...a) { const c = new Real(...a); made.push(c); return c }; window.AudioContext.prototype = Real.prototype
+      const route = lxSoundFrame({ say: () => said.push(1) }); window.AudioContext = Real
+      const n = 16000, b = new DataView(new ArrayBuffer(44 + n)), w = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0))); w(0, 'RIFF'); b.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 8000, true); b.setUint32(28, 16000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, 'data'); b.setUint32(40, n, true)
+      const a = new Audio(URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' }))), wait = ms => new Promise(r => setTimeout(r, ms)); a.loop = true
+      const go = async () => { route.starts(a); await a.play(); await wait(200); return made[0]?.state }, out = []
+      route.set('post'); out.push(await go()); a.pause(); await wait(1800); out.push(made[0]?.state); route.set(''); out.push(await go()); a.pause(); await wait(1800); out.push(made[0].state, made.length); made[0].close(); return out`)
+    assert.deepEqual(again, ['running', 'suspended', 'running', 'suspended', 1])
+    // A page may use many contexts one after the other: the place of a closed one is free again.
+    const many = await run(`const f = document.createElement('iframe'), s = '<' + 'script>', e = '</' + 'script>', use = lxSink.use, choose = lxSink.choose, sink = AudioContext.prototype.setSinkId; f.sandbox = 'allow-scripts'; let lost = 0, most = 0, open = new Set(), begun = 0, id = ''
+      const Real = AudioContext; window.AudioContext = function (o) { const c = new Real(o); begun++; open.add(c); most = Math.max(most, open.size); c.addEventListener('statechange', () => c.state === 'closed' && open.delete(c)); return c }; Real.prototype.setSinkId = async () => {}
+      Object.defineProperty(lxSink, 'id', { get: () => 'x', configurable: true }); lxSink.use = f => { f('x'); return () => {} }
+      f.srcdoc = s + lxSoundScript() + e + s + '(' + (async () => { for (let i = 0; i < 12; i++) { const c = new AudioContext(), o = c.createOscillator(); o.connect(c.destination); o.start(); await new Promise(r => setTimeout(r, i % 3 ? 400 : 5)); await c.close(); await new Promise(r => setTimeout(r, 60)) } parent.postMessage('through', '*') }) + ')()' + e
+      const done = new Promise(r => addEventListener('message', m => m.source === f.contentWindow && m.data === 'through' && r())), end = lxSoundHost(f, () => lost++)
+      f.style.cssText = 'position:fixed;left:0;top:0;z-index:99'; document.body.append(f); await Promise.race([done, new Promise(r => setTimeout(r, 12000))]); await new Promise(r => setTimeout(r, 300))
+      const out = { lost, enough: begun > 7, open: open.size, few: most < 5 }; end(); f.remove(); window.AudioContext = Real; Real.prototype.setSinkId = sink; lxSink.use = use; delete lxSink.id; return out`)
+    assert.deepEqual(many, { lost: 0, enough: true, open: 0, few: true })
     await open('', 1300, 800, 'windows')
     assert.equal(await run(`return html0.classList.contains('on-phone')||html0.classList.contains('car')`), false)
     // The browser of a car that says nothing about itself.
