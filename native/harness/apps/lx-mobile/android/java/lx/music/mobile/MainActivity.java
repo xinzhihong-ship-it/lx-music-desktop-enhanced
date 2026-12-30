@@ -463,11 +463,18 @@ public final class MainActivity extends Activity implements Core.Listener {
         }
     }
 
+    private static final String NOT_ALLOWED = "还没有允许 LX Music 安装应用。可以重试，或者保存安装包再从文件管理器里安装";
+
     /** The package the player fetched and checked. The system asks the user, and only takes one with the same signature. */
     private void install() {
         if (!getPackageManager().canRequestPackageInstalls()) {
-            toast(Core.words("请允许 LX Music 安装应用，返回后会接着安装")[0]);
-            open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())), INSTALL, "install");
+            try {
+                startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())), INSTALL);
+                toast(Core.words("请允许 LX Music 安装应用，返回后会接着安装")[0]);
+            } catch (RuntimeException e) {
+                Log.w(Core.TAG, "install", e);
+                Installed.say(this, NOT_ALLOWED);
+            }
             return;
         }
         android.content.Context app = getApplicationContext();
@@ -480,7 +487,7 @@ public final class MainActivity extends Activity implements Core.Listener {
             startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(Package.at(this), "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
         } catch (RuntimeException e) {
             Log.w(Core.TAG, "installer", e);
-            Installed.say("系统安装器打不开。可以保存安装包，再从文件管理器里安装");
+            Installed.say(this, "系统安装器打不开。可以保存安装包，再从文件管理器里安装");
         }
     }
 
@@ -530,6 +537,10 @@ public final class MainActivity extends Activity implements Core.Listener {
                     need.add(Manifest.permission.READ_EXTERNAL_STORAGE);
                     if (Build.VERSION.SDK_INT <= 29) need.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
                 }
+                break;
+            case "package":
+                // Newer systems let every app put files of its own there.
+                if (Build.VERSION.SDK_INT < 29) need.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
                 break;
             case "all-files":
                 if (allFiles()) break;
@@ -590,7 +601,7 @@ public final class MainActivity extends Activity implements Core.Listener {
         if (number == ALL_FILES) answer("all-files", allFiles());
         if (number == INSTALL) {
             if (getPackageManager().canRequestPackageInstalls()) install();
-            else Installed.say("还没有允许 LX Music 安装应用。可以重试，或者保存安装包再从文件管理器里安装");
+            else Installed.say(this, NOT_ALLOWED);
         }
         if (number == OVERLAY) answer("overlay", Settings.canDrawOverlays(this));
         if (number != FILES || chosen == null) return;

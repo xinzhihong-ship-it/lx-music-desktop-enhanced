@@ -73,6 +73,7 @@ final class Core {
                 if (got.startsWith("!")) trouble = got.substring(1);
                 else url = got;
                 offerFolders(app);
+                Installed.tell(app);
             }
             if (then != null) main.post(then);
         });

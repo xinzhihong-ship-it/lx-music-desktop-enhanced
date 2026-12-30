@@ -92,6 +92,8 @@ try {
     assert.deepEqual(await run(`return [...document.querySelectorAll('#jobs .job .btn')].map(b=>b.textContent)`), ['以后再说', '保存安装包', '用系统安装器打开', '重试'])
     assert.ok(await run(`const r=document.querySelector('#jobs .job'); return r.scrollWidth<=r.clientWidth+1&&r.getBoundingClientRect().right<=innerWidth`), 'the buttons have room')
     await run(`asked.length=0; document.querySelectorAll('#jobs .job .btn')[2].click(); document.querySelectorAll('#jobs .job .btn')[3].click()`); assert.deepEqual(await run(`return asked.filter(a=>/update/.test(a))`), ['open-update', 'install-update'])
+    await run(`asked.length=0; document.querySelectorAll('#jobs .job .btn')[1].click()`); assert.deepEqual(await run(`return asked.filter(a=>/need|update/.test(a))`), ['need-package'], 'not the right to read music')
+    await run(`phoneSays('package',true)`); await sleep(50); assert.deepEqual(await run(`return asked.filter(a=>/update/.test(a))`), ['save-update'])
     await run(`snap.update.note=''; drawJobs([{id:'player-ready',title:'x',detail:'y',percent:0,state:'ask'}])`); assert.deepEqual(await run(`return [...document.querySelectorAll('#jobs .job .btn')].map(b=>b.textContent)`), ['以后再说', '安装'])
     await run('drawJobs([])')
     console.log('installing ok')

@@ -187,10 +187,12 @@ async function atHome() {
     await ok(lists('queue', { track_ids: [first, last] }))
     s = await ok(command('toggle-like', { track_id: last }))
     assert.deepEqual([s.home.tracks[20].liked, find(s, '我喜欢').count, find(s, '下一首播放').count], [true, 3, 2])
-    s = await ok(command('toggle-dislike', { track_id: s.home.tracks[25].id }))
-    assert.deepEqual(see(s), tried, 'the next one comes up for a hidden one'); assert.notEqual(s.home.tracks[25].id, last)
+    const hidden = s.home.tracks[25].id
+    s = await ok(command('toggle-dislike', { track_id: hidden }))
+    assert.deepEqual(see(s), tried, 'the next one comes up for a hidden one'); assert.ok(!s.home.tracks.some(t => t.id === hidden))
     await ok(command('play-all', { shuffle: false, list_id: 'native:favorites' }))
-    s = await until('the other list', s => s.playback.playing && s.playback.current_track.id === s.home.tracks.concat(s.tracks).find(t => t.id === s.playback.current_track.id)?.id)
+    s = await until('the other list', s => s.playback.playing && s.playback.list.id === 'native:favorites')
+    assert.deepEqual([s.playback.current_track.id, s.playback.list.len], [last, 3], 'the song liked last is the first')
     assert.equal(s.active_playlist_id, 'native:history')
     await fails(command('play-all', { list_id: 'chart:1' }), /不存在/)
     await tool('lx_play_queue', { op: 'play-all', list_id: 'native:default' })
@@ -209,11 +211,12 @@ async function atHome() {
     await command('play-track', { track_id: (await state()).tracks[0].id }); assert.equal((await state()).home.count, 36, 'own songs are in the library')
     await ok(lists('play', { list_id: 'native:history', track_id: (await state()).recent[0].id })); await sleep(1200)
   }, home, { LX_NULL_AUDIO: '1' })
-  await run(async({ state, command, ok }) => {
+  await run(async({ state, command, ok, fails }) => {
     let s = await state()
     assert.deepEqual([s.active_playlist_id, s.home.list_id, s.home.count, s.options.keep_tried], ['native:history', 'native:default', 36, true], 'the last song came from the recent ones')
     s = await ok(command('toggle-plugin', { plugin_id: 'library.native-sqlite' }))
     assert.deepEqual(see(await state()), ['', '', 0, 0])
+    await fails(command('play-all', { list_id: 'native:default' }), /曲库插件已停用/)
   }, home, { LX_NULL_AUDIO: '1' })
 }
 async function followed() {

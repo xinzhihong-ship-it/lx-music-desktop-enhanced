@@ -80,7 +80,7 @@ function phoneSays(what, ok) {
   // An older system knows one question for all files.
   for (const name of what === 'files' ? ['files', 'all-files'] : [what]) for (const done of asks[name]?.splice(0) || []) done(ok)
 }
-const REFUSED = { save: '没有存储权限，请在系统设置里允许', microphone: '没有麦克风权限，请在系统设置里允许', overlay: '没有悬浮窗权限，请在系统设置里允许', files: '没有读取音乐的权限，请在系统设置里允许', 'all-files': '没有读取文件的权限，请在系统设置里允许' }
+const REFUSED = { save: '没有存储权限，请在系统设置里允许', package: '没有存储权限，请在系统设置里允许', microphone: '没有麦克风权限，请在系统设置里允许', overlay: '没有悬浮窗权限，请在系统设置里允许', files: '没有读取音乐的权限，请在系统设置里允许', 'all-files': '没有读取文件的权限，请在系统设置里允许' }
 // Until Android 10 the folder for downloads and recordings is closed as well.
 const oldFiles = /Android ([5-9]|10)\b/.test(navigator.userAgent)
 /** The permissions that a command has no use without. */

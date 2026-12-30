@@ -174,7 +174,7 @@ const offerEnds = id => id === 'plugins' ? `<button class="btn" onclick="marketC
   : `<button class="btn" onclick="sendCmd(updateCmd('later'))">以后再说</button>${snap.update.kind !== 'android' ? '<button class="btn btn-accent" onclick="updateNow()">重启并更新</button>' : onPhone() && inApp ? installButtons() : ''}`
 // What the system did not install can be handed to it in another way.
 const phoneDoes = what => fetch('/api/window?do=' + what, { method: 'POST' })
-const installButtons = () => (snap.update.note ? `<button class="btn" onclick="phoneMay('save').then(ok=>ok&&phoneDoes('save-update'))">保存安装包</button><button class="btn" onclick="phoneDoes('open-update')">用系统安装器打开</button>` : '') + `<button class="btn btn-accent" onclick="phoneDoes('install-update')">${snap.update.note ? '重试' : '安装'}</button>`
+const installButtons = () => (snap.update.note ? `<button class="btn" onclick="phoneMay('package').then(ok=>ok&&phoneDoes('save-update'))">保存安装包</button><button class="btn" onclick="phoneDoes('open-update')">用系统安装器打开</button>` : '') + `<button class="btn btn-accent" onclick="phoneDoes('install-update')">${snap.update.note ? '重试' : '安装'}</button>`
 // The card with what is being downloaded and what is new, on every page.
 let jobsSmall = false, jobsRun = false
 function drawJobs(jobs = []) {
