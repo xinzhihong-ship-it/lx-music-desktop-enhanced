@@ -18,6 +18,8 @@ document.addEventListener('contextmenu', pressedAt, true)
 document.addEventListener('keydown', e => { if (['Enter', ' '].includes(e.key) && !e.target.closest?.('.menu, input, textarea')) pressedAt(e) }, true)
 
 const small = () => innerWidth <= 760
+// What the bars of the system cover at each side.
+const edges = () => { const s = getComputedStyle(document.documentElement); return ['top', 'right', 'bottom', 'left'].map(n => parseFloat(s.getPropertyValue('--safe-' + n)) || 0) }
 let menuOpen = null
 /**
  * A menu where the mouse is. Entries are [name, action or entries below it, checked, own icon]; null
@@ -51,23 +53,23 @@ function menu(title, items, { head, at = pressed, wide = 0, plain = false, kind 
   }
   const place = (pane, from) => {
     if (small()) return
-    const gap = 8, W = innerWidth, H = innerHeight
-    if (wide && !from) pane.style.minWidth = Math.min(wide, W - 2 * gap) + 'px'
+    const gap = 8, [T, R, B, L] = edges(), W = innerWidth - R, H = innerHeight - B
+    if (wide && !from) pane.style.minWidth = Math.min(wide, W - L - 2 * gap) + 'px'
     const w = pane.offsetWidth, h = pane.offsetHeight
-    let x, y, most = H - 2 * gap
+    let x, y, most = H - T - 2 * gap
     if (from) {
       const r = from.getBoundingClientRect(), p = from.closest('.menu-pane').getBoundingClientRect()
       x = p.right - 3 + w + gap <= W ? p.right - 3 : p.left - w + 3
       y = r.top - 6
     } else if (at.left !== undefined) {
       x = at.left + w + gap <= W ? at.left : at.right - w
-      const below = H - at.bottom - 6 - gap, above = at.top - 6 - gap
+      const below = H - at.bottom - 6 - gap, above = at.top - T - 6 - gap
       if (h <= below || below >= above) { y = at.bottom + 6; most = below } else { most = above; y = at.top - 6 - Math.min(h, above) }
     } else { x = at.x + 2 + w + gap <= W ? at.x + 2 : at.x - w - 2; y = at.y + 2 }
     pane.style.maxHeight = most + 'px'
     const tall = Math.min(h, most)
-    pane.style.left = Math.max(gap, Math.min(x, W - w - gap)) + 'px'
-    pane.style.top = Math.max(gap, Math.min(y, H - tall - gap)) + 'px'
+    pane.style.left = Math.max(L + gap, Math.min(x, W - w - gap)) + 'px'
+    pane.style.top = Math.max(T + gap, Math.min(y, H - tall - gap)) + 'px'
     const r = from ? from.getBoundingClientRect() : at, ox = (r.left ?? r.x) - parseFloat(pane.style.left), oy = (r.top ?? r.y) - parseFloat(pane.style.top)
     pane.style.transformOrigin = `${Math.max(0, Math.min(w, ox))}px ${Math.max(0, Math.min(tall, oy))}px`
   }

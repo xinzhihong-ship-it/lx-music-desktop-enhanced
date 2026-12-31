@@ -114,6 +114,7 @@ const lxFilm = (box, api) => {
       seek(to) { now().currentTime = to },
       sound() { dress(now()) },
       output(id) { sink = id; videos.forEach(v => { if (!v.paused && v.readyState > 2) moved.add(v); else dress(v); place(v) }) },
+      local: () => now().src.startsWith(location.origin),
       tap() { for (const v of videos) if (!v.paused && v.src) hand(v) },
       close() { drop(0); drop(1) },
       state() {
@@ -541,7 +542,9 @@ const lxFilm = (box, api) => {
       route = route || lxSoundFrame({ say: what => { if (what && what.pcm) post(what) } })
       if (!route) { routed = false; return api.lost() }
       route.set('post')
-      if (engine === web && opened && !error) open(state.position || wantedAt, true)
+      // One that comes from the page's own address already goes on without a stop.
+      const source = sourceOf(items[index])
+      if (engine === web && opened && !error && source && !web.local() && addressOf(source) !== source.url) open(state.position || wantedAt, true)
       web.tap()
     },
     /** The shell lets it begin without a click. */

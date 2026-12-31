@@ -27,7 +27,7 @@ impl Mpv {
             return Ok("这台电脑已经有 MPV 了".into());
         }
         if install::size().is_none() {
-            return Err(dto().offer);
+            return Err(dto(&install::state()).offer);
         }
         install::start(|url| lx_contract::Lines::of(options).to(url, "").into_iter().map(|w| w.1).collect()).map_err(|e| e.to_string())?;
         self.then = then.or(self.then.take());
@@ -47,11 +47,13 @@ impl Mpv {
     }
 }
 
-pub(super) fn dto() -> MpvDto {
+/// How the fetching stands. Read once for each picture, so that the card and the settings tell the same.
+pub(super) use install::state as now;
+
+pub(super) fn dto(now: &install::State) -> MpvDto {
     if installed() {
         return MpvDto { found: true, ..Default::default() };
     }
-    let now = install::state();
     let note = match now.stage {
         _ if !now.running => now.error.clone(),
         install::Stage::Fetching => format!("{}% · {}", now.percent, jobs::progress(now.done, now.total, now.speed)),
@@ -77,9 +79,8 @@ pub(super) fn dto() -> MpvDto {
 }
 
 /// What the card on every page shows.
-pub(super) fn jobs(songs: &[DownloadTaskDto]) -> Vec<JobDto> {
+pub(super) fn jobs(now: &install::State, songs: &[DownloadTaskDto]) -> Vec<JobDto> {
     let mut all = vec![];
-    let now = install::state();
     let mpv = |title: &str, detail: String, state: &str| JobDto { id: "mpv".into(), title: title.into(), detail, percent: now.percent, state: state.into() };
     if now.running {
         all.push(match now.stage {
@@ -107,8 +108,8 @@ pub(super) fn jobs(songs: &[DownloadTaskDto]) -> Vec<JobDto> {
 #[test]
 fn songs_on_their_way_are_one_job() {
     let song = |state: &str, percent, speed| DownloadTaskDto { id: 1, title: "歌".into(), artist: String::new(), state: state.into(), progress_pct: percent, note: String::new(), speed, quality: String::new(), path: String::new() };
-    assert!(jobs(&[song("done", 100, 0), song("paused", 20, 0), song("failed", 0, 0)]).is_empty());
-    let all = jobs(&[song("running", 40, 1_500_000), song("running", 60, 1_000_000), song("queued", 0, 0), song("done", 100, 0)]);
+    assert!(jobs(&now(), &[song("done", 100, 0), song("paused", 20, 0), song("failed", 0, 0)]).is_empty());
+    let all = jobs(&now(), &[song("running", 40, 1_500_000), song("running", 60, 1_000_000), song("queued", 0, 0), song("done", 100, 0)]);
     assert_eq!(all.len(), 1);
     assert_eq!((all[0].title.as_str(), all[0].percent, all[0].detail.as_str()), ("正在下载 3 首歌", 50, "歌 · 2.5 MB/s"));
 }

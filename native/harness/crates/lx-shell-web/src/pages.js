@@ -1037,9 +1037,9 @@ function drawKey() {
   if (box.querySelector('input:active')) return
   const body = keyPanel(snap.song_key, '<button class="btn" onclick="showKey(false)">完成</button>')
   if (box.body !== body) { const top = box.scrollTop; box.body = body; box.innerHTML = body; box.scrollTop = top }
-  const r = from.getBoundingClientRect(), gap = 10, below = innerHeight - r.bottom - 2 * gap, above = r.top - 2 * gap, up = below < Math.min(box.scrollHeight, 420) && above > below
+  const r = from.getBoundingClientRect(), gap = 10, [T, R, B, L] = edges(), below = innerHeight - B - r.bottom - 2 * gap, above = r.top - T - 2 * gap, up = below < Math.min(box.scrollHeight, 420) && above > below
   box.style.maxHeight = (up ? above : below) + 'px'
-  box.style.left = Math.max(gap, Math.min((r.left + r.right - box.offsetWidth) / 2, innerWidth - box.offsetWidth - gap)) + 'px'
+  box.style.left = Math.max(L + gap, Math.min((r.left + r.right - box.offsetWidth) / 2, innerWidth - R - box.offsetWidth - gap)) + 'px'
   box.style.top = up ? 'auto' : r.bottom + gap + 'px'
   box.style.bottom = up ? innerHeight - r.top + gap + 'px' : 'auto'
 }

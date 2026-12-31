@@ -2379,6 +2379,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 .map(|d| d.as_secs() as u32)
         });
 
+        let fetching = mpv::now();
         RuntimeProjection {
             playlists: self.playlists(gate),
             recent: self.recent(gate),
@@ -2410,7 +2411,7 @@ impl CapabilityRuntime for OfficialRuntime {
             playback_modes,
             audio_devices: self.audio_devices.clone(),
             lyrics_lines: self.lyrics_lines.clone(),
-            jobs: mpv::jobs(&downloads),
+            jobs: mpv::jobs(&fetching, &downloads),
             downloads,
             downloads_dir,
             lists: lx_contract::ListsDto { add_first: self.add_first },
@@ -2426,7 +2427,7 @@ impl CapabilityRuntime for OfficialRuntime {
             song_key: self.song_key.dto(gate),
             update: self.update.dto(gate),
             record: self.record.dto(gate),
-            mpv: mpv::dto(),
+            mpv: mpv::dto(&fetching),
             sing: self.sing.dto(gate),
             scripts: self.scripts.dto(),
             ui: self.scripts.ui(),

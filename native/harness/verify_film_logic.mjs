@@ -178,6 +178,21 @@ await Promise.all([
 ])
 console.log('film.js decides right')
 
+// Another output device: the video is opened again only where the sound could not be taken from what plays.
+{
+  const v = [mk(), mk()], opened = [], told = [], sound = []; let lost = 0
+  for (const x of v) { let src = ''; Object.assign(x, { readyState: 4, videoWidth: 1920, videoHeight: 1080, currentTime: 42, duration: 900, paused: true, buffered: { length: 0 }, pause() { x.paused = true }, play: async () => { x.paused = false }, removeAttribute() { src = '' } }); Object.defineProperty(x, 'src', { get: () => src, set: u => { src = u; opened.push(u); setTimeout(() => (x.l.loadeddata || []).forEach(f => f()), 20) } }) }
+  globalThis.location = { origin: 'http://me' }; globalThis.lxSoundPost = () => () => {}; globalThis.lxSoundFrame = () => ({ set: to => told.push(to), starts: x => sound.push(x.src) })
+  const box = mk(); box.q['.film-note'] = Object.assign(mk(), { children: [mk(), mk(), mk(), mk()] }); box.q['.film-pic'] = Object.assign(mk(), { querySelectorAll: () => v })
+  const film = lxFilm(box, { send() {}, quiet() {}, own: u => 'http://me/own?' + u, lost: () => lost++ }), first = () => opened.filter(u => u.includes('/0.mp4')).length
+  film.update({ items: items('a') }); await sleep(600); assert.equal(first(), 1); assert.match(opened[0], /^https:/)
+  film.output('player'); await sleep(400); assert.equal(first(), 2); assert.match(opened.filter(u => u.includes('/0.mp4'))[1], /^http:\/\/me\/own\?.*#t=42/)
+  film.output(''); await sleep(300); sound.length = 0; film.output('player'); await sleep(300)
+  assert.equal(first(), 2, 'it plays on without a stop'); assert.deepEqual(told, ['post', '', 'post']); assert.ok(sound.length > 0 && sound.every(u => u.startsWith('http://me/'))); assert.equal(lost, 0)
+  film.close()
+  console.log('another device does not stop the video')
+}
+
 // The example of a video engine: a new program is told the device again, and one that is not there is said.
 {
   const programs = [], told = []; let engine

@@ -91,13 +91,15 @@ try {
     console.log('home ok')
 
     // What the system did not install can be handed to it in another way.
-    await run(`setPage('home'); snap.system='android'; Object.assign(snap.update,{state:'ready',kind:'android',note:'拦下了',title:'预览版 900'}); drawJobs([{id:'player-ready',title:'预览版 900 还没有装上',detail:'拦下了',percent:0,state:'ask'}])`)
-    assert.deepEqual(await run(`return [...document.querySelectorAll('#jobs .job .btn')].map(b=>b.textContent)`), ['以后再说', '保存安装包', '用系统安装器打开', '重试'])
-    assert.ok(await run(`const r=document.querySelector('#jobs .job'); return r.scrollWidth<=r.clientWidth+1&&r.getBoundingClientRect().right<=innerWidth`), 'the buttons have room')
-    await run(`asked.length=0; document.querySelectorAll('#jobs .job .btn')[2].click(); document.querySelectorAll('#jobs .job .btn')[3].click()`); assert.deepEqual(await run(`return asked.filter(a=>/update/.test(a))`), ['open-update', 'install-update'])
-    await run(`asked.length=0; document.querySelectorAll('#jobs .job .btn')[1].click()`); assert.deepEqual(await run(`return asked.filter(a=>/need|update/.test(a))`), ['need-package'], 'not the right to read music')
+    // Set up again in each step: what the program really tells comes in between.
+    const stuck = note => `snap.system='android'; Object.assign(snap.update,{state:'ready',kind:'android',note:'${note}',title:'预览版 900'}); drawJobs([{id:'player-ready',title:'预览版 900 还没有装上',detail:'${note}',percent:0,state:'ask'}]);`
+    await run(`setPage('home')`)
+    assert.deepEqual(await run(`${stuck('拦下了')} return [...document.querySelectorAll('#jobs .job .btn')].map(b=>b.textContent)`), ['以后再说', '保存安装包', '用系统安装器打开', '重试'])
+    assert.ok(await run(`${stuck('拦下了')} const r=document.querySelector('#jobs .job'); return r.scrollWidth<=r.clientWidth+1&&r.getBoundingClientRect().right<=innerWidth`), 'the buttons have room')
+    await run(`${stuck('拦下了')} asked.length=0; document.querySelectorAll('#jobs .job .btn')[2].click(); document.querySelectorAll('#jobs .job .btn')[3].click()`); assert.deepEqual(await run(`return asked.filter(a=>/update/.test(a))`), ['open-update', 'install-update'])
+    await run(`${stuck('拦下了')} asked.length=0; document.querySelectorAll('#jobs .job .btn')[1].click()`); assert.deepEqual(await run(`return asked.filter(a=>/need|update/.test(a))`), ['need-package'], 'not the right to read music')
     await run(`phoneSays('package',true)`); await sleep(50); assert.deepEqual(await run(`return asked.filter(a=>/update/.test(a))`), ['save-update'])
-    await run(`snap.update.note=''; drawJobs([{id:'player-ready',title:'x',detail:'y',percent:0,state:'ask'}])`); assert.deepEqual(await run(`return [...document.querySelectorAll('#jobs .job .btn')].map(b=>b.textContent)`), ['以后再说', '安装'])
+    assert.deepEqual(await run(`${stuck('')} return [...document.querySelectorAll('#jobs .job .btn')].map(b=>b.textContent)`), ['以后再说', '安装'])
     await run('drawJobs([])')
     console.log('installing ok')
 
@@ -210,6 +212,14 @@ try {
         const out = { top: box.getBoundingClientRect().top, low: Math.max(...all.map(r => r.bottom)), least: Math.min(...all.map(r => r.height)) }; box.close(); html0.style.removeProperty('--keys'); return out`)
       assert.ok(end.top >= 0 && end.low <= 390 - keys && end.least > 28, keys + ' ' + JSON.stringify(end))
     }
+    // On a small screen of a car the bars of the system lie over the page: a menu ends before them.
+    await open('Mozilla/5.0 (Linux; Android 8.1.0) LXMusicApp/0.1.0', 1024, 600, 'android', '/?car')
+    for (const at of [{ left: 600, right: 640, top: 290, bottom: 310 }, { left: 600, right: 640, top: 480, bottom: 510 }, { x: 1000, y: 540 }]) {
+      const r = await run(`['24', '0', '48', '0'].forEach((v, i) => html0.style.setProperty('--safe-' + ['top', 'right', 'bottom', 'left'][i], v + 'px')); menu('x', Array.from({ length: 14 }, (_, i) => ['第 ' + i, () => {}]), { at: ${JSON.stringify(at)} })
+        const box = [...document.querySelectorAll('.menu')].pop(), r = box.querySelector('.menu-pane').getBoundingClientRect(); box.close(); return [r.top, r.bottom, r.height]`)
+      assert.ok(r[0] >= 24 && r[1] <= 552 && r[2] > 150, JSON.stringify([at, r]))
+    }
+    await run('sessionStorage.clear()')
     // The window of the app on a computer plays the sound of videos through the player, a phone does not.
     const by = () => run(`setPage('own:nobody/page'); await new Promise(r => setTimeout(r, 100)); return lxSink.by`)
     assert.equal(await by(), '')
