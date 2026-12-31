@@ -110,6 +110,76 @@ mod tests {
         k
     }
 
+    struct Looks;
+    impl PluginBundle for Looks {
+        fn manifests(&self) -> Vec<PluginManifest> {
+            let mut one = Two.manifests().swap_remove(0);
+            (one.group, one.config) = (PluginGroup::Layout, serde_json::to_value(LayoutTokens::default()).unwrap());
+            let layouts = [COVERS, "layout.apple-music", "layout.classic-bottom"].map(|id| PluginManifest { id: id.into(), name: id.into(), ..one.clone() });
+            layouts.into_iter().chain(Two.manifests().into_iter().take(1)).collect()
+        }
+    }
+    /// A player from before the look with covers that could not be given it yet.
+    fn older(name: &str, files: &[(&str, serde_json::Value)]) -> (PathBuf, impl Fn() -> Kernel) {
+        let dir = std::env::temp_dir().join(format!("lx-look-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("overrides")).unwrap();
+        for (path, what) in files {
+            std::fs::write(dir.join(path), what.to_string()).unwrap();
+        }
+        let at = dir.clone();
+        (dir, move || {
+            let mut k = Kernel::new(at.clone());
+            k.mount_bundle(&Looks);
+            k.reload_user_plugins();
+            k.restore_choices();
+            k
+        })
+    }
+    #[test]
+    fn a_layout_that_is_chosen_stays_however_it_was_chosen() {
+        let ways: [(&str, fn(&mut Kernel)); 4] = [
+            ("activate", |k| { k.dispatch(KernelCommand::ActivatePlugin { plugin_id: "layout.classic-bottom".into() }).unwrap(); }),
+            ("toggle", |k| { k.dispatch(KernelCommand::TogglePlugin { plugin_id: "layout.classic-bottom".into() }).unwrap(); }),
+            ("back", |k| {
+                k.put_away("layout.classic-bottom");
+                k.dispatch(KernelCommand::ActivatePlugin { plugin_id: "layout.classic-bottom".into() }).unwrap();
+            }),
+            ("save", |k| { k.dispatch(KernelCommand::Layout { action: lx_contract::LayoutAction::Save { name: "我的".into() } }).unwrap(); }),
+        ];
+        for (name, choose) in ways {
+            let (dir, start) = older(name, &[]);
+            let mut k = start();
+            k.activate_plugin("layout.apple-music");
+            // As after a start on which the new look could not be written.
+            k.old_look = true;
+            choose(&mut k);
+            let chosen = k.active_layout_id();
+            assert_ne!(chosen, COVERS);
+            assert_eq!(start().active_layout_id(), chosen, "{name}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+    #[test]
+    fn a_layout_that_is_no_longer_the_usual_one_does_not_say_so() {
+        let named = |name: &str| {
+            let mut m = Looks.manifests().swap_remove(1);
+            m.name = name.into();
+            ("overrides/layout-apple-music.plugin.json", serde_json::to_value(m).unwrap())
+        };
+        for (file, shown) in [("layout.apple-music（默认）", "layout.apple-music"), ("我的（默认）", "我的（默认）"), ("我的", "我的")] {
+            let (dir, start) = older("name", &[named(file)]);
+            assert_eq!(start().records["layout.apple-music"].manifest.name, shown);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        // Only layouts were ever called so: another name with it is the user's.
+        let mut theme = Two.manifests().swap_remove(0);
+        theme.name += "（默认）";
+        let (dir, start) = older("theme", &[("overrides/theme-a.plugin.json", serde_json::to_value(theme).unwrap())]);
+        assert_eq!(start().records["theme.a"].manifest.name, "theme.a（默认）");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn an_official_plugin_goes_and_comes_back() {
         let dir = std::env::temp_dir().join(format!("lx-official-{}", std::process::id()));

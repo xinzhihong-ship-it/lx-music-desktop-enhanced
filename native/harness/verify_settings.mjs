@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -54,6 +54,27 @@ try {
     const seen = new Map()
     for (const [id, title, , sends] of shown) for (const s of sends) { assert.ok(!seen.has(s), `${name}: ${s} is under ${seen.get(s)} and ${title}`); seen.set(s, title) }
     console.log(name, shown.map(s => `${s[1]} ${s[4]}`).join(' · '))
+  }
+  // The button for the usual player on a Mac: what macOS answered, and what to do by hand when it refused.
+  await call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0 Safari/537.36' })
+  await call('Emulation.setDeviceMetricsOverride', { width: 1200, height: 850, deviceScaleFactor: 1, mobile: false })
+  await call('Page.navigate', { url: web }); await sleep(1200)
+  const answers = await run(`const real = snap, mac = { ...snap, system: 'macos', platform: 'macOS App' }, ask = window.fetch, out = []
+    for (const said of [{ ok: false, failed: true }, { ok: true }, { ok: false }]) {
+      const toast = document.getElementById('toast'); toast.textContent = ''
+      window.fetch = (url, how) => String(url).includes('do=default-player') ? Promise.resolve(new Response(JSON.stringify(said))) : ask(url, how)
+      snap = mac; await beDefault(); snap = mac
+      const row = [...new DOMParser().parseFromString(SETTINGS.general(snap), 'text/html').querySelectorAll('.s-row')].find(r => r.textContent.includes('默认播放器'))
+      out.push([row.textContent.includes('全部更改'), toast.textContent])
+    }
+    window.fetch = ask; snap = real; return out`)
+  assert.deepEqual(answers, [[true, ''], [false, '请在系统弹出的窗口里选择 LX Music'], [false, '已经是默认播放器']])
+  if (process.env.LX_SHOTS) for (const [language, width] of [['language.zh-cn', 1200], ['language.zh-tw', 1200], ['language.en-us', 1200], ['language.en-us', 700]]) {
+    await run(`await sendCmd({ cmd: 'activate-plugin', plugin_id: '${language}' })`)
+    await call('Emulation.setDeviceMetricsOverride', { width, height: 850, deviceScaleFactor: 1, mobile: false })
+    await call('Page.navigate', { url: web }); await sleep(1500)
+    await run(`load = async () => {}; snap = { ...snap, system: 'macos', platform: 'macOS App' }; notDefault = true; settingsTab = 'general'; setPage('settings')`); await sleep(500)
+    await writeFile(join(process.env.LX_SHOTS, `default-${language.slice(9)}-${width}.png`), Buffer.from((await call('Page.captureScreenshot')).result.data, 'base64'))
   }
   console.log('settings ok')
 } finally {

@@ -70,12 +70,26 @@ pub struct WebShellHandle {
     pub url: String,
 }
 
-type Window = Box<dyn Fn(&str) -> bool + Send + Sync>;
+/// What came of something the page asked of the window.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Done {
+    Yes,
+    /// There was nothing to do, or nobody to do it.
+    No,
+    /// The system refused.
+    Failed,
+}
+impl From<bool> for Done {
+    fn from(done: bool) -> Self {
+        if done { Done::Yes } else { Done::No }
+    }
+}
+type Window = Box<dyn Fn(&str) -> Done + Send + Sync>;
 static WINDOW: std::sync::OnceLock<Window> = std::sync::OnceLock::new();
 /// Lets a page on this computer bring the window of the player to the front, or do to it what a shortcut
 /// says (`min`, `toggle-hide`…). `act` says whether it could.
-pub fn window_does(act: impl Fn(&str) -> bool + Send + Sync + 'static) {
-    let _ = WINDOW.set(Box::new(act));
+pub fn window_does<T: Into<Done>>(act: impl Fn(&str) -> T + Send + Sync + 'static) {
+    let _ = WINDOW.set(Box::new(move |what| act(what).into()));
 }
 
 type Film = Box<dyn Fn(&serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync>;
@@ -488,8 +502,12 @@ fn handle_client(
         ("GET" | "POST", "/api/window") => {
             let window = WINDOW.get().filter(|_| stream.peer_addr().is_ok_and(|a| a.ip().to_canonical().is_loopback()));
             let what = extract_query_param(query, "do").unwrap_or_default();
-            let done = window.is_some_and(|act| method == "GET" || act(&what));
-            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", format!("{{\"ok\":{done}}}").as_bytes())
+            let done = window.map_or(Done::No, |act| if method == "GET" { Done::Yes } else { act(&what) });
+            let mut said = serde_json::json!({ "ok": done == Done::Yes });
+            if done == Done::Failed {
+                said["failed"] = true.into();
+            }
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", said.to_string().as_bytes())
         }
         ("POST", "/api/command") => {
             let parsed = serde_json::from_slice::<KernelCommand>(&body);
