@@ -67,6 +67,15 @@ pub(super) fn get(source: &str, side: i32) -> Option<Arc<Artwork>> {
     None
 }
 
+/// The picture behind `source` in a size that is there already.
+pub(super) fn any(source: &str) -> Option<Arc<Artwork>> {
+    let store = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    store.entries.iter().find_map(|(key, entry)| match entry {
+        Entry::Ready(art, _) if key.0 == source => Some(art.clone()),
+        _ => None,
+    })
+}
+
 fn work() {
     loop {
         let (key, tries) = {

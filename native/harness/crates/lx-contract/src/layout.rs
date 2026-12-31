@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 /// the first page from top to bottom, and what is put away.
 pub const LAYOUT_ZONES: [&str; 8] = ["left", "center", "right", "quick-left", "quick-right", "side", "home", "hidden"];
 /// Every part that can be moved, its name and where it usually stands. Those of the first page stay there.
-pub const LAYOUT_PARTS: [(&str, &str, &str); 16] = [
+pub const LAYOUT_PARTS: [(&str, &str, &str); 17] = [
     ("controls", "播放控制", "left"),
     ("mode", "播放模式", "left"),
     ("speed", "播放速度", "left"),
@@ -24,7 +24,10 @@ pub const LAYOUT_PARTS: [(&str, &str, &str); 16] = [
     ("recent", "最近播放", "home"),
     ("charts", "排行榜", "home"),
     ("songs", "歌曲", "home"),
+    ("lists", "我的歌单", "home"),
 ];
+/// Parts that came later. Layouts from before do not name them, and stay as they were.
+const LATER: [&str; 1] = ["lists"];
 fn usual(part: &str) -> Option<&'static str> {
     LAYOUT_PARTS.iter().find(|p| p.0 == part).map(|p| p.2)
 }
@@ -86,6 +89,7 @@ impl LayoutTokens {
         }
         for (part, _, zone) in LAYOUT_PARTS {
             if !seen.iter().any(|p| p == part) {
+                let zone = if LATER.contains(&part) { "hidden" } else { zone };
                 slots.get_mut(zone).expect("a zone").push(part.into());
             }
         }
@@ -122,6 +126,32 @@ impl LayoutTokens {
         self.settle();
         Ok(())
     }
+    /// This layout in the look with covers: what the user set stays, the quick bar moves into the playback bar.
+    pub fn with_covers(mut self) -> Self {
+        self.settle();
+        (self.cover_tint, self.icons, self.list_header, self.list_covers) = (60, "quiet".into(), "cover".into(), true);
+        for zone in ["quick-left", "quick-right"] {
+            for part in self.zone(zone).to_vec() {
+                match part.as_str() {
+                    "sound" | "mcp" => self.put(&part, "hidden", None),
+                    _ => {
+                        let at = self.zone("right").iter().position(|p| p == "volume");
+                        self.put(&part, "right", at);
+                    }
+                }
+            }
+        }
+        self.show_audio_bar = true;
+        let home = self.zone("home");
+        if home == ["recent", "charts", "songs"] {
+            self.slots.insert("home".into(), ["charts", "lists", "recent", "songs"].map(String::from).to_vec());
+        } else if !home.iter().any(|p| p == "lists") {
+            let at = home.iter().position(|p| p == "charts").map_or(0, |at| at + 1);
+            self.put("lists", "home", Some(at));
+        }
+        self.settle();
+        self
+    }
     /// Takes over the fields of `change`. What makes no sense is an error, sizes are kept within bounds.
     pub fn with(&self, change: &serde_json::Value) -> Result<Self, String> {
         let change = change.as_object().ok_or("布局应为 JSON 对象")?;
@@ -135,6 +165,17 @@ impl LayoutTokens {
         new.sidebar_width = new.sidebar_width.clamp(180, 320);
         new.row_height = new.row_height.clamp(38, 68);
         new.lists_shift = new.lists_shift.clamp(-900, 2000);
+        new.cover_tint = new.cover_tint.min(100);
+        new.row_parts = crate::ROW_PARTS.iter().map(|p| p.0.to_string()).filter(|p| new.row_parts.contains(p)).collect();
+        if !["plain", "cover"].contains(&new.list_header.as_str()) {
+            return Err("歌单顶部只能是 plain 或 cover".into());
+        }
+        if !["", "quiet"].contains(&new.icons.as_str()) && !crate::appearance::is_hex(&new.icons) {
+            return Err("图标颜色只能留空、写 quiet 或写成 #RRGGBB".into());
+        }
+        if [&new.lyric_back, &new.lyric_ink].iter().any(|c| !c.is_empty() && !crate::appearance::is_hex(c)) {
+            return Err("歌词页的颜色只能留空或写成 #RRGGBB".into());
+        }
         if !["left", "right"].contains(&new.sidebar_position.as_str()) || !["top", "bottom"].contains(&new.transport_position.as_str()) {
             return Err("侧边栏只能在左侧或右侧，播放栏只能在顶部或底部".into());
         }
@@ -201,6 +242,25 @@ mod tests {
         assert_eq!(count(&l), LAYOUT_PARTS.len());
     }
     #[test]
+    fn older_layouts_get_the_look_with_covers() {
+        // As it was, nothing changes by itself.
+        assert!(!new().shows("lists") && new().cover_tint == 0 && new().row_parts.len() == 4);
+        let l = new().with_covers();
+        assert_eq!(l.zone("home"), ["charts", "lists", "recent", "songs"]);
+        assert_eq!(l.zone("right"), ["quality", "lyrics", "sleep", "output", "volume", "queue", "layout"]);
+        assert_eq!((l.zone("hidden"), l.zone("quick-left").len() + l.zone("quick-right").len(), count(&l)), (&["sound", "mcp"].map(String::from)[..], 0, LAYOUT_PARTS.len()));
+        // What the user moved stays there.
+        let mut own = new();
+        own.sidebar_width = 260;
+        own.put_part("sleep", "side", None, [0.; 2]).unwrap();
+        own.put_part("volume", "free", None, [0.5; 2]).unwrap();
+        own.put_part("songs", "home", Some(0), [0.; 2]).unwrap();
+        own.put_part("charts", "hidden", None, [0.; 2]).unwrap();
+        let l = own.with_covers();
+        assert_eq!((l.zone("side"), l.zone("home"), l.sidebar_width), (&["sleep".to_string()][..], &["lists", "songs", "recent"].map(String::from)[..], 260));
+        assert!(l.free.contains_key("volume") && !l.shows("charts") && l.zone("right").ends_with(&["output".to_string()]));
+    }
+    #[test]
     fn changes_are_checked() {
         let l = new();
         let set = |v| l.with(&v);
@@ -208,9 +268,15 @@ mod tests {
         assert_eq!((l.lists_shift, set(json!({ "lists_shift": -40 })).unwrap().lists_shift, set(json!({ "lists_shift": 90000 })).unwrap().lists_shift), (0, -40, 2000));
         let wide = set(json!({ "sidebar_width": 900, "sidebar_position": "right" })).unwrap();
         assert_eq!((wide.sidebar_width, wide.sidebar_position.as_str(), wide.row_height), (320, "right", l.row_height));
+        let look = set(json!({ "cover_tint": 900, "icons": "#80A0FF", "row_parts": ["time", "what", "album"] })).unwrap();
+        assert_eq!((look.cover_tint, look.icons.as_str(), look.row_parts), (100, "#80A0FF", vec!["album".to_string(), "time".into()]));
+        let words = set(json!({ "lyric_back": "#F4EFE6", "lyric_ink": "" })).unwrap();
+        assert_eq!((words.lyric_back.as_str(), words.lyric_ink.as_str(), new().lyric_back.as_str()), ("#F4EFE6", "", ""));
+        assert!(set(json!({ "lyric_back": "white" })).is_err() && set(json!({ "lyric_ink": "#12" })).is_err());
+        assert!(set(json!({ "icons": "red;" })).is_err() && set(json!({ "list_header": "huge" })).is_err());
         assert!(set(json!({ "sidebar_position": "up" })).is_err() && set(json!([])).is_err() && set(json!({ "slots": 5 })).is_err());
         let hidden = set(json!({ "show_charts_shelf": false })).unwrap();
-        assert_eq!(hidden.zone("hidden"), ["charts"]);
+        assert_eq!(hidden.zone("hidden"), ["lists", "charts"]);
         assert_eq!(hidden.with(&json!({ "show_charts_shelf": true })).unwrap().zone("home"), ["recent", "charts", "songs"]);
         assert_eq!(hidden.with(&json!({ "slots": { "home": ["charts", "songs", "recent"] } })).unwrap().zone("home"), ["charts", "songs", "recent"]);
         let nav = set(json!({ "sidebar_items": [{ "id": "charts", "label": " " }, { "id": "charts", "label": "x" }, { "id": "bogus", "label": "x" }] })).unwrap();

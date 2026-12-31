@@ -1,8 +1,8 @@
 // Where every part of the page stands, moving the parts with the pointer, and the list that plays.
 // Places and rules are those of lx-contract/src/layout.rs; the program answers with the layout it kept.
-const PART_NAMES = { controls: '播放控制', mode: '播放模式', speed: '播放速度', now: '正在播放', quality: '音质', lyrics: '桌面歌词', volume: '音量', queue: '播放列表', layout: '布局', sound: '音效', sleep: '定时停止', output: '播放位置', mcp: 'MCP', recent: '最近播放', charts: '排行榜', songs: '歌曲' }
+const PART_NAMES = { controls: '播放控制', mode: '播放模式', speed: '播放速度', now: '正在播放', quality: '音质', lyrics: '桌面歌词', volume: '音量', queue: '播放列表', layout: '布局', sound: '音效', sleep: '定时停止', output: '播放位置', mcp: 'MCP', recent: '最近播放', charts: '排行榜', songs: '歌曲', lists: '我的歌单' }
 const ZONE_NAMES = { left: '播放栏左侧', center: '播放栏中间', right: '播放栏右侧', 'quick-left': '快捷栏左侧', 'quick-right': '快捷栏右侧', side: '侧边栏底部', hidden: '收起来' }
-const HOME_PARTS = ['recent', 'charts', 'songs']
+const HOME_PARTS = ['recent', 'charts', 'songs', 'lists']
 const arrangeCmd = (op, args = {}) => ({ cmd: 'layout', action: { op, ...args } })
 const desk = { on: false, drag: null, before: [], from: 'home', more: false }
 const zoneOf = name => document.querySelector(`.zone[data-zone="${name}"]`)
@@ -74,8 +74,8 @@ function deskBar() {
 }
 /** Sends a change and keeps what was before it, so that it can be taken back. */
 async function deskSend(cmd) {
-  const { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, lists_shift, font_size, font_weight, row_height, density } = snap.layout
-  const before = { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, lists_shift, font_size, font_weight, row_height, density }
+  const { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, lists_shift, font_size, font_weight, row_height, density, cover_tint, icons, list_header, list_covers, row_parts, lyric_back, lyric_ink } = snap.layout
+  const before = { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, lists_shift, font_size, font_weight, row_height, density, cover_tint, icons, list_header, list_covers, row_parts, lyric_back, lyric_ink }
   const done = await sendCmd(cmd)
   if (done.ok) desk.before = [...desk.before.slice(-29), before]
   deskBar(); render()
@@ -96,11 +96,11 @@ function deskPresets() {
     ['当前预设恢复默认', async () => { if (await sure('把当前预设恢复成最初的样子？')) deskSend(arrangeCmd('reset')) }],
     ...(own.length ? [['删除预设', own.map(p => [p.manifest.name, async () => {
       if (!await sure(`删除布局预设「${p.manifest.name}」？`)) return
-      if (p.active) await sendCmd({ cmd: 'activate-plugin', plugin_id: 'layout.apple-music' })
+      if (p.active) await sendCmd({ cmd: 'activate-plugin', plugin_id: 'layout.cover' })
       await sendCmd({ cmd: 'remove-user-plugin', plugin_id: p.manifest.id })
       deskBar(); render()
     }])]] : []), null,
-    ['编辑布局文件', () => { const id = layoutNow().manifest.id; arrange(false); editPluginById(id) }]])
+    ['颜色和封面…', () => { arrange(false); settingsTab = 'look'; setPage('settings') }], ['编辑布局文件', () => { const id = layoutNow().manifest.id; arrange(false); editPluginById(id) }]])
 }
 /** The same without dragging. */
 function partMenu(id) {
@@ -531,7 +531,7 @@ const paintRange = r => {
 const paintRanges = () => document.querySelectorAll('.vol-range, .s-row input[type=range], .fx-row input[type=range], .key-pop input[type=range]').forEach(paintRange)
 document.addEventListener('input', e => { if (e.target.classList?.contains('drawn')) paintRange(e.target) })
 // The whole list at once.
-const playAll = (n = 1, list_id = '') => n ? `<button class="btn btn-accent play-all" data-cmd="${html(JSON.stringify({ cmd: 'play-all', shuffle: false, list_id }))}">${PLAY_ICON}播放全部</button><button class="btn play-all shuffle-all" data-cmd="${html(JSON.stringify({ cmd: 'play-all', shuffle: true, list_id }))}">${MODE_ICONS[2]('15')}随机播放</button>` : ''
+const playAll = (n = 1, list_id = '') => n ? `<button class="btn btn-accent play-all" title="播放全部" data-cmd="${html(JSON.stringify({ cmd: 'play-all', shuffle: false, list_id }))}">${PLAY_ICON}播放全部</button><button class="btn play-all shuffle-all" title="随机播放" data-cmd="${html(JSON.stringify({ cmd: 'play-all', shuffle: true, list_id }))}">${MODE_ICONS[2]('15')}随机播放</button>` : ''
 const PLAY_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.500v15L20 12z"/></svg>'
 const playOver = cmd => `<button class="play-over" title="播放全部" aria-label="播放全部" data-cmd="${html(JSON.stringify({ ...cmd, play: true }))}">${PLAY_ICON.replace('width="12" height="12"', 'width="18" height="18"')}</button>`
 

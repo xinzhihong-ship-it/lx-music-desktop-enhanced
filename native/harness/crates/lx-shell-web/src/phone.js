@@ -187,7 +187,6 @@ function phoneSettings(s) {
   const flag = optionFlag(s), android = s.system === 'android', app = onPhone() && inApp
   return group(onPhone() ? '手机与车机' : '车机', [
     pluginOn('integration.car') && row('车机模式', choose(s.options.car, [['auto', '自动'], ['on', '总是'], ['off', '关闭']], options(), 'action.settings.car'), '横屏时用大字和大按钮，适合开车。自动时由系统判断是不是车机'),
-    app && flag('在车载屏幕上显示歌词', 'title_lyric', '把正在唱的一句放在系统显示歌名的地方，用蓝牙连接的汽车和手表也能看到'),
     app && android && flag('开机后自动启动', 'boot', '适合车机。有的系统还要在它自己的设置里允许自启动'),
     app && android && row('读取全部文件', '<button class="btn" onclick="phoneMay(\'all-files\').then(ok=>ok&&toast(\'已允许\'))">允许…</button>', '用来播放 U 盘里的歌曲、把歌曲下载到任意文件夹。只听手机里的歌曲时不用打开'),
     app && android && row('退出', '<button class="btn" onclick="fetch(\'/api/window?do=quit\',{method:\'POST\'})">退出 LX Music</button>', '停止播放并关闭后台服务'),

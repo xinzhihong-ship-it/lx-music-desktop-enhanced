@@ -26,9 +26,13 @@
 
 ### 布局
 
-- 播放栏、快捷栏和主页由 16 个部件组成，名称和能放的区域在 `lx-contract/src/layout.rs`（`LAYOUT_PARTS`、`LAYOUT_ZONES`）。布局插件的 `slots` 写每个区域里有哪些部件，`free` 写悬浮部件的位置（0～1）。
-- `LayoutTokens::settle` 保证每个部件正好出现一次：漏写的回到默认位置，重复和不认识的忽略。所以加新部件时，旧的布局文件不用改。
+- 播放栏、快捷栏和主页由 17 个部件组成，名称和能放的区域在 `lx-contract/src/layout.rs`（`LAYOUT_PARTS`、`LAYOUT_ZONES`）。布局插件的 `slots` 写每个区域里有哪些部件，`free` 写悬浮部件的位置（0～1）。
+- `LayoutTokens::settle` 保证每个部件正好出现一次：漏写的回到默认位置，重复和不认识的忽略。所以加新部件时，旧的布局文件不用改。后来加的部件写进 `LATER`，旧布局里漏写时收起来，这样旧外观不变。
 - 网页的部件是真实元素，由 `desk.js` 移动，不重新生成；Windows 的部件在 `parts.rs` 绘制，拖动在 `arrange.rs`。加部件时两边都要做，再加进 MCP 的说明。
+- 默认布局是 `layout.cover`「封面」，旧的默认布局 `layout.apple-music` 还在。封面颜色、图标颜色、歌单顶部、侧栏封面和歌曲行内容都是布局的字段（`cover_tint`、`icons`、`list_header`、`list_covers`、`row_parts`），默认值就是旧外观。放在布局里而不是主题或 `lx.style` 里，是因为 Windows 窗口不认 CSS，而且全部主题都能配着用。设置在「外观 › 界面样式」。
+- 设置的分类只有一张表：`lx_contract::settings::TABS`，写着每个分类和里面的分组、先后。Windows 的 `settings.rs` 和网页 `pages.js` 的 `SETTINGS` 都照它排，加设置前先在表里找位置：和歌词有关的一律放「歌词」（桌面歌词除外），程序本身的放「常规」，同一个设置只出现一次。改分组名或搬家时把旧位置写进同一文件的 `MOVED`，插件写的旧路径（`lx.add`、`lx.change`）才照样有效。测试：`verify_settings.mjs` 按五种平台核对网页，Windows 的单元测试核对窗口。
+- 旧版本升级时只换一次：内核 `dress()` 用 `LayoutTokens::with_covers` 把用户原来的布局（宽度、字号、部件位置）套上新外观，写进 `layout.cover` 的文件，原来的布局文件不动。换过以后 `active-plugins.json` 里的 `look` 是 1。
+- 封面颜色只有一套规则：`lx_contract::tones` 给出深色和浅色主题各用的颜色，压到文字看得清。Windows 在 `win32_app/tone.rs`（一列像素拉宽，几乎不花时间），网页问 `/api/tone`，结果留在内存里。车机不显示，因为旧车机的 WebView 滑动会变慢。
 - 松开后发 `layout` 命令，内核写进当前布局插件的文件。播放器自己写的文件不提示「插件文件已更新」（`reload_by_hand`）。
 - 侧栏里「我的歌单」的上下位置是布局的 `lists_shift`（像素，0 是默认）：窗口在 `win32_app/split.rs`，网页在 `desk.js` 的 `splitSide`。上下两边都至少留一行，放不下的部分滚动。测试：`.scratch/work/bili/split.py`、`web-split.mjs`。
 
@@ -96,6 +100,13 @@
 - `verify_overlay.mjs` 只在 Mac 上跑：程序设了 `LX_OVERLAY_SHOTS` 时不开主窗口，往那个目录写 `want` 文件就把两个窗口存成图片，并写出位置、层级等。`LX_KEEP_SHOTS` 指定保留图片的目录。
 
 - 直播方式：什么时候倒数、显示前奏还是间奏由 `overlay.rs` 的 `Cue` 决定；网页 `/live` 是独立的 `live.html`，数据来自 `lx-shell-web/src/live.rs`，歌词只在换歌时发送一次。检查用 `verify_live.mjs`。
+
+### 歌词页的背景
+
+- 默认都跟着封面走，两边的做法不同。Windows 在 `win32_app/stage.rs`：`ground` 从封面取两个颜色画成渐变，`dark` 压到白字看得清，`calm` 再把过艳的颜色收柔和，明暗不变，本来就柔和的封面不受影响。
+- 网页是封面本身模糊后压暗（`ui.html` 的 `.lyr-bg`），`brightness(.42)` 已经限制了最艳的颜色：纯红的封面显示成 `(107, 0, 0)`，而 Windows 没有 `calm` 时是 `(247, 0, 0)`。所以网页不用再收一次。
+- 用户或布局可以指定颜色：布局字段 `lyric_back`（背景，留空跟随封面）和 `lyric_ink`（文字，留空自动）。指定的背景不经过 `dark` 和 `calm`，选什么就是什么。自动的文字颜色由 `lx_contract::ink_on` 决定，取对比度高的一个，任何背景上都不低于 4（有测试）；网页的 `lyricInk` 用同一个界线（相对亮度 0.203），改一边要改另一边。
+- 歌词页上不要直接写白色：Windows 用 `Paint` 里的 `ink`，网页用 `rgb(var(--on))`，画布用 `lyricInk()`。例外是全屏视频和全屏时的底栏，它们压在画面或黑色渐变上，一直是白字。
 
 ### 网页的全屏
 

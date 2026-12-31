@@ -150,7 +150,7 @@ try {
     const all = async () => run(`
       const seen = {}, wait = ms => new Promise(r => setTimeout(r, ms))
       await load()
-      for (const [p, tab] of [...['home','songlist','charts','shelf','library','search','accounts','downloads','effects','recognize','sync','sources','lyrics'].map(p => [p]), ...['play','look','desktop','download','keys','link'].map(t => ['settings', t])]) {
+      for (const [p, tab] of [...['home','songlist','charts','shelf','library','search','accounts','downloads','effects','recognize','sync','sources','lyrics'].map(p => [p]), ...['play','lyrics','desktop','look','download','keys','link','general'].map(t => ['settings', t])]) {
         setPage(p); if (tab) settingsTab = tab; render(); await wait(120); render()
         const list = Own.all(), rest = new Set(), at = document.createTreeWalker(document.body, 5, { acceptNode: n => n.nodeType === 1 && (n.matches('script, style, option, dialog, #toast, #jobs, [data-raw], .lyr-lines, .track-row, .hot-row, .pill-btn[data-id], .p-tile[data-cmd*=open-songlist], [data-page=plugins], [data-cmd*=more]') || !n.getClientRects().length) ? 2 : 1 })
         // Whatever else is there to read or to press, found without the help of the program.
@@ -191,7 +191,7 @@ try {
     for (const p of Object.keys(before)) if (!['songlist', 'charts', 'search', 'home'].includes(p)) assert.deepEqual(same(after[p]), same(before[p]), p + ' is as before')
     console.log(words.length, 'things of the interface can be hidden and renamed')
 
-    // Another control sets the same thing; entries in the settings; an own page in the browser.
+    // Another control sets the same thing, though the plugin names the place where it was before; entries in the settings; an own page in the browser.
     await plugin(`lx.change('设置 › 外观 › 歌词页字号', { choice: [[80, '小'], [140, '大']] })
       lx.add('设置 › 播放 › 播放', { name: '插件的开关', switch: true, do: v => { console.log('switch ' + v) } })
       lx.change('command:next-track', { do: () => { console.log('mine') } })
@@ -201,7 +201,7 @@ try {
         data: n, do: v => { console.log(v); if (n < 2) { n++; lx.refresh() } }
       }) })`)
     const heard = text => until(text, s => s.scripts.find(x => x.id === ID).log.includes(text))
-    await run(`await load(); setPage('settings'); settingsTab = 'look'; render(); let pick; for (let i = 0; i < 50 && !pick; i++) { pick = [...document.querySelectorAll('.s-row')].find(r => r.textContent.includes('歌词页字号'))?.querySelector('[data-own] select'); if (!pick) { await new Promise(done => setTimeout(done, 100)); await load(); render() } } pick.value = '140'; pick.dispatchEvent(new Event('change', { bubbles: true }))`)
+    await run(`await load(); setPage('settings'); settingsTab = 'lyrics'; render(); let pick; for (let i = 0; i < 50 && !pick; i++) { pick = [...document.querySelectorAll('.s-row')].find(r => r.textContent.includes('歌词页字号'))?.querySelector('[data-own] select'); if (!pick) { await new Promise(done => setTimeout(done, 100)); await load(); render() } } pick.value = '140'; pick.dispatchEvent(new Event('change', { bubbles: true }))`)
     await until('the new control sets the old thing', s => s.options.lyric_size === 140)
     await run(`setPage('settings'); settingsTab = 'play'; render(); const row = [...document.querySelectorAll('[data-own-entry]')].find(r => r.textContent.includes('插件的开关')); if (row.closest('.s-card').previousElementSibling.textContent.trim() !== '播放') throw Error('in the wrong group'); row.querySelector('input').click()`)
     await heard('switch false')

@@ -41,7 +41,7 @@ struct Form<'a> {
     check: Check<'a>,
     accepted: bool,
     theme: lx_contract::ThemeTokens,
-    fonts: [HFONT; 7],
+    fonts: [HFONT; 8],
     canvas: HBRUSH,
     surface: HBRUSH,
 }

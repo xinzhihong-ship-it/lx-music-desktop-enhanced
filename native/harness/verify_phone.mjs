@@ -195,7 +195,7 @@ try {
     console.log('permissions and edges ok')
 
     // Settings: nothing that only a computer has.
-    const texts = async () => { const all = []; for (const tab of ['play', 'look', 'desktop', 'download', 'link']) all.push(await run(`settingsTab='${tab}';setPage('settings');render();return document.getElementById('stage').innerText`)); return all.join('\n') }
+    const texts = async () => { const all = []; for (const tab of ['play', 'lyrics', 'desktop', 'look', 'download', 'link', 'general']) all.push(await run(`settingsTab='${tab}';setPage('settings');render();return document.getElementById('stage').innerText`)); return all.join('\n') }
     let all = await texts()
     assert.equal(await run(`return document.getElementById('sideSwitch').hidden`), true, 'no other way to open it')
     for (const word of ['快捷键', 'MPV', 'OBS', '歌词岛', 'Stdio', '调整布局', '播放时阻止电脑睡眠', '托盘', '打开网页']) assert.ok(!all.includes(word), word)

@@ -225,17 +225,8 @@ pub(super) unsafe fn shelf(mut p: kit::Pane, snap: &KernelSnapshot) {
             let fill = p.tint(false);
             p.fill(r, 16, Some(fill), None);
         }
-        let (icon, color) = match l.id.as_str() {
-            "native:favorites" => (AppleIcon::HeartFull, 0xfff8426a),
-            "native:history" => (AppleIcon::Clock, 0xff3a75f0),
-            "native:queue" => (AppleIcon::Queue, 0xfff8903a),
-            _ => (AppleIcon::Phones, 0xff8255f0),
-        };
         let face = rc(r.left + p.px(10), r.top + p.px(10), p.px(50), p.px(50));
-        p.fill(face, 12, Some(color), None);
-        if !p.g.is_null() {
-            draw_apple_icon(p.g, (face.left + face.right) as f32 / 2., (face.top + face.bottom) as f32 / 2., p.px(21) as f32, icon, 0xffffffff);
-        }
+        tone::face(&mut p, face, l, i, 12);
         let (left, w) = (face.right + p.px(12), r.right - face.right - p.px(22));
         let name = if l.id == "native:favorites" { "我喜欢的歌曲" } else { &l.name };
         p.text(SMALL, rc(left, r.top + p.px(14), w, p.px(22)), name, &th.text_primary, LEFT);
@@ -266,49 +257,22 @@ pub(super) unsafe fn shelf(mut p: kit::Pane, snap: &KernelSnapshot) {
     p.end_scroll();
 }
 
-/// The songs of a list, of a search in the platforms' lists or of a folder.
-pub(super) unsafe fn render(mut p: kit::Pane, snap: &KernelSnapshot) {
-    use kit::*;
-    let from_search = p.st.search_lists && snap.search_songlists.iter().any(|item| snap.active_playlist_id == format!("songlist:{}:{}", item.source, item.id));
-    let back = match snap.active_playlist_id.starts_with("account:") {
+/// The page a list was opened from.
+fn back(st: &UiState, snap: &KernelSnapshot) -> Option<(&'static str, &'static str)> {
+    let from_search = st.search_lists && snap.search_songlists.iter().any(|item| snap.active_playlist_id == format!("songlist:{}:{}", item.source, item.id));
+    match snap.active_playlist_id.starts_with("account:") {
         true => Some(("‹ 平台音乐", "accounts")),
         false if from_search => Some(("‹ 搜索结果", "search")),
         false => snap.playlists.iter().any(|l| l.id == snap.active_playlist_id).then_some(("‹ 我的曲库", "shelf")),
-    };
-    let head = p.header("", "");
-    let th = p.th;
-    let top = head.top + p.px(3);
-    let more = rc(head.right - p.px(32), top - p.px(1), p.px(32), p.px(30));
-    p.icon(more, AppleIcon::More, false, HitAction::Later(PostAction::LibraryMenu));
-    let filter = if snap.playlist_filter.is_empty() { "筛选".to_string() } else { format!("筛选：{}", snap.playlist_filter) };
-    let w = p.chip_width(&filter).min(p.px(200));
-    let r = rc(more.left - p.px(8) - w, top, w, p.px(28));
-    p.button(r, &filter, if snap.playlist_filter.is_empty() { Tone::Plain } else { Tone::Soft }, Some(HitAction::FilterList));
-    // Choosing stays on the page. Emptying is in the menu too, so it goes when there is no room.
-    let mut end = r.left;
-    let own = snap.active_playlist_id.starts_with("native:") || snap.active_playlist_id.starts_with("doubles:");
-    let play = if snap.tracks.is_empty() { 0 } else { p.chip_width("随机播放") + p.chip_width("▶ 播放全部") + p.px(16) };
-    let pick = if own && !snap.tracks.is_empty() { p.chip_width("选择") + p.px(8) } else { 0 };
-    let words = back.map_or(0, |b| p.chip_width(b.0)) + p.px(190);
-    let clear = clearing(snap, &snap.active_playlist_id).filter(|_| end - play - pick - p.chip_width("清空") - p.px(8) - head.left > words);
-    let choose = (pick > 0).then(|| HitAction::Later(PostAction::PickSongs(vec![])));
-    for (label, action) in [("清空", clear), ("选择", choose)] {
-        if let Some(action) = action {
-            let w = p.chip_width(label);
-            end -= w + p.px(8);
-            p.button(rc(end, top, w, p.px(28)), label, Tone::Plain, Some(action));
-        }
     }
-    if !snap.tracks.is_empty() {
-        end = p.play_all(end - p.px(8), top, "") + p.px(8);
-    }
-    let mut left = head.left;
-    if let Some((label, page)) = back {
-        let w = p.chip_width(label);
-        p.button(rc(left - p.px(8), top, w, p.px(28)), label, Tone::Quiet, Some(HitAction::SwitchPage(page.into())));
-        left += w - p.px(4);
-    }
+}
+/// How many songs there are and where they come from, and what went wrong with them. `long` also says how long they take.
+fn about(snap: &KernelSnapshot, long: bool) -> (String, String) {
     let (mut count, mut trouble) = (format!("{} 首", snap.tracks.len()), String::new());
+    let minutes = (snap.tracks.iter().map(|t| t.duration_sec as u64).sum::<u64>() + 30) / 60;
+    if long && minutes > 0 {
+        count += &if minutes < 60 { format!(" · {minutes} 分钟") } else { format!(" · {} 小时 {} 分钟", minutes / 60, minutes % 60) };
+    }
     if let Some(list) = snap.playlists.iter().find(|l| l.id == snap.active_playlist_id && !l.platform.is_empty()) {
         count += &format!(" · {}", platform_name(&list.platform));
         if list.updating {
@@ -320,6 +284,121 @@ pub(super) unsafe fn render(mut p: kit::Pane, snap: &KernelSnapshot) {
             trouble = format!("上次同步失败：{}", list.failed);
         }
     }
+    (count, trouble)
+}
+/// A round button with a picture.
+unsafe fn round(p: &mut kit::Pane, r: RECT, name: &str, accent: bool, action: HitAction, draw: impl Fn(*mut GpGraphics, f32, f32, u32)) {
+    if !own::drawn(&r, name) {
+        return;
+    }
+    let th = p.th;
+    let over = p.over(&r);
+    let fill = if accent { argb(&th.accent, if over { 225 } else { 255 }) } else { p.tint(over) };
+    p.fill(r, 99, Some(fill), None);
+    if !p.g.is_null() {
+        draw(p.g, (r.left + r.right) as f32 / 2., (r.top + r.bottom) as f32 / 2., argb(if accent { &th.accent_text } else { &th.text_primary }, 255));
+    }
+    p.hint(r, name);
+    p.hit(r, action);
+}
+/// The list below a large picture, which scrolls away with the songs.
+unsafe fn with_cover(p: kit::Pane, snap: &KernelSnapshot) {
+    use kit::*;
+    let back = back(p.st, snap);
+    let top = if back.is_some() { p.px(38) } else { p.px(6) };
+    let side = p.px(if p.width() < p.px(560) { 120 } else { 176 });
+    let (count, trouble) = about(snap, true);
+    let note = if trouble.is_empty() { count } else { format!("{count} · {trouble}") };
+    let cover = tone::cover(snap).to_owned();
+    let list = snap.playlists.iter().find(|l| l.id == snap.active_playlist_id);
+    let head = top + side + p.px(20);
+    tracks::around(p, snap, head, 0, |p, y, below| {
+        if below || y + head < p.area.top {
+            return;
+        }
+        let th = p.th;
+        if let Some((label, page)) = back {
+            let w = p.chip_width(label);
+            p.button(rc(p.area.left - p.px(10), y, w, p.px(28)), label, Tone::Quiet, Some(HitAction::SwitchPage(page.into())));
+        }
+        let art = rc(p.area.left, y + top, side, side);
+        if !p.g.is_null() {
+            gp_soft_shadow(p.g, art, p.px(14) as f32, th.dark);
+        }
+        match list.filter(|_| cover.is_empty()) {
+            Some(l) => tone::face(p, art, l, 1, 14),
+            None => p.art(art, &cover, 1, 14),
+        }
+        let left = art.right + p.px(24);
+        let w = p.area.right - left;
+        let big = p.px(48);
+        let line = art.bottom - big;
+        let wide = |p: &Pane, font: usize| language::width(p.dc, p.st.fonts[font], &snap.active_playlist_title);
+        // A long name gets smaller letters before it is cut.
+        let font = if side < p.px(176) || wide(p, 7) > w { TITLE } else { 7 };
+        p.text(CAPTION, rc(left, line - p.px(36), w, p.px(20)), &note, &th.text_secondary, LEFT);
+        p.text(font, rc(left, line - p.px(36 + 54), w, p.px(50)), &snap.active_playlist_title, &th.text_primary, LEFT);
+        let mut x = left;
+        if !snap.tracks.is_empty() {
+            let all = |shuffle| HitAction::Run(KernelCommand::PlayAll { shuffle, list_id: String::new() });
+            let size = p.px(16) as f32;
+            round(p, rc(x, line, big, big), "播放全部", true, all(false), |g, x, y, c| draw_transport_icon(g, x, y, size, 0, c));
+            x += big + p.px(10);
+            let r = rc(x, line + p.px(4), p.px(40), p.px(40));
+            let size = p.px(15) as f32;
+            round(p, r, "随机播放", false, all(true), |g, x, y, c| draw_apple_icon(g, x, y, size, AppleIcon::Shuffle, c));
+            x = r.right + p.px(10);
+        }
+        let r = rc(x, line + p.px(4), p.px(40), p.px(40));
+        let size = p.px(15) as f32;
+        round(p, r, "更多", false, HitAction::Later(PostAction::LibraryMenu), |g, x, y, c| draw_apple_icon(g, x, y, size, AppleIcon::More, c));
+        x = r.right + p.px(10);
+        if !snap.active_playlist_id.is_empty() && !snap.active_playlist_id.starts_with("native:") && !snap.tracks.is_empty() {
+            let w = p.chip_width("收藏为歌单");
+            p.button(rc(x, line + p.px(10), w, p.px(28)), "收藏为歌单", Tone::Plain, Some(lists(ListsAction::Keep { name: String::new() })));
+            x += w + p.px(10);
+        }
+        let filter = if snap.playlist_filter.is_empty() { "筛选".to_string() } else { format!("筛选：{}", snap.playlist_filter) };
+        let w = p.chip_width(&filter).min(p.px(200));
+        if p.area.right - w > x {
+            p.button(rc(p.area.right - w, line + p.px(10), w, p.px(28)), &filter, if snap.playlist_filter.is_empty() { Tone::Plain } else { Tone::Soft }, Some(HitAction::FilterList));
+        }
+    });
+}
+
+/// The songs of a list, of a search in the platforms' lists or of a folder.
+pub(super) unsafe fn render(mut p: kit::Pane, snap: &KernelSnapshot) {
+    use kit::*;
+    if snap.layout.list_header == "cover" {
+        return with_cover(p, snap);
+    }
+    let back = back(p.st, snap);
+    let head = p.header("", "");
+    let th = p.th;
+    let top = head.top + p.px(3);
+    let more = rc(head.right - p.px(32), top - p.px(1), p.px(32), p.px(30));
+    p.icon(more, AppleIcon::More, false, HitAction::Later(PostAction::LibraryMenu));
+    let filter = if snap.playlist_filter.is_empty() { "筛选".to_string() } else { format!("筛选：{}", snap.playlist_filter) };
+    let w = p.chip_width(&filter).min(p.px(200));
+    let r = rc(more.left - p.px(8) - w, top, w, p.px(28));
+    p.button(r, &filter, if snap.playlist_filter.is_empty() { Tone::Plain } else { Tone::Soft }, Some(HitAction::FilterList));
+    let mut end = r.left;
+    let own = snap.active_playlist_id.starts_with("native:") || snap.active_playlist_id.starts_with("doubles:");
+    if own && !snap.tracks.is_empty() {
+        let w = p.chip_width("选择");
+        end -= w + p.px(8);
+        p.button(rc(end, top, w, p.px(28)), "选择", Tone::Plain, Some(HitAction::Later(PostAction::PickSongs(vec![]))));
+    }
+    if !snap.tracks.is_empty() {
+        end = p.play_all(end - p.px(8), top, "") + p.px(8);
+    }
+    let mut left = head.left;
+    if let Some((label, page)) = back {
+        let w = p.chip_width(label);
+        p.button(rc(left - p.px(8), top, w, p.px(28)), label, Tone::Quiet, Some(HitAction::SwitchPage(page.into())));
+        left += w - p.px(4);
+    }
+    let (count, trouble) = about(snap, false);
     let note = language::width(p.dc, p.st.fonts[CAPTION], &count) + p.px(4);
     let room = end - p.px(16) - left;
     let title = (language::width(p.dc, p.st.fonts[TITLE], &snap.active_playlist_title) + p.px(4)).min((room - note - p.px(10)).max(p.px(60)));

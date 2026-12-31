@@ -1936,6 +1936,29 @@ impl Default for OfficialRuntime {
     }
 }
 
+/// The colours of a cover, see `lx_contract::tones`. The latest are remembered. Blocks.
+fn tones(source: &str) -> Option<[String; 2]> {
+    static KNOWN: std::sync::Mutex<Vec<(String, [String; 2])>> = std::sync::Mutex::new(Vec::new());
+    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    // Pictures of files on this computer are not for pages that only have to name one.
+    if source.is_empty() || source.starts_with("file:") {
+        return None;
+    }
+    if let Some(found) = known().iter().find(|k| k.0 == source) {
+        return Some(found.1.clone());
+    }
+    let image = lx_runtime::media::small_picture(source, 48)?;
+    let (width, height) = image.dimensions();
+    let mut bgra = image.into_raw();
+    bgra.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    let colors = lx_contract::tones(&lx_contract::Artwork { width, height, bgra });
+    let mut known = known();
+    if known.len() >= 64 {
+        known.remove(0);
+    }
+    known.push((source.into(), colors.clone()));
+    Some(colors)
+}
 impl CapabilityRuntime for OfficialRuntime {
     fn caller(&self) -> Option<lx_contract::Caller> {
         Some(std::sync::Arc::new(scripts::ask))
@@ -3730,6 +3753,9 @@ impl CapabilityRuntime for OfficialRuntime {
     }
     fn find_covers(&self) -> Option<fn(&[String]) -> Vec<String>> {
         Some(lx_runtime::covers::find)
+    }
+    fn tones(&self) -> Option<fn(&str) -> Option<[String; 2]>> {
+        Some(tones)
     }
     fn fonts(&self) -> Option<fn() -> Vec<lx_contract::FontDto>> {
         Some(|| {

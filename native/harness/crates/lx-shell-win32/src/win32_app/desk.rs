@@ -726,6 +726,7 @@ impl Desk {
                     letters: self.set.size as f64,
                     scale: 1.,
                     ink,
+                    mark: [255; 3],
                     accent,
                     level,
                     // Half of a colour that is to be cut out would stay in the recording.

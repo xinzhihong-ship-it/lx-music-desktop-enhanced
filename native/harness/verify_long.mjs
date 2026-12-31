@@ -128,7 +128,8 @@ try {
     // Held for long it must not mark text: an iPhone then opens its menu for copying.
     assert.equal(await js(`return getComputedStyle(document.querySelector('.t-grips')).userSelect`), 'none')
     await drag([a[0] - 0, a[1]], [a[0], b[1] + b[2] * .3], finger); assert.deepEqual((await all()).slice(0, 4), [order[1], order[2], order[0], order[3]], width + ' by the grip'); assert.deepEqual(await sentNow(), ['lists place']); await nothingLeft()
-    a = await spot(order[5]); await drag(a, [a[0], a[1] - 150], finger); await sleep(300); assert.ok((await see()).top > 60, width + ': the page slides'); assert.deepEqual(await sentNow(), []); await nothingLeft()
+    // The large cover above the songs leaves room for fewer of them on a low screen.
+    a = await spot(order[5]); if (a[1] > height - 40) a = await spot(order[2]); assert.ok(a[1] < height - 20, width + ': a song on the screen'); await drag(a, [a[0], a[1] - 150], finger); await sleep(300); assert.ok((await see()).top > 60, width + ': the page slides'); assert.deepEqual(await sentNow(), []); await nothingLeft()
     // Interrupted, as by a call.
     await top(); a = await gripOf(order[1]); await drag(a, [a[0], a[1] + 130], finger, false); await finger('touchCancel'); await sleep(200); assert.deepEqual(await sentNow(), []); await nothingLeft()
     // A touch that moves nothing is one of the song below.

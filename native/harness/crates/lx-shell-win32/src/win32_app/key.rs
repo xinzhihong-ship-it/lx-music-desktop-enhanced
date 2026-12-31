@@ -27,8 +27,8 @@ pub(super) unsafe fn label(p: &mut Pane, snap: &KernelSnapshot, r: RECT, shade: 
     let w = language::width(p.dc, p.st.fonts[CAPTION], &text) + p.px(20);
     let r = RECT { left: r.right - w, ..r };
     let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
-    p.fill(r, 11, Some(argb_rgb(255, 255, 255, if d.open { 230 } else if hover { 56 } else { 30 })), None);
-    p.text(CAPTION, r, &text, &if d.open { "#2B2226".to_string() } else { shade(0.9) }, CENTER);
+    p.fill(r, 11, Some(argb(&shade(1.), if d.open { 230 } else if hover { 56 } else { 30 })), None);
+    p.text(CAPTION, r, &text, &if d.open { stage::over(&shade(1.)).to_string() } else { shade(0.9) }, CENTER);
     p.hit(r, set(if d.open { Action::Close } else { Action::Open }));
     w + p.px(10)
 }
@@ -76,7 +76,7 @@ pub(super) struct Look<'a> {
 unsafe fn chip(p: &mut Pane, r: RECT, label: &str, on: bool, look: &Look, action: HitAction) {
     let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
     let (fill, ink) = match look.card {
-        None => (argb_rgb(255, 255, 255, if on { 230 } else if hover { 56 } else { 30 }), if on { "#2B2226".to_string() } else { (look.shade)(0.95) }),
+        None => (argb(&(look.shade)(1.), if on { 230 } else if hover { 56 } else { 30 }), if on { stage::over(&(look.shade)(1.)).to_string() } else { (look.shade)(0.95) }),
         Some((accent, ink, _)) if on => (argb(accent, 255), ink.to_string()),
         Some((_, _, dark)) => {
             let base = if dark { 255 } else { 0 };

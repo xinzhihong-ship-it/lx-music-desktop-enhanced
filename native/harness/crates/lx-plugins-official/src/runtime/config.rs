@@ -106,7 +106,7 @@ static HOT: [Field; 2] = [
     field("hot_search", Switch, O, "在搜索页显示热门搜索"),
     limit(&limits::HOT_MINUTES, "隔几分钟更新一次"),
 ];
-static INDEX: [Field; 1] = [field("song_index", Text, Own, "歌曲列表（JSON）的网址。访问令牌在设置的「连接与备份」里填写，不会写进这个文件")];
+static INDEX: [Field; 1] = [field("song_index", Text, Own, "歌曲列表（JSON）的网址。访问令牌在设置的「播放」里填写，不会写进这个文件")];
 static SCRIPTS: [Field; 7] = [
     limit(&limits::SCRIPT_MB, "每个音源最多用多少内存（MB），音源下次启动时生效"),
     limit(&limits::SCRIPT_ANSWER, "等音源回应最多几秒"),
