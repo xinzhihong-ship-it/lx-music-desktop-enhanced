@@ -7,6 +7,8 @@ thread_local! {static ENABLED:std::cell::Cell<bool>=const{std::cell::Cell::new(f
 thread_local! {static RESTART:std::cell::Cell<u32>=const{std::cell::Cell::new(0)};}
 // Which icon the tray shows, if any.
 thread_local! {static SONG:std::cell::RefCell<String>=const{std::cell::RefCell::new(String::new())};}
+// Whether the tray does not know yet what plays.
+thread_local! {static LATE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 thread_local! {static SHOWN:std::cell::Cell<&'static str>=const{std::cell::Cell::new("")};}
 pub(super) unsafe fn icon(size: i32) -> HICON {
     drawn(include_bytes!("../../../../assets/icons/app.ico"), size)
@@ -80,6 +82,7 @@ pub(super) unsafe fn look(h: HWND) {
     if new {
         SetWindowTextW(h, wide(&song).as_ptr());
         SONG.set(song);
+        LATE.set(true);
     }
     if IsWindowVisible(h) != 0 && always() != (RESTART.get() != 0) {
         // A taskbar that is not there yet is asked again.
@@ -87,7 +90,7 @@ pub(super) unsafe fn look(h: HWND) {
         return;
     }
     let name = wanted();
-    if RESTART.get() == 0 || SHOWN.get() == name && !new {
+    if RESTART.get() == 0 || SHOWN.get() == name && !LATE.get() {
         return;
     }
     let mut data = descriptor(h);
@@ -96,6 +99,7 @@ pub(super) unsafe fn look(h: HWND) {
     data.szTip = tip();
     if Shell_NotifyIconW(NIM_MODIFY, &data) != 0 {
         SHOWN.set(name);
+        LATE.set(false);
     }
     DestroyIcon(data.hIcon);
 }
@@ -144,6 +148,7 @@ unsafe fn add(h: HWND) -> Result<(), String> {
         return Err("系统托盘不可用".into());
     }
     SHOWN.set(name);
+    LATE.set(false);
     Result::Ok(())
 }
 pub(super) fn restart(msg: u32) -> bool {

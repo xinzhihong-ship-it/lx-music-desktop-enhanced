@@ -189,7 +189,7 @@ impl Spec {
         matches!(self.format, "mp3" | "aac" | "ogg" | "opus")
     }
     /// The container alone proves the codec.
-    fn known(&self) -> bool {
+    pub(crate) fn known(&self) -> bool {
         self.rate > 0 && (self.lossy() || matches!(self.format, "flac" | "wav" | "aiff"))
     }
     fn speed(&self, seconds: u64) -> Option<u32> {

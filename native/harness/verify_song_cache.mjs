@@ -144,6 +144,14 @@ try {
     assert.deepEqual([r.kept_songs, await files()], [{ bytes: 0, songs: 0 }, 0], JSON.stringify(r).slice(0, 300))
     await ok('seek', { position_sec: 12 })
     await until('plays on', s => s.playback.playing && s.playback.position_ms > 12300)
+    // Also when its file is opened again, as another output device does.
+    const { audio_devices: all } = await state()
+    if (all.length) {
+      await ok('set-audio-device', { device: all[0] })
+      await until('on the device', s => s.playback.playing && !s.playback.loading && s.playback.current_track?.id === 'id:kw_1' && s.playback.position_ms > 13500)
+      assert.doesNotMatch((await state()).status_message ?? '', /播放提示/, 'the song was opened again')
+      assert.deepEqual(asked, [], 'it was not fetched again')
+    }
     works = true
     await play(5)
     await until('keeps again', s => s.kept_songs.songs === 1)
@@ -165,24 +173,25 @@ try {
       let id = 0; const waits = new Map(), errors = []
       socket.onmessage = e => { const m = JSON.parse(e.data); if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); waits.get(m.id)?.(m); waits.delete(m.id) }
       const send = (method, params = {}) => new Promise(done => { waits.set(++id, done); socket.send(JSON.stringify({ id, method, params })) })
-      const page = async code => { const { result } = await send('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true }); assert.ok(!result.exceptionDetails, `${code}: ${result.exceptionDetails?.exception?.description}`); return result.result.value }
+      const page = async code => { const { result } = await send('Runtime.evaluate', { expression: `(async () => ${code})()`, awaitPromise: true, returnByValue: true }); assert.ok(!result.exceptionDetails, `${code}: ${result.exceptionDetails?.exception?.description}`); return result.result.value }
       const shows = async (what, code) => { for (let i = 0; i < 100; i++) { if (await page(code)) return; await sleep(100) } assert.fail(what) }
-      const row = name => `[...document.querySelectorAll('.s-row')].find(r => r.querySelector('span')?.textContent === '${name}')`
+      const row = name => `[...document.querySelectorAll('.s-row')].find(r => (r.querySelector('span') || {}).textContent === '${name}')`
       const shot = async name => { if (process.env.LX_SHOTS) await writeFile(join(process.env.LX_SHOTS, name + '.png'), Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64')) }
       await ok('activate-plugin', { plugin_id: 'language.zh-cn' })
       await send('Runtime.enable')
       works = true
       for (const [name, width, mobile] of [['computer', 1200, false], ['phone', 390, true]]) {
         await send('Emulation.setDeviceMetricsOverride', { width, height: 850, deviceScaleFactor: mobile ? 2 : 1, mobile })
+        await page(`{ window.before = true }`)
         await send('Page.navigate', { url: web })
-        await shows('the page', `typeof snap === 'object' && !!snap && typeof setPage === 'function'`)
-        await page(`settingsTab = 'play'; setPage('settings')`)
+        await shows('the page', `!window.before && typeof snap === 'object' && !!snap && typeof setPage === 'function'`)
+        await page(`{ settingsTab = 'play'; setPage('settings') }`)
         await shows('the choice', `!!${row('歌曲缓存')}`)
         assert.equal(await page(`!!${row('已缓存的歌曲')}`), false, 'nothing to empty yet')
         await page(`(s => { s.value = '2000'; s.dispatchEvent(new Event('change', { bubbles: true })) })(${row('歌曲缓存')}.querySelector('select'))`)
         await until('chosen', s => s.options.song_cache === 2000)
         for (const n of mobile ? [3, 4] : [1, 2]) { await play(n); await sleep(300) }
-        await shows('what is kept', `${row('已缓存的歌曲')}?.querySelector('small').textContent === '2 首 · 640 KB'`)
+        await shows('what is kept', `!!${row('已缓存的歌曲')} && ${row('已缓存的歌曲')}.querySelector('small').textContent === '2 首 · 640 KB'`)
         await page(`${row('已缓存的歌曲')}.scrollIntoView({ block: 'center' })`)
         await sleep(400)
         await shot('song-cache-' + name)

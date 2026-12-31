@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     path::{Path, PathBuf},
-    sync::{atomic::{AtomicBool, Ordering}, Mutex},
+    sync::Mutex,
     time::SystemTime,
 };
 
@@ -19,20 +19,19 @@ struct Room {
 static ROOM: Mutex<Option<Room>> = Mutex::new(None);
 /// Bytes and songs, as last counted.
 static USED: Mutex<(u64, usize)> = Mutex::new((0, 0));
-static COUNTED: AtomicBool = AtomicBool::new(false);
 
 fn room() -> Option<(PathBuf, u64)> {
     ROOM.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| (r.dir.clone(), r.limit))
 }
 /// Where the songs are and how many bytes they may take, 0 for none: then nothing is used or added.
 pub fn set(dir: &Path, limit: u64) {
-    let mut room = ROOM.lock().unwrap_or_else(|e| e.into_inner());
-    if room.as_ref().is_some_and(|r| r.dir == dir && r.limit == limit) {
+    let mut now = ROOM.lock().unwrap_or_else(|e| e.into_inner());
+    if now.as_ref().is_some_and(|r| r.dir == dir && r.limit == limit) {
         return;
     }
-    let less = room.as_ref().is_none_or(|r| r.dir != dir || limit < r.limit);
-    *room = Some(Room { dir: dir.into(), limit });
-    drop(room);
+    let less = now.as_ref().is_none_or(|r| r.dir != dir || limit < r.limit);
+    *now = Some(Room { dir: dir.into(), limit });
+    drop(now);
     if less {
         let dir = dir.to_owned();
         std::thread::spawn(move || {
@@ -43,7 +42,10 @@ pub fn set(dir: &Path, limit: u64) {
                     let _ = fs::remove_file(part);
                 }
             }
-            trim(&dir, if limit == 0 { u64::MAX } else { limit });
+            let mut used = USED.lock().unwrap_or_else(|e| e.into_inner());
+            // As much as is allowed by now. A plugin that is off leaves all of it.
+            let limit = room().filter(|r| r.0 == dir).map_or(limit, |r| r.1);
+            *used = trim(&dir, if limit == 0 { u64::MAX } else { limit });
         });
     }
 }
@@ -51,17 +53,21 @@ pub fn set(dir: &Path, limit: u64) {
 pub fn used() -> (u64, usize) {
     *USED.lock().unwrap_or_else(|e| e.into_inner())
 }
-/// Whether that is known yet.
-pub fn counted() -> bool {
-    COUNTED.load(Ordering::Acquire)
+/// Keeps nothing any more and takes all of them away, also one that is being copied right now.
+pub fn stop() {
+    if let Some(room) = ROOM.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        room.limit = 0;
+    }
+    clear();
 }
 /// Takes all of them away. One that plays goes on.
 pub fn clear() {
+    let mut used = USED.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((dir, _)) = room() {
         for file in ours(&dir) {
             let _ = fs::remove_file(file);
         }
-        trim(&dir, u64::MAX);
+        *used = trim(&dir, u64::MAX);
     }
 }
 /// Nothing but what was put there by this file.
@@ -72,9 +78,8 @@ fn ours(dir: &Path) -> impl Iterator<Item = PathBuf> {
         stem.len() == 40 && stem.bytes().all(|b| b.is_ascii_hexdigit()) && ["audio", "json", "part"].contains(&end)
     })
 }
-fn trim(dir: &Path, limit: u64) {
-    // Two at a time would count wrong.
-    let mut used = USED.lock().unwrap_or_else(|e| e.into_inner());
+/// Whoever calls holds `USED`: two at a time would count wrong. Tells what is left.
+fn trim(dir: &Path, limit: u64) -> (u64, usize) {
     let mut all: Vec<(SystemTime, u64, PathBuf)> = ours(dir)
         .filter(|p| p.extension().is_some_and(|e| e == "audio"))
         .filter_map(|p| fs::metadata(&p).ok().map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len(), p)))
@@ -92,8 +97,7 @@ fn trim(dir: &Path, limit: u64) {
             left -= 1;
         }
     }
-    *used = (total, left);
-    COUNTED.store(true, Ordering::Release);
+    (total, left)
 }
 /// Songs of a platform only. Links and the folders of the user may change or are near anyway.
 fn name(song: &Song, wanted: &str) -> Option<String> {
@@ -105,15 +109,18 @@ fn name(song: &Song, wanted: &str) -> Option<String> {
     let sum = Sha256::digest(format!("{source}\n{}\n{wanted}", song.key()));
     Some(sum.iter().take(20).map(|b| format!("{b:02x}")).collect())
 }
+/// What was written down about a song that is here completely.
+fn note(path: &Path, size: u64) -> Option<Value> {
+    let note: Value = serde_json::from_slice(&fs::read(path.with_extension("json")).ok()?).ok()?;
+    (note["size"].as_u64() == Some(size)).then_some(note)
+}
 /// The song in the quality that is wanted now, if it is here.
 pub(crate) fn find(song: &Song, wanted: &str) -> Option<(PathBuf, u64, Place)> {
     let (dir, _) = room().filter(|r| r.1 > 0)?;
     let path = dir.join(name(song, wanted)?).with_extension("audio");
-    let note: Value = serde_json::from_slice(&fs::read(path.with_extension("json")).ok()?).ok()?;
     let size = fs::metadata(&path).ok()?.len();
-    if note["size"].as_u64() != Some(size) || crate::transfer::kind(&path).is_none() {
-        return None;
-    }
+    let note = note(&path, size)?;
+    crate::transfer::kind(&path)?;
     // Heard just now, so it goes last.
     let _ = OpenOptions::new().write(true).open(&path).and_then(|f| f.set_modified(SystemTime::now()));
     Some((path, size, Place { quality: note["quality"].as_str().unwrap_or_default().into(), ..Default::default() }))
@@ -124,25 +131,42 @@ pub(crate) fn keep(song: &Song, wanted: &str, from: &Path, place: &Place) -> Res
     let Some(name) = name(song, wanted) else { return Ok(false) };
     let size = fs::metadata(from)?.len();
     // Something else than what was asked for would stand in the way of the right one later.
-    if size == 0 || size > limit || place.other.is_some() || !place.quality.is_empty() && place.quality != wanted || !whole(song, from) {
+    if size == 0 || size > limit || place.other.is_some() || !place.quality.is_empty() && place.quality != wanted || !whole(song, from) || place.quality.is_empty() && less(song, from, wanted) {
         return Ok(false);
     }
     fs::create_dir_all(&dir)?;
     let path = dir.join(name).with_extension("audio");
-    if fs::metadata(&path).is_ok_and(|m| m.len() == size) {
+    if fs::metadata(&path).is_ok_and(|m| m.len() == size) && note(&path, size).is_some() {
         return Ok(true);
     }
     let part = path.with_extension("part");
-    let done = fs::copy(from, &part).and_then(|n| if n == size { fs::rename(&part, &path) } else { Err(std::io::ErrorKind::UnexpectedEof.into()) });
-    if let Err(e) = done {
-        let _ = fs::remove_file(&part);
-        return Err(e.into());
+    let copied = fs::copy(from, &part).and_then(|n| if n == size { Ok(()) } else { Err(std::io::ErrorKind::UnexpectedEof.into()) });
+    // The user may have changed their mind meanwhile.
+    let mut used = USED.lock().unwrap_or_else(|e| e.into_inner());
+    let limit = room().filter(|r| r.0 == dir).map_or(0, |r| r.1);
+    let done = copied.and_then(|_| {
+        if size > limit {
+            fs::remove_file(&part)?;
+            return Ok(false);
+        }
+        // First what is known of it: without that nobody would find it.
+        fs::write(path.with_extension("json"), json!({ "size": size, "quality": place.quality }).to_string())?;
+        fs::rename(&part, &path)?;
+        // The age of the copy, not of the first one.
+        let _ = File::options().write(true).open(&path).and_then(|f| f.set_modified(SystemTime::now()));
+        Ok(true)
+    });
+    match done {
+        Ok(true) => *used = trim(&dir, limit),
+        Ok(false) => {}
+        Err(_) => _ = fs::remove_file(&part),
     }
-    // The age of the copy, not of the first one.
-    let _ = File::options().write(true).open(&path).and_then(|f| f.set_modified(SystemTime::now()));
-    fs::write(path.with_extension("json"), json!({ "size": size, "quality": place.quality }).to_string())?;
-    trim(&dir, limit);
-    Ok(true)
+    Ok(done?)
+}
+/// Whether nobody knows the quality, or the file itself shows that it is less than what was asked for.
+fn less(song: &Song, path: &Path, wanted: &str) -> bool {
+    let spec = File::open(path).ok().and_then(|f| f.metadata().ok().map(|m| (f, m.len()))).and_then(|(f, size)| crate::quality::of_file(f, size));
+    spec.is_none_or(|spec| !spec.known() || spec.against(wanted, crate::catalog::seconds(&song.length)).1)
 }
 /// Whether it is the song and not a page about an error or a part to try.
 fn whole(song: &Song, path: &Path) -> bool {
@@ -199,11 +223,20 @@ mod tests {
         let path = find(&three, "320k").unwrap().0;
         File::options().write(true).open(path).unwrap().set_len(100).unwrap();
         assert!(find(&three, "320k").is_none());
+        // Nobody said how good it is, so the file has to show it.
+        let four = song(4, "00:01", "wy");
+        assert!(!keep(&four, "master", &wave, &place("")).unwrap(), "16 bits are not that");
+        // Known by nothing any more, it is written again.
+        let path = find(&one, "320k").unwrap().0;
+        fs::remove_file(path.with_extension("json")).unwrap();
+        assert!(find(&one, "320k").is_none() && keep(&one, "320k", &wave, &place("320k")).unwrap() && find(&one, "320k").is_some());
         // Files of others stay.
         fs::write(dir.join("mine.audio"), "x").unwrap();
         clear();
         assert_eq!((used(), find(&one, "320k").is_none(), fs::read_dir(&dir).unwrap().count()), ((0, 0), true, 1));
-        set(&dir, 0);
+        assert!(keep(&one, "320k", &wave, &place("320k")).unwrap());
+        stop();
+        assert_eq!((used(), fs::read_dir(&dir).unwrap().count()), ((0, 0), 1));
         assert!(!keep(&one, "320k", &wave, &place("320k")).unwrap());
         fs::remove_dir_all(root).unwrap();
     }

@@ -84,6 +84,7 @@ try {
     // It stays where it was scrolled to while the page looks after what is new.
     await run(`document.getElementById('stage').scrollTop=60`); await sleep(2500); assert.ok(await run(`return document.getElementById('stage').scrollTop>30`), `${look}: goes back to the top`)
     // A list opens under the finger, and what is chosen there counts.
+    await tap('常规', button('常规')); await until(`${look}: 常规`, () => run(`return [...document.querySelectorAll('#stage .s-row')].some(e=>e.textContent.includes('车机模式'))`))
     const list = `[...document.querySelectorAll('#stage .s-row')].find(e=>e.textContent.includes('车机模式')).querySelector('select')`
     await tap('车机模式', list); await until(`${look}: the list opens`, () => run(`return !!document.querySelector('dialog.menu[open] button')`)); await sleep(300); await shot(`${look}-list`)
     const other = car === 'on' ? '总是' : '关闭'

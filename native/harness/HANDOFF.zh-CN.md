@@ -203,7 +203,7 @@ iPhone 上快点两下只来一个 `click` 和一个 `dblclick`，别的浏览�
 - **边打字边筛选**：网页的输入框由 `pages.js` 的 `findBox` 画，打字时 `keepFinding` 只重画歌曲，输入框不能重建，否则光标和拼音会丢。Windows 在 `win32_app/find.rs`：只有一个真正的 `EDIT`，盖在正在输入的那个框上，其他时候框是画出来的。
 - **本地音乐**：`local:all` 是曲库里这台设备上的全部歌曲（`Store::of_this_computer`），不是歌单，每次打开都重新读。新的侧边栏项目会自动插到旧布局里它平常的位置。
 - **查看专辑**：命令 `load-album`，各平台在 `lx-runtime/src/catalog/album.rs`，插件用接口 `album` 接管。歌曲里没有专辑编号时先按歌名和歌手搜索补上。
-- **双击播放**：网页 `onlyAimed`，Windows `aimed`；只拦鼠标的第一下，手指和键盘不受影响。
+- **双击播放**：网页 `onlyAimed`，Windows `aimed`；两下要点在同一首歌上，只拦鼠标的第一下，手指和键盘不受影响。
 - 检查：`node verify_finding.mjs`，旧浏览器用 `LX_BROWSER` 指定。
 
 ### 歌曲缓存
@@ -211,7 +211,7 @@ iPhone 上快点两下只来一个 `click` 和一个 `dblclick`，别的浏览�
 插件 `library.song-cache`，做法在 `lx-runtime/src/kept.rs`，文件在数据文件夹的 `song-cache` 里。选项 `song_cache` 是 MB，默认 0（不保存），改成 0 时清空；它只属于这台设备，不随设置同步。
 
 - 只存平台歌曲。文件名由平台、歌曲编号和想要的音质算出，所以换音质会重新下载。
-- 只有完整下载、音质符合、不是别的平台顶替的、长度至少有九成的歌才会存。播放时照旧下载到临时文件，放得完整了再复制一份，不影响正在放的歌。
+- 只有完整下载、音质符合、不是别的平台顶替的、长度至少有九成的歌才会存。播放时照旧下载到临时文件，下载完整了再复制一份；播放缓存里的歌时，在临时文件夹给同一个文件另起一个名字（硬链接，不行就复制），所以清空、换输出设备都不影响正在放的歌。
 - 每次播放会更新文件的修改时间，满了就从最早的开始删。清空只删自己放进去的文件；Windows 和别的系统都不会打断正在放的歌。
 - 检查：`node verify_song_cache.mjs`。
 
@@ -277,6 +277,7 @@ iPhone 上快点两下只来一个 `click` 和一个 `dblclick`，别的浏览�
 - `ui.html` 和 `*.js` 用 `include_str!` 编进程序，改完要重新编译。
 - `win32_app` 里有名为 `Ok` 的常量遮住标准库的，写 `Result::Ok(..)`。改变焦点的调用要放在 `STATE` 借用之外。
 - 界面样式：控件不画边框，靠很浅的底色区分。网页用变量 `--fill`（文字颜色的 8 %）、`--fill-more`、`--card`、`--glass`、`--round`；Windows 用 `kit.rs` 的 `tint`、`card`、`button`、`chip`、`select`、`segments`。选中用 `accent_soft` 底加主题色文字，只有页面里最主要的一个按钮用实心主题色。Windows 的图标在 `win32_app.rs` 的 `svg_of`，和网页同一套形状；只有图标的按钮要用 `Pane::hint` 登记作用。
+- Mac 换窗口标题时，AppKit 会把红黄绿按钮放回原位，`mac/frame.rs` 的 `keep_lights` 每次都放回来。
 - 窗口没有标题栏。Windows 在 `frame.rs`：`WM_NCCALCSIZE` 去掉顶部、留下另外三边，三个按钮自己画在最上面那一条的右端（播放栏、快捷栏或页面顶部），空白处和按住拖动都能移动窗口；对话框和启动选择窗口也用它。Mac 在 `mac/frame.rs`：网页铺满窗口，系统的三个按钮移到侧边栏顶部，网页（`.framed`）给它们留位置，按到空白处时用 `lxWindow` 消息让窗口跟着鼠标走，全屏时加 `.whole`。
 - 界面文字直接写中文，显示时查 `assets/lang/*.tsv`（`中文<Tab>译文`，变化的部分写 `{}`，顺序不同时写 `{0}`、`{1}`）。加了新文字就在两张表里各加一行，`lx-contract` 的测试会检查空格数。歌名、歌词、评论用 `draw_plain`／`Pane::plain`，网页用 `data-raw`，它们不翻译。
 - 密码、令牌、cookie 用 `secret.rs` 加密保存，快照里只有“是否已填写”。不要写进导出文件、日志和错误信息。

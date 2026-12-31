@@ -810,16 +810,19 @@ unsafe fn gp_circle(g: *mut GpGraphics, cx: f32, cy: f32, r: f32, fill: u32) {
 
 /// Moves the page on after a turn of the wheel.
 const GLIDE: usize = 8;
-/// Whether a click on a song starts it: every one, or only the second of two when the user wants that.
-unsafe fn aimed(st: &UiState, x: i32, y: i32) -> bool {
-    thread_local! {static LAST: std::cell::Cell<Option<(i32, i32, i32)>> = const { std::cell::Cell::new(None) };}
-    if !st.kernel.lock().unwrap().snapshot("").options.double_click {
+/// Whether a click on a song starts it: every one, or only the second of two when the user wants that. A finger or a pen
+/// needs one, as on the web page.
+unsafe fn aimed(st: &UiState, song: &str, x: i32, y: i32) -> bool {
+    thread_local! {static LAST: std::cell::RefCell<Option<(i32, i32, i32, String)>> = const { std::cell::RefCell::new(None) };}
+    // Windows marks clicks made of touches.
+    let touch = windows_sys::Win32::UI::WindowsAndMessaging::GetMessageExtraInfo() as u32 & 0xFFFF_FF00 == 0xFF51_5700;
+    if touch || !st.kernel.lock().unwrap().snapshot("").options.double_click {
         return true;
     }
     let now = windows_sys::Win32::UI::WindowsAndMessaging::GetMessageTime();
     let near = s(6, st.dpi);
-    let second = LAST.get().is_some_and(|(at, a, b)| now.wrapping_sub(at) as u32 <= windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() && (a - x).abs() <= near && (b - y).abs() <= near);
-    LAST.set((!second).then_some((now, x, y)));
+    let second = LAST.take().is_some_and(|(at, a, b, last)| last == song && now.wrapping_sub(at) as u32 <= windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() && (a - x).abs() <= near && (b - y).abs() <= near);
+    LAST.set((!second).then(|| (now, x, y, song.to_owned())));
     second
 }
 /// One step of it. True when the page has arrived.
@@ -3275,7 +3278,7 @@ unsafe extern "system" fn wndproc(
                         if let Some(act) = found {
                             repaint = true;
                             match act {
-                                HitAction::Run(KernelCommand::Queue { action: lx_contract::QueueAction::Play { .. } | lx_contract::QueueAction::PlayLater { .. } }) if !aimed(st, x, y) => {}
+                                HitAction::Run(KernelCommand::Queue { action: lx_contract::QueueAction::Play { ref track_id, .. } | lx_contract::QueueAction::PlayLater { ref track_id } }) if !aimed(st, track_id, x, y) => {}
                                 HitAction::Run(cmd) => {
                                     let _ = st.kernel.lock().unwrap().execute(cmd);
                                 }
@@ -3484,7 +3487,7 @@ unsafe extern "system" fn wndproc(
                                         st.picked.click(&snap, &tid, wparam & SHIFT != 0);
                                         return (true, None);
                                     }
-                                    if aimed(st, x, y) {
+                                    if aimed(st, &tid, x, y) {
                                         let _ = st.kernel.lock().unwrap().execute(snap.play(&tid));
                                     }
                                 }
@@ -3740,6 +3743,7 @@ unsafe extern "system" fn wndproc(
                         if !st.url_hwnd.is_null() {
                             SendMessageW(st.url_hwnd, WM_SETFONT, st.fonts[0] as usize, 1);
                         }
+                        find::font(st.fonts[0]);
                     }
                 }
             });

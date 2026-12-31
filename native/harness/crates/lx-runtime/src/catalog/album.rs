@@ -5,16 +5,29 @@ use crate::library::Song;
 /// The number of the album, as the platform of the song writes it.
 fn number_of(song: &Song) -> Option<String> {
     let info = song.info().ok()?;
-    let id = &info["meta"]["albumId"];
-    let id = id.as_str().map(str::to_owned).or_else(|| id.as_u64().map(|n| n.to_string()))?;
-    Some(id.trim().to_owned()).filter(|id| !matches!(id.as_str(), "" | "0" | "空"))
+    let read = |key: &str| {
+        let id = &info["meta"][key];
+        let id = id.as_str().map(str::to_owned).or_else(|| id.as_u64().map(|n| n.to_string()))?;
+        Some(id.trim().to_owned()).filter(|id| !matches!(id.as_str(), "" | "0" | "空"))
+    };
+    // Songs from a backup of the original player may have both, and QQ is asked for the one with letters.
+    Some(&info["source"]).filter(|s| *s == "tx").and_then(|_| read("albumMid")).or_else(|| read("albumId"))
 }
 /// Songs of charts and old lists come without it. Another look at the same song tells.
 fn looked_up(source: &str, song: &Song) -> Option<String> {
-    let found = same_songs(song, &[source.to_owned()]);
+    if song.name.trim().is_empty() {
+        return None;
+    }
+    let found = find(source, format!("{} {}", song.name.trim(), song.artist).trim(), 1).ok()?.items;
+    number_of(on_it(song, &found)?)
+}
+/// The song itself, or another one of the album that is meant.
+fn on_it<'a>(song: &Song, found: &'a [Song]) -> Option<&'a Song> {
     let key = song.key();
-    let same = found.iter().find(|s| s.key() == key || !song.album.is_empty() && s.album == song.album)?;
-    number_of(same)
+    let numbered = |s: &&Song| number_of(s).is_some();
+    let same = |s: &&Song| !song.album.is_empty() && s.album == song.album;
+    let near = |s: &&Song| s.name == song.name || s.artist == song.artist;
+    found.iter().filter(numbered).find(|s| s.key() == key).or_else(|| found.iter().filter(numbered).filter(same).find(near))
 }
 
 /// Blocks. `id` may be empty, then it is the one of the song.
@@ -131,4 +144,23 @@ mod tests {
             assert!(found.songs.iter().all(|s| !s.artist.is_empty() && s.length != "00:00" && s.album == "叶惠美" && number_of(s).is_some()), "{source}");
         }
     }
+}
+
+#[test]
+fn the_right_album_of_several() {
+    let song = |id: &str, name: &str, artist: &str, album: &str, meta: Value| {
+        let mut meta = meta;
+        meta["albumName"] = album.into();
+        Song::from_info(json!({ "id": id, "name": name, "singer": artist, "interval": "04:00", "source": "tx", "meta": meta })).unwrap()
+    };
+    // QQ is asked for the number with letters, also when the other one is there.
+    assert_eq!(number_of(&song("tx_1", "歌", "甲", "集", json!({ "albumId": 12, "albumMid": "001abc" }))).as_deref(), Some("001abc"));
+    assert_eq!(number_of(&song("tx_1", "歌", "甲", "集", json!({ "albumId": "002x", "albumMid": "" }))).as_deref(), Some("002x"));
+    let mine = song("tx_1", "歌", "甲", "集", json!({}));
+    // A new edition comes first, the song itself later.
+    let found = [song("tx_2", "歌", "甲", "集（再版）", json!({ "albumMid": "b" })), song("tx_3", "别的", "乙", "集", json!({ "albumMid": "c" })), song("tx_1", "歌", "甲", "集", json!({ "albumMid": "a" }))];
+    assert_eq!(on_it(&mine, &found).and_then(number_of).as_deref(), Some("a"));
+    let found = [found[0].clone(), found[1].clone(), song("tx_4", "歌", "甲", "集", json!({ "albumMid": "d" }))];
+    assert_eq!(on_it(&mine, &found).and_then(number_of).as_deref(), Some("d"), "by name, not by the title of the album alone");
+    assert!(on_it(&mine, &found[..2]).is_none());
 }

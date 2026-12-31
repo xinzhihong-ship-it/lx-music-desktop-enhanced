@@ -214,7 +214,7 @@ unsafe fn finds(mut p: Pane, snap: &KernelSnapshot, body: RECT, words: &str) {
     let th = p.th;
     let pb = &snap.playback;
     let q = p.st.kernel.lock().unwrap().queue(Some(0), 1);
-    let key = format!("{words}\n{}\n{}\n{:?}\n{}", q.title, q.total, q.now, q.later.len());
+    let key = format!("{words}\n{}\n{:?}\n{}\n{:?}\n{}", q.title, pb.list, q.total, q.now, q.later.len());
     let fresh = p.st.queue.found.as_ref().is_some_and(|(k, at, _)| *k == key && at.elapsed().as_millis() < 1000);
     if !fresh {
         let found = p.st.kernel.lock().unwrap().find_in_queue(words, 500);
@@ -282,15 +282,15 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
 
     let pb = &snap.playback;
     let row = p.px(ROW);
-    let total = p.st.kernel.lock().unwrap().queue(Some(0), 1).total;
-    let finder = total > 1 || !p.st.queue.find.is_empty();
+    let all = p.st.kernel.lock().unwrap().queue(Some(0), 1);
+    let finder = all.total + all.later.len() > 1 || !p.st.queue.find.is_empty();
     let body = RECT { top: r.top + p.px(HEAD + if finder { FIND } else { 0 }), left: r.left + p.px(8), right: r.right - p.px(8), bottom: r.bottom - p.px(8) };
     p.st.queue.area = body;
     let room = body.bottom - body.top;
     let playing = pb.current_track.as_ref().map(|t| t.id.clone()).unwrap_or_default();
     let ask = |p: &Pane, first: Option<usize>, count: usize| p.st.kernel.lock().unwrap().queue(first, count);
     // Another song comes into view, otherwise the list stays where it was.
-    let fresh = p.st.queue.seen != playing && p.st.queue.held.is_none();
+    let fresh = p.st.queue.seen != playing && p.st.queue.held.is_none() && p.st.queue.find.is_empty();
     let before = |p: &Pane, later: usize, extra: bool| {
         let part = |on: bool, n: usize| if on { p.px(SECTION) + n as i32 * row } else { 0 };
         part(extra, 1) + part(later > 0, later) + p.px(SECTION)

@@ -59,8 +59,10 @@ pub unsafe fn follow(snap: &KernelSnapshot, when: Instant) {
         let name = song(snap);
         if SHOWN.with_borrow(|old| *old != name) {
             send!(WINDOW, "setTitle:", Id => text(&name); ());
+            send!(WINDOW, "layoutIfNeeded"; ());
             SHOWN.set(name);
         }
+        super::frame::keep_lights();
     }
     ALL.with_borrow_mut(|all| {
         // Sound from a browser has a card of the browser.

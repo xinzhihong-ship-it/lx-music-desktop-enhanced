@@ -282,31 +282,71 @@ pub(crate) struct Buffer {
     pub flow: Arc<Flow>,
     pub place: Place,
     cancel: Arc<AtomicBool>,
-    /// The file is one of those that stay, see `kept`.
-    #[cfg(not(windows))]
-    stays: bool,
 }
 impl Drop for Buffer {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Release);
         #[cfg(not(windows))]
-        if !self.stays {
-            let _ = fs::remove_file(&self.path);
-        }
+        let _ = fs::remove_file(&self.path);
     }
 }
-/// A song that was kept, ready at once.
+/// A song that was kept. What plays has a name of its own, so it goes on whatever happens to the kept one meanwhile.
 fn here(song: &Song, wanted: &str) -> Option<Pending> {
-    let (path, size, place) = crate::kept::find(song, wanted)?;
-    // Open until the song is over, whatever happens to the file meanwhile.
-    let file = File::open(&path).ok()?;
-    let flow = Arc::new(Flow::new());
-    flow.change(|s| (s.have, s.total, s.end) = (size, Some(size), Some(Ok(()))));
+    let (kept, size, place) = crate::kept::find(song, wanted)?;
+    let path = own_place().ok()?;
     let cancel = Arc::new(AtomicBool::new(false));
     let (tx, result) = mpsc::channel();
-    let _ = tx.send(Ok(Buffer { path, _file: file, flow, place, cancel: cancel.clone(), #[cfg(not(windows))] stays: true }));
-    crate::pulse::wake();
-    Some(Pending { result, percent: Arc::new(AtomicU64::new(100)), cancel, taken: Default::default() })
+    let request = Pending { result, percent: Arc::new(AtomicU64::new(100)), cancel: cancel.clone(), taken: Default::default() };
+    // Another name for the same file, or a copy where that is not possible.
+    let linked = fs::hard_link(&kept, &path).is_ok();
+    let fetch = move || -> Result<Buffer> {
+        let guard = if linked {
+            own_file(&path, false).inspect_err(|_| _ = fs::remove_file(&path))?
+        } else {
+            let guard = own_file(&path, true)?;
+            // It may be gone by now, or be written again.
+            let copied = File::open(&kept).and_then(|mut from| std::io::copy(&mut from, &mut &guard));
+            if copied.as_ref().ok() != Some(&size) {
+                drop(guard);
+                let _ = fs::remove_file(&path);
+                return Err(copied.err().map_or_else(|| "缓存的歌曲不完整".into(), Into::into));
+            }
+            guard
+        };
+        let flow = Arc::new(Flow::new());
+        flow.change(|s| (s.have, s.total, s.end) = (size, Some(size), Some(Ok(()))));
+        Ok(Buffer { path, _file: guard, flow, place, cancel })
+    };
+    if linked {
+        let _ = tx.send(Ok(fetch().ok()?));
+        crate::pulse::wake();
+    } else {
+        std::thread::spawn(move || {
+            let _ = tx.send(fetch().map_err(|e| e.to_string()));
+            crate::pulse::wake();
+        });
+    }
+    Some(request)
+}
+/// Where the file of a song that plays is, until it is over.
+fn own_place() -> Result<PathBuf> {
+    #[cfg(not(windows))]
+    remove_leftovers();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    Ok(std::env::temp_dir().join(format!("lx-native-{}-{now}.audio", std::process::id())))
+}
+fn own_file(path: &Path, new: bool) -> Result<File> {
+    let mut options = OpenOptions::new();
+    options.create_new(new).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_TEMPORARY, FILE_FLAG_DELETE_ON_CLOSE};
+        // Let Windows reclaim the file even if the process exits while a network
+        // worker or decoder still owns a second handle.
+        options.custom_flags(FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE);
+    }
+    Ok(options.open(path)?)
 }
 /// Songs of an earlier run that was cut off. In a container every run has the same number.
 #[cfg(not(windows))]
@@ -398,31 +438,13 @@ pub(crate) fn buffer(song: &Song, access: Option<Arc<crate::dav::Access>>, early
     if let Some(ready) = here(&song, &wanted) {
         return Ok(ready);
     }
-    let path = std::env::temp_dir().join(format!(
-        "lx-native-{}-{}.audio",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos()
-    ));
-    let mut options = OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_TEMPORARY, FILE_FLAG_DELETE_ON_CLOSE};
-        // Let Windows reclaim the file even if the process exits while a network
-        // worker or decoder still owns a second handle.
-        options.custom_flags(FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE);
-    }
-    #[cfg(not(windows))]
-    remove_leftovers();
-    let guard = options.open(&path)?;
+    let path = own_place()?;
+    let guard = own_file(&path, true)?;
     let (tx, result) = mpsc::channel();
     let percent = Arc::new(AtomicU64::new(0));
     let cancel = Arc::new(AtomicBool::new(false));
     let flow = Arc::new(Flow::new());
-    let mut file = Some(Buffer { path: path.clone(), _file: guard, flow: flow.clone(), place: Place::default(), cancel: cancel.clone(), #[cfg(not(windows))] stays: false });
+    let mut file = Some(Buffer { path: path.clone(), _file: guard, flow: flow.clone(), place: Place::default(), cancel: cancel.clone() });
     let request = Pending { result, percent: percent.clone(), cancel: cancel.clone(), taken: Default::default() };
     std::thread::spawn(move || {
         let seconds = song.length.split(':').fold(0, |sum, part| sum * 60 + part.trim().parse::<u64>().unwrap_or(0));

@@ -48,6 +48,12 @@ pub unsafe fn lights() {
         }
     }
 }
+/// A new title makes AppKit put them back, at once or when it draws next.
+pub unsafe fn keep_lights() {
+    if !WINDOW.is_null() && !button(0).is_null() && four(button(0), "frame").0 != FIRST {
+        lights();
+    }
+}
 pub unsafe extern "C" fn resized(_: Id, _: Sel, _: Id) {
     lights();
 }

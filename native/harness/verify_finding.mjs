@@ -122,8 +122,17 @@ try {
   await sleep(500); assert.equal(await run(LIST + '.length'), 6)
   await run(`const f = ${$(FIELD)}; f.value = '白'; f.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '白' }))`)
   await until('the word', LIST, ['白云'])
+  const PLAY = `return document.querySelectorAll('#stage .list-tools .play-all').length`
   await type('x'); await until('nothing has it', `return ${$('#stage')}.textContent.includes('没有符合筛选的歌曲')`)
-  await click($(CROSS)); await until('all of them', LIST + '.length', 6)
+  await until('nothing to play', PLAY, 0)
+  // Drawn anew with nothing in it, the page gets its buttons back as soon as there are songs.
+  await run(`setPage('home'); setPage('library')`); await until('still nothing', PLAY, 0)
+  await click($(CROSS)); await until('all of them', LIST + '.length', 6); await until('to play again', PLAY, 2)
+  assert.deepEqual(await run(`return [...document.querySelectorAll('#stage .list-tools > *')].map(e => e.className.split(' ').pop())`).then(all => all.slice(0, 3)), ['play-all', 'shuffle-all', 'find-box'])
+  // What was typed for this list is not looked for in the next one.
+  await click($(FIELD)); await run(`const f = ${$(FIELD)}; f.value = '云'; f.dispatchEvent(new Event('input', { bubbles: true })); await sendCmd({ cmd: 'open-playlist', playlist_id: 'native:default' })`)
+  await sleep(500); assert.deepEqual([(await state()).active_playlist_id, (await state()).playlist_filter], ['native:default', ''])
+  await ok('open-playlist', { playlist_id: 'local:all' }); await until('back at all', LIST + '.length', 6)
 
   // The album from the menu of a song.
   await run(`const row = [...document.querySelectorAll('#stage .track-row')].find(r => r.textContent.includes('降落')), r = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 200, clientY: r.top + 10 }))`)
@@ -153,6 +162,9 @@ try {
   assert.equal(await playing(), '云层', 'one click in the queue does nothing')
   await sleep(300); await click(`[...document.querySelectorAll('.q-row')].find(r => r.textContent.includes('白云'))`, 2)
   await soon('two do', s => s.playback.current_track?.title === '白云')
+  // One click on each of two songs is not two on one.
+  const both = await run(`const [a, b] = [...document.querySelectorAll('.q-row[data-id]')].filter(r => !r.matches('.cur')).slice(0, 2).map(r => r.dataset.id); return [onlyAimed({ detail: 1 }, a), onlyAimed({ detail: 2 }, b), onlyAimed({ detail: 3 }, b), onlyAimed({ detail: 0 }, a)]`)
+  assert.deepEqual(both, [true, true, false, false])
   await run('showQueue(false)')
   const ROW = `[...document.querySelectorAll('#stage .track-row')].find(r => r.textContent.includes('降落'))`
   await click(ROW); await sleep(500); assert.equal(await playing(), '白云', 'one click in a list does nothing')
@@ -179,6 +191,30 @@ try {
   assert.match((await ask('open-playlist', { playlist_id: 'local:all' })).error, /已停用/)
   await ok('toggle-plugin', { plugin_id: 'library.local-folder' })
   await until('and comes back', `return !!document.querySelector('[data-nav=local]')`)
+
+  // A list of two in which the only one that was found is taken out: the field stays, or nobody could empty it.
+  await ok('open-playlist', { playlist_id: 'local:all' })
+  const two = (await soon('all once more', s => s.tracks.length === 6)).tracks.slice(0, 2)
+  const small = (await ok('create-playlist', { name: '两首' })).snapshot.playlists.find(l => l.name === '两首').id
+  await ok('lists', { action: { op: 'add', track_ids: two.map(t => t.id), list_id: small } })
+  await ok('open-playlist', { playlist_id: small }); await soon('two songs', s => s.active_playlist_id === small && s.tracks.length === 2)
+  await ok('play-track', { track_id: two[0].id })
+  await run('showQueue(true)'); await until('the small queue', ROWS + '.length', 2)
+  await click($(QFIELD)); await type(two[1].title); await until('the one', ROWS, [two[1].title])
+  await run(`${$('.q-row .icon-mini')}.click()`); await until('it is gone, the field is not', `return ${$('.q-list')}.textContent.includes('播放列表里没有找到') && !!${$(QFIELD)}`)
+  await click($('[data-find=queue] .find-x')); await until('what is left', ROWS + '.length', 1)
+  await run('showQueue(false)')
+
+  // Two albums with the same title by different people in different folders.
+  await mkdir(join(root, 'other')); await writeFile(join(root, 'other', '1.wav'), wav('同名', '丁', '夜航'))
+  await ok('import-local-paths', { paths: [join(root, 'other')] })
+  await ok('open-playlist', { playlist_id: 'local:all' })
+  s = await soon('seven songs', s => s.active_playlist_id === 'local:all' && s.tracks.length === 7)
+  await ok('load-album', { track_id: s.tracks.find(t => t.title === '同名').id })
+  assert.deepEqual(titles(await soon('its own album', s => s.active_playlist_title === '夜航')), ['同名'])
+  await ok('open-playlist', { playlist_id: 'local:all' }); s = await soon('seven again', s => s.active_playlist_id === 'local:all' && s.tracks.length === 7)
+  await ok('load-album', { track_id: s.tracks.find(t => t.title === '云层').id })
+  assert.deepEqual(titles(await soon('the other one', s => s.active_playlist_title === '夜航')), ['起飞', '云层', '降落'])
 
   // What was chosen is there after a restart.
   await ok('options', { action: { op: 'set', settings: { double_click: true, tray_always: true } } })

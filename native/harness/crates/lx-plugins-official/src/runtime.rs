@@ -3109,12 +3109,15 @@ impl CapabilityRuntime for OfficialRuntime {
                     return Err(if local { "本地文件夹扫描插件已停用".into() } else { format!("{}插件已停用，请在插件中心启用", catalog::platform_label(&source)) });
                 }
                 let name = song.album.clone();
+                // Others also call an album "Greatest Hits": what lies beside this song or is by the same artist belongs to it.
+                let folder = |s: &Song| s.local_path().ok().and_then(|p| p.parent().map(Path::to_owned));
+                let (artist, beside) = (song.artist.clone(), local.then(|| folder(&song)).flatten());
                 let path = self.store_path.clone();
                 let tx = self.begin_track_request(format!("正在加载专辑「{name}」…"));
                 std::thread::spawn(move || {
                     let found = if local {
                         path.ok_or_else(|| "原生曲库不可用".into()).and_then(|p| Store::open(&p)?.of_this_computer()).map(|mut all| {
-                            all.retain(|s| s.album == name);
+                            all.retain(|s| s.album == name && (s.artist == artist || beside.is_some() && folder(s) == beside));
                             all.sort_by_cached_key(|s| in_order(&s.key()));
                             (name.clone(), all)
                         })
@@ -3122,7 +3125,7 @@ impl CapabilityRuntime for OfficialRuntime {
                         catalog::album(&source, "", &song).map(|a| (a.name, a.songs))
                     };
                     let _ = tx.send(match found {
-                        Ok((title, songs)) if !songs.is_empty() => BgResult::SongsLoaded { id: format!("album:{source}:{title}"), title, songs, source_plugin: plugin.into() },
+                        Ok((title, songs)) if !songs.is_empty() => BgResult::SongsLoaded { id: format!("album:{source}:{title}:{}", songs[0].key()), title, songs, source_plugin: plugin.into() },
                         Ok(_) => BgResult::Error("专辑里没有可以显示的歌曲".into()),
                         Err(e) => BgResult::Error(format!("专辑加载失败: {e}")),
                     });
@@ -3394,7 +3397,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 let mpv = |o: &lx_contract::OptionsDto| (o.mpv_path.clone(), o.mpv_args.clone(), o.mpv_pure, o.mpv_exclusive, o.mpv_rate);
                 // Nothing is left behind that is never used again.
                 if new.song_cache == 0 && old.song_cache != 0 {
-                    lx_runtime::kept::clear();
+                    lx_runtime::kept::stop();
                 }
                 if mpv(new) != mpv(&old) {
                     let _ = self.player_tx.send(PlayerCmd::Restart);

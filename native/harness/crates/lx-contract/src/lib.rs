@@ -620,6 +620,14 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub page: String,
 }
+impl Track {
+    /// Whether "查看专辑" is offered. A platform may know the album without a name, a file does not, and videos and lists of
+    /// the user's own have none.
+    pub fn has_album(&self) -> bool {
+        let from = self.platform.as_str();
+        !["bili", "git"].contains(&from) && (!self.album.is_empty() || !["", "local", "https"].contains(&from))
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlaylistSummary {

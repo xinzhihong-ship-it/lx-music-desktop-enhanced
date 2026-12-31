@@ -1382,7 +1382,9 @@ function finding(field, wait) {
   const box = field.closest('.find-box')
   box.classList.toggle('has', !!field.value)
   clearTimeout(findSoon)
-  findSoon = setTimeout(() => FINDERS[box.dataset.find](field.value), wait)
+  // Another list may be open by then.
+  const to = box.dataset.find, list = snap.active_playlist_id
+  findSoon = setTimeout(() => (to !== 'list' || snap.active_playlist_id === list) && FINDERS[to](field.value), wait)
 }
 const findField = e => e.target.matches?.('.find-box input') ? e.target : null
 // Letters on their way to a Chinese word are not looked for.
@@ -1400,9 +1402,15 @@ function keepFinding(stage, body) {
   if (stage.lastPage === body) return true
   const fresh = document.createElement('div')
   fresh.innerHTML = body
-  for (const at of ['.list-name', '.play-all', '.shuffle-all']) {
-    const [was, now] = [stage.querySelector(at), fresh.querySelector(at)]
-    if (was && now) was.replaceWith(now)
+  const [was, now] = [stage.querySelector('.list-name'), fresh.querySelector('.list-name')]
+  if (was && now) was.replaceWith(now)
+  // Buttons come and go with the songs, around the field.
+  const box = field.closest('.find-box'), next = fresh.querySelector('.list-tools .find-box')
+  if (next) {
+    const tools = box.parentNode, all = [...next.parentNode.childNodes], at = all.indexOf(next)
+    for (const old of [...tools.childNodes]) if (old !== box) old.remove()
+    all.slice(0, at).forEach(n => tools.insertBefore(n, box))
+    all.slice(at + 1).forEach(n => tools.appendChild(n))
   }
   stage.lastElementChild.replaceWith(fresh.lastElementChild)
   stage.lastPage = body
@@ -1410,7 +1418,14 @@ function keepFinding(stage, body) {
 }
 
 /** Two clicks of the mouse start a song when the user wants that. A finger and the keyboard need one. */
-const onlyAimed = event => snap.options.double_click && event.detail === 1 && !pressed.touch
+let aimedAt = ''
+function onlyAimed(event, id) {
+  if (!snap.options.double_click || !event.detail || pressed.touch) return false
+  // Two clicks on two songs beside each other are not a double click.
+  const first = event.detail === 1 || aimedAt !== id
+  aimedAt = id
+  return first
+}
 // The first page has songs of its own, whatever list was opened last.
 const onScreen = () => page === 'home' ? snap.home.tracks : snap.tracks
 const listId = () => page === 'home' ? 'home:' : snap.active_playlist_id
@@ -1421,7 +1436,7 @@ const picking = () => picked.on || picked.ids.size > 0
 const unpick = () => { picked = { list: '', ids: new Set(), anchor: '', on: false }; render() }
 function pickSongs(ids) { picked = { list: listId(), ids: new Set(ids), anchor: ids[0] || '', on: true }; render() }
 function trackClick(event, id) {
-  if (!picking() && !event.ctrlKey && !event.metaKey && !event.shiftKey) return onlyAimed(event) || playTrackWebAware(id)
+  if (!picking() && !event.ctrlKey && !event.metaKey && !event.shiftKey) return onlyAimed(event, id) || playTrackWebAware(id)
   if (picked.list !== listId()) picked = { list: listId(), ids: new Set(), anchor: '', on: picked.on }
   const at = x => onScreen().findIndex(t => t.id === x)
   if (event.shiftKey && at(picked.anchor) >= 0) {
@@ -1485,7 +1500,7 @@ function songMenu(ids) {
   menu(`${songs.length} 首歌曲`, items, { kind: 'song', about: { tracks: ids }, ...(one ? { head: { cover: t.cover, i: onScreen().indexOf(t), title: t.title, note: t.artist } } : {}) })
 }
 /** These name no album, or it leads nowhere. */
-const hasAlbum = t => !!t.album && !['bili', 'git'].includes(t.platform)
+const hasAlbum = t => !['bili', 'git'].includes(t.platform) && (!!t.album || !['', 'local', 'https'].includes(t.platform))
 const related = (id, artist) => sendCmd({ cmd: 'load-related', track_id: id, artist_only: artist }).then(r => r.ok && setPage('library'))
 const saveFile = query => { const a = document.createElement('a'); a.href = '/api/export-list?' + query; a.download = ''; a.click() }
 const FILE_KINDS = [['洛雪歌单（.lxmc）', 'lxmc'], ['JSON（.json）', 'json'], ['文本（.txt）', 'txt'], ['表格（.csv）', 'csv']]
@@ -2315,7 +2330,7 @@ const PAGES = {
 
 document.addEventListener('click', async event => {
   const target = event.target.closest('[data-cmd]')
-  if (!target || target.disabled || target.matches('.q-row') && onlyAimed(event)) return
+  if (!target || target.disabled || target.matches('.q-row') && onlyAimed(event, target.dataset.id)) return
   if (target.dataset.ask && !await sure(target.dataset.ask)) return
   const result = await sendCmd(JSON.parse(target.dataset.cmd))
   if (result.ok && target.dataset.pageAfter) {

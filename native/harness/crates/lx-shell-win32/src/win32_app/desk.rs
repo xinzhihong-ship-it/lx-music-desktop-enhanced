@@ -135,6 +135,8 @@ struct Desk {
     covered: bool,
     checked: Instant,
     fade: f32,
+    /// Hidden while the music pauses, or on its way there or back. Then the backdrop goes with the words.
+    gone: bool,
     moving: bool,
     /// The side of the buttons, see `overlay::bar_before`. None until the window has a place.
     before: Option<bool>,
@@ -267,6 +269,7 @@ unsafe fn create(main: HWND, st: &UiState, snap: &KernelSnapshot) {
         covered: false,
         checked: Instant::now(),
         fade: 1.,
+        gone: false,
         moving: false,
         before: None,
         held: Default::default(),
@@ -563,6 +566,7 @@ impl Desk {
         let to = if away { 0. } else if (self.set.locked && self.set.hover_fade && inside) || (self.set.pause_fade && !self.live() && !self.playing && !inside) { 0.12 } else { 1. };
         let fading = (self.fade - to).abs() > 0.01;
         self.fade = if fading { self.fade + (to - self.fade) * 0.3 } else { to };
+        self.gone = away || self.gone && fading;
 
         let now = self.now();
         let mut rows = Vec::new();
@@ -756,7 +760,9 @@ impl Desk {
         GdiFlush();
         let picture = surface.pixels();
         let back = rgb(&self.set.backdrop);
-        picture.fill(if self.set.backdrop.is_empty() { 0 } else { 0xFF00_0000 | back[0] << 16 | back[1] << 8 | back[2] });
+        let full = if self.gone { (self.fade * 255.) as u32 } else { 255 };
+        let part = |c: u32| c * full / 255;
+        picture.fill(if self.set.backdrop.is_empty() { 0 } else { full << 24 | part(back[0]) << 16 | part(back[1]) << 8 | part(back[2]) });
         let (w, h) = size;
         let (ox, oy) = self.origin();
         let (along, across) = self.paper();
