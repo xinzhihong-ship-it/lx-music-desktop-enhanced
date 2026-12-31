@@ -274,6 +274,8 @@ try {
       const out = { lost, enough: begun > 7, open: open.size, few: most < 5 }; end(); f.remove(); window.AudioContext = Real; Real.prototype.setSinkId = sink; lxSink.use = use; delete lxSink.id; return out`)
     assert.deepEqual(many, { lost: 0, enough: true, open: 0, few: true })
     await open('', 1300, 800, 'windows')
+    // The menu of the player has no row for what only says that nothing is chosen.
+    assert.deepEqual(await run(`await load(); render(); dropdown(document.querySelector('select[title="定时停止播放"]')); const rows=[...menuOpen.querySelectorAll('button[data-at]')].map(b=>b.textContent.trim()); menuOpen.close(); return rows`), ['15 分钟后暂停', '30 分钟后暂停', '60 分钟后暂停', '90 分钟后暂停', '其他时间…'])
     // Only choosing another row tells anything: the one that turns the sleep timer off must not be the chosen one.
     assert.deepEqual(await run(`await sendCmd({cmd:'set-sleep-timer',minutes:30}); await load(); render(); const s=document.querySelector('select[title="定时停止播放"]'), off=[...s.options].find(o=>o.value==='0')
       if(!off||off.selected) return 'chosen already'; s.value='0'; s.dispatchEvent(new Event('change')); for(let i=0;i<30&&snap.playback.sleep_timer_rem_sec!=null;i++){ await new Promise(r=>setTimeout(r,100)); await load() } return [snap.playback.sleep_timer_rem_sec??null, s.selectedOptions[0].hidden]`), [null, true])

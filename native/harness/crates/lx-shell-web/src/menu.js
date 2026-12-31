@@ -130,7 +130,7 @@ function menu(title, items, { head, at = pressed, wide = 0, plain = false, kind 
 
 // Dropdowns open the same menu. A finger gets the wheel of the phone, which is made for it.
 const dropdown = box => {
-  const items = [...box.options].map(o => [o.textContent, o.disabled ? null : () => {
+  const items = [...box.options].filter(o => !o.hidden).map(o => [o.textContent, o.disabled ? null : () => {
     // The same quality once more asks again for a song that was not to be had like that.
     if (o.selected && box.dataset.path !== 'quality' && box.id !== 'qualSelect') return
     box.value = o.value
