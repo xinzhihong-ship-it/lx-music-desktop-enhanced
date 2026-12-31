@@ -114,7 +114,8 @@ const lxFilm = (box, api) => {
       seek(to) { now().currentTime = to },
       sound() { dress(now()) },
       output(id) { sink = id; videos.forEach(v => { if (!v.paused && v.readyState > 2) moved.add(v); else dress(v); place(v) }) },
-      local: () => now().src.startsWith(location.origin),
+      // While another one opens, that is the one the sound will come from.
+      local() { const i = names.findIndex(n => n.startsWith('open')); return (i >= 0 ? videos[i] : now()).src.startsWith(location.origin) },
       tap() { for (const v of videos) if (!v.paused && v.src) hand(v) },
       close() { drop(0); drop(1) },
       state() {
