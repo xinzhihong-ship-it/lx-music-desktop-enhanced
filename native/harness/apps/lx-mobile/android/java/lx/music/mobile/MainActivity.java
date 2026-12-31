@@ -479,18 +479,24 @@ public final class MainActivity extends Activity implements Core.Listener {
             }
             return;
         }
+        if (Installed.bySystem(this) && systemInstaller()) return;
         android.content.Context app = getApplicationContext();
         Core.later(() -> Installed.begin(app, Installed.apk(app)));
     }
 
     /** The way every system knows: its own installer opens the file. */
-    private void openPackage() {
+    private boolean systemInstaller() {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(Package.at(this), "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            return true;
         } catch (RuntimeException e) {
             Log.w(Core.TAG, "installer", e);
-            Installed.say(this, "系统安装器打不开。可以保存安装包，再从文件管理器里安装");
+            return false;
         }
+    }
+
+    private void openPackage() {
+        if (!systemInstaller()) Installed.say(this, "系统安装器打不开。可以保存安装包，再从文件管理器里安装");
     }
 
     private void savePackage() {
