@@ -23,6 +23,9 @@ impl Canvas {
     pub fn holds(&self, w: i32, h: i32) -> bool {
         self.size == (w, h) && !self.dc.is_null()
     }
+    pub fn size(&self) -> (i32, i32) {
+        self.size
+    }
     pub unsafe fn get(&mut self, target: HDC, w: i32, h: i32) -> HDC {
         if self.holds(w, h) {
             return self.dc;

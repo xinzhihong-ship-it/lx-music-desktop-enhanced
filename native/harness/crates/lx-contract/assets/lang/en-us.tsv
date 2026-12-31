@@ -3739,7 +3739,6 @@ Apple Music 顶部播控布局	Playback bar at the top
 正在唱的一句跟在图标右边。图标在「常规」里打开	The line being sung, to the right of the icon. Turn on the icon under General
 歌单顶部只能是 plain 或 cover	The top of a playlist can only be plain or cover
 图标颜色只能留空、写 quiet 或写成 #RRGGBB	The icon colour can only be empty, quiet or #RRGGBB
-歌词页的颜色只能留空或写成 #RRGGBB	Colours of the lyrics page can only be empty or #RRGGBB
 用 LX Music 打开歌曲文件	Open song files with LX Music
 在资源管理器里双击歌曲就能播放，右键的「打开方式」里也有	Double-click a song in File Explorer to play it. Also listed under Open with
 在访达里双击歌曲就能播放。macOS 会每种格式问一次。右键的「打开方式」里一直都有	Double-click a song in the Finder to play it. macOS asks once for each format. LX Music is always listed under Open With
@@ -3753,3 +3752,14 @@ Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲
 清空搜索框	Clear the search box
 无法登记歌曲文件的打开方式	Could not register LX Music for song files
 链接和文件打开	Links and files
+颜色代码	Colour code
+色相	Hue
+饱和度	Saturation
+明度	Brightness
+背景透明度	Transparency
+背景图片模糊	Blur of the picture
+正在唱的一句	The line being sung
+其他句和译文	Other lines and translations
+透出「外观」里选的背景图片	Lets the background picture chosen in Appearance show through
+先在「外观」里选一张背景图片，这里才能透出来	Choose a background picture in Appearance first, then it can show through here
+动图和视频不模糊	Moving pictures and videos are not blurred

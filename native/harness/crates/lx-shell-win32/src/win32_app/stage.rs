@@ -147,6 +147,22 @@ impl Paint {
         mix(self.upper, self.lower, ((y - area.top) as f32 / (area.bottom - area.top).max(1) as f32).clamp(0., 1.))
     }
 }
+/// How the colours chosen in the settings look together.
+pub(super) unsafe fn sample(p: &mut Pane, snap: &KernelSnapshot, r: RECT) {
+    let paint = Paint::of([90., 60., 70.], &themes::seen(p.st, snap), &p.th.accent);
+    let (dc, g) = (p.dc, p.g);
+    if g.is_null() {
+        return;
+    }
+    if !themes::lyrics(p.st, snap, dc, g, r) {
+        gradient(g, r, solid(paint.upper, 255), solid(paint.lower, 255));
+    }
+    let faint = hex(mix(paint.back(r, (r.top + r.bottom) / 2), paint.ink, 0.45));
+    let row = |top: i32, height: i32| RECT { left: r.left + p.px(18), right: r.right - p.px(18), top: r.top + top, bottom: r.top + top + height };
+    let (first, second) = (row(p.px(12), p.px(32)), row(p.px(46), p.px(24)));
+    p.text(kit::HEADING, first, "正在唱的一句", &hex(paint.ink), LEFT);
+    p.text(kit::BODY, second, "其他句和译文", &faint, LEFT);
+}
 /// Whether the page is dark, for the buttons of the window that lie on it.
 pub(super) fn is_dark(layout: &lx_contract::LayoutTokens) -> bool {
     layout.lyric_back.is_empty() || lx_contract::ink_on(&layout.lyric_back) == "#FFFFFF"
@@ -274,7 +290,9 @@ pub(super) unsafe fn quick(st: &mut UiState, dc: HDC, part: RECT) -> bool {
     GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
     GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
     let paint = quick.paint;
-    gradient(g, quick.area, solid(paint.upper, 255), solid(paint.lower, 255));
+    if !themes::lyrics(st, &snap, dc, g, quick.area) {
+        gradient(g, quick.area, solid(paint.upper, 255), solid(paint.lower, 255));
+    }
     let after = st.hits.split_off(quick.hits.1);
     st.hits.truncate(quick.hits.0);
     let mut stage = std::mem::take(&mut st.stage);
@@ -316,11 +334,14 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
             mix([r as f32, g as f32, b as f32], [90., 90., 110.], 0.45)
         }
     };
-    let paint = Paint::of(base, &snap.layout, &p.th.accent);
+    let paint = Paint::of(base, &themes::seen(p.st, snap), &p.th.accent);
     let (ink, words) = (paint.ink, hex(paint.ink));
     let back = |y: i32| paint.back(whole, y);
     // The sections do not overlap, so that a partial picture costs little.
-    gradient(p.g, whole, solid(paint.upper, 255), solid(paint.lower, 255));
+    let (dc, g) = (p.dc, p.g);
+    if !themes::lyrics(p.st, snap, dc, g, whole) {
+        gradient(g, whole, solid(paint.upper, 255), solid(paint.lower, 255));
+    }
 
     let pad = p.px(28);
     let bar = a.top + p.px(16);

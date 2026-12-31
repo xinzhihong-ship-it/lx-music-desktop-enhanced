@@ -336,6 +336,8 @@ enum PostAction {
     SoundMenu(bool),
     /// A field of the desktop lyrics.
     LyricColor(&'static str),
+    /// The same colour, typed in.
+    LyricCode(&'static str),
     LyricFont,
     PlayerFont,
     FontFile(bool),
@@ -1696,7 +1698,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         hairline,
     );
     own::finish(&mut st.hits);
-    let light = st.page == "lyrics" && transport_bottom && !sidebar_right && stage::is_dark(&snap.layout);
+    let light = st.page == "lyrics" && transport_bottom && !sidebar_right && stage::is_dark(&themes::seen(st, &snap));
     frame::draw(hwnd, g, if light { "#FFFFFF" } else { &th.text_primary }, dpi);
     if st.screen.place() {
         // The place of the picture was left out of this drawing.
@@ -2503,6 +2505,7 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::SaveSound(room) => unsafe { sound::save(hwnd, room) },
         PostAction::SoundMenu(room) => unsafe { sound::menu(hwnd, room) },
         PostAction::LyricColor(key) => unsafe { settings::color(hwnd, key) },
+        PostAction::LyricCode(key) => unsafe { settings::code(hwnd, key) },
         PostAction::LyricFont => unsafe { settings::font(hwnd, true) },
         PostAction::PlayerFont => unsafe { settings::font(hwnd, false) },
         PostAction::FontFile(lyric) => unsafe { settings::font_file(hwnd, lyric) },

@@ -74,8 +74,8 @@ function deskBar() {
 }
 /** Sends a change and keeps what was before it, so that it can be taken back. */
 async function deskSend(cmd) {
-  const { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, lists_shift, font_size, font_weight, row_height, density, cover_tint, icons, list_header, list_covers, row_parts, lyric_back, lyric_ink } = snap.layout
-  const before = { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, lists_shift, font_size, font_weight, row_height, density, cover_tint, icons, list_header, list_covers, row_parts, lyric_back, lyric_ink }
+  const { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, lists_shift, font_size, font_weight, row_height, density, cover_tint, icons, list_header, list_covers, row_parts, lyric_back, lyric_ink, lyric_clear, lyric_blur } = snap.layout
+  const before = { slots, free, sidebar_items, sidebar_width, sidebar_position, transport_position, show_audio_bar, show_charts_shelf, show_sidebar_playlists, lists_shift, font_size, font_weight, row_height, density, cover_tint, icons, list_header, list_covers, row_parts, lyric_back, lyric_ink, lyric_clear, lyric_blur }
   const done = await sendCmd(cmd)
   if (done.ok) desk.before = [...desk.before.slice(-29), before]
   deskBar(); render()

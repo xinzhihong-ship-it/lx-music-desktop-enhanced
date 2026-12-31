@@ -106,6 +106,9 @@
 - 默认都跟着封面走，两边的做法不同。Windows 在 `win32_app/stage.rs`：`ground` 从封面取两个颜色画成渐变，`dark` 压到白字看得清，`calm` 再把过艳的颜色收柔和，明暗不变，本来就柔和的封面不受影响。
 - 网页是封面本身模糊后压暗（`ui.html` 的 `.lyr-bg`），`brightness(.42)` 已经限制了最艳的颜色：纯红的封面显示成 `(107, 0, 0)`，而 Windows 没有 `calm` 时是 `(247, 0, 0)`。所以网页不用再收一次。
 - 用户或布局可以指定颜色：布局字段 `lyric_back`（背景，留空跟随封面）和 `lyric_ink`（文字，留空自动）。指定的背景不经过 `dark` 和 `calm`，选什么就是什么。自动的文字颜色由 `lx_contract::ink_on` 决定，取对比度高的一个，任何背景上都不低于 4（有测试）；网页的 `lyricInk` 用同一个界线（相对亮度 0.203），改一边要改另一边。
+- `lyric_clear` 和 `lyric_blur` 让外观的背景图片透出来，只在 `lyric_back` 有颜色、外观有图片时起作用（`LayoutTokens::lyric_through`）。画的顺序是图片、外观的压暗、歌词页颜色。自动的文字颜色看的是混合后的颜色（`lyric_seen`，网页是 `lyricSeen`），两边算法要一样。
+- 模糊由播放器先算好（`lx_runtime::media::soften_points`），网页向 `/api/theme-picture?id=…&blur=1..100` 要一张小图，不用 `backdrop-filter`，旧手机和车机才不卡。会动的背景不模糊。
+- 设置里的滑块按着时只改预览，松开才发命令；色相存不进灰色，所以网页的 `toneOf` 和窗口的 `tones` 会记住上次的色相。检查用 `verify_lyric_colours.mjs`，用 `LX_BROWSER` 指定 Chromium 61 可以查旧网页。
 - 歌词页上不要直接写白色：Windows 用 `Paint` 里的 `ink`，网页用 `rgb(var(--on))`，画布用 `lyricInk()`。例外是全屏视频和全屏时的底栏，它们压在画面或黑色渐变上，一直是白字。
 
 ### 网页的全屏

@@ -373,7 +373,7 @@
 
   .lp-row { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--text-secondary); gap: 6px; }
 
-  .stage.lyr-mode { position: relative; padding: 0; --under: 0px; overflow: hidden; background: var(--lyr-back, #2a1a20); color: rgb(var(--on)); }
+  .stage.lyr-mode { position: relative; padding: 0; --under: 0px; overflow: hidden; background: var(--lyr-page, #2a1a20); color: rgb(var(--on)); }
   .stage.lyr-mode > div { height: 100%; }
   /* A finger that goes across the page of the player changes it. The browser would go back instead. */
   html, body { overscroll-behavior-x: none; }
@@ -623,6 +623,9 @@
   .light *, .light *::before { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } .light .menu-pane { background: var(--bg-surface); }
   .pictured aside, .pictured .sidebar { background: color-mix(in srgb, var(--bg-sidebar) 60%, transparent); }
   .pictured .s-card, .pictured .p-card, .pictured .set-card { background: color-mix(in srgb, var(--bg-surface) 82%, transparent); }
+  .s-row input.tone::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: var(--track); } .s-row input.tone::-webkit-slider-thumb { margin-top: -4px; } .s-row input.tone::-moz-range-track { height: 8px; border-radius: 4px; background: var(--track); } .s-row input.tone::-moz-range-progress { background: none; }
+  .tone-code { width: 108px; font-variant-numeric: tabular-nums; }
+  .s-row.lyr-sample { display: block; position: -webkit-sticky; position: sticky; z-index: 1; top: 8px; margin: 8px 0; padding: 14px 18px; border: 0; border-radius: 12px; background: var(--lyr-example); color: rgb(var(--on)); } .lyr-sample strong, .lyr-sample span { display: block; } .lyr-sample strong { font-size: 22px; } .lyr-sample span { margin-top: 6px; color: rgba(var(--on),.45); }
   .s-row input[type=range] { accent-color: var(--accent); cursor: pointer; } .s-row input[type=color] { width: 40px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: none; cursor: pointer; }
   input[type=color]::-webkit-color-swatch-wrapper { padding: 0; } input[type=color]::-webkit-color-swatch { border: 1px solid var(--hairline); border-radius: 7px; }
   .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 14px 12px; padding: 14px 0; }
@@ -1144,19 +1147,21 @@ function showMotion(picture, id, dim){
 function restMotion(){
   const box = document.getElementById('motion'), v = box?.firstChild;
   if(!v) return;
-  box.style.display = page === 'lyrics' ? 'none' : '';
+  const hidden = page === 'lyrics' && !lyricThrough(snap.layout);
+  box.style.display = hidden ? 'none' : '';
   if(!v.pause) return;
-  if(box.dataset.rests || document.hidden || page === 'lyrics') v.pause();
+  if(box.dataset.rests || document.hidden || hidden) v.pause();
   else if(v.paused) v.play().catch(()=>{});
 }
 document.addEventListener('visibilitychange', restMotion);
 let themeNow = '';
+const wearAgain = () => { themeNow = ''; if(snap) applyTheme(); };
 function applyTheme(){
-  const l=snap.layout, r=document.documentElement.style, a=snap.appearance;
+  const l={...snap.layout, ...tuning}, r=document.documentElement.style, a=snap.appearance;
   // While following the system a browser goes by its own.
   const half=systemDark.matches?'dark':'light', id=a?.follow?a[half]:a?.active, t=snap.theme=a?.follow?a[half+'_theme']:snap.theme;
   showMotion(t.picture, id, t.dim);
-  const worn = JSON.stringify([t, id, l.sidebar_width, l.row_height, l.sidebar_position, l.transport_position, l.icons, l.cover_tint, l.list_covers, l.row_parts, l.lyric_back, l.lyric_ink, a?.fonts]);
+  const worn = JSON.stringify([t, id, l.sidebar_width, l.row_height, l.sidebar_position, l.transport_position, l.icons, l.cover_tint, l.list_covers, l.row_parts, l.lyric_back, l.lyric_ink, l.lyric_clear, l.lyric_blur, a?.fonts]);
   if(worn === themeNow) return;
   themeNow = worn;
   if(t.font_family) r.setProperty('--font', t.font_family);
@@ -1192,7 +1197,7 @@ function applyTheme(){
   sh.classList.toggle('bar-bottom', l.transport_position === 'bottom');
   const look = document.documentElement.classList;
   const ink = lyricInk(l);
-  r.setProperty('--on', [1, 3, 5].map(i => parseInt(ink.slice(i, i + 2), 16)).join()); r.setProperty('--lyr-back', l.lyric_back || '#2a1a20'); look.toggle('lyr-plain', !!l.lyric_back);
+  r.setProperty('--on', [1, 3, 5].map(i => parseInt(ink.slice(i, i + 2), 16)).join()); const [ground, example] = lyricGround(l, t, id); r.setProperty('--lyr-page', ground); r.setProperty('--lyr-example', example); restMotion(); look.toggle('lyr-plain', !!l.lyric_back);
   look.toggle('tinted', !!l.cover_tint); look.toggle('list-covers', !!l.list_covers); look.toggle('no-album', !l.row_parts.includes('album'));
 }
 function seekFromLcd(ev, el){

@@ -60,6 +60,18 @@ pub enum LayoutAction {
 }
 
 impl LayoutTokens {
+    /// Whether the picture behind the window shows through the colour of the lyrics page.
+    pub fn lyric_through(&self, theme: &crate::ThemeTokens) -> bool {
+        !self.lyric_back.is_empty() && self.lyric_clear > 0 && !theme.picture.is_empty()
+    }
+    /// The colour seen there on the whole. `picture` is the middle colour of the picture, if it is known.
+    pub fn lyric_seen(&self, theme: &crate::ThemeTokens, picture: Option<&str>) -> String {
+        if !self.lyric_through(theme) {
+            return self.lyric_back.clone();
+        }
+        let under = crate::mix(picture.unwrap_or(&theme.bg_canvas), &theme.bg_canvas, theme.dim as f32 / 100.);
+        crate::mix(&self.lyric_back, &under, self.lyric_clear as f32 / 100.)
+    }
     /// The parts of a zone in their order.
     pub fn zone(&self, zone: &str) -> &[String] {
         self.slots.get(zone).map(Vec::as_slice).unwrap_or_default()
@@ -79,6 +91,7 @@ impl LayoutTokens {
         if self.icons != "quiet" && !crate::appearance::is_hex(&self.icons) {
             self.icons.clear();
         }
+        (self.lyric_clear, self.lyric_blur) = (self.lyric_clear.min(100), self.lyric_blur.min(100));
         self.cover_tint = self.cover_tint.min(100);
         self.free.retain(|part, _| fits(part, "free"));
         for at in self.free.values_mut() {
@@ -175,6 +188,7 @@ impl LayoutTokens {
         new.sidebar_width = new.sidebar_width.clamp(180, 320);
         new.row_height = new.row_height.clamp(38, 68);
         new.lists_shift = new.lists_shift.clamp(-900, 2000);
+        (new.lyric_clear, new.lyric_blur) = (new.lyric_clear.min(100), new.lyric_blur.min(100));
         new.cover_tint = new.cover_tint.min(100);
         new.row_parts = crate::ROW_PARTS.iter().map(|p| p.0.to_string()).filter(|p| new.row_parts.contains(p)).collect();
         if !["plain", "cover"].contains(&new.list_header.as_str()) {
@@ -282,6 +296,13 @@ mod tests {
         assert_eq!((look.cover_tint, look.icons.as_str(), look.row_parts), (100, "#80A0FF", vec!["album".to_string(), "time".into()]));
         let words = set(json!({ "lyric_back": "#F4EFE6", "lyric_ink": "" })).unwrap();
         assert_eq!((words.lyric_back.as_str(), words.lyric_ink.as_str(), new().lyric_back.as_str()), ("#F4EFE6", "", ""));
+        let clear = set(json!({ "lyric_back": "#000000", "lyric_clear": 50, "lyric_blur": 900 })).unwrap();
+        assert_eq!((clear.lyric_blur, new().lyric_clear, new().lyric_blur), (100, 0, 40));
+        let mut theme = crate::ThemeTokens { bg_canvas: "#000000".into(), dim: 50, ..Default::default() };
+        assert_eq!((clear.lyric_through(&theme), clear.lyric_seen(&theme, Some("#FFFFFF"))), (false, "#000000".into()), "no picture, nothing to see through it");
+        theme.picture = "a.jpg".into();
+        assert_eq!((clear.lyric_through(&theme), clear.lyric_seen(&theme, Some("#FFFFFF")).as_str(), clear.lyric_seen(&theme, None).as_str()), (true, "#404040", "#000000"));
+        assert!(!set(json!({ "lyric_clear": 50 })).unwrap().lyric_through(&theme), "a cover hides the picture as before");
         assert!(set(json!({ "lyric_back": "white" })).is_err() && set(json!({ "lyric_ink": "#12" })).is_err());
         assert!(set(json!({ "icons": "red;" })).is_err() && set(json!({ "list_header": "huge" })).is_err());
         assert!(set(json!({ "sidebar_position": "up" })).is_err() && set(json!([])).is_err() && set(json!({ "slots": 5 })).is_err());

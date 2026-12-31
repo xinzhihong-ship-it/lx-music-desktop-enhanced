@@ -302,6 +302,32 @@ pub fn window_picture(raw: &[u8]) -> Option<image::RgbaImage> {
     let large = image.width() > 1920 || image.height() > 1200;
     Some(if large { image.resize(1920, 1200, image::imageops::FilterType::Triangle) } else { image }.into_rgba8())
 }
+/// Blurs a picture for behind the words, 1 to 100, once and for all: whoever shows it only makes it larger. It comes back
+/// as small as the blur allows, which also keeps this quick.
+pub fn soften(image: &image::RgbaImage, blur: u32) -> image::RgbaImage {
+    use image::imageops::{blur as soft, resize, FilterType};
+    // As if on a picture 1920 wide.
+    let reach = blur.clamp(1, 100) as f32 * 0.6;
+    let width = ((1920. * 3. / reach) as u32).clamp(1, image.width());
+    let height = (image.height() as u64 * width as u64 / image.width().max(1) as u64).max(1) as u32;
+    soft(&resize(image, width, height, FilterType::Triangle), (reach * width as f32 / 1920.).max(0.3))
+}
+/// The same for the points of a picture as the window draws it, with its new size. The order of the colours does not matter here.
+pub fn soften_points(width: u32, height: u32, points: &[u8], blur: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let soft = soften(&image::RgbaImage::from_raw(width, height, points.to_vec())?, blur);
+    Some((soft.width(), soft.height(), soft.into_raw()))
+}
+#[test]
+fn a_blurred_picture_is_small_and_keeps_its_middle() {
+    let half = image::RgbaImage::from_fn(1600, 900, |x, _| image::Rgba(if x < 800 { [0, 0, 0, 255] } else { [255, 255, 255, 255] }));
+    let far = soften(&half, 100);
+    assert_eq!(far.dimensions(), (96, 54));
+    let at = |i: &image::RgbaImage, part: f32| i.get_pixel((i.width() as f32 * part) as u32, i.height() / 2)[0];
+    assert!(at(&far, 0.02) < 10 && at(&far, 0.98) > 245 && (90..165).contains(&at(&far, 0.5)), "{} {} {}", at(&far, 0.02), at(&far, 0.98), at(&far, 0.5));
+    let near = soften(&half, 5);
+    assert!(near.width() >= 1200 && at(&near, 0.48) < 5 && at(&near, 0.52) > 250);
+    assert_eq!(soften(&image::RgbaImage::new(1, 1), 100).dimensions(), (1, 1));
+}
 /// The ending for a GIF or WebP with several frames.
 pub fn frames(raw: &[u8]) -> Option<&'static str> {
     use image::{codecs::{gif::GifDecoder, webp::WebPDecoder}, AnimationDecoder};
@@ -372,9 +398,11 @@ pub fn outside_picture(source: &str, side: u32) -> Option<image::RgbaImage> {
 /// The picture of a song on this computer for a page, as big as a list shows it. `source` is `file:` and its path.
 pub fn song_picture(source: &str) -> Option<Vec<u8>> {
     source.strip_prefix("file:")?;
-    let image = image::DynamicImage::from(small_picture(source, 480)?).into_rgb8();
+    jpeg(small_picture(source, 480)?)
+}
+pub fn jpeg(image: image::RgbaImage) -> Option<Vec<u8>> {
     let mut jpeg = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85).encode_image(&image).ok()?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85).encode_image(&image::DynamicImage::from(image).into_rgb8()).ok()?;
     Some(jpeg)
 }
 fn small_picture_by(source: &str, side: u32, load: fn(&str, usize) -> crate::Result<Vec<u8>>) -> Option<image::RgbaImage> {

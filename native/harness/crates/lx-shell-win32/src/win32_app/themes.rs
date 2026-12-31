@@ -15,9 +15,15 @@ pub(super) struct Backdrop {
     plain: Option<String>,
     source: String,
     picture: Option<Artwork>,
+    /// Its middle colour.
+    middle: Option<String>,
     drawn: String,
     canvas: canvas::Canvas,
     dc: HDC,
+    /// Behind the lyrics page: blurred by this much, and under the colour of that page.
+    soft: Option<(u32, Artwork)>,
+    lyrics_drawn: String,
+    lyrics: canvas::Canvas,
 }
 pub(super) unsafe fn prepare(st: &mut UiState, snap: &KernelSnapshot, dc: HDC, w: i32, h: i32) {
     let th = &snap.theme;
@@ -41,8 +47,15 @@ pub(super) unsafe fn prepare(st: &mut UiState, snap: &KernelSnapshot, dc: HDC, w
             bgra.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
             Artwork { width, height, bgra }
         });
+        st.backdrop.middle = st.backdrop.picture.as_ref().map(lx_contract::middle);
+        st.backdrop.soft = None;
         st.backdrop.source = source;
         st.backdrop.drawn.clear();
+    }
+    if !snap.layout.lyric_through(th) || snap.layout.lyric_blur == 0 {
+        // As large as the window: not kept for nothing.
+        (st.backdrop.soft, st.backdrop.lyrics) = Default::default();
+        st.backdrop.lyrics_drawn.clear();
     }
     let drawn = format!("{w}x{h} {} {}", th.bg_canvas, th.dim);
     let b = &mut st.backdrop;
@@ -81,6 +94,48 @@ pub(super) unsafe fn ground(st: &UiState, dc: HDC, g: *mut GpGraphics, r: RECT, 
     if cover > 0 {
         gp_round_rect(g, r, 0., Some(argb(color, cover)), None);
     }
+}
+/// The ground of the lyrics page where its own colour lets the picture through. False when it does not.
+pub(super) unsafe fn lyrics(st: &mut UiState, snap: &KernelSnapshot, dc: HDC, g: *mut GpGraphics, r: RECT) -> bool {
+    let (l, th) = (&snap.layout, &snap.theme);
+    if !l.lyric_through(th) {
+        return false;
+    }
+    let cover = ((100 - l.lyric_clear) * 255 / 100) as u8;
+    let b = &mut st.backdrop;
+    let (w, h) = b.canvas.size();
+    let Some(picture) = b.picture.as_ref().filter(|_| l.lyric_blur > 0 && b.plain.is_none() && w > 0) else {
+        ground(st, dc, g, r, &l.lyric_back, cover);
+        return true;
+    };
+    let drawn = format!("{w}x{h} {} {} {} {cover} {} {}", b.source, th.bg_canvas, th.dim, l.lyric_back, l.lyric_blur);
+    if b.lyrics_drawn != drawn {
+        if b.soft.as_ref().is_none_or(|s| s.0 != l.lyric_blur) {
+            let Some((width, height, bgra)) = lx_runtime::media::soften_points(picture.width, picture.height, &picture.bgra, l.lyric_blur) else { return false };
+            b.soft = Some((l.lyric_blur, Artwork { width, height, bgra }));
+        }
+        let to = b.lyrics.get(dc, w, h);
+        let mut own: *mut GpGraphics = null_mut();
+        GdipCreateFromHDC(to, &mut own);
+        if own.is_null() {
+            return false;
+        }
+        let all = rc(0, 0, w, h);
+        draw_picture(own, &b.soft.as_ref().unwrap().1, all, 0., true);
+        gp_round_rect(own, all, 0., Some(argb(&th.bg_canvas, (th.dim as u32 * 255 / 100) as u8)), None);
+        gp_round_rect(own, all, 0., Some(argb(&l.lyric_back, cover)), None);
+        GdipDeleteGraphics(own);
+        b.lyrics_drawn = drawn;
+    }
+    let from = b.lyrics.get(dc, w, h);
+    BitBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, from, r.left, r.top, SRCCOPY);
+    true
+}
+/// The layout with the colour that is really seen on the lyrics page, for whatever has to be read on it.
+pub(super) fn seen(st: &UiState, snap: &KernelSnapshot) -> lx_contract::LayoutTokens {
+    let mut l = snap.layout.clone();
+    l.lyric_back = l.lyric_seen(&snap.theme, st.backdrop.middle.as_deref());
+    l
 }
 /// Cards let a little of a picture through.
 pub(super) fn card_alpha(th: &ThemeTokens) -> u8 {
