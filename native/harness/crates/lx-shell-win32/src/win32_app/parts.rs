@@ -29,9 +29,9 @@ fn pills(snap: &KernelSnapshot) -> Vec<(String, bool, bool)> {
 fn speed(snap: &KernelSnapshot) -> String {
     format!("{:.2}x", snap.playback.speed_percent as f32 / 100.).replace(".00x", ".0x")
 }
-/// Minutes until the music stops.
+/// Minutes until the music stops. Nothing when it stops after this song.
 fn sleep(snap: &KernelSnapshot) -> String {
-    snap.playback.sleep_timer_rem_sec.map_or(String::new(), |rem| (rem / 60).max(1).to_string())
+    snap.playback.sleep_timer_rem_sec.filter(|&rem| rem > 0).map_or(String::new(), |rem| (rem / 60).max(1).to_string())
 }
 fn queue(snap: &KernelSnapshot) -> String {
     match snap.playback.queue_count {

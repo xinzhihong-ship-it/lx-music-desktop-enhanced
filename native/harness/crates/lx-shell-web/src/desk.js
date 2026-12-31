@@ -277,11 +277,17 @@ document.addEventListener('dblclick', e => { if (e.target.closest('.split-grip')
 
 /** The parts whose look depends on the state. */
 const partHtml = (id, body) => { const p = partOf(id); if (p.shown !== body) { p.shown = body; p.innerHTML = body } }
+/** What turns the sleep timer off. Nothing when it is off already, 0 seconds when only this song is left. */
+const sleepOff = () => {
+  const rest = snap.playback.sleep_timer_rem_sec
+  return rest == null ? '' : rest ? `剩余 ${Math.ceil(rest / 60)} 分，选此关闭` : '播完这首就停止，选此关闭'
+}
 function drawParts() {
-  const s = snap, pb = s.playback, left = pb.sleep_timer_rem_sec ? Math.max(1, Math.ceil(pb.sleep_timer_rem_sec / 60)) : 0
+  const s = snap, pb = s.playback, off = sleepOff(), rest = pb.sleep_timer_rem_sec
   partHtml('sound', soundBar(s.sound) || '<span class="p-note">音效已停用</span>')
-  partHtml('sleep', iconSelect(line('<circle cx="12" cy="13" r="7.500"/><path d="M12 9v4l2.500 2M9.500 2.500h5"/>'), `<select class="tb-select" title="定时停止播放" onchange="setSleep(+this.value)"><option value="0" ${!left ? 'selected' : ''}>${left ? `剩余 ${left} 分，选此关闭` : '定时停止'}</option>
-    ${[15, 30, 60, 90].map(n => `<option value="${n}">${n} 分钟后暂停</option>`).join('')}<option value="-1">其他时间…</option></select>`, !!left, left ? `${left} 分` : ''))
+  // Choosing what is chosen already tells nothing, so the chosen one is always one that is not in the list.
+  partHtml('sleep', iconSelect(line('<circle cx="12" cy="13" r="7.500"/><path d="M12 9v4l2.500 2M9.500 2.500h5"/>'), `<select class="tb-select" title="定时停止播放" onchange="setSleep(+this.value);this.value=''"><option value="" selected hidden>定时停止</option>${off ? `<option value="0">${off}</option>` : ''}
+    ${[15, 30, 60, 90].map(n => `<option value="${n}">${n} 分钟后暂停</option>`).join('')}<option value="-1">其他时间…</option></select>`, !!off, rest ? `${Math.ceil(rest / 60)} 分` : ''))
   partHtml('output', soundPlace())
   partHtml('mcp', `<button class="pill-btn ${s.mcp_enabled ? 'pill-mcp' : ''}" onclick="settingsTab='link';setPage('settings')">${s.mcp_enabled ? '● MCP 就绪' : 'MCP 停用'}</button>`)
   partHtml('lyrics', `<button class="btn ${pb.desktop_lyrics_open ? 'on' : ''}" title="在电脑桌面上显示歌词" onclick="sendCmd({cmd:'toggle-desktop-lyrics'})">${LYRICS_ICON}<span>桌面词</span></button>`)

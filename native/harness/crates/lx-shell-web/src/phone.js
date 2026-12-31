@@ -124,8 +124,8 @@ for (const kind of ['pointerup', 'pointercancel']) document.addEventListener(kin
 
 /** What the playing page has no room for on a phone and in a car. */
 const sleepItems = () => {
-  const rest = snap.playback.sleep_timer_rem_sec, left = rest ? Math.max(1, Math.ceil(rest / 60)) : 0
-  return [...(left ? [[`剩余 ${left} 分，选此关闭`, () => setSleep(0), true]] : []), ...[15, 30, 60, 90].map(n => [`${n} 分钟后暂停`, () => setSleep(n)]), ['其他时间…', () => setSleep(-1)]]
+  const off = sleepOff()
+  return [...(off ? [[off, () => setSleep(0), true]] : []), ...[15, 30, 60, 90].map(n => [`${n} 分钟后暂停`, () => setSleep(n)]), ['其他时间…', () => setSleep(-1)]]
 }
 function playingMenu() {
   const p = snap.playback, t = p.current_track, talk = snap.comments, find = snap.lyric_finder, step = snap.options.lyric_step, at = p.lyric_offset_ms || 0
