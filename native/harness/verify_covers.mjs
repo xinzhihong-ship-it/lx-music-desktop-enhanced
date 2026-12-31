@@ -84,6 +84,9 @@ try {
     assert.equal(large, 64)
     await until('the colour of the top', `/^rgba/.test(document.documentElement.style.getPropertyValue('--tone'))`)
     assert.ok(!(await js(`return ${arts}`)).some(b => b.includes('/api/cover')))
+    // Asked while the player could not be reached: it is asked again.
+    await js(`const real = window.fetch; window.fetch = (url, ...more) => String(url).startsWith('/api/tone') ? (window.fetch = real, Promise.reject(Error('offline'))) : real(url, ...more); tones.clear(); drawTone.again = false; drawTone()`)
+    await sleep(3400); await until('the colour after a failure', `/^rgba/.test(document.documentElement.style.getPropertyValue('--tone')) && !!tones.get([...tones.keys()][0])`)
     await js(`await sendCmd({ cmd: 'open-playlist', playlist_id: ${JSON.stringify(id)} })`); await sleep(300)
 
     // The bar.

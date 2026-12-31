@@ -515,6 +515,12 @@ pub struct LayoutTokens {
     /// The colour of the words there: empty for one that can be read, or one of its own.
     #[serde(default)]
     pub lyric_ink: String,
+    /// How much of the picture behind the window shows through that one colour, in percent, 0 for nothing.
+    #[serde(default)]
+    pub lyric_clear: u32,
+    /// How blurred the picture is there, 0 to 100.
+    #[serde(default = "default_lyric_blur")]
+    pub lyric_blur: u32,
     #[serde(default = "default_transport_pos")]
     pub transport_position: String, // "top" (Apple) | "bottom" (Classic LX)
     pub density: String,
@@ -530,6 +536,9 @@ pub struct LayoutTokens {
 
 /// What a row of a list can say besides the name and the artist, in their order.
 pub const ROW_PARTS: [(&str, &str); 4] = [("album", "专辑"), ("like", "喜欢标记"), ("quality", "音质"), ("time", "时长")];
+fn default_lyric_blur() -> u32 {
+    40
+}
 fn default_row_parts() -> Vec<String> {
     ROW_PARTS.iter().map(|p| p.0.into()).collect()
 }
@@ -563,6 +572,8 @@ impl Default for LayoutTokens {
             row_parts: default_row_parts(),
             lyric_back: String::new(),
             lyric_ink: String::new(),
+            lyric_clear: 0,
+            lyric_blur: default_lyric_blur(),
             transport_position: "top".into(),
             density: "apple".into(),
             sidebar_items: default_sidebar_items(),
@@ -1359,6 +1370,10 @@ pub trait CapabilityRuntime: Send {
     }
     /// The picture of a song on this computer, `file:` and its path. Whoever asks for a page checks that a list has it. Blocks.
     fn song_picture(&self) -> Option<fn(&str) -> Option<Vec<u8>>> {
+        None
+    }
+    /// Blurs the picture behind the window for the lyrics page, 1 to 100. Blocks.
+    fn soft_picture(&self) -> Option<fn(&[u8], u32) -> Option<Vec<u8>>> {
         None
     }
     /// The colours of the cover at this address for the top of a page, see `tones`. For `file:` as above. Blocks.

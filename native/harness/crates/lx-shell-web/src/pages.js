@@ -868,9 +868,50 @@ const glow = c => rgbOf(c).reduce((n, v, i) => n + [0.2126, 0.7152, 0.0722][i] *
 /** Whether nearly black stands out more on this colour than white. */
 const isLight = c => (glow(c) + 0.05) ** 2 > 1.05 * (glow('#1B1B1F') + 0.05)
 /** The colour of the words on the lyrics page: the chosen one, or the one that can be read there, as `ink_on` does it. */
-const lyricInk = l => l.lyric_ink || (l.lyric_back && isLight(l.lyric_back) ? '#1B1B1F' : '#FFFFFF')
+const lyricInk = l => l.lyric_ink || (l.lyric_back && isLight(lyricSeen(l)) ? '#1B1B1F' : '#FFFFFF')
+const mixed = (a, b, part) => { const to = rgbOf(b); return '#' + rgbOf(a).map((v, i) => Math.round(v + (to[i] - v) * part).toString(16).padStart(2, '0')).join('') }
+/** Whether the picture behind the window shows through the colour of the lyrics page, and the colour seen there on the whole, as `lyric_seen` does it. */
+const lyricThrough = l => !!(l.lyric_back && l.lyric_clear && snap.theme.picture)
+const lyricSeen = l => { const t = snap.theme; return lyricThrough(l) ? mixed(l.lyric_back, mixed(middles[t.picture] || t.bg_canvas, t.bg_canvas, t.dim / 100), l.lyric_clear / 100) : l.lyric_back }
+/** The middle colours of the pictures seen so far. */
+const middles = {}
+function findMiddle(picture, url) {
+  if (picture in middles) return
+  middles[picture] = ''
+  const img = new Image()
+  img.onload = () => {
+    const c = Object.assign(document.createElement('canvas'), { width: 16, height: 16 }), pen = c.getContext('2d'), sum = [0, 0, 0]
+    pen.drawImage(img, 0, 0, 16, 16)
+    const d = pen.getImageData(0, 0, 16, 16).data
+    for (let i = 0; i < d.length; i++) if (i % 4 < 3) sum[i % 4] += d[i] / 256
+    middles[picture] = mixed('#000000', '#' + sum.map(v => Math.round(v).toString(16).padStart(2, '0')).join(''), 1)
+    wearAgain()
+  }
+  img.src = url
+}
+/** Shows a picture once it is there, and the one before it until then: no flash while a slider moves. */
+let softNow = '', softWant = ''
+function softened(url) {
+  if (url === softWant) return softNow
+  softWant = url
+  const img = new Image()
+  img.onload = () => { if (softWant === url) { softNow = url; wearAgain() } }
+  img.src = url
+  return softNow
+}
+/** What lies behind the words: on the page itself, and in the example in the settings, which has a card behind it. */
+function lyricGround(l, t, id) {
+  const plain = l.lyric_back || '#2a1a20'
+  if (!lyricThrough(l)) return [plain, plain]
+  const rgba = (c, a) => `rgba(${rgbOf(c).join()},${a})`, sheet = c => `linear-gradient(${c},${c})`
+  const moves = MOVES.test(t.picture), url = `/api/theme-picture?id=${encodeURIComponent(id)}&v=${encodeURIComponent(t.picture)}${moves ? '&still=1' : ''}`
+  findMiddle(t.picture, url + '&blur=100')
+  const veil = rgba(l.lyric_back, 1 - l.lyric_clear / 100), shown = softened(moves || !l.lyric_blur ? url : `${url}&blur=${l.lyric_blur}`)
+  const whole = `${sheet(veil)}, ${sheet(rgba(t.bg_canvas, t.dim / 100))}, ${shown ? `url("${shown}") center/cover no-repeat fixed, ` : ''}${t.bg_canvas}`
+  return [moves ? veil : whole, whole]
+}
 const lightAccent = () => {
-  const [r, g, b] = rgbOf(snap.theme.accent), own = snap.layout.lyric_back, level = 170 / Math.max(12, brightness([r, g, b]))
+  const [r, g, b] = rgbOf(snap.theme.accent), own = lyricSeen(snap.layout), level = 170 / Math.max(12, brightness([r, g, b]))
   if (own && isLight(own)) return `rgb(${[r, g, b].map(v => Math.round(v * 90 / Math.max(90, brightness([r, g, b]))))})`
   return `rgb(${[r, g, b].map(v => Math.round(Math.min(255, v * level) * 0.75 + 64))})`
 }
@@ -1230,6 +1271,66 @@ document.addEventListener('input', event => {
   if (input.type === 'range' && input.dataset?.send) input.nextElementSibling.textContent = input.value + input.dataset.unit
 })
 
+// The colours of the lyrics page: hue from 0 to 360, saturation and brightness in percent.
+const toHsv = c => {
+  const [r, g, b] = rgbOf(c).map(v => v / 255), most = Math.max(r, g, b), d = most - Math.min(r, g, b)
+  const hue = !d ? 0 : most === r ? (g - b) / d : most === g ? (b - r) / d + 2 : (r - g) / d + 4
+  return [(hue * 60 + 360) % 360, most ? d / most * 100 : 0, most * 100]
+}
+const fromHsv = ([h, s, v]) => '#' + [5, 3, 1].map(n => {
+  const k = (n + h / 60) % 6
+  return Math.round((v - v * s / 100 * Math.max(0, Math.min(k, 4 - k, 1))) * 2.55).toString(16).padStart(2, '0')
+}).join('').toUpperCase()
+/** The parts of the colours in use. A grey has no hue: without these the sliders would jump on the way through one. */
+const wordTones = {}
+const toneOf = (key, now) => (wordTones[key]?.hex === now ? wordTones[key] : wordTones[key] = { hex: now, hsv: toHsv(now) }).hsv
+const TONE_UNITS = ['°', '%', '%']
+/** What a slider would make of the colour along its way. */
+const toneTrack = (hsv, part) => `linear-gradient(90deg,${(part ? [0, 25, 50, 75, 100] : [0, 60, 120, 180, 240, 300, 360]).map(v => fromHsv(part ? hsv.map((was, i) => i === part ? v : was) : [v, 100, 100])).join()})`
+/** Below the choice, so that nobody has to leave the settings to see what a colour does. */
+const toneRows = (key, now) => {
+  if (!now) return []
+  const hsv = toneOf(key, now)
+  return [row('　颜色代码', `<input class="p-input tone-code" value="${html(now)}" placeholder="#353535" spellcheck="false" autocapitalize="characters" data-code="${key}">`),
+    ...['　色相', '　饱和度', '　明度'].map((name, i) => row(name, `<input type="range" class="tone" min="0" max="${i ? 100 : 359}" value="${Math.round(hsv[i])}" data-tune="${key}" data-part="${i}" style="--track:${toneTrack(hsv, i)}"><output>${Math.round(hsv[i])}${TONE_UNITS[i]}</output>`))]
+}
+const tuneRange = (key, now) => `<input type="range" min="0" max="100" value="${now}" data-tune="${key}"><output>${now}%</output>`
+/** What a held slider makes of the layout, before the player hears of it. */
+let tuning = null
+document.addEventListener('input', event => {
+  const { tune: key, part } = event.target.dataset || {}
+  if (!key) return
+  const value = +event.target.value
+  if (part === undefined) {
+    event.target.nextElementSibling.textContent = value + '%'
+    tuning = { ...tuning, [key]: value }
+  } else {
+    const hsv = [...wordTones[key].hsv]; hsv[part] = value
+    wordTones[key] = { hex: fromHsv(hsv), hsv }
+    event.target.nextElementSibling.textContent = value + TONE_UNITS[part]
+    document.querySelectorAll(`[data-tune="${key}"][data-part]`).forEach(el => el.style.setProperty('--track', toneTrack(hsv, +el.dataset.part)))
+    document.querySelector(`[data-code="${key}"]`).value = wordTones[key].hex
+    tuning = { ...tuning, [key]: wordTones[key].hex }
+  }
+  applyTheme()
+})
+document.addEventListener('change', async event => {
+  const { tune, code } = event.target.dataset || {}
+  if (!tune && !code) return
+  let layout = tuning
+  if (code) {
+    // With or without its sign, short or long.
+    const text = event.target.value.trim(), digits = text.replace(/^[#＃]+/, ''), long = digits.length === 3 ? digits.replace(/./g, '$&$&') : digits
+    layout = { [code]: /^[\da-f]{6}$/i.test(long) ? '#' + long.toUpperCase() : text }
+  }
+  event.target.blur()
+  if (!layout) return
+  const done = await sendCmd(arrangeCmd('set', { layout }))
+  if (tuning === layout || code) tuning = null
+  applyTheme()
+  if (!done?.ok) redraw()
+})
+
 // Shortcuts. Keys are named by their place, so they do not depend on the language of the keyboard.
 let recording = null
 const KEY_CODES = { Space: 'space', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'enter', NumpadEnter: 'enter', Tab: 'tab', Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown', Insert: 'insert', Delete: 'delete', Backspace: 'backspace', Pause: 'pause', NumpadAdd: 'numadd', NumpadSubtract: 'numsub', NumpadMultiply: 'nummul', NumpadDivide: 'numdiv', NumpadDecimal: 'numdot', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Backquote: '`' }
@@ -1444,10 +1545,11 @@ function drawTone() {
   if (key && known === undefined) {
     if (tones.size > 200) tones.clear()
     tones.set(key, 0)
-    fetch('/api/tone?' + key).then(r => r.json()).catch(() => null).then(pair => {
+    let failed = false
+    fetch('/api/tone?' + key).then(r => r.json()).catch(() => { failed = true; return null }).then(pair => {
       tones.set(key, pair)
       // A file without a picture will not get one while we wait.
-      if (!pair && file && key.startsWith('cover=')) return drawTone()
+      if (!pair && !failed && file && key.startsWith('cover=')) return drawTone()
       if (!pair) setTimeout(() => { tones.delete(key); if (!drawTone.again) { drawTone.again = true; drawTone() } }, drawTone.again ? 15000 : 3000)
       else drawTone.again = false
       drawTone()
@@ -1724,14 +1826,19 @@ const SETTINGS = {
   },
   lyrics(s) {
     const flag = optionFlag(s), l = s.layout, set = key => [arrangeCmd('set', { layout: {} }), 'action.layout.' + key]
-    const pick = (key, usual, own, start) => choose(l[key] ? 'own' : '', [['', usual], [l[key] ? 'own' : start, own]], ...set(key)) + (l[key] ? `<input type="color" value="${html(l[key])}" ${send(...set(key))}>` : '')
+    const pick = (key, usual, own, start) => choose(l[key] ? 'own' : '', [['', usual], [l[key] ? 'own' : start, own]], ...set(key))
     const elsewhere = [s.system === 'macos' && hasDesk() && flag('在菜单栏显示歌词', 'menu_lyric', '正在唱的一句跟在图标右边。图标在「常规」里打开'),
       onPhone() && inApp && flag('在车载屏幕上显示歌词', 'title_lyric', '把正在唱的一句放在系统显示歌名的地方，用蓝牙连接的汽车和手表也能看到')]
     return group('歌词页', [
       row('显示方式', choose(s.options.lyric_view, views(), options(), 'action.settings.lyric_view'), '滚动显示整首歌词，流动、阶梯、倾诉每次演一句，K 歌显示音高和下一句的开始时间'),
+      (l.lyric_back || l.lyric_ink) && '<div class="s-row lyr-sample"><strong>正在唱的一句</strong><span>其他句和译文</span></div>',
       row('背景', pick('lyric_back', '跟随封面', '统一颜色', '#26304A'), '统一颜色用在所有歌曲上，动效歌词和 K 歌也一样'),
+      ...toneRows('lyric_back', l.lyric_back),
+      l.lyric_back && (s.theme.picture ? row('　背景透明度', tuneRange('lyric_clear', l.lyric_clear), '透出「外观」里选的背景图片') : row('　背景透明度', '', '先在「外观」里选一张背景图片，这里才能透出来')),
+      lyricThrough(l) && row('　背景图片模糊', tuneRange('lyric_blur', l.lyric_blur), '动图和视频不模糊'),
       row('文字颜色', pick('lyric_ink', '自动', '自定义', lyricInk(l)), '自动会按背景选白字或黑字。其他句和译文比正在唱的一句淡'),
-      (l.lyric_back || l.lyric_ink) && row('歌词页的颜色', button('恢复默认', arrangeCmd('set', { layout: { lyric_back: '', lyric_ink: '' } }))),
+      ...toneRows('lyric_ink', l.lyric_ink),
+      (l.lyric_back || l.lyric_ink) && row('歌词页的颜色', button('恢复默认', arrangeCmd('set', { layout: { lyric_back: '', lyric_ink: '', lyric_clear: 0, lyric_blur: 40 } }))),
       row('歌词页字号', range(s.options.lyric_size, 70, 200, '%', options(), 'action.settings.lyric_size')),
       row('对齐', choose(s.options.lyric_align, [['left', '靠左'], ['center', '居中'], ['right', '靠右']], options(), 'action.settings.lyric_align')),
       flag('逐字点亮', 'lyric_words', '关闭后整行一起点亮'),
@@ -2301,7 +2408,7 @@ const TAB_ICONS = {
     the phone have to stand out from that one. */
 let barsNow
 function phoneBars() {
-  const own = snap.layout.lyric_back, bars = page !== 'lyrics' ? 'theme' : own && isLight(own) ? 'light' : 'dark'
+  const own = lyricSeen(snap.layout), bars = page !== 'lyrics' ? 'theme' : own && isLight(own) ? 'light' : 'dark'
   if (!inApp || !onPhone() || bars === barsNow) return
   barsNow = bars
   fetch('/api/window?do=bars-' + bars, { method: 'POST' }).catch(() => {})

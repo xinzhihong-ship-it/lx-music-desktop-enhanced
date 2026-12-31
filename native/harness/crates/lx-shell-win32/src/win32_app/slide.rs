@@ -18,6 +18,10 @@ pub(super) enum Slide {
     LyricOpacity,
     ThemeTint,
     ThemeDim,
+    /// Hue, saturation or brightness of a colour of the lyrics page: of the words, or behind them.
+    LyricTone(bool, usize),
+    LyricClear,
+    LyricBlur,
     Retune,
     RecordVoice,
     RecordMusic,
@@ -42,6 +46,9 @@ impl Slide {
             Slide::RecordAhead => return settings::record_set(serde_json::json!({ "ahead": between(0., 100.) as u16 * 5 })),
             Slide::ThemeTint => return themes::edit(serde_json::json!({ "tint": between(0., 100.) as u8 })),
             Slide::ThemeDim => return themes::edit(serde_json::json!({ "dim": between(0., 100.) as u8 })),
+            Slide::LyricTone(ink, part) => return settings::layout(serde_json::json!({ settings::tone_key(ink): lx_contract::from_hsv(settings::turned(ink, part, ratio)) })),
+            Slide::LyricClear => return settings::layout(serde_json::json!({ "lyric_clear": between(0., 100.) as u8 })),
+            Slide::LyricBlur => return settings::layout(serde_json::json!({ "lyric_blur": between(0., 100.) as u8 })),
             Slide::Retune => return key::command(lx_contract::SongKeyAction::Set { hand_over: None, retune: Some(between(0., 100.) as u8) }),
             Slide::Band(index) => SoundAction::Band { index, gain: between(-15., 15.) as i8 },
             Slide::Dry => SoundAction::Levels { dry: Some(between(0., 50.) as u16 * 10), wet: None },
@@ -98,6 +105,9 @@ pub(super) fn release(st: &mut UiState) -> bool {
 fn send(st: &UiState) {
     if let Some(drag) = st.drag.filter(|d| !matches!(d.kind, Slide::Seek(_) | Slide::Own(_))) {
         let _ = st.kernel.lock().unwrap().execute(drag.kind.command(drag.ratio));
+        if let Slide::LyricTone(ink, part) = drag.kind {
+            settings::turn(ink, part, drag.ratio);
+        }
     }
 }
 
@@ -120,8 +130,19 @@ impl kit::Pane<'_> {
         } else {
             let y = (r.top + r.bottom) / 2;
             let at = |v: f32| r.left + ((r.right - r.left) as f32 * v) as i32;
-            self.fill(rc(r.left, y - bar / 2, r.right - r.left, bar), 2, Some(grey), None);
-            self.fill(rc(at(low), y - bar / 2, at(high) - at(low), bar), 2, Some(argb(&th.accent, 255)), None);
+            if let Slide::LyricTone(ink, part) = kind {
+                // What it makes of the colour along its way.
+                let (high, pieces) = (self.px(8), 48);
+                for i in 0..pieces {
+                    let (from, to) = (at(i as f32 / pieces as f32), at((i + 1) as f32 / pieces as f32));
+                    let v = (i as f32 + 0.5) / pieces as f32;
+                    let color = lx_contract::from_hsv(if part == 0 { [v * 360., 1., 1.] } else { settings::turned(ink, part, v) });
+                    self.fill(rc(from, y - high / 2, to - from, high), 0, Some(argb(&color, 255)), None);
+                }
+            } else {
+                self.fill(rc(r.left, y - bar / 2, r.right - r.left, bar), 2, Some(grey), None);
+                self.fill(rc(at(low), y - bar / 2, at(high) - at(low), bar), 2, Some(argb(&th.accent, 255)), None);
+            }
             self.knob(at(value), y, size);
             self.hit(RECT { left: r.left - knob / 2, right: r.right + knob / 2, ..r }, HitAction::Slide(r, kind));
         }

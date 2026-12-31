@@ -80,6 +80,52 @@ pub fn mix(base: &str, with: &str, part: f32) -> String {
     let one = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * part.clamp(0., 1.)).round() as u8;
     hex((one(a.0, b.0), one(a.1, b.1), one(a.2, b.2)))
 }
+/// Hue from 0 to 360, saturation and brightness from 0 to 1.
+pub fn to_hsv(c: &str) -> [f32; 3] {
+    let (r, g, b) = parse_hex_rgb(c);
+    let [r, g, b] = [r, g, b].map(|v| v as f32 / 255.);
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let d = most - least;
+    let hue = if d == 0. { 0. } else if most == r { (g - b) / d } else if most == g { (b - r) / d + 2. } else { (r - g) / d + 4. };
+    [(hue * 60.).rem_euclid(360.), if most == 0. { 0. } else { d / most }, most]
+}
+pub fn from_hsv([h, s, v]: [f32; 3]) -> String {
+    let one = |n: f32| {
+        let k = (n + h / 60.).rem_euclid(6.);
+        ((v - v * s * k.min(4. - k).clamp(0., 1.)) * 255.).round() as u8
+    };
+    hex((one(5.), one(3.), one(1.)))
+}
+/// A colour as people write it: with or without `#`, short or long.
+pub fn read_hex(text: &str) -> Option<String> {
+    let digits = text.trim().trim_start_matches(['#', '＃']);
+    let long: String = if digits.len() == 3 { digits.chars().flat_map(|c| [c, c]).collect() } else { digits.into() };
+    let color = format!("#{}", long.to_ascii_uppercase());
+    is_hex(&color).then_some(color)
+}
+/// The middle colour of a picture.
+pub fn middle(art: &crate::Artwork) -> String {
+    let step = (art.bgra.len() / 4 / 4096).max(1);
+    let (mut sum, mut n) = ([0u64; 3], 0u64);
+    for p in art.bgra.chunks_exact(4).step_by(step) {
+        (0..3).for_each(|i| sum[i] += p[i] as u64);
+        n += 1;
+    }
+    let [b, g, r] = sum.map(|v| (v / n.max(1)) as u8);
+    hex((r, g, b))
+}
+#[test]
+fn colours_come_back_from_their_parts() {
+    for c in ["#353535", "#253661", "#FF0000", "#00FF7F", "#123456", "#FFFFFF", "#000000", "#FF00FE", "#F85839"] {
+        assert_eq!(from_hsv(to_hsv(c)), c);
+    }
+    assert_eq!(to_hsv("#253661").map(|v| v.round()), [223., 1., 0.]);
+    for (text, want) in [("353535", Some("#353535")), (" #abc ", Some("#AABBCC")), ("＃f0f0f0", Some("#F0F0F0")), ("12345", None), ("red", None), ("", None), ("中文字", None)] {
+        assert_eq!(read_hex(text).as_deref(), want, "{text}");
+    }
+    let half = crate::Artwork { width: 2, height: 1, bgra: vec![0, 0, 0, 255, 200, 100, 50, 255] };
+    assert_eq!(middle(&half), "#193264");
+}
 fn light(c: &str) -> f32 {
     let one = |v: u8| {
         let v = v as f32 / 255.;

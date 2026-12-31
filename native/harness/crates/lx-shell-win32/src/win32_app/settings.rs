@@ -23,6 +23,8 @@ enum Control {
     Keys(lx_contract::HotkeyDto, bool, bool),
     /// Field of the desktop lyrics and its colour.
     Color(&'static str, String),
+    /// The colours of the lyrics page together.
+    Sample(Box<KernelSnapshot>),
     /// Themes to choose from, the one in use, and those for light and dark.
     Themes(Arc<Vec<lx_contract::ThemeCardDto>>, String, Option<(String, String)>, i32),
     /// Another control from a plugin, and what it sets.
@@ -48,6 +50,7 @@ impl Line {
         match self.control {
             Control::Themes(.., height) => height,
             Control::Block(ref b) => own::row_height(b),
+            Control::Sample(_) => 100,
             _ if self.note.is_empty() => ROW,
             _ => NOTED,
         }
@@ -213,6 +216,7 @@ unsafe fn draw(p: &mut Pane, r: RECT, line: Line) {
     match line.control {
         Control::Nothing => {}
         Control::Block(b) => return own::row(p, r, &b),
+        Control::Sample(snap) => return stage::sample(p, &snap, RECT { left, right, top: r.top + p.px(8), bottom: r.bottom - p.px(8) }),
         Control::Other(c, goal) => edge = own::control(p, right, mid, &c, &goal),
         Control::Themes(themes, active, halves, _) => return themes::tiles(p, r, &themes, &active, halves),
         Control::Switch(on, action) => {
@@ -504,14 +508,47 @@ fn lyrics(snap: &KernelSnapshot) -> Vec<Group> {
     }
     let l = &snap.layout;
     let set = |change: serde_json::Value| run(KernelCommand::Layout { action: LayoutAction::Set { layout: change } });
-    let pick = |key: &'static str, now: &str, usual: &str, own: &str| {
-        let own = if now.is_empty() { own.to_string() } else { format!("{own} {now}") };
-        Control::Choice(vec![(usual.into(), now.is_empty(), set(json!({ key: "" }))), (own, !now.is_empty(), HitAction::Later(PostAction::LyricColor(key)))])
+    let pick = |key: &str, now: &str, usual: &str, own: &str, start: &str| {
+        let start = if now.is_empty() { start } else { now };
+        Control::Choice(vec![(usual.into(), now.is_empty(), set(json!({ key: "" }))), (own.into(), !now.is_empty(), set(json!({ key: start })))])
     };
+    // Below the choice, so that nobody has to leave the settings to see what a colour does.
+    let tones = |ink: bool, now: &str| {
+        if now.is_empty() {
+            return vec![];
+        }
+        let [hue, much, bright] = tone(ink, now);
+        let part = |i, at: f32, value: String| Control::Slide(at, 0., value, slide::Slide::LyricTone(ink, i));
+        vec![
+            line("　颜色代码", button(now, HitAction::Later(PostAction::LyricCode(tone_key(ink))))),
+            line("　色相", part(0, hue / 360., format!("{hue:.0}°"))),
+            line("　饱和度", part(1, much, format!("{:.0}%", much * 100.))),
+            line("　明度", part(2, bright, format!("{:.0}%", bright * 100.))),
+        ]
+    };
+    let mut colours = vec![line("背景", pick("lyric_back", &l.lyric_back, "跟随封面", "统一颜色", "#26304A")).note("统一颜色用在所有歌曲上，动效歌词和 K 歌也一样")];
+    colours.extend(tones(false, &l.lyric_back));
+    if !l.lyric_back.is_empty() {
+        let slide = |value: u32, kind| Control::Slide(value as f32 / 100., 0., format!("{value}%"), kind);
+        if snap.theme.picture.is_empty() {
+            colours.push(line("　背景透明度", Control::Nothing).note("先在「外观」里选一张背景图片，这里才能透出来"));
+        } else {
+            colours.push(line("　背景透明度", slide(l.lyric_clear, slide::Slide::LyricClear)).note("透出「外观」里选的背景图片"));
+        }
+        if l.lyric_through(&snap.theme) {
+            colours.push(line("　背景图片模糊", slide(l.lyric_blur, slide::Slide::LyricBlur)).note("动图和视频不模糊"));
+        }
+    }
+    let start = if l.lyric_back.is_empty() { "#FFFFFF" } else { lx_contract::ink_on(&l.lyric_back) };
+    colours.push(line("文字颜色", pick("lyric_ink", &l.lyric_ink, "自动", "自定义", start)).note("自动会按背景选白字或黑字。其他句和译文比正在唱的一句淡"));
+    colours.extend(tones(true, &l.lyric_ink));
+    if !(l.lyric_back.is_empty() && l.lyric_ink.is_empty()) {
+        // Above the sliders: below them it would lie outside a small window.
+        colours.insert(0, line("", Control::Sample(Box::new(snap.clone()))));
+        colours.push(line("歌词页的颜色", button("恢复默认", set(json!({ "lyric_back": "", "lyric_ink": "", "lyric_clear": 0, "lyric_blur": 40 })))));
+    }
     let mut page = vec![
         line("显示方式", choose("lyric_view", &snap.options.lyric_view, &views)).note("滚动显示整首歌词，流动、阶梯、倾诉每次演一句，K 歌显示音高和下一句的开始时间"),
-        line("背景", pick("lyric_back", &l.lyric_back, "跟随封面", "统一颜色")).note("统一颜色用在所有歌曲上，动效歌词和 K 歌也一样"),
-        line("文字颜色", pick("lyric_ink", &l.lyric_ink, "自动", "自定义")).note("自动会按背景选白字或黑字。其他句和译文比正在唱的一句淡"),
         line("歌词页字号", Control::Choice([70u16, 85, 100, 120, 140, 170, 200].map(|n| (format!("{n}%"), n == snap.options.lyric_size, run(tray::options(json!({ "lyric_size": n }))))).into())),
         line("对齐", choose("lyric_align", &snap.options.lyric_align, &[("left", "靠左"), ("center", "居中"), ("right", "靠右")])),
         flag("逐字点亮", "lyric_words", snap.options.lyric_words).note("关闭后整行一起点亮"),
@@ -519,9 +556,7 @@ fn lyrics(snap: &KernelSnapshot) -> Vec<Group> {
         line("频谱", Control::Switch(plugin(snap, bars::ID), HitAction::TogglePlugin(bars::ID.into()))).note("在歌词页随音乐起伏"),
         flag("启动时全屏显示歌词", "start_full", snap.options.start_full),
     ];
-    if !(l.lyric_back.is_empty() && l.lyric_ink.is_empty()) {
-        page.insert(3, line("歌词页的颜色", button("恢复默认", set(json!({ "lyric_back": "", "lyric_ink": "" })))));
-    }
+    page.splice(1..1, colours);
     vec![
         Group { title: "歌词页", lines: page },
         Group { title: "歌词内容", lines: vec![
@@ -1088,18 +1123,58 @@ pub(super) unsafe fn open(h: HWND, tab: &'static str) {
     InvalidateRect(h, null(), 0);
 }
 
+pub(super) fn layout(change: serde_json::Value) -> KernelCommand {
+    KernelCommand::Layout { action: LayoutAction::Set { layout: change } }
+}
+pub(super) fn tone_key(ink: bool) -> &'static str {
+    if ink { "lyric_ink" } else { "lyric_back" }
+}
+thread_local! {
+    /// Hue, saturation and brightness behind and of the words, with the colour they make. A grey has no hue: without
+    /// this the sliders would jump on the way through one.
+    static TONES: std::cell::RefCell<[(String, [f32; 3]); 2]> = Default::default();
+}
+/// The parts of the colour in use.
+fn tone(ink: bool, now: &str) -> [f32; 3] {
+    TONES.with_borrow_mut(|t| {
+        let t = &mut t[ink as usize];
+        if !t.0.eq_ignore_ascii_case(now) {
+            *t = (now.into(), lx_contract::to_hsv(now));
+        }
+        t.1
+    })
+}
+/// Those parts with one of them at another place of its slider.
+pub(super) fn turned(ink: bool, part: usize, ratio: f32) -> [f32; 3] {
+    let mut hsv = TONES.with_borrow(|t| t[ink as usize].1);
+    // 360 would be the red of 0 again, and the knob would jump there.
+    hsv[part] = if part == 0 { (ratio * 360.).round().min(359.) } else { (ratio * 100.).round() / 100. };
+    hsv
+}
+/// The slider was moved there.
+pub(super) fn turn(ink: bool, part: usize, ratio: f32) {
+    let hsv = turned(ink, part, ratio);
+    TONES.with_borrow_mut(|t| t[ink as usize] = (lx_contract::from_hsv(hsv), hsv));
+}
+/// Asks for the code of a colour of the lyrics page.
+pub(super) unsafe fn code(h: HWND, key: &'static str) {
+    let Some(kernel) = tray::kernel() else { return };
+    let l = kernel.lock().unwrap().active_layout();
+    let old = if key == "lyric_ink" { l.lyric_ink } else { l.lyric_back };
+    let Some(text) = form::ask(h, "颜色代码", &old) else { return };
+    match lx_contract::read_hex(&text) {
+        Some(hex) => tray::run(h, layout(json!({ key: hex }))),
+        None => tray::run(h, layout(json!({ key: text }))),
+    }
+}
+
 pub(super) unsafe fn color(h: HWND, key: &'static str) {
     if let Some(key) = key.strip_prefix("theme.") {
         return themes::color(h, key);
     }
     let Some(kernel) = tray::kernel() else { return };
-    if ["icons", "lyric_back", "lyric_ink"].contains(&key) {
-        let l = kernel.lock().unwrap().active_layout();
-        let old = match key {
-            "lyric_back" => l.lyric_back,
-            "lyric_ink" => l.lyric_ink,
-            _ => l.icons,
-        };
+    if key == "icons" {
+        let old = kernel.lock().unwrap().active_layout().icons;
         if let Some(hex) = desk::pick_color(h, if old == "quiet" { "" } else { &old }) {
             tray::run(h, KernelCommand::Layout { action: LayoutAction::Set { layout: json!({ key: hex }) } });
         }

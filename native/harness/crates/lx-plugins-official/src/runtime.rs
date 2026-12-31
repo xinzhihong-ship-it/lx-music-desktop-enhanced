@@ -3759,6 +3759,9 @@ impl CapabilityRuntime for OfficialRuntime {
     fn find_covers(&self) -> Option<fn(&[String]) -> Vec<String>> {
         Some(lx_runtime::covers::find)
     }
+    fn soft_picture(&self) -> Option<fn(&[u8], u32) -> Option<Vec<u8>>> {
+        Some(|raw, blur| lx_runtime::media::jpeg(lx_runtime::media::soften(&lx_runtime::media::window_picture(raw)?, blur)))
+    }
     fn song_picture(&self) -> Option<fn(&str) -> Option<Vec<u8>>> {
         Some(lx_runtime::media::song_picture)
     }

@@ -381,7 +381,15 @@ fn handle_client(
             }
             let guard = kernel.lock().unwrap();
             let picture = if still { guard.theme_still(&id) } else { guard.theme_picture(&id) };
+            let blur = extract_query_param(query, "blur").and_then(|n| n.parse().ok()).filter(|n| (1..=100).contains(n));
+            let soften = blur.and_then(|_| guard.soft_picture());
             drop(guard);
+            if let Some(blur) = blur {
+                return match picture.zip(soften).and_then(|(raw, soften)| soften(&raw, blur)) {
+                    Some(picture) => write_kept(&mut stream, "200 OK", "image/jpeg", "private, max-age=600", &picture),
+                    None => write_response(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not Found"),
+                };
+            }
             match picture {
                 Some(picture) => write_response(&mut stream, "200 OK", "image/jpeg", &picture),
                 None => write_response(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not Found"),
