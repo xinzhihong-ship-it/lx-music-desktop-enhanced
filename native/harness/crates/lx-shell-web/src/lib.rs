@@ -416,7 +416,17 @@ fn handle_client(
             }
         }
         ("GET", "/api/cover") => {
+            let of = extract_query_param(query, "of").unwrap_or_default();
             let snap = kernel.lock().unwrap().snapshot(platform_label);
+            if !of.is_empty() {
+                let listed = lean::listed(&snap, &of);
+                let ask = if listed { kernel.lock().unwrap().song_picture() } else { None };
+                return match ask.and_then(|ask| ask(&of)) {
+                    Some(picture) => write_kept(&mut stream, "200 OK", "image/jpeg", "private, max-age=3600", &picture),
+                    // A file without a picture is not read again for every look.
+                    None => write_kept(&mut stream, "404 Not Found", "text/plain; charset=utf-8", if listed { "private, max-age=600" } else { "no-store" }, b"Not Found"),
+                };
+            }
             match lean::cover(&snap) {
                 Some(picture) => write_response(&mut stream, "200 OK", "image/bmp", &picture),
                 None => write_response(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not Found"),
@@ -432,7 +442,9 @@ fn handle_client(
                 let same = song.is_empty() || snap.playback.current_track.as_ref().is_some_and(|t| t.id == song);
                 snap.artwork.filter(|_| same).map(|a| lx_contract::tones(&a))
             } else {
-                let ask = kernel.lock().unwrap().tones();
+                let mut guard = kernel.lock().unwrap();
+                let ask = if !cover.starts_with("file:") || lean::listed(&guard.snapshot(platform_label), &cover) { guard.tones() } else { None };
+                drop(guard);
                 ask.and_then(|ask| ask(&cover))
             };
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &serde_json::to_vec(&found).unwrap_or_default())
@@ -719,12 +731,11 @@ fn write_response(
     content_type: &str,
     body: &[u8],
 ) -> std::io::Result<()> {
-    let header = format!(
-        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        status,
-        content_type,
-        body.len()
-    );
+    write_kept(stream, status, content_type, "no-store", body)
+}
+/// The same with how long a browser may keep it.
+fn write_kept(stream: &mut TcpStream, status: &str, content_type: &str, keep: &str, body: &[u8]) -> std::io::Result<()> {
+    let header = format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: {keep}\r\nConnection: close\r\n\r\n", body.len());
     stream.write_all(header.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()

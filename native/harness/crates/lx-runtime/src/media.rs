@@ -369,6 +369,14 @@ pub fn small_picture(source: &str, side: u32) -> Option<image::RgbaImage> {
 pub fn outside_picture(source: &str, side: u32) -> Option<image::RgbaImage> {
     if source.starts_with("file:") { None } else { small_picture_by(source, side, net::bytes_outside) }
 }
+/// The picture of a song on this computer for a page, as big as a list shows it. `source` is `file:` and its path.
+pub fn song_picture(source: &str) -> Option<Vec<u8>> {
+    source.strip_prefix("file:")?;
+    let image = image::DynamicImage::from(small_picture(source, 480)?).into_rgb8();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85).encode_image(&image).ok()?;
+    Some(jpeg)
+}
 fn small_picture_by(source: &str, side: u32, load: fn(&str, usize) -> crate::Result<Vec<u8>>) -> Option<image::RgbaImage> {
     let image = if let Some(path) = source.strip_prefix("file:") {
         let path = Path::new(path);

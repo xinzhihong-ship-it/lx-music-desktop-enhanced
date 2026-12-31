@@ -101,6 +101,11 @@ pub(super) fn state(mut snap: KernelSnapshot, have: &str) -> Vec<u8> {
     serde_json::to_vec(&Lean { stamps, same, page_id: page_id(), snap }).unwrap_or_default()
 }
 
+/// Whether a list has this cover. Only then may a page see the picture of a file: naming one is not enough.
+pub(super) fn listed(snap: &KernelSnapshot, cover: &str) -> bool {
+    snap.playlists.iter().any(|l| l.cover == cover) || snap.tracks.iter().chain(snap.recent.iter()).any(|t| t.cover == cover)
+}
+
 /// The cover of the playing song as a bitmap, which needs no encoder.
 pub(super) fn cover(snap: &KernelSnapshot) -> Option<Vec<u8>> {
     let art = snap.artwork.as_ref()?;

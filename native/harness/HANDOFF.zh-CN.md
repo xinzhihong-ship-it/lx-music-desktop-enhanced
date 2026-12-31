@@ -32,7 +32,7 @@
 - 默认布局是 `layout.cover`「封面」，旧的默认布局 `layout.apple-music` 还在。封面颜色、图标颜色、歌单顶部、侧栏封面和歌曲行内容都是布局的字段（`cover_tint`、`icons`、`list_header`、`list_covers`、`row_parts`），默认值就是旧外观。放在布局里而不是主题或 `lx.style` 里，是因为 Windows 窗口不认 CSS，而且全部主题都能配着用。设置在「外观 › 界面样式」。
 - 设置的分类只有一张表：`lx_contract::settings::TABS`，写着每个分类和里面的分组、先后。Windows 的 `settings.rs` 和网页 `pages.js` 的 `SETTINGS` 都照它排，加设置前先在表里找位置：和歌词有关的一律放「歌词」（桌面歌词除外），程序本身的放「常规」，同一个设置只出现一次。改分组名或搬家时把旧位置写进同一文件的 `MOVED`，插件写的旧路径（`lx.add`、`lx.change`）才照样有效。测试：`verify_settings.mjs` 按五种平台核对网页，Windows 的单元测试核对窗口。
 - 旧版本升级时只换一次：内核 `dress()` 用 `LayoutTokens::with_covers` 把用户原来的布局（宽度、字号、部件位置）套上新外观，写进 `layout.cover` 的文件，原来的布局文件不动。换过以后 `active-plugins.json` 里的 `look` 是 1。
-- 封面颜色只有一套规则：`lx_contract::tones` 给出深色和浅色主题各用的颜色，压到文字看得清。Windows 在 `win32_app/tone.rs`（一列像素拉宽，几乎不花时间），网页问 `/api/tone`，结果留在内存里。车机不显示，因为旧车机的 WebView 滑动会变慢。
+- 封面颜色只有一套规则：`lx_contract::tones` 给出深色和浅色主题各用的颜色，压到文字看得清。Windows 在 `win32_app/tone.rs`（一列像素拉宽，几乎不花时间），网页问 `/api/tone`，结果留在内存里。车机不显示，因为旧车机的 WebView 滑动会变慢。 本地歌曲的封面写成 `file:` 加路径，网页用 `/api/cover?of=` 取图；它和 `/api/tone` 都只认当前列表、最近播放和歌单里有的封面（`lean::listed`），不能拿来读别的文件。歌曲行不取，免得长列表每行读一次文件。
 - 松开后发 `layout` 命令，内核写进当前布局插件的文件。播放器自己写的文件不提示「插件文件已更新」（`reload_by_hand`）。
 - 侧栏里「我的歌单」的上下位置是布局的 `lists_shift`（像素，0 是默认）：窗口在 `win32_app/split.rs`，网页在 `desk.js` 的 `splitSide`。上下两边都至少留一行，放不下的部分滚动。测试：`.scratch/work/bili/split.py`、`web-split.mjs`。
 

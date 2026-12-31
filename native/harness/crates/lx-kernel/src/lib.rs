@@ -489,6 +489,10 @@ impl Kernel {
     pub fn find_covers(&self) -> Option<fn(&[String]) -> Vec<String>> {
         self.runtime.as_ref()?.find_covers()
     }
+    /// Reads the picture of a song on this computer, without holding the kernel meanwhile.
+    pub fn song_picture(&self) -> Option<fn(&str) -> Option<Vec<u8>>> {
+        self.runtime.as_ref()?.song_picture()
+    }
     /// Reads the colours of a cover, without holding the kernel meanwhile.
     pub fn tones(&self) -> Option<fn(&str) -> Option<[String; 2]>> {
         self.runtime.as_ref()?.tones()
