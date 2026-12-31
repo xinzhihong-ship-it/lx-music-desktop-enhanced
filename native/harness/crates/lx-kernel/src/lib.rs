@@ -182,7 +182,7 @@ fn as_of_now(copy: &mut PluginManifest, official: &PluginManifest) {
     (copy.version, copy.group, copy.runtime, copy.author) = (b.version, b.group, b.runtime, b.author);
     (copy.provides, copy.requires, copy.permissions, copy.platforms) = (b.provides, b.requires, b.permissions, b.platforms);
     // Another one is the usual one by now.
-    if copy.name.strip_suffix("（默认）") == Some(b.name.as_str()) {
+    if copy.group == PluginGroup::Layout && copy.name.strip_suffix("（默认）") == Some(b.name.as_str()) {
         copy.name = b.name;
     }
 }

@@ -115,7 +115,8 @@ mod tests {
         fn manifests(&self) -> Vec<PluginManifest> {
             let mut one = Two.manifests().swap_remove(0);
             (one.group, one.config) = (PluginGroup::Layout, serde_json::to_value(LayoutTokens::default()).unwrap());
-            [COVERS, "layout.apple-music", "layout.classic-bottom"].map(|id| PluginManifest { id: id.into(), name: id.into(), ..one.clone() }).into()
+            let layouts = [COVERS, "layout.apple-music", "layout.classic-bottom"].map(|id| PluginManifest { id: id.into(), name: id.into(), ..one.clone() });
+            layouts.into_iter().chain(Two.manifests().into_iter().take(1)).collect()
         }
     }
     /// A player from before the look with covers that could not be given it yet.
@@ -171,6 +172,12 @@ mod tests {
             assert_eq!(start().records["layout.apple-music"].manifest.name, shown);
             let _ = std::fs::remove_dir_all(&dir);
         }
+        // Only layouts were ever called so: another name with it is the user's.
+        let mut theme = Two.manifests().swap_remove(0);
+        theme.name += "（默认）";
+        let (dir, start) = older("theme", &[("overrides/theme-a.plugin.json", serde_json::to_value(theme).unwrap())]);
+        assert_eq!(start().records["theme.a"].manifest.name, "theme.a（默认）");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
