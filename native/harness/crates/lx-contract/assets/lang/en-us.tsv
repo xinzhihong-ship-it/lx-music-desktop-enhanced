@@ -3746,6 +3746,7 @@ Apple Music 顶部播控布局	Playback bar at the top
 设为默认…	Set as default…
 请在系统弹出的窗口里选择 LX Music	Choose LX Music in the windows macOS shows
 已经是默认播放器	Already the default player
+macOS 没有更改默认播放器。可以在访达里选中一首歌，按 ⌘I，在「打开方式」里选 LX Music，再点「全部更改…」	macOS did not change the default player. In the Finder, select a song, press ⌘I, choose LX Music under “Open with”, then click “Change All…”
 默认播放器	Default player
 打开系统设置	Open system settings
 Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲选成 LX Music	Windows lets only you choose default apps: pick LX Music for songs on the page that opens

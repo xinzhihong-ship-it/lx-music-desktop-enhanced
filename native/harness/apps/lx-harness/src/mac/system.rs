@@ -3,6 +3,7 @@
 use super::above::{act_now, later, options, pooled};
 use super::*;
 use lx_contract::{Artwork, KernelSnapshot};
+use lx_shell_web::Done;
 use std::cell::RefCell;
 use std::sync::atomic::AtomicBool;
 
@@ -428,33 +429,43 @@ unsafe fn links_are_ours() {
 }
 /// Asks to be the app that opens songs. macOS lets the user decide, in a window of its own for every kind,
 /// so this is only for a click, asks for the common kinds and for none that is ours already.
-/// Whether there was anything to ask.
-pub unsafe fn open_songs() -> bool {
+/// `No`: all of them are ours already.
+pub unsafe fn open_songs() -> Done {
+    // Checks name no kind: nobody is asked and the choices of the user stay as they are.
+    let kinds = std::env::var("LX_SONG_FILES").unwrap_or_else(|_| "mp3 flac m4a wav".into());
+    if kinds.trim().is_empty() {
+        return Done::No;
+    }
     let find = |name: &CStr| libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
     let (kind, get, set) = (find(c"UTTypeCreatePreferredIdentifierForTag"), find(c"LSCopyDefaultRoleHandlerForContentType"), find(c"LSSetDefaultRoleHandlerForContentType"));
     let own = read(send!(send!(class("NSBundle"), "mainBundle"), "bundleIdentifier"));
     if kind.is_null() || get.is_null() || set.is_null() || own.is_empty() {
-        return false;
+        journal::note("这个系统不能更改默认打开歌曲的程序");
+        return Done::Failed;
     }
     let kind: unsafe extern "C" fn(Id, Id, Id) -> Id = std::mem::transmute(kind);
     let get: unsafe extern "C" fn(Id, u32) -> Id = std::mem::transmute(get);
     let set: unsafe extern "C" fn(Id, u32, Id) -> i32 = std::mem::transmute(set);
     const ALL: u32 = u32::MAX;
-    // Checks name no kind: nobody is asked and the choices of the user stay as they are.
-    let kinds = std::env::var("LX_SONG_FILES").unwrap_or_else(|_| "mp3 flac m4a wav".into());
-    let mut asked = false;
+    let (mut asked, mut refused) = (false, false);
     for ending in kinds.split_whitespace() {
         let kind = kind(text("public.filename-extension"), text(ending), text("public.data"));
         if kind.is_null() || read(get(kind, ALL)).eq_ignore_ascii_case(&own) {
             continue;
         }
-        asked = true;
         let code = set(kind, ALL, text(&own));
-        if code != 0 {
+        if code == 0 {
+            asked = true;
+        } else {
+            refused = true;
             journal::note(&format!("macOS 没有更改默认打开 {ending} 的程序（{code}）"));
         }
     }
-    asked
+    match (asked, refused) {
+        (true, _) => Done::Yes,
+        (_, true) => Done::Failed,
+        _ => Done::No,
+    }
 }
 pub unsafe extern "C" fn open_urls(_: Id, _: Sel, _: Id, urls: Id) {
     let mut songs = Vec::new();
@@ -475,7 +486,9 @@ pub unsafe extern "C" fn open_urls(_: Id, _: Sel, _: Id, urls: Id) {
         }
     }
     if !songs.is_empty() {
-        act(serde_json::json!({ "cmd": "import-local-paths", "paths": songs, "play": true }));
+        // Songs play at once, folders are only added.
+        let play = songs.iter().any(|p| !std::path::Path::new(p).is_dir());
+        act(serde_json::json!({ "cmd": "import-local-paths", "paths": songs, "play": play }));
         if BROWSER {
             show();
         } else {

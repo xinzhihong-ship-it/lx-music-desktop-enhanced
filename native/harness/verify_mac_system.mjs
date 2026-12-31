@@ -191,6 +191,10 @@ try {
     await cmd('play-track', { track_id: 'path:' + songs[1] }).catch(() => {})
     await run('open', ['-g', '-a', bundle, songs[1], songs[0]])
     await until('both songs, the first plays', s => s.playback.playing && s.playback.current_track?.id === 'path:' + songs[0] && s.tracks.length === 2)
+    // A folder is only added: what plays goes on.
+    const more = join(root, 'more'); await mkdir(more); await writeFile(join(more, '测试 - 第三首.wav'), wav)
+    await run('open', ['-g', '-a', bundle, more])
+    await until('the folder is on screen, the song goes on', s => s.tracks.length === 1 && s.tracks[0].title.includes('第三首') && s.playback.playing && s.playback.current_track?.id === 'path:' + songs[0])
     // 打开方式 in the Finder names this app for every kind of song.
     const kinds = ['mp3', 'flac', 'wav', 'm4a', 'ogg', 'aac', 'opus']
     for (const k of kinds) await writeFile(join(root, 'kind.' + k), 'x')

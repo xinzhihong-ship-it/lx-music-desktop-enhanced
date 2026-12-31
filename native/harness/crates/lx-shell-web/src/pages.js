@@ -1588,11 +1588,18 @@ const switchSide = async () => {
 fetch('/api/window').then(r => r.json()).then(r => { windowThere = r.ok; showSwitch() }).catch(showSwitch)
 // Windows lets only the user choose the usual program, so it gets a way to that page.
 const nearby = () => ['127.0.0.1', 'localhost'].includes(location.hostname)
+/** macOS refused. How to do it by hand stays on screen, as it takes a while to read. */
+let notDefault = false
 const songFiles = s => !hasDesk() || !pluginOn('integration.links') ? [] : hasWindow() ? [
   optionFlag(s)('用 LX Music 打开歌曲文件', 'files', '在资源管理器里双击歌曲就能播放，右键的「打开方式」里也有'),
   s.options.files && nearby() && row('默认播放器', '<a class="btn" href="ms-settings:defaultapps?registeredAppUser=LXMusicNative">打开系统设置</a>', 'Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲选成 LX Music'),
-] : [nearby() && row('默认播放器', '<button class="btn" onclick="beDefault()">设为默认…</button>', '在访达里双击歌曲就能播放。macOS 会每种格式问一次。右键的「打开方式」里一直都有')]
-const beDefault = async () => toast((await (await phoneDoes('default-player')).json()).ok ? '请在系统弹出的窗口里选择 LX Music' : '已经是默认播放器')
+] : [nearby() && row('默认播放器', '<button class="btn" onclick="beDefault()">设为默认…</button>', notDefault ? 'macOS 没有更改默认播放器。可以在访达里选中一首歌，按 ⌘I，在「打开方式」里选 LX Music，再点「全部更改…」' : '在访达里双击歌曲就能播放。macOS 会每种格式问一次。右键的「打开方式」里一直都有')]
+const beDefault = async () => {
+  const r = await (await phoneDoes('default-player')).json()
+  notDefault = !!r.failed
+  render()
+  if (!notDefault) toast(r.ok ? '请在系统弹出的窗口里选择 LX Music' : '已经是默认播放器')
+}
 const startIn = s => row('启动方式', choose(s.options.start_in, [['', '每次询问'], ['window', '应用窗口'], ['browser', '网页']], options(), 'action.settings.start_in'), s.system === 'macos' ? '打开 LX Music 应用时' : '网页在浏览器里打开，程序留在托盘')
 const findMpv = async () => { const p = await choosePath('选择 mpv 程序', snap.options.mpv_path || (snap.system === 'macos' ? '/Applications' : ''), 'mpv', '使用这个程序'); if (p) sendCmd(options({ mpv_path: p[0] })) }
 // How downloaded files are called. The words stand for what they say.

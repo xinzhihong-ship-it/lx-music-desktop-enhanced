@@ -180,7 +180,7 @@ pub fn run(args: &[String]) {
             }
             ASKED.lock().unwrap_or_else(|e| e.into_inner()).push(what.into());
             send!(HELPER, "performSelectorOnMainThread:withObject:waitUntilDone:", Sel => sel("lxAsked:"), Id => NIL, bool => false; ());
-            true
+            true.into()
         });
         menus(ns);
         above::begin();

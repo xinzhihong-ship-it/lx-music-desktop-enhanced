@@ -181,6 +181,10 @@ fn as_of_now(copy: &mut PluginManifest, official: &PluginManifest) {
     let b = official.clone();
     (copy.version, copy.group, copy.runtime, copy.author) = (b.version, b.group, b.runtime, b.author);
     (copy.provides, copy.requires, copy.permissions, copy.platforms) = (b.provides, b.requires, b.permissions, b.platforms);
+    // Another one is the usual one by now.
+    if copy.name.strip_suffix("（默认）") == Some(b.name.as_str()) {
+        copy.name = b.name;
+    }
 }
 
 /// The programs a plugin wants to run.
@@ -259,6 +263,10 @@ impl Kernel {
         self.kernel_notice = Some(("界面换成了新外观。想换回去，在「设置 › 外观 › 界面样式 › 布局」里选".into(), until));
     }
 
+    /// Whoever chooses a layout keeps it, also when the new look could not be given before.
+    fn layout_chosen(&mut self, id: &str) {
+        self.old_look &= !self.records.get(id).is_some_and(|r| r.active && r.manifest.group == PluginGroup::Layout);
+    }
     fn save_choices(&mut self) {
         self.gone.clear();
         self.write_choices();
@@ -926,6 +934,7 @@ impl Kernel {
             KernelCommand::ActivatePlugin { plugin_id } | KernelCommand::TogglePlugin { plugin_id } if self.uninstalled.contains_key(&plugin_id) => {
                 let news = self.install_official(&plugin_id)?;
                 self.activate_plugin(&plugin_id);
+                self.layout_chosen(&plugin_id);
                 self.theme_chosen();
                 self.save_choices();
                 self.poll_runtime();
@@ -933,8 +942,7 @@ impl Kernel {
             }
             KernelCommand::ActivatePlugin { plugin_id } => {
                 self.activate_plugin(&plugin_id);
-                // Whoever chooses a layout keeps it, also when the new look could not be given before.
-                self.old_look &= !self.records.get(&plugin_id).is_some_and(|r| r.manifest.group == PluginGroup::Layout);
+                self.layout_chosen(&plugin_id);
                 self.theme_chosen();
                 self.save_choices();
                 self.poll_runtime();
@@ -948,6 +956,7 @@ impl Kernel {
             }
             KernelCommand::TogglePlugin { plugin_id } => {
                 self.toggle_plugin(&plugin_id);
+                self.layout_chosen(&plugin_id);
                 self.theme_chosen();
                 self.save_choices();
                 self.poll_runtime();
@@ -1357,6 +1366,7 @@ impl Kernel {
                 };
                 self.activate_plugin(&id);
                 self.write_layout(&layout)?;
+                self.layout_chosen(&id);
                 self.save_choices();
                 let message = format!("已保存布局预设「{name}」");
                 self.set_notice(message.clone());
