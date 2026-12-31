@@ -1357,7 +1357,11 @@ pub trait CapabilityRuntime: Send {
     fn find_covers(&self) -> Option<fn(&[String]) -> Vec<String>> {
         None
     }
-    /// The colours of the cover at this address for the top of a page, see `tones`. Blocks.
+    /// The picture of a song on this computer, `file:` and its path. Whoever asks for a page checks that a list has it. Blocks.
+    fn song_picture(&self) -> Option<fn(&str) -> Option<Vec<u8>>> {
+        None
+    }
+    /// The colours of the cover at this address for the top of a page, see `tones`. For `file:` as above. Blocks.
     fn tones(&self) -> Option<fn(&str) -> Option<[String; 2]>> {
         None
     }

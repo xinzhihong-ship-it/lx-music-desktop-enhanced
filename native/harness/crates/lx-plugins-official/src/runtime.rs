@@ -1940,14 +1940,13 @@ impl Default for OfficialRuntime {
 fn tones(source: &str) -> Option<[String; 2]> {
     static KNOWN: std::sync::Mutex<Vec<(String, [String; 2])>> = std::sync::Mutex::new(Vec::new());
     let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-    // Pictures of files on this computer are not for pages that only have to name one.
-    if source.is_empty() || source.starts_with("file:") {
+    if source.is_empty() {
         return None;
     }
     if let Some(found) = known().iter().find(|k| k.0 == source) {
         return Some(found.1.clone());
     }
-    let image = lx_runtime::media::outside_picture(source, 48)?;
+    let image = if source.starts_with("file:") { lx_runtime::media::small_picture(source, 48) } else { lx_runtime::media::outside_picture(source, 48) }?;
     let (width, height) = image.dimensions();
     let mut bgra = image.into_raw();
     bgra.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
@@ -3759,6 +3758,9 @@ impl CapabilityRuntime for OfficialRuntime {
     }
     fn find_covers(&self) -> Option<fn(&[String]) -> Vec<String>> {
         Some(lx_runtime::covers::find)
+    }
+    fn song_picture(&self) -> Option<fn(&str) -> Option<Vec<u8>>> {
+        Some(lx_runtime::media::song_picture)
     }
     fn tones(&self) -> Option<fn(&str) -> Option<[String; 2]>> {
         Some(tones)

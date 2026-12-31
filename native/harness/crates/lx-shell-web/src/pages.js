@@ -80,10 +80,11 @@ const sized = (url, small) => {
   if (/\.hdslb\.com\//.test(url) && !url.includes('@')) return url + '@240w_240h_1c.jpg'
   return url.replace('R500x500M000', 'R150x150M000').replace('~c5_500x500', '~c5_240x240').replace(/kuwo\.cn\/.*\/albumcover\/500\//, s => s.replace(/500\/$/, '150/')).replace(/kugou\.com\/.*\/480\//, s => s.replace(/480\/$/, '240/'))
 }
+/** `small` is true for rows of songs: those of this computer get no picture there, as each would be read from its file. */
 const coverStyle = (from, i, small) => {
   const url = sized(coverOf(from), small)
   if (!url && /^find:/.test(from || '')) return `--of:&quot;${html(from)}&quot;;--seed:${i};background:${GRADS[i % GRADS.length]}`
-  const picture = /^https?:\/\//.test(url || '') ? `center/cover url("${html(encodeURI(url.replace(/^http:/, 'https:')).replace(/%25([0-9A-Fa-f]{2})/g, '%$1'))}"), ` : ''
+  const picture = /^file:/.test(url) && small !== true ? `center/cover url("/api/cover?of=${encodeURIComponent(url)}"), ` : /^https?:\/\//.test(url || '') ? `center/cover url("${html(encodeURI(url.replace(/^http:/, 'https:')).replace(/%25([0-9A-Fa-f]{2})/g, '%$1'))}"), ` : ''
   return `background:${picture}${GRADS[i % GRADS.length]}`.replaceAll('"', '&quot;')
 }
 
@@ -109,7 +110,7 @@ const NOTE = '<svg class="blank" width="40" height="40" viewBox="0 0 24 24" fill
 const openList = l => ({ cmd: 'open-playlist', playlist_id: l.id })
 const playList = l => l.count ? `<button class="play-over" title="播放全部" aria-label="播放全部" data-cmd="${html(JSON.stringify(listsCmd('play', { list_id: l.id })))}"><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>` : ''
 /** The face of a list: its cover, or its sign and its own colours. */
-const listFace = (l, i, cls, size) => l.cover && !LIST_ICONS[l.id] ? `<span class="${cls}" style="${coverStyle(l.cover, i, true)}"></span>` : `<span class="${cls} face" style="background:${LIST_COLORS[l.id] || GRADS[i % GRADS.length]}">${listIcon(l, size) || (LIST_ICONS[l.id] ? '' : NOTE.replace(/"40"/g, `"${size}"`).replace(' class="blank"', ''))}</span>`
+const listFace = (l, i, cls, size) => l.cover && !LIST_ICONS[l.id] ? `<span class="${cls}" style="${coverStyle(l.cover, i, 'list')}"></span>` : `<span class="${cls} face" style="background:${LIST_COLORS[l.id] || GRADS[i % GRADS.length]}">${listIcon(l, size) || (LIST_ICONS[l.id] ? '' : NOTE.replace(/"40"/g, `"${size}"`).replace(' class="blank"', ''))}</span>`
 /** The sidebar leaves out these two while nothing is in them. The library shows them all the same. */
 const sideLists = () => snap.playlists.filter(l => l.count || !['native:queue', 'native:default'].includes(l.id))
 const listMenuAt = l => l.id.startsWith('native:') ? ` oncontextmenu="event.preventDefault();listMenu(${html(JSON.stringify(l.id))})"` : ''
@@ -1438,13 +1439,15 @@ const tones = new Map()
 function drawTone() {
   const l = snap.layout, home = page === 'home', on = l.cover_tint && !carView() && (home || page === 'library')
   const now = snap.playback.current_track, cover = !on ? '' : home ? (now ? now.cover : snap.recent[0]?.cover) || '' : listCover()
-  const key = !on ? '' : /^(https?|find):/.test(cover) ? 'cover=' + encodeURIComponent(cover) : home && now ? 'song=' + encodeURIComponent(now.id) : ''
+  const file = /^file:/.test(cover), key = !on ? '' : home && now && !/^(https?|find):/.test(cover) ? 'song=' + encodeURIComponent(now.id) : file || /^(https?|find):/.test(cover) ? 'cover=' + encodeURIComponent(cover) : ''
   const known = tones.get(key), style = document.documentElement.style
   if (key && known === undefined) {
     if (tones.size > 200) tones.clear()
     tones.set(key, 0)
     fetch('/api/tone?' + key).then(r => r.json()).catch(() => null).then(pair => {
       tones.set(key, pair)
+      // A file without a picture will not get one while we wait.
+      if (!pair && file && key.startsWith('cover=')) return drawTone()
       if (!pair) setTimeout(() => { tones.delete(key); if (!drawTone.again) { drawTone.again = true; drawTone() } }, drawTone.again ? 15000 : 3000)
       else drawTone.again = false
       drawTone()
