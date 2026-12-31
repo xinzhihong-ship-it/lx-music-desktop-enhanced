@@ -89,6 +89,10 @@ try {
       const s = await state()
       assert.deepEqual([used(s), s.layout.sidebar_width, s.layout.cover_tint, /新外观/.test(s.status_message || ''), (await choices(at)).look], ['layout.apple-music', 280, 0, false, 0])
     })
+    // Whoever then chooses a layout has it at the next start too.
+    await start(async ({ ok }) => { await ok('activate-plugin', { plugin_id: 'layout.apple-music' }); assert.equal((await choices(at)).look, 1) })
+    await start(async ({ state }) => assert.equal(used(await state()), 'layout.apple-music'))
+    await writeFile(join(at, 'active-plugins.json'), JSON.stringify({ preset: 'preset.apple-light', changes: {} }))
     await rm(taken(at), { recursive: true })
     await start(async ({ state }) => {
       const s = await state()
@@ -97,9 +101,9 @@ try {
   })
 
   // A file written by hand may hold no colour at all.
-  await player({ 'active-plugins.json': { preset: 'preset.apple-light', look: 1, changes: { 'layout.apple-music': true } }, 'overrides/layout-apple-music.plugin.json': { ...own, config: { ...own.config, lyric_back: 'white', lyric_ink: '#12', icons: 'red' } } }, start => start(async ({ state }) => {
+  await player({ 'active-plugins.json': { preset: 'preset.apple-light', look: 1, changes: { 'layout.apple-music': true } }, 'overrides/layout-apple-music.plugin.json': { ...own, config: { ...own.config, lyric_back: 'white', lyric_ink: '#12', icons: 'red', cover_tint: 250 } } }, start => start(async ({ state }) => {
     const l = (await state()).layout
-    assert.deepEqual([l.lyric_back, l.lyric_ink, l.icons, l.sidebar_width], ['', '', '', 280])
+    assert.deepEqual([l.lyric_back, l.lyric_ink, l.icons, l.cover_tint, l.sidebar_width], ['', '', '', 100, 280])
   }))
 
   // So does another layout that was in use.

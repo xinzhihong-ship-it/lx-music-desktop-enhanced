@@ -79,6 +79,7 @@ impl LayoutTokens {
         if self.icons != "quiet" && !crate::appearance::is_hex(&self.icons) {
             self.icons.clear();
         }
+        self.cover_tint = self.cover_tint.min(100);
         self.free.retain(|part, _| fits(part, "free"));
         for at in self.free.values_mut() {
             *at = at.map(|v| if v.is_finite() { v.clamp(0., 1.) } else { 0.5 });

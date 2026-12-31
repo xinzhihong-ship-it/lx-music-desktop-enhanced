@@ -95,7 +95,8 @@ pub(super) const TIMER: usize = 11;
 thread_local! {static SONGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };}
 /// What a start of the program was for. Songs play at once, folders are only added.
 pub(super) unsafe fn start(h: HWND, links: Vec<String>) {
-    let song = |l: &String| std::path::Path::new(l).extension().is_some_and(|e| lx_contract::SONG_FILES.iter().any(|s| e.eq_ignore_ascii_case(s)));
+    // Only files come with a whole path. A search may end in `.mp3` too.
+    let song = |l: &String| std::path::Path::new(l).is_absolute() && std::path::Path::new(l).extension().is_some_and(|e| lx_contract::SONG_FILES.iter().any(|s| e.eq_ignore_ascii_case(s)));
     let (songs, rest): (Vec<_>, Vec<_>) = links.into_iter().partition(song);
     if !rest.is_empty() {
         open(h, rest);
@@ -168,9 +169,13 @@ unsafe fn write(key: &str, name: Option<&str>, value: &str) -> bool {
     done
 }
 unsafe fn read(key: &str) -> String {
+    read_value(key, None)
+}
+unsafe fn read_value(key: &str, name: Option<&str>) -> String {
+    let name = name.map(wide);
     let mut text = vec![0u16; 2048];
     let mut size = (text.len() * 2) as u32;
-    if RegGetValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), null(), RRF_RT_REG_SZ, null_mut(), text.as_mut_ptr().cast(), &mut size) != 0 {
+    if RegGetValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), name.as_ref().map_or(null(), |n| n.as_ptr()), RRF_RT_REG_SZ, null_mut(), text.as_mut_ptr().cast(), &mut size) != 0 {
         return String::new();
     }
     String::from_utf16_lossy(&text[..(size as usize / 2).saturating_sub(1)])
@@ -187,6 +192,7 @@ unsafe fn register(scheme: &str, on: bool) -> bool {
     }
 }
 const NAME: &str = "LXMusicNative";
+const LISTED: &str = "Software\\RegisteredApplications";
 /// Where the user makes this program the usual one for songs. Windows lets nobody else do it. Windows 11 goes to
 /// the entry of this program, Windows 10 to the list.
 pub(super) const DEFAULTS: &str = "ms-settings:defaultapps?registeredAppUser=LXMusicNative";
@@ -195,10 +201,11 @@ unsafe fn register_files(name: &str, endings: &[&str], on: bool) -> bool {
     let (class, home) = (format!("{name}.Song"), format!("Software\\{name}"));
     let (root, place) = (format!("Software\\Classes\\{class}"), format!("Software\\Classes\\{class}\\shell\\open\\command"));
     let ours = read(&place) == command();
-    if on == ours {
+    let abilities = format!("{home}\\Capabilities");
+    // Written last, so with it everything is there.
+    if !on && !ours || on && ours && read_value(LISTED, Some(name)) == abilities {
         return true;
     }
-    let abilities = format!("{home}\\Capabilities");
     let with = |ending: &str| format!("Software\\Classes\\.{ending}\\OpenWithProgids");
     let done = if on {
         let icon = format!("\"{}\",0", std::env::current_exe().unwrap_or_default().display());
@@ -210,12 +217,12 @@ unsafe fn register_files(name: &str, endings: &[&str], on: bool) -> bool {
             && write(&abilities, Some("ApplicationDescription"), "LX Music 原生版")
             && write(&abilities, Some("ApplicationIcon"), &icon)
             && endings.iter().all(|e| write(&format!("{abilities}\\FileAssociations"), Some(&format!(".{e}")), &class) && write(&with(e), Some(&class), ""))
-            && write("Software\\RegisteredApplications", Some(name), &abilities)
+            && write(LISTED, Some(name), &abilities)
     } else {
         for e in endings {
             RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(&with(e)).as_ptr(), wide(&class).as_ptr());
         }
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, wide("Software\\RegisteredApplications").as_ptr(), wide(name).as_ptr());
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(LISTED).as_ptr(), wide(name).as_ptr());
         RegDeleteTreeW(HKEY_CURRENT_USER, wide(&home).as_ptr());
         RegDeleteTreeW(HKEY_CURRENT_USER, wide(&root).as_ptr()) == 0
     };
@@ -263,7 +270,12 @@ fn files_are_registered_and_taken_back() {
         // Another program took it over, so it stays.
         assert!(write(&format!("{class}\\shell\\open\\command"), None, "other") && register_files(name, &endings, false));
         assert_eq!(read(&format!("{class}\\shell\\open\\command")), "other");
-        assert!(register_files(name, &endings, true) && register_files(name, &endings, false));
+        assert!(register_files(name, &endings, true));
+        // Half of it is missing: the next start writes it again.
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(LISTED).as_ptr(), wide(name).as_ptr());
+        assert!(register_files(name, &endings, true) && read_value(LISTED, Some(name)).ends_with("Capabilities"));
+        assert!(register_files(name, &endings, false));
+        assert_eq!(read_value(LISTED, Some(name)), "");
         assert_eq!(read(class), "");
         let mut open = null_mut();
         assert_ne!(RegOpenKeyExW(HKEY_CURRENT_USER, wide("Software\\LXMusicCheck").as_ptr(), 0, KEY_READ, &mut open), 0);

@@ -933,6 +933,8 @@ impl Kernel {
             }
             KernelCommand::ActivatePlugin { plugin_id } => {
                 self.activate_plugin(&plugin_id);
+                // Whoever chooses a layout keeps it, also when the new look could not be given before.
+                self.old_look &= !self.records.get(&plugin_id).is_some_and(|r| r.manifest.group == PluginGroup::Layout);
                 self.theme_chosen();
                 self.save_choices();
                 self.poll_runtime();
@@ -952,6 +954,7 @@ impl Kernel {
                 Ok("ok".into())
             }
             KernelCommand::ApplyPreset { preset_id } => {
+                self.old_look = false;
                 self.apply_preset(&preset_id);
                 self.theme_chosen();
                 self.save_choices();

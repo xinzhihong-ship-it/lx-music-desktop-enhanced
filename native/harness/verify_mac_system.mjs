@@ -204,7 +204,10 @@ try {
     await options({ files: true }); await sleep(1500)
     assert.equal(await opener(), 'lx.music.native')
     await options({ files: false }); await sleep(1500)
-    assert.notEqual(await opener(), 'lx.music.native', `was ${before}`)
+    const after = await opener()
+    console.log(`opened by: before ${before || 'nobody'}, after ${after || 'nobody'}`)
+    assert.notEqual(after, 'lx.music.native')
+    if (before) assert.equal(after, before, 'given back to the one before')
   })
   await part('full screen', async () => {
     // macOS gives no program the whole screen while the screen is locked.

@@ -465,11 +465,13 @@ unsafe fn files_are_ours(on: bool) {
             }
         } else if !on && ours {
             let before = read(send!(kept, "stringForKey:", Id => key));
-            set(kind, ALL, text(if before.is_empty() { "com.apple.Music" } else { &before }));
+            if set(kind, ALL, text(if before.is_empty() { "com.apple.Music" } else { &before })) != 0 {
+                failed.push(ending);
+            }
         }
     }
     if !failed.is_empty() {
-        journal::note(&format!("macOS 没有让本程序默认打开 {}", failed.join("、")));
+        journal::note(&format!("macOS 没有更改默认打开 {} 的程序", failed.join("、")));
     }
 }
 pub unsafe extern "C" fn open_urls(_: Id, _: Sel, _: Id, urls: Id) {

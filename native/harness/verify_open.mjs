@@ -25,7 +25,14 @@ await writeFile(join(more, '别的.wav'), wav)
 const server = createServer().listen(0, '127.0.0.1'); await once(server, 'listening')
 const base = `http://127.0.0.1:${server.address().port}`; server.close()
 const env = { ...process.env, LX_NATIVE_DATA_DIR: join(root, 'data'), APPDATA: root, LX_NULL_AUDIO: '1' }
-const start = (...args) => spawn(exe, ['--plugins-dir', join(root, 'plugins'), '--bind', base.slice(7), ...args], { env, stdio: 'ignore' })
+const all = []
+const start = (...args) => {
+  const child = spawn(exe, ['--plugins-dir', join(root, 'plugins'), '--bind', base.slice(7), ...args], { env, stdio: 'ignore' })
+  all.push(child)
+  return child
+}
+/** A start that hands over ends soon. */
+const end = async child => child.exitCode ?? (await once(child, 'exit', { signal: AbortSignal.timeout(20000) }))[0]
 const state = async () => (await fetch(base + '/api/snapshot')).json()
 const command = async (cmd, args = {}) => (await fetch(base + '/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd, ...args }) })).json()
 const until = async (what, test) => {
@@ -43,7 +50,7 @@ try {
 
   // Three songs chosen in Explorer: three starts at the same moment.
   const others = ['10 十', '2 二', '1 一'].map(n => start(song(n)))
-  const ends = await Promise.all(others.map(o => o.exitCode === null ? once(o, 'exit').then(([c]) => c) : o.exitCode))
+  const ends = await Promise.all(others.map(end))
   assert.deepEqual(ends, [0, 0, 0], 'they hand over and end')
   s = await until('three songs as one list', s => plays('1 一')(s) && s.tracks.length === 3)
   assert.deepEqual(titles(s), ['1 一', '2 二', '10 十'])
@@ -51,8 +58,13 @@ try {
   await until('the next of them', plays('2 二'))
 
   // A folder is only added.
-  await once(start(more), 'exit')
+  assert.equal(await end(start(more)), 0)
   s = await until('the folder', s => titles(s)[0] === '别的')
+  assert.ok(plays('2 二')(s), 'the song goes on')
+
+  // A search is no file, whatever it ends in.
+  assert.equal(await end(start('-search=没有这首.mp3')), 0)
+  s = await until('the search', s => s.search_history.includes('没有这首.mp3'))
   assert.ok(plays('2 二')(s), 'the song goes on')
 
   // The search box, asked by messages as Windows sends them.
@@ -89,6 +101,7 @@ Start-Sleep -Milliseconds 900
   const gone = app.exitCode === null ? once(app, 'exit') : null
   await once(spawn('taskkill', ['/PID', app.pid], { stdio: 'ignore' }), 'exit')
   if (gone && !await Promise.race([gone, sleep(5000, null, { ref: false })])) { app.kill(); await gone }
+  for (const c of all) if (c.exitCode === null) c.kill()
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }
 console.log('songs from the file manager open and play, search box empties ok')
