@@ -308,7 +308,7 @@ pub fn soften(image: &image::RgbaImage, blur: u32) -> image::RgbaImage {
     use image::imageops::{blur as soft, resize, FilterType};
     // As if on a picture 1920 wide.
     let reach = blur.clamp(1, 100) as f32 * 0.6;
-    let width = ((1920. * 3. / reach) as u32).clamp(1, image.width());
+    let width = ((1920. * 3. / reach).round() as u32).clamp(1, image.width());
     let height = (image.height() as u64 * width as u64 / image.width().max(1) as u64).max(1) as u32;
     soft(&resize(image, width, height, FilterType::Triangle), (reach * width as f32 / 1920.).max(0.3))
 }
