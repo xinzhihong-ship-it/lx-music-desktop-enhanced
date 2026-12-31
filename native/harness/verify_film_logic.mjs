@@ -193,6 +193,38 @@ console.log('film.js decides right')
   console.log('another device does not stop the video')
 }
 
+// Another quality is still opening when the device is chosen: it is that one whose sound has to come from the page's own address.
+{
+  const v = [mk(), mk()], opened = [], sound = []; let lost = 0, slow = 20
+  for (const x of v) { let src = ''; Object.assign(x, { readyState: 4, videoWidth: 1920, videoHeight: 1080, currentTime: 0, duration: 900, paused: true, buffered: { length: 0 }, pause() { x.paused = true }, play: async () => { x.paused = false }, removeAttribute() { src = '' } }); Object.defineProperty(x, 'src', { get: () => src, set: u => { src = u; opened.push(u); setTimeout(() => { if (src === u) (x.l.loadeddata || []).forEach(f => f()) }, slow) } }) }
+  globalThis.location = { origin: 'http://me' }; globalThis.lxSoundPost = () => () => {}; globalThis.lxSoundFrame = () => ({ set() {}, starts: x => sound.push(x.src) })
+  const box = mk(); box.q['.film-note'] = Object.assign(mk(), { children: [mk(), mk(), mk(), mk()] }); box.q['.film-pic'] = Object.assign(mk(), { querySelectorAll: () => v })
+  const film = lxFilm(box, { send() {}, quiet() {}, own: u => 'http://me/own?' + u, mend: u => 'http://me/mend?' + u, lost: () => lost++ })
+  film.update({ items: [{ title: 'q', sources: [{ name: '720P', url: 'https://x/7.mp4' }, { name: '1080P', url: 'https://x/10.mp4' }] }], index: 0 }); await sleep(400)
+  // The first one plays from the page's own address already, as Apple's decoder asked for it.
+  const one = v.find(x => x.src); one.error = { code: 3, message: '' }; one.l.error.forEach(f => f()); await sleep(400); one.error = null; await sleep(400); assert.match(opened.at(-1), /^http:\/\/me\/mend\?.*7\.mp4/)
+  slow = 600; const el = box.q['[data-f="source"]']; el.dataset.f = 'source'; el.tagName = 'SELECT'; el.blur = () => {}; el.value = '1080P'; for (const t of ['input', 'change']) box.l[t].forEach(run => run({ target: el }))
+  await sleep(100); assert.equal(opened.at(-1), 'https://x/10.mp4'); film.output('player'); await sleep(1100)
+  assert.match(opened.at(-1), /^http:\/\/me\/own\?.*10\.mp4/); assert.ok(sound.some(u => u.includes('10.mp4'))); assert.equal(lost, 0)
+  film.close()
+  console.log('a device chosen while another quality opens is used')
+}
+
+// Pieces of sound arrive in the order they were made, also when the rate changes, and only one rate goes at a time.
+{
+  const src = readFileSync(new URL('./crates/lx-shell-web/src/sound-out.js', import.meta.url), 'utf8'), from = src.indexOf('const lxSoundPost'), to = src.indexOf('// In the page around it')
+  assert.ok(from >= 0 && to > from)
+  const sent = [], usual = globalThis.fetch; let going = 0, most = 0; globalThis.lxSink = { id: 'player' }
+  globalThis.fetch = async (url, o) => { most = Math.max(most, ++going); sent.push([+new URL(url, 'http://x').searchParams.get('rate'), o.body.size]); await sleep(30); going--; return { ok: true } }
+  const post = new Function(src.slice(from, to) + ';return lxSoundPost')()(() => {})
+  for (const [rate, size] of [[44100, 100], [44100, 104], [44100, 8], [48000, 200], [48000, 16], [44100, 24]]) post({ rate, from: 1, pcm: new ArrayBuffer(size) })
+  await sleep(300); assert.deepEqual(sent, [[44100, 100], [44100, 112], [48000, 216], [44100, 24]]); assert.equal(most, 1)
+  // Two that play at once do not wait for each other.
+  sent.length = most = 0; for (const from of [1, 2]) post({ rate: 48000, from, pcm: new ArrayBuffer(8) }); await sleep(100); assert.deepEqual([sent.length, most], [2, 2])
+  globalThis.fetch = usual
+  console.log('the sound arrives in order')
+}
+
 // The example of a video engine: a new program is told the device again, and one that is not there is said.
 {
   const programs = [], told = []; let engine

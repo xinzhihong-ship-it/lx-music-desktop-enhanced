@@ -204,15 +204,17 @@ const lxSoundPost = lost => {
   const mark = Math.floor(Math.random() * 1e9) * 64, lines = new Map()
   return ({ rate, from, pcm }) => {
     if (!(pcm instanceof ArrayBuffer) || !(rate >= 8000 && rate <= 192000) || !(from >= 0 && from < 64)) return
-    const key = from + ' ' + rate
-    let line = lines.get(key)
-    if (!line) lines.set(key, line = { wait: [], busy: false })
-    line.wait.push(pcm)
+    let line = lines.get(from)
+    if (!line) lines.set(from, line = { wait: [], busy: false })
+    line.wait.push({ rate, pcm })
     if (line.wait.length > 12) line.wait.splice(0, line.wait.length - 4)
     const next = async () => {
       if (line.busy || !line.wait.length) return
       line.busy = true
-      try { const r = await fetch(`/api/loud?from=${mark + from}&rate=${rate}`, { method: 'POST', body: new Blob(line.wait.splice(0)) }); if (!r.ok && lxSink.id) lost() } catch (e) {}
+      // Only what has the same rate goes together, and nothing overtakes what came before.
+      const { rate } = line.wait[0], other = line.wait.findIndex(p => p.rate !== rate)
+      const some = line.wait.splice(0, other < 0 ? line.wait.length : other).map(p => p.pcm)
+      try { const r = await fetch(`/api/loud?from=${mark + from}&rate=${rate}`, { method: 'POST', body: new Blob(some) }); if (!r.ok && lxSink.id) lost() } catch (e) {}
       line.busy = false; next()
     }
     next()
