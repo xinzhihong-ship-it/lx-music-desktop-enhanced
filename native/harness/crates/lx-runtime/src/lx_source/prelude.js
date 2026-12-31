@@ -494,6 +494,8 @@
       // It is about the song before.
       else if (order_.turn !== turn) return
       const failed = e => { console.log(message(e)); if (op === 'load') player.playing({ error: message(e) }) }
+      // It would play on at the usual device without a word.
+      if ((op === 'load' ? order_.device : op === 'device' && order_.value) && typeof engine.device !== 'function') player.playing({ deaf: true })
       if (typeof engine[op] === 'function') try { Promise.resolve(engine[op](op === 'load' ? order_ : order_.value)).catch(failed) } catch (e) { failed(e) }
     } else if (ask) answer({ ask, n, args })
     else if (event) {

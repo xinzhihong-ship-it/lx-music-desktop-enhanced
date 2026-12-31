@@ -12,6 +12,8 @@ use std::{
     time::Duration,
 };
 
+pub mod page;
+
 pub const MODES: [(&str, &str); 5] = [
     ("list", "顺序播放"),
     ("listLoop", "列表循环"),
@@ -1141,7 +1143,7 @@ impl<O: Output> Player<O> {
                 Toggle => p.session.pause(!p.session.paused)?,
                 Pause(on) => p.session.pause(on)?,
                 Seek(t) if t.is_finite() => p.session.seek(t.max(0.))?,
-                Volume(_) => p.session.send(json!(["set_property","volume",cfg.volume]))?,
+                Volume(_) => p.session.send(json!(["set_property","volume",crate::mpv::volume(cfg.volume as f64)]))?,
                 Next | Previous => {
                     let i = if matches!(cmd,Next) {cfg.next(p.index,p.view.len(),false).unwrap_or(0)}
                         else {p.index.checked_sub(1).unwrap_or(p.view.len()-1)};

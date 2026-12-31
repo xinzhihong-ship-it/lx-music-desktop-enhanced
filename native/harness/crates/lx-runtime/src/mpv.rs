@@ -108,6 +108,14 @@ pub fn installed() -> bool {
         }
     }
 }
+/// What to tell who wants to see a video while there is none.
+pub fn unseen() -> String {
+    match (install::size(), install::by_hand()) {
+        (Some(_), _) => "看视频需要 MPV，先只播放声音。可以在设置的「播放」里下载安装，装好后自动显示画面".into(),
+        (None, "") => "看视频需要 MPV，先只播放声音。安装 mpv 后自动显示画面".into(),
+        (None, line) => format!("看视频需要 MPV，先只播放声音。在终端运行 {line}，装好后自动显示画面"),
+    }
+}
 /// Why the MPV engine cannot play, and what to do about it.
 pub fn missing() -> String {
     let chosen = extras().path;
@@ -269,6 +277,10 @@ pub(crate) fn launch_with(own: Vec<String>, volume: u8, speed: u16) -> Result<(P
     launch(&mpv, &own, volume, speed, true)?.ok_or_else(|| "MPV 启动失败，请检查播放器版本".into())
 }
 const NEWER: [&str; 2] = ["--media-controls=no", "--profile=fast"];
+/// MPV takes the third power of its volume, the other engines the volume as it is. This makes it as loud as they are.
+pub(crate) fn volume(percent: f64) -> f64 {
+    (percent.clamp(0., 100.) / 100.).cbrt() * 100.
+}
 /// Nothing if it ended by itself.
 fn launch(mpv: &Path, own: &[String], volume: u8, speed: u16, old: bool) -> Result<Option<(Process, Wire)>> {
     let mut cmd = Command::new(mpv);
@@ -322,7 +334,7 @@ fn launch(mpv: &Path, own: &[String], volume: u8, speed: u16, old: bool) -> Resu
     ].iter().filter(|a| fits(a)))
     .args(own.iter().map(String::as_str).filter(fits))
     .arg(format!("--input-ipc-server={}", address.display()))
-    .arg(format!("--volume={volume}"))
+    .arg(format!("--volume={:.3}", self::volume(volume as f64)))
     .arg(format!("--speed={}", speed as f32 / 100.))
     .args(extras().line())
     // Addresses outside this network only.
@@ -576,6 +588,13 @@ impl Session {
     }
 }
 
+#[test]
+fn mpv_is_as_loud_as_the_others() {
+    for percent in [0., 12., 50., 70., 100.] {
+        assert!(((volume(percent) / 100.).powi(3) - percent / 100.).abs() < 1e-9);
+    }
+    assert_eq!((volume(0.), volume(400.)), (0., 100.));
+}
 #[test]
 fn only_arguments_about_sound() {
     let check = |a: &[&str]| check_args(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());

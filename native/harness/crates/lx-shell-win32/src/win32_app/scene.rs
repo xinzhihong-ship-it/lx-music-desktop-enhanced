@@ -177,7 +177,7 @@ impl Faces {
         if self.paths.len() > 400 {
             self.paths.clear();
         }
-        if self.upright {
+        if self.upright || !self.family.eq_ignore_ascii_case(typography::USUAL) {
             let (path, middle) = self.lying(cut, text)?;
             self.paths.insert((cut, text.clone()), Outline(path, middle));
             return Some((path, middle));

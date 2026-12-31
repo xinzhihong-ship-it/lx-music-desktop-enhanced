@@ -338,7 +338,7 @@ impl Kernel {
             let fp = compute_dir_fingerprint(&self.plugins_dir);
             if self.last_plugins_fingerprint != 0 && fp != self.last_plugins_fingerprint {
                 self.last_plugins_fingerprint = fp;
-                self.reload_user_plugins();
+                self.reload_by_hand();
                 self.log("检测到插件文件改动，已自动热重载");
             } else {
                 self.last_plugins_fingerprint = fp;
@@ -416,8 +416,8 @@ impl Kernel {
     pub fn film(&self, song: &str) -> Option<lx_contract::OpenSound> {
         self.runtime.as_ref()?.film(song)
     }
-    pub fn episode(&self, url: &str) -> Option<lx_contract::OpenEpisode> {
-        self.runtime.as_ref()?.episode(url)
+    pub fn episode(&self, url: &str, always: bool) -> Option<lx_contract::OpenEpisode> {
+        self.runtime.as_ref()?.episode(url, always)
     }
 
     pub fn queue(&self, first: Option<usize>, count: usize) -> lx_contract::PlayQueueDto {
@@ -487,6 +487,13 @@ impl Kernel {
         self.records.insert(id, record);
     }
 
+    /// The files were changed outside of the player. What it writes itself, such as a layout that is moved, needs no word.
+    fn reload_by_hand(&mut self) {
+        if self.settled {
+            self.kernel_notice = Some(("插件文件已更新，马上生效".into(), std::time::Instant::now()));
+        }
+        self.reload_user_plugins();
+    }
     pub fn reload_user_plugins(&mut self) {
         let prev_states: BTreeMap<String, (bool, bool)> = self
             .records
@@ -520,7 +527,6 @@ impl Kernel {
         let (disk_manifests, warnings) = user_plugins::scan_user_plugins(&self.plugins_dir);
         self.problems.clear();
         let hot = self.settled.then(std::time::Instant::now);
-        self.kernel_notice = hot.map(|now| ("插件文件已更新，马上生效".into(), now)).or(self.kernel_notice.take());
         for (rel, why) in warnings {
             self.log(format!("{rel} 有错：{why}"));
             self.kernel_notice = hot.map(|now| (format!("{rel} 有错，没有生效：{why}"), now)).or(self.kernel_notice.take());
@@ -915,7 +921,7 @@ impl Kernel {
                 Ok(text)
             }
             KernelCommand::ReloadUserPlugins => {
-                self.reload_user_plugins();
+                self.reload_by_hand();
                 Ok("ok".into())
             }
             KernelCommand::ForkPluginForEdit { plugin_id } => self.fork_plugin_for_edit(&plugin_id),

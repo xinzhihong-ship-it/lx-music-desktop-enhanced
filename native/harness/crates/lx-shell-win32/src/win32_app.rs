@@ -35,6 +35,7 @@ mod recognize;
 mod sources;
 mod scene;
 mod sing;
+mod split;
 mod stage;
 mod talk;
 mod finder;
@@ -143,7 +144,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON,
     HTMINBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
     HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, ICONINFO,
-    IDC_ARROW, IDC_HAND, IDC_SIZEALL, IDC_SIZEWE, IsIconic,
+    IDC_ARROW, IDC_HAND, IDC_SIZEALL, IDC_SIZENS, IDC_SIZEWE, IsIconic,
     IsWindow, IsWindowVisible, IsZoomed, KillTimer, LR_DEFAULTCOLOR,
     LoadCursorW, MA_NOACTIVATE, MINMAXINFO, MSG, MoveWindow,
     PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SC_CLOSE,
@@ -377,6 +378,8 @@ enum PostAction {
     MpvPath,
     /// For the music, or only for videos.
     InstallMpv(bool),
+    /// The picture of a song, for which there is no MPV yet.
+    FirstFilm,
     ApiPort,
     SaveSettings,
     MoveIn,
@@ -461,6 +464,7 @@ struct UiState {
     places: (String, std::collections::HashMap<String, i32>),
     picked: picked::Picked,
     list_region:RECT,
+    split: split::Split,
     list_offset:usize,
     effect_filter: String,
     effect_typing: bool,
@@ -519,6 +523,7 @@ struct UiState {
     covers_seen: u64,
     hits: Vec<HitBox>,
     font_size:u32,
+    font_weight:u32,
     font_family:String,
     fonts: [HFONT; 7],
     search_hwnd: HWND,
@@ -591,6 +596,7 @@ fn s(v: i32, dpi: i32) -> i32 {
 }
 
 unsafe fn make_font(dpi: i32, height: i32, weight: i32, family: &str) -> HFONT {
+    let (family, weight) = typography::face(family, weight);
     CreateFontW(
         -(height * dpi + 48) / 96,
         0,
@@ -605,21 +611,22 @@ unsafe fn make_font(dpi: i32, height: i32, weight: i32, family: &str) -> HFONT {
         CLIP_DEFAULT_PRECIS as u32,
         CLEARTYPE_QUALITY as u32,
         DEFAULT_PITCH as u32,
-        wide(family).as_ptr(),
+        wide(&family).as_ptr(),
     )
 }
 
-unsafe fn create_fonts(dpi:i32,body:u32,family:&str)->[HFONT;7]{
+unsafe fn create_fonts(dpi:i32,body:u32,weight:u32,family:&str)->[HFONT;7]{
     typography::clear();
     let n=body.clamp(15,18) as i32;
-    let family=if family.trim().is_empty(){"Microsoft YaHei UI"}else{family};
+    let family=if family.trim().is_empty(){typography::USUAL}else{family};
+    typography::family(family, weight);
     [(n,400),((n-2).min(15),400),(n,400),(28,700),(13,400),(19,700),(25,700)]
         .map(|(height,weight)|make_font(dpi,height,weight,family))
 }
 
 unsafe fn update_fonts(st:&mut UiState) {
     let old=st.fonts;
-    st.fonts=create_fonts(st.dpi,st.font_size,&st.font_family);
+    st.fonts=create_fonts(st.dpi,st.font_size,st.font_weight,&st.font_family);
     for edit in [st.search_hwnd,st.url_hwnd]{
         if !edit.is_null(){SendMessageW(edit,WM_SETFONT,st.fonts[0] as usize,1);}
     }
@@ -1050,6 +1057,14 @@ unsafe fn draw_plain(dc: HDC, font: HFONT, mut r: RECT, text: &str, color: COLOR
     }
     SetBkMode(dc, TRANSPARENT as i32);
     SetTextColor(dc, color);
+    // Lines of some fonts are higher than the place for them: as much too high as too low, and nothing is cut off.
+    let mut line: TEXTMETRICW = std::mem::zeroed();
+    GetTextMetricsW(dc, &mut line);
+    let more = line.tmHeight - (r.bottom - r.top);
+    if flags & DT_SINGLELINE != 0 && more > 0 {
+        r.top -= more / 2;
+        r.bottom += more - more / 2;
+    }
     let w = wide(text);
     DrawTextW(
         dc,
@@ -1191,8 +1206,9 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     let lay = &snap.layout;
     let dark = th.dark;
     let family = if th.font.is_empty() { &lay.font_family } else { &th.font };
-    if st.font_size!=lay.font_size || st.font_family!=*family{
+    if st.font_size!=lay.font_size || st.font_weight!=lay.font_weight || st.font_family!=*family{
         st.font_size=lay.font_size;
+        st.font_weight=lay.font_weight;
         st.font_family=family.clone();
         update_fonts(st);
     }
@@ -1300,7 +1316,28 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         action: HitAction::SwitchPage(if item.id == "library" { "shelf".into() } else { item.id.clone() }),
     }).collect();
     let aside = own::inside(&["侧栏", "侧边栏"]);
-    for item in own::nav("side", items, &st.page) {
+    let enabled_plugins = snap.plugins.iter().filter(|p| p.enabled).count();
+    let below = |id: &str, label: &str, icon, badge: String, action| own::Nav { id: id.into(), label: label.into(), badge, visible: true, icon: own::Picture::Usual(icon), on: st.page == id, action };
+    let mut bottom_nav = vec![
+        below("plugins", "插件中心", AppleIcon::Plugins, if snap.market.updates > 0 { language::say(&format!("{} 个更新", snap.market.updates)).into_owned() } else { enabled_plugins.to_string() }, HitAction::SwitchPage("plugins".into())),
+        below("settings", "设置", AppleIcon::Settings, String::new(), HitAction::SwitchPage("settings".into())),
+    ];
+    if let Some(url) = &st.web_url {
+        bottom_nav.push(below("", "打开网页", AppleIcon::Globe, String::new(), HitAction::OpenWebUrl(url.clone())));
+    }
+    let bottom_nav = own::nav("foot", bottom_nav, &st.page);
+    let foot = side_h - s(14 + 34 * bottom_nav.len() as i32, dpi);
+    let parts_h = parts::side_height(st, &snap);
+    let bottom_util_y = foot - parts_h;
+    let items = own::nav("side", items, &st.page);
+    let (nav_y, below_nav) = (ny, bottom_util_y - s(8, dpi));
+    // Without the lists there is nothing to share the room with.
+    let kept = if lay.show_sidebar_playlists { lay.lists_shift } else { 0 };
+    let (nav_h, turned) = st.split.place(RECT { left: side_x, top: ny, right: side_x + sidebar_w, bottom: below_nav }, items.len(), kept, dpi);
+    for item in items.into_iter().skip(turned) {
+        if ny + s(30, dpi) > nav_y + nav_h {
+            break;
+        }
         let ir = rc(side_x + s(10, dpi), ny, sidebar_w - s(20, dpi), s(30, dpi));
         if !g.is_null() && item.on {
             gp_round_rect(g, ir, s(10, dpi) as f32, Some(sidebar_sel), None);
@@ -1320,21 +1357,10 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         st.hits.push(HitBox { rect: ir, action: item.action });
         ny += s(32, dpi);
     }
+    ny = nav_y + nav_h;
 
     st.list_region=RECT::default();
-    let enabled_plugins = snap.plugins.iter().filter(|p| p.enabled).count();
-    let below = |id: &str, label: &str, icon, badge: String, action| own::Nav { id: id.into(), label: label.into(), badge, visible: true, icon: own::Picture::Usual(icon), on: st.page == id, action };
-    let mut bottom_nav = vec![
-        below("plugins", "插件中心", AppleIcon::Plugins, if snap.market.updates > 0 { language::say(&format!("{} 个更新", snap.market.updates)).into_owned() } else { enabled_plugins.to_string() }, HitAction::SwitchPage("plugins".into())),
-        below("settings", "设置", AppleIcon::Settings, String::new(), HitAction::SwitchPage("settings".into())),
-    ];
-    if let Some(url) = &st.web_url {
-        bottom_nav.push(below("", "打开网页", AppleIcon::Globe, String::new(), HitAction::OpenWebUrl(url.clone())));
-    }
-    let bottom_nav = own::nav("foot", bottom_nav, &st.page);
-    let foot = side_h - s(14 + 34 * bottom_nav.len() as i32, dpi);
-    let parts_h = parts::side_height(st, &snap);
-    let bottom_util_y = foot - parts_h;
+    st.split.head = RECT::default();
     parts::side(&mut kit::Pane::new(dc, g, st, &snap, rc(side_x, 0, sidebar_w, side_h)), &snap, rc(side_x + s(12, dpi), bottom_util_y - s(8, dpi), sidebar_w - s(24, dpi), parts_h));
     if lay.show_sidebar_playlists && ny + s(48, dpi) < bottom_util_y {
         ny += s(8, dpi);
@@ -1346,6 +1372,17 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
             colorref(&th.text_muted),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
+        let head = rc(side_x + s(10, dpi), ny - s(6, dpi), sidebar_w - s(52, dpi), s(28, dpi));
+        st.split.head = head;
+        st.hits.push(HitBox { rect: head, action: HitAction::Nothing });
+        if st.split.holds() || st.popover == ActivePopover::None && st.hover_pt.is_some_and(|(x, y)| pt_in(&head, x, y)) {
+            if !g.is_null() {
+                gp_round_rect(g, rc(side_x + s(18, dpi), head.top, sidebar_w - s(36, dpi), s(2, dpi)), s(1, dpi) as f32, Some(argb(&th.accent, if st.split.holds() { 255 } else { 120 })), None);
+            }
+            if !st.split.holds() {
+                st.hints.push((head, "上下拖动调整位置，双击恢复".into()));
+            }
+        }
         let new_pl_r = rc(side_x + sidebar_w - s(40, dpi), ny - s(4, dpi), s(24, dpi), s(24, dpi));
         if own::drawn(&new_pl_r, "+新建") && !g.is_null() {
             if st.hover_pt.is_some_and(|(x, y)| pt_in(&new_pl_r, x, y)) {
@@ -2485,6 +2522,7 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         },
         PostAction::Key => unsafe { key::open(hwnd) },
         PostAction::Film => unsafe { video::from_bar(hwnd) },
+        PostAction::FirstFilm => unsafe { video::first(hwnd) },
         PostAction::VideoMenu => unsafe { video::menu(hwnd) },
         PostAction::FullScreen => unsafe { video::toggle_full(hwnd) },
         PostAction::SourceMenu(id) => unsafe { sources::menu(hwnd, &id) },
@@ -2918,7 +2956,7 @@ unsafe extern "system" fn wndproc(
                 STATE.with(|cell| {
                     if let std::result::Result::Ok(mut guard) = cell.try_borrow_mut() {
                         if let Some(st) = guard.as_mut() {
-                            if st.arrange.cancel() || st.queue.cancel() || st.reorder.cancel() {
+                            if st.arrange.cancel() || st.split.cancel() || st.queue.cancel() || st.reorder.cancel() {
                                 st.let_go = true;
                                 ReleaseCapture();
                             } else if st.popover != ActivePopover::None {
@@ -2959,7 +2997,7 @@ unsafe extern "system" fn wndproc(
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
             if embedded::film::pointer(x, y, "tap") { return 0; }
-            let held = STATE.with(|cell| cell.try_borrow_mut().ok().and_then(|mut guard| guard.as_mut().map(|st| { st.let_go = false; arrange::press(hwnd, st, x, y) || slide::press(hwnd, st, x, y) || queue::press(hwnd, st, x, y) || reorder::press(hwnd, st, x, y) })));
+            let held = STATE.with(|cell| cell.try_borrow_mut().ok().and_then(|mut guard| guard.as_mut().map(|st| { st.let_go = false; arrange::press(hwnd, st, x, y) || split::press(hwnd, st, x, y) || slide::press(hwnd, st, x, y) || queue::press(hwnd, st, x, y) || reorder::press(hwnd, st, x, y) })));
             if held == Some(true) {
                 InvalidateRect(hwnd, null(), 0);
                 return 0;
@@ -2970,7 +3008,7 @@ unsafe extern "system" fn wndproc(
         WM_CAPTURECHANGED => {
             // Another window took the mouse away in the middle of a drag.
             STATE.with(|cell| if let std::result::Result::Ok(mut guard) = cell.try_borrow_mut() {
-                if let Some(st) = guard.as_mut() { st.drag = None; st.arrange.cancel(); st.queue.cancel(); st.reorder.cancel(); InvalidateRect(hwnd, null(), 0); }
+                if let Some(st) = guard.as_mut() { st.drag = None; st.arrange.cancel(); st.split.cancel(); st.queue.cancel(); st.reorder.cancel(); InvalidateRect(hwnd, null(), 0); }
             });
             0
         }
@@ -2990,7 +3028,7 @@ unsafe extern "system" fn wndproc(
                             InvalidateRect(hwnd, null(), 0);
                         }
                         st.hover_pt = Some((x, y));
-                        if arrange::moved(st, x, y) || slide::moved(st, x, y) || st.queue.moved(y, st.dpi) || st.reorder.moved(y, st.dpi) {
+                        if arrange::moved(st, x, y) || st.split.moved(y, st.dpi) || slide::moved(st, x, y) || st.queue.moved(y, st.dpi) || st.reorder.moved(y, st.dpi) {
                             InvalidateRect(hwnd, null(), 0);
                         }
                         if st.screen.moved_to(x, y) {
@@ -3003,6 +3041,10 @@ unsafe extern "system" fn wndproc(
         }
         WM_SETCURSOR => {
             if (lparam & 0xFFFF) as u32 == HTCLIENT {
+                if STATE.with(|c| c.try_borrow().ok().and_then(|g| g.as_ref().map(|st| st.split.holds() || st.popover == ActivePopover::None && st.hover_pt.is_some_and(|(x, y)| pt_in(&st.split.head, x, y))))) == Some(true) {
+                    SetCursor(LoadCursorW(null_mut(), IDC_SIZENS));
+                    return 1;
+                }
                 if let Some(kind) = STATE.with(|c| c.try_borrow().ok().and_then(|g| g.as_ref().and_then(|st| st.hover_pt.filter(|(x, y)| !st.hits.iter().any(|h| pt_in(&h.rect, *x, *y))).and_then(|(x, y)| st.arrange.cursor(x, y))))) {
                     SetCursor(LoadCursorW(null_mut(), kind));
                     return 1;
@@ -3093,8 +3135,8 @@ unsafe extern "system" fn wndproc(
                             bars::begin(st);
                             render_frame(hwnd, mem, w, h, st);
                             bars::end(st);
-                            // Below a message only whole pictures will do.
-                            if st.notice_until.is_some() {
+                            // Below a message or the list of what plays only whole pictures will do.
+                            if st.notice_until.is_some() || stage::below(st) {
                                 st.live_rest = st.live_rest.max(33);
                             }
                         }
@@ -3123,7 +3165,7 @@ unsafe extern "system" fn wndproc(
                         if let Some(post) = arrange::release(st) {
                             return (true, post);
                         }
-                        if slide::release(st) || queue::release(st) || reorder::release(st) {
+                        if split::release(st) || slide::release(st) || queue::release(st) || reorder::release(st) {
                             return (true, None);
                         }
                         let found = st
@@ -3549,6 +3591,7 @@ unsafe extern "system" fn wndproc(
                         if st.popover==ActivePopover::Key{st.key_scroll=(st.key_scroll-delta/2).max(0);return;}
                         if st.queue.wheel(pt.x,pt.y,delta/2){return;}
                         if st.page=="plugins" && pt_in(&st.hub_region,pt.x,pt.y){st.hub_side=(st.hub_side-delta/2).max(0);return;}
+                        if st.split.wheel(pt.x,pt.y,delta>0){return;}
                         if pt_in(&st.list_region,pt.x,pt.y){
                             st.list_offset=st.list_offset.saturating_add_signed((-delta/40) as isize);
                             return;
@@ -3586,7 +3629,7 @@ unsafe extern "system" fn wndproc(
                             DeleteObject(f as HGDIOBJ);
                         }
                         st.dpi = new_dpi.max(96);
-                        st.fonts = create_fonts(st.dpi,st.font_size,&st.font_family);
+                        st.fonts = create_fonts(st.dpi,st.font_size,st.font_weight,&st.font_family);
                         if !st.search_hwnd.is_null() {
                             SendMessageW(st.search_hwnd, WM_SETFONT, st.fonts[0] as usize, 1);
                         }
@@ -3764,7 +3807,7 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
         }
 
         let dpi = (GetDpiForWindow(hwnd) as i32).max(96);
-        let fonts = create_fonts(dpi,16,"");
+        let fonts = create_fonts(dpi,16,400,"");
 
         let is_screenshot = opts.screenshot_path.is_some();
         let (search_hwnd, url_hwnd) = if !is_screenshot {
@@ -3825,6 +3868,7 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
                 web_url: opts.web_url.clone(),
                 dpi,
                 list_region:RECT::default(),
+                split: Default::default(),
                 list_offset:0,
                 effect_filter: String::new(),
                 effect_typing: false,
@@ -3841,6 +3885,7 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
                 picked: Default::default(),
                 hits: Vec::new(),
                 font_size:16,
+                font_weight:400,
                 font_family:String::new(),
                 fonts,
                 search_hwnd,

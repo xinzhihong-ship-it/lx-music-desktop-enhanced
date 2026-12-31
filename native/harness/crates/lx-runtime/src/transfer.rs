@@ -132,16 +132,19 @@ pub(crate) fn receive_with_auth(
 /// `pace`: milliseconds between two calls of `progress`, 0 for one with every piece.
 fn receive(
     url:&str,path:&Path,tag:Option<&str>,auth:Option<&str>,pace:u128,
-    mut progress:impl FnMut(u64, Option<u64>, Option<&str>)->Result<()>,
+    progress:impl FnMut(u64, Option<u64>, Option<&str>)->Result<()>,
 ) -> Result<&'static str> {
     let old = fs::metadata(path).map(|m| m.len()).unwrap_or_default();
-    let resume = tag.filter(|_| old > 0 && auth.is_none() && crate::bili::media_headers(url).is_none()).map(|t| (old, t));
-    let site=crate::bili::media_headers(url);
-    let mut response = if let Some(header)=auth.or(site.as_deref()) {
+    let resume = tag.filter(|_| old > 0 && auth.is_none()).map(|t| (old, t));
+    if auth.is_none() && crate::bili::media_headers(url).is_some() {
+        let from = crate::video::Remote::open(url)?;
+        let total = Some(from.length);
+        return store(from, path, 0, total, None, pace, progress);
+    }
+    let response = if let Some(header)=auth {
         let r=net::request(url,"GET",header,&[])?;
         if r.status!=200{
-            let why=if site.is_some(){crate::bili::refusal(r.status)}else{format!("音频服务器返回 HTTP {}",r.status)};
-            return Err(why.into());
+            return Err(format!("音频服务器返回 HTTP {}",r.status).into());
         }
         r
     }else{match net::get_media(url, resume, true) {
@@ -150,12 +153,11 @@ fn receive(
         }
         result => result?,
     }};
-    let mime = response.mime();
-    if mime.starts_with("text/") || mime.contains("json") || mime.contains("html") {
+    if crate::video::is_page(&response.mime()) {
         return Err("平台未开放该音频，请使用已授权的音源".into());
     }
     let new_tag = response.validator();
-    let (mut done, total) = if response.status == 206 {
+    let (done, total) = if response.status == 206 {
         if resume.is_none() || new_tag.as_deref().is_some_and(|v| Some(v) != tag) {
             return Err("续传版本发生变化".into());
         }
@@ -165,6 +167,14 @@ fn receive(
     } else {
         (0, response.len())
     };
+    let validator = new_tag.or_else(|| (done > 0).then_some(tag).flatten().map(str::to_owned));
+    store(response, path, done, total, validator.as_deref(), pace, progress)
+}
+/// Writes the rest of a file, of which `done` bytes are there already.
+fn store(
+    mut from: impl Read, path: &Path, mut done: u64, total: Option<u64>, validator: Option<&str>, pace: u128,
+    mut progress: impl FnMut(u64, Option<u64>, Option<&str>) -> Result<()>,
+) -> Result<&'static str> {
     if total.is_some_and(|n| n > max_audio() || n == 0) {
         return Err(if total == Some(0) { "收到的文件是空的".into() } else { format!("文件超过 {} MB 的上限，可以在插件中心编辑「下载中心」调整", crate::limits::FILE_MB.get()) }.into());
     }
@@ -174,14 +184,11 @@ fn receive(
         .truncate(done == 0)
         .append(done != 0)
         .open(path)?;
-    let validator = new_tag
-        .as_deref()
-        .or_else(|| (done > 0).then_some(tag).flatten());
     progress(done, total, validator)?;
     let mut buf = vec![0; 65536];
     let mut last = Instant::now();
     loop {
-        let n = response.read(&mut buf)?;
+        let n = from.read(&mut buf)?;
         if n == 0 {
             break;
         }

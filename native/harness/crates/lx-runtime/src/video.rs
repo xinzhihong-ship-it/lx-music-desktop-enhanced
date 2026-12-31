@@ -88,6 +88,8 @@ pub(crate) fn mp4_link(song: &Song) -> Option<String> {
 pub(crate) struct Stream {
     pub picture: String,
     pub sound: Option<String>,
+    /// Every place where a page may get the picture.
+    pub spare: Vec<String>,
     /// Empty when there is nothing to choose.
     pub quality: String,
     pub qualities: Vec<String>,
@@ -102,7 +104,15 @@ fn find_for(song: &Song, quality: &str, page: bool) -> Result<Stream> {
         Kind::Link(url) => Ok(Stream { picture: url, ..Default::default() }),
         Kind::Bili => {
             let v = bili::video(song, quality, page)?;
-            Ok(Stream { picture: v.video, sound: v.audio, quality: v.quality, qualities: v.qualities })
+            if page {
+                return Ok(Stream { picture: v.video[0].clone(), spare: v.video, quality: v.quality, qualities: v.qualities, ..Default::default() });
+            }
+            // MPV is told one address of each, so it has to be one that answers.
+            let (picture, sound) = std::thread::scope(|s| {
+                let sound = s.spawn(|| (!v.audio.is_empty()).then(|| answering(&v.audio)).transpose().map_err(|e| e.to_string()));
+                (answering(&v.video), sound.join())
+            });
+            Ok(Stream { picture: picture?, sound: sound.map_err(|_| "音频地址检查失败")??, quality: v.quality, qualities: v.qualities, ..Default::default() })
         }
     }
 }
@@ -147,9 +157,10 @@ pub fn film(song: &Song, wanted: &str) -> Result<Film> {
         Some(stream) => stream,
         None => look()?,
     };
-    let remote = match Remote::open(&stream.picture) {
+    let open = |s: &Stream| first(if s.spare.is_empty() { std::slice::from_ref(&s.picture) } else { &s.spare }, Remote::open);
+    let remote = match open(&stream) {
         // The address may have run out.
-        Err(_) if !fresh => Remote::open(&look()?.picture)?,
+        Err(_) if !fresh => open(&look()?)?,
         other => other?,
     };
     let path = stream.picture.split(['?', '#']).next().unwrap_or_default();
@@ -165,40 +176,85 @@ fn mime(path: &Path) -> &'static str {
         _ => "video/mp4",
     }
 }
+/// The first place where it works; otherwise why the best one does not.
+fn first<T>(urls: &[String], open: impl Fn(&str) -> Result<T>) -> Result<T> {
+    let mut why = None;
+    for url in urls {
+        match open(url) {
+            Ok(v) => return Ok(v),
+            Err(e) => why = why.or(Some(e)),
+        }
+    }
+    Err(why.unwrap_or_else(|| "没有可用的地址".into()))
+}
+/// The first that gives everything from a place on, as MPV asks.
+fn answering(urls: &[String]) -> Result<String> {
+    first(urls, |url| Remote::ask(url, 0, None).map(|_| url.to_owned()))
+}
+/// The servers of Bilibili answer only who says which part of a file it wants, and some of them only
+/// who says where that part ends.
+const PIECE: u64 = 8 << 20;
+fn piece(url: &str) -> Option<u64> {
+    bili::media_headers(url).map(|_| PIECE)
+}
+/// Words instead of a file, such as an excuse.
+pub(crate) fn is_page(mime: &str) -> bool {
+    mime.starts_with("text/") || mime.contains("json") || mime.contains("html")
+}
 /// A file on a server, read from any place on.
-struct Remote {
+pub(crate) struct Remote {
     url: String,
-    length: u64,
+    pub length: u64,
     at: u64,
+    piece: Option<u64>,
     body: Option<net::Response>,
 }
 impl Remote {
-    fn open(url: &str) -> Result<Self> {
-        let first = Self::ask(url, 0)?;
+    pub fn open(url: &str) -> Result<Self> {
+        Self::open_in(url, piece(url))
+    }
+    fn open_in(url: &str, piece: Option<u64>) -> Result<Self> {
+        let first = Self::ask(url, 0, piece)?;
         let whole = first.range().and_then(|r| r.rsplit_once('/')?.1.parse().ok());
         let length = whole.or_else(|| first.len()).ok_or("视频服务器没有说明文件大小")?;
-        Ok(Self { url: url.into(), length, at: 0, body: Some(first) })
+        Ok(Self { url: url.into(), length, at: 0, piece, body: Some(first) })
     }
-    fn ask(url: &str, from: u64) -> Result<net::Response> {
+    fn ask(url: &str, from: u64, piece: Option<u64>) -> Result<net::Response> {
         let head = bili::media_headers(url).unwrap_or_default();
         let ours = !head.is_empty();
-        let reply = net::follow(url, &format!("Accept: */*\r\n{head}Range: bytes={from}-\r\n"), true)
-            .map_err(|e| if ours && ["403", "412", "567"].iter().any(|s| e.to_string().ends_with(s)) { bili::refusal(403).into() } else { e })?;
+        let end = piece.map(|n| (from + n - 1).to_string()).unwrap_or_default();
+        let reply = net::follow(url, &format!("Accept: */*\r\n{head}Range: bytes={from}-{end}\r\n"), true)
+            .map_err(|e| match e.to_string().rsplit_once("HTTP ").and_then(|v| v.1.parse().ok()) {
+                Some(status) if ours => bili::refusal(status).into(),
+                _ => e,
+            })?;
         if from > 0 && reply.status != 206 {
             return Err("这个视频服务器不支持跳转".into());
+        }
+        if ours && is_page(&reply.mime()) {
+            return Err("哔哩哔哩没有给出这个文件，请稍后再试".into());
         }
         Ok(reply)
     }
 }
 impl Read for Remote {
     fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
-        if self.at >= self.length {
+        if self.at >= self.length || to.is_empty() {
             return Ok(0);
         }
-        if self.body.is_none() {
-            self.body = Some(Self::ask(&self.url, self.at).map_err(|e| std::io::Error::other(e.to_string()))?);
+        let piece = self.piece;
+        let mut n = 0;
+        // At the end of a piece the next one is asked for.
+        for _ in 0..if piece.is_some() { 2 } else { 1 } {
+            if self.body.is_none() {
+                self.body = Some(Self::ask(&self.url, self.at, piece).map_err(|e| std::io::Error::other(e.to_string()))?);
+            }
+            n = self.body.as_mut().map_or(Ok(0), |b| b.read(to))?;
+            if n > 0 {
+                break;
+            }
+            self.body = None;
         }
-        let n = self.body.as_mut().map_or(Ok(0), |b| b.read(to))?;
         self.at += n as u64;
         Ok(n)
     }
@@ -268,7 +324,7 @@ impl Read for Online {
             }
             if self.at < self.next || self.at - self.next >= 4 * BLOCK as u64 {
                 self.next = self.at;
-                self.blocks = Mutex::new(Self::read_ahead(Remote { url: self.url.clone(), at: self.at, length: self.length, body: None }));
+                self.blocks = Mutex::new(Self::read_ahead(Remote { url: self.url.clone(), at: self.at, length: self.length, piece: piece(&self.url), body: None }));
             }
             let bytes = self.blocks.get_mut().unwrap_or_else(|e| e.into_inner()).recv()
                 .map_err(|_| std::io::Error::other("视频流已断开"))??;
@@ -485,6 +541,34 @@ mod tests {
         film.seek(SeekFrom::End(0)).unwrap();
         assert_eq!(film.read(&mut four).unwrap(), 0);
         assert_eq!(serve.join().unwrap(), [0, 150]);
+    }
+    /// As the servers of Bilibili do: whoever does not say which part, or where it ends, gets nothing.
+    #[test]
+    fn a_server_that_gives_only_pieces_is_read_to_the_end() {
+        use std::io::{BufRead, BufReader, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = server.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in server.incoming() {
+                let mut stream = stream.unwrap();
+                let part = BufReader::new(&stream).lines().map_while(|l| l.ok()).take_while(|l| !l.is_empty())
+                    .find_map(|l| { let l = l.to_lowercase(); let (a, b) = l.strip_prefix("range: bytes=")?.split_once('-')?; Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?.min(249))) });
+                let Some((from, to)) = part else { let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); continue };
+                let body: Vec<u8> = (from..=to).map(|n| n as u8).collect();
+                let _ = stream.write_all(format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{to}/250\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+        let url = format!("http://{at}/film.m4s");
+        assert!(Remote::open(&url).is_err() && answering(&[url.clone()]).is_err());
+        let mut film = first(&["http://127.0.0.1:1/gone".into(), url], |u| Remote::open_in(u, Some(100))).unwrap();
+        let mut all = Vec::new();
+        film.read_to_end(&mut all).unwrap();
+        assert_eq!(all, (0..250).map(|n| n as u8).collect::<Vec<_>>());
+        film.seek(SeekFrom::Start(180)).unwrap();
+        all.clear();
+        film.read_to_end(&mut all).unwrap();
+        assert_eq!((all.len(), all[0]), (70, 180));
     }
     #[test]
     fn direct_mp4_skips_disk_but_not_webdav_credentials() {

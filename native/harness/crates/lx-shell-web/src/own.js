@@ -242,6 +242,10 @@ const Own = (() => {
   })
   // What decodes it and what its controls look like are plugins.
   const inUse = group => snap.plugins.find(p => p.active && p.manifest.group === group)?.manifest.id || ''
+  // In the window of the app on a Mac or on Linux, where the web view knows no devices. A browser elsewhere has its own.
+  lxSink.lost = () => toast('视频没法使用所选的输出设备，先从系统默认设备出声')
+  // Whether this is a phone is known only with the first state of the player.
+  const output = () => { lxSink.by = inApp && snap && !onPhone() ? 'player' : ''; if (lxSink.by && snap?.playback) lxSink.choose(snap.audio_devices[0] === snap.playback.active_device ? '' : snap.playback.active_device) }
   const chosen = at => { const by = inUse('video-player'); at.film.use(inUse('video-engine')); at.film.wear(snap.ui?.players?.find(p => p.plugin === by)) }
   const film = (at, b, old) => {
     if (!at.film) {
@@ -258,6 +262,8 @@ const Own = (() => {
         // An MPV helps only in the window of the app, which can show its picture.
         mpv: own ? { look: async () => (await (await fetch('/api/snapshot?have=' + have())).json()).mpv, install: () => mpvCmd('install', { then_use: false }), stop: () => mpvCmd('stop'),
           choose: async load => { if ((await sendCmd({ cmd: 'activate-plugin', plugin_id: MPV_VIDEO })).ok && load) mpvCmd('install', { then_use: false }) } } : null,
+        own: inApp ? url => location.origin + '/api/episode?url=' + encodeURIComponent(url) + '&always' : null,
+        lost: () => lxSink.lose(),
         mend: macWindow || iosVideo ? url => location.origin + '/api/episode?url=' + encodeURIComponent(url) : null,
         other: android ? async url => JSON.parse(android.call(window.lxScreenKey || '', JSON.stringify({ op: 'other', url })))
           : iosVideo ? async url => { location.href = 'vlc-x-callback://x-callback-url/stream?url=' + encodeURIComponent(url); return {} } : null,
@@ -268,6 +274,7 @@ const Own = (() => {
         quiet: () => { if (snap.playback?.playing) { loud = true; if (Date.now() - hushed > 1500) { hushed = Date.now(); sendCmd({ cmd: 'toggle-play' }) } } },
       })
       playing.add(at)
+      output(); at.unsink = lxSink.use(at.film.output)
       chosen(at)
       reach(at)
     }
@@ -277,21 +284,59 @@ const Own = (() => {
   }
   addEventListener('lx-window-fullscreen', e => { if (!e.detail) playing.forEach(at => at.film.left()) })
   addEventListener('lx-video-back', () => playing.forEach(at => at.film.left()))
-  new MutationObserver(() => playing.forEach(at => { if (!at.isConnected) { playing.delete(at); at.film.close() } })).observe(document.body, { childList: true, subtree: true })
+  // The pages of plugins whose sound is listened to.
+  const sounding = new Set()
+  new MutationObserver(() => {
+    playing.forEach(at => { if (!at.isConnected) { playing.delete(at); at.unsink(); at.film.close() } })
+    sounding.forEach(view => { if (!view.isConnected) { sounding.delete(view); view.unheard() } })
+  }).observe(document.body, { childList: true, subtree: true })
   // One sound at a time: music that begins ends the video, once.
-  const watchMusic = () => { playing.forEach(chosen); const now = !!snap?.playback?.playing; if (now && !loud) playing.forEach(at => at.film.pause()); loud = now }
+  const watchMusic = () => { output(); playing.forEach(chosen); const now = !!snap?.playback?.playing; if (now && !loud) playing.forEach(at => at.film.pause()); loud = now }
+
+  // WebKit does not open the `blob:` address of a MediaSource in a page that is closed off, but takes the MediaSource
+  // itself. Others refuse that and go on with the address, so plugins write it one way for all. Written out as text.
+  const mediaSources = () => {
+    // An iPhone has it under the other name only, since iOS 17.1.
+    if (!window.MediaSource && window.ManagedMediaSource) window.MediaSource = window.ManagedMediaSource
+    const made = new Map(), given = new WeakMap(), make = URL.createObjectURL, drop = URL.revokeObjectURL
+    const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src')
+    const is = o => ['MediaSource', 'ManagedMediaSource'].some(n => window[n] && o instanceof window[n])
+    URL.createObjectURL = o => { const url = make.call(URL, o); if (is(o)) made.set(url, o); return url }
+    URL.revokeObjectURL = url => { made.delete(url); drop.call(URL, url) }
+    Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+      ...src,
+      get() { return given.get(this) || src.get.call(this) },
+      set(url) {
+        const from = made.get(String(url))
+        if (given.has(this)) { given.delete(this); this.srcObject = null }
+        if (from) try {
+          if (from.constructor.name === 'ManagedMediaSource') this.disableRemotePlayback = true
+          this.srcObject = from; given.set(this, String(url)); return
+        } catch (e) {}
+        src.set.call(this, url)
+      },
+    })
+    // The usual way to let go of it.
+    const remove = Element.prototype.removeAttribute
+    HTMLMediaElement.prototype.removeAttribute = function (name) {
+      if (given.has(this) && String(name).toLowerCase() === 'src') { given.delete(this); this.srcObject = null }
+      return remove.call(this, name)
+    }
+  }
 
   // Pages in HTML of the plugin: closed off from the player and the network, they only talk to their plugin.
   const frame = (box, b) => {
     const colors = ['--bg-canvas', '--bg-surface', '--text-primary', '--text-secondary', '--accent', '--hairline'].map(n => `${n}:${document.documentElement.style.getPropertyValue(n)}`).join(';')
+    output()
     const view = document.createElement('iframe')
     view.setAttribute('sandbox', 'allow-scripts')
     // Sandboxed srcdoc has an opaque origin. Delegate only fullscreen, before navigation.
     view.allow = 'fullscreen *'
     view.allowFullscreen = true
     view.title = b.note || b.name.slice(0, 30)
-    view.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:"><style>:root{${colors};color-scheme:${document.documentElement.style.getPropertyValue('color-scheme') || 'dark'}}body{margin:0;font:14px ${document.documentElement.style.getPropertyValue('--font') || 'sans-serif'};color:var(--text-primary);background:transparent}</style><script>${b.name.includes('data-lx-hevc') ? lxVideoHost(view) : ''}window.lx={send:v=>parent.postMessage({lx:v},'*'),on:f=>addEventListener('message',e=>f(e.data))}</` + `script>` + b.name
+    view.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:"><style>:root{${colors};color-scheme:${document.documentElement.style.getPropertyValue('color-scheme') || 'dark'}}body{margin:0;font:14px ${document.documentElement.style.getPropertyValue('--font') || 'sans-serif'};color:var(--text-primary);background:transparent}</style><script>try{(${mediaSources})()}catch(e){}${lxSink.by ? lxSoundScript() : ''}${b.name.includes('data-lx-hevc') ? lxVideoHost(view) : ''}window.lx={send:v=>parent.postMessage({lx:v},'*'),on:f=>addEventListener('message',e=>f(e.data))}</` + `script>` + b.name
     view.act = b.act
+    if (lxSink.by) { view.unheard = lxSoundHost(view, () => lxSink.lose()); sounding.add(view) }
     view.windowVideo = !!(videoWindow && navigator.userActivation && b.name.includes('data-lx-window-fullscreen'))
     view.onload = () => {
       view.ready = true
@@ -480,7 +525,7 @@ const Own = (() => {
     if (place) {
       const home = { side: () => document.getElementById('customSidebarNav'), foot: () => document.querySelector('.side-foot'), bar: () => ownBar(), lyrics: () => page === 'lyrics' && document.querySelector('#stage .lyr-top'), home: () => page === 'home' && document.getElementById('stage') }[place]()
       if (!home) return
-      body = entryHtml(e, place); put = el => home.append(el)
+      body = entryHtml(e, place); put = el => { home.append(el); if (place === 'side') splitSide() }
     } else {
       const steps = way(e.at), last = steps.at(-1)
       // A heading comes before a line with the same name, and both before buttons.

@@ -1349,7 +1349,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_layout",
-            "description": "Move the parts of the player window. move puts a part into a zone (left, center, right of the playback bar, quick-left, quick-right, side, home, hidden) at a place counted from 0, or anywhere with zone free and x, y from 0 (left, top) to 1 (right, bottom). set changes fields of layout, save keeps the layout as a new preset plugin, reset restores the one in use. Switch presets with lx_switch_plugin.",
+            "description": "Move the parts of the player window. move puts a part into a zone (left, center, right of the playback bar, quick-left, quick-right, side, home, hidden) at a place counted from 0, or anywhere with zone free and x, y from 0 (left, top) to 1 (right, bottom). set changes fields of layout (font_weight is how heavy all text is, 300 to 600 and usually 400; lists_shift moves the lists in the sidebar down, or up when below 0, in pixels), save keeps the layout as a new preset plugin, reset restores the one in use. Switch presets with lx_switch_plugin.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

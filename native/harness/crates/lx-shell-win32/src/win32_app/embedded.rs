@@ -130,6 +130,7 @@ thread_local! {
     static VIEWS:RefCell<Vec<View>> = const {RefCell::new(Vec::new())};
     static EVENTS:RefCell<Vec<(usize,Event)>> = const {RefCell::new(Vec::new())};
     static CHOSEN:RefCell<Value> = const {RefCell::new(Value::Null)};
+    static OUTPUT:RefCell<String> = const {RefCell::new(String::new())};
     static BUSY:Cell<bool> = const {Cell::new(false)};
     static MISSED:Cell<bool> = const {Cell::new(false)};
     static FULL:Cell<Option<(usize,isize,WINDOWPLACEMENT)>> = const {Cell::new(None)};
@@ -146,10 +147,14 @@ pub(super) fn begin() {
 pub(super) fn choose(snap: &KernelSnapshot) {
     let active = |group: lx_contract::PluginGroup| snap.plugins.iter().find(|p| p.active && p.manifest.group == group).map_or("", |p| p.manifest.id.as_str());
     let by = active(lx_contract::PluginGroup::VideoPlayer);
-    CHOSEN.set(serde_json::json!({ "chosen": active(lx_contract::PluginGroup::VideoEngine), "player": snap.ui.players.iter().find(|p| p.plugin == by) }));
+    let device = &snap.playback.active_device;
+    // The first of them is the usual one.
+    let output = if snap.audio_devices.first() == Some(device) { "" } else { device.as_str() };
+    OUTPUT.set(output.into());
+    CHOSEN.set(serde_json::json!({ "lxOutput": output, "chosen": active(lx_contract::PluginGroup::VideoEngine), "player": snap.ui.players.iter().find(|p| p.plugin == by) }));
 }
 pub(super) fn place(page: &str, b: &BlockDto, rect: RECT, covered: bool, old: bool) -> bool {
-    let chosen = if b.kind == "video" { CHOSEN.with_borrow(Value::clone) } else { Value::Null };
+    let chosen = if b.kind == "video" { CHOSEN.with_borrow(Value::clone) } else { serde_json::json!({ "lxOutput": OUTPUT.with_borrow(String::clone) }) };
     PLAN.with_borrow_mut(|plan| {
         let Some(plan) = plan else { return false };
         let failed = VIEWS
@@ -186,11 +191,13 @@ fn film_document(id: usize) -> String {
     include_str!("film.html")
         .replace("__WORDS__", &Value::Object(words).to_string().replace('<', "\\u003c"))
         .replace("__NATIVE__", if film::take(id) { "true" } else { "false" })
+        .replace("__SOUND__", include_str!("../../../lx-shell-web/src/sound-out.js"))
         .replace("__FILM__", include_str!("../../../lx-shell-web/src/film.js"))
 }
 fn document(html: &str) -> String {
     let text = serde_json::to_string(html).unwrap().replace('<', "\\u003c");
     include_str!("embedded.html")
+        .replace("__SOUND__", include_str!("../../../lx-shell-web/src/sound-out.js"))
         .replace("__BRIDGE__", &format!("const lxBundledMpv={};\n{}\n{}", bundled_mpv(),
             include_str!("../../../../assets/hevc/bridge.js"),
             include_str!("../../../../assets/hevc/ios-frame.js")))
@@ -347,7 +354,6 @@ unsafe fn attach(h: HWND, id: usize, c: &ICoreWebView2Controller, html: &str, is
     // still runs in an opaque sandbox. No files, remote page, HTTP server or ports.
     use windows_sys::Win32::UI::Shell::SHCreateMemStream;
     use wv_windows::{core::Interface, Win32::System::Com::IStream};
-    const URL: &str = "https://lx-view.invalid/";
     let env = web.cast::<ICoreWebView2_2>()?.Environment()?;
     let body = if is_film { film_document(id) } else { document(html) };
     let native = !is_film && bundled_mpv() && html.contains("data-lx-hevc");
@@ -490,6 +496,13 @@ unsafe fn attach(h: HWND, id: usize, c: &ICoreWebView2Controller, html: &str, is
         })),
         &mut token,
     )?;
+    // A device that is chosen before the permission is in force looks right, but the first sound comes from the usual one.
+    if OUTPUT.with_borrow(|o| !o.is_empty()) {
+        let page = web.clone();
+        if may_choose(&web, true, Box::new(move || page.Navigate(&HSTRING::from(URL)))) {
+            return Ok(());
+        }
+    }
     web.Navigate(&HSTRING::from(URL))
 }
 unsafe fn fullscreen(h: HWND, id: usize, on: bool) {
@@ -535,6 +548,17 @@ unsafe fn fullscreen(h: HWND, id: usize, on: bool) {
     }
     InvalidateRect(h, null(), 0);
 }
+const URL: &str = "https://lx-view.invalid/";
+/// Browsers tell the names of the output devices, and let one be chosen, only where the microphone is allowed as well.
+/// That is for the page around: it never asks for the microphone, and what a plugin brings is closed off from both.
+/// `then` comes when it is in force. False where the component is too old for it.
+unsafe fn may_choose(web: &ICoreWebView2, on: bool, then: Box<dyn FnOnce() -> WinResult<()>>) -> bool {
+    use wv_windows::core::Interface;
+    let profile = web.cast::<ICoreWebView2_13>().and_then(|w| w.Profile()).and_then(|p| p.cast::<ICoreWebView2Profile4>());
+    let Ok(profile) = profile else { return false };
+    let state = if on { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DEFAULT };
+    profile.SetPermissionState(COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, &HSTRING::from(URL.trim_end_matches('/')), state, &SetPermissionStateCompletedHandler::create(Box::new(move |_| then()))).is_ok()
+}
 impl View {
     unsafe fn show(&mut self, h: HWND) -> WinResult<()> {
         let Some(c) = &self.controller else {
@@ -564,7 +588,10 @@ impl View {
         if self.block.film {
             film::settle(h, self.id, visible.then_some(rect));
         }
-        if self.block.film && self.ready && self.chosen != self.block.chosen {
+        if self.ready && self.chosen != self.block.chosen {
+            if self.chosen["lxOutput"] != self.block.chosen["lxOutput"] {
+                may_choose(&c.CoreWebView2()?, self.block.chosen["lxOutput"].as_str().is_some_and(|o| !o.is_empty()), Box::new(|| Ok(())));
+            }
             c.CoreWebView2()?
                 .PostWebMessageAsJson(&HSTRING::from(self.block.chosen.to_string()))?;
             self.chosen = self.block.chosen.clone();
@@ -787,6 +814,8 @@ unsafe fn dispatch_now(h: HWND) {
                     film::ask(h, id, m["n"].take(), m["film"].take());
                 } else if let Some(on) = m["full"].as_bool().filter(|_| v.block.film) {
                     full = Some(on);
+                } else if let Some(device) = m["unrouted"].as_str() {
+                    lx_runtime::film::unrouted(device);
                 } else if v.block.film && m["quiet"] == true {
                     quiet = true;
                 } else if v.block.film && m["allow"] == true {

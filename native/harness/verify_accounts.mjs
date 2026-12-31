@@ -75,25 +75,24 @@ try {
   await act('cancel')
   console.log('rejected cookie:', snap.accounts.login.message)
 
-  // Bilibili refuses some networks. That is reported, never counted as a pass.
+  // Bilibili refuses some networks. That is reported, never counted as a pass. Where the search is answered but no song
+  // plays, the player asks in a way its servers no longer take.
   const refused = s => /哔哩哔哩暂时限制/.test(s.status_message || '')
   let skipped = ''
   await command('search-online', { query: '周杰伦 晴天', source: 'bili', search_lists: false })
   snap = await until(s => refused(s) || (!s.catalog_loading && s.tracks.length > 3 && s.tracks[0].platform === 'bili'), 'bili search', 20000, s => s.tracks.length)
-  if (refused(snap)) skipped = 'bili search, playback'
+  if (refused(snap)) skipped = 'search, playback'
   else {
     assert.ok(snap.tracks[0].cover.startsWith('http'), snap.tracks[0].cover)
     const song = snap.tracks.find(t => t.duration_sec > 60 && t.duration_sec < 600)
     await command('set-volume', { volume: 0 })
     await command('play-track', { track_id: song.id })
     snap = await until(s => refused(s) || (s.playback.playing && s.playback.position_ms > 1500), 'bili playback', 30000, s => s.playback)
-    if (refused(snap)) skipped = 'bili playback'
-    else {
-      const at = Math.min(60000, snap.playback.duration_sec * 500)
-      await command('seek-ms', { position_ms: at })
-      await until(s => s.playback.playing && s.playback.position_ms > at + 800, 'bili seek', 10000, s => s.playback)
-      console.log('bili search, playback and seek ok:', song.title)
-    }
+    assert.ok(!refused(snap), `bili playback: ${snap.status_message}`)
+    const at = Math.min(60000, snap.playback.duration_sec * 500)
+    await command('seek-ms', { position_ms: at })
+    await until(s => s.playback.playing && s.playback.position_ms > at + 800, 'bili seek', 10000, s => s.playback)
+    console.log('bili search, playback and seek ok:', song.title)
   }
   console.log(skipped ? `accounts passed, NOT CHECKED because Bilibili refused this network: ${skipped}` : 'accounts passed')
 } finally {

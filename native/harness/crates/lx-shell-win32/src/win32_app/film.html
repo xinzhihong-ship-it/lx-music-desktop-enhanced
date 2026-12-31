@@ -5,6 +5,7 @@
 <body><div id="film"></div><script>
 'use strict'
 __FILM__
+__SOUND__
 document.getElementById('look').textContent = LX_FILM_CSS + '.lx-film{border-radius:0}'
 const words = __WORDS__
 const host = window.chrome.webview, asked = new Map()
@@ -17,19 +18,25 @@ const film = lxFilm(document.getElementById('film'), {
   quiet: () => host.postMessage({ quiet: true }),
   // Whoever opened this page has clicked, but not in this view.
   allow: () => host.postMessage({ allow: true }),
+  lost: () => lxSink.lose(),
   mpv: {
     look: () => new Promise(done => { const n = ++count; asked.set(n, done); host.postMessage({ mpv: 'look', n }) }),
     install: () => host.postMessage({ mpv: 'install' }), stop: () => host.postMessage({ mpv: 'stop' }),
     choose: load => host.postMessage({ mpv: load ? 'choose-install' : 'choose' }),
   },
 })
+lxSink.lost = name => host.postMessage({ unrouted: name })
+lxSink.use(film.output)
+let line = Promise.resolve()
 host.addEventListener('message', ({ data }) => {
+  if ('lxOutput' in data) lxSink.choose(data.lxOutput)
   if (data.answer) { const done = asked.get(data.answer); asked.delete(data.answer); if (done) done(data.state) }
   else if (data.pointer) film.pointer(data.pointer)
   else if (data.chosen) { film.use(data.chosen); film.wear(data.player) }
   else if (data.left) film.left()
   else if (data.pause) film.pause()
-  else film.update(data)
+  // Not before it is known where the sound goes.
+  else if (!('lxOutput' in data)) line = line.then(() => lxSink.ready).then(() => film.update(data))
 })
 host.postMessage({ ready: true })
 </script>

@@ -127,13 +127,15 @@ const Sing = (() => {
     for (let i = 0; i < 5; i++) c.fillRect(0, Math.round(top + head + field * i / 4), w, 1)
     c.textBaseline = 'middle'
     let free = -1e9
+    // Where the note begins, in the same row at the right.
+    font(12, 500); const noted = o.note ? w - 12 - c.measureText(o.note).width : Infinity
     for (const [i, line] of all.entries()) {
       if (X(line.end) < -60) continue
       if (X(line.at) > w + 60) break
       const x = X(line.at)
       // The place where a line begins, with the time until then.
       c.globalAlpha = line.at > o.at ? 0.5 : 0.16; c.fillStyle = '#fff'; c.fillRect(x - 0.5, top + 6, 1, floor - top - 2)
-      if (line.at > o.at) { font(12, 600); c.globalAlpha = 0.92; c.fillText(say(`${((line.at - o.at) / 1000).toFixed(1)} 秒`), x + 6, top + 13) }
+      if (line.at > o.at && x < noted - 56) { font(12, 600); c.globalAlpha = 0.92; c.fillText(say(`${((line.at - o.at) / 1000).toFixed(1)} 秒`), x + 6, top + 13) }
       // As long as the notes are not known, thin lines only show how long the words are.
       const [bold, seen] = line.notes.length ? [thick, 1] : [2, 0.55]
       const bars = line.notes.length ? line.notes : line.words.map(q => ({ at: q.at, len: q.len, pitch: (low + high) / 2 }))

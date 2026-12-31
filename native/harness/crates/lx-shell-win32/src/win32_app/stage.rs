@@ -30,6 +30,7 @@ struct Shape {
     dpi: i32,
     family: String,
     size: u32,
+    weight: u32,
     /// Per cent of the usual size.
     scale: i32,
     translation: bool,
@@ -167,7 +168,7 @@ impl Stage {
             return;
         }
         let new_song = !Arc::ptr_eq(&self.lines, lines);
-        let fonts_fit = self.shape.as_ref().is_some_and(|s| s.dpi == shape.dpi && s.family == shape.family && s.size == shape.size && s.scale == shape.scale);
+        let fonts_fit = self.shape.as_ref().is_some_and(|s| s.dpi == shape.dpi && s.family == shape.family && s.size == shape.size && s.weight == shape.weight && s.scale == shape.scale);
         if !fonts_fit {
             for font in self.fonts {
                 if !font.is_null() {
@@ -222,12 +223,18 @@ unsafe fn gradient(g: *mut GpGraphics, r: RECT, top: u32, bottom: u32) {
 fn ground(base: Rgb) -> (Rgb, Rgb) {
     (dark(base, 74.), dark(base, 34.))
 }
+/// The list of what plays, a download or a part of the player lies over the lines: those alone would cover it.
+pub(super) fn below(st: &UiState) -> bool {
+    let under = |r: &RECT| st.screen.holes.iter().any(|h| h.left < r.right && r.left < h.right && h.top < r.bottom && r.top < h.bottom);
+    st.stage.quick.as_ref().is_some_and(|q| under(&q.view))
+}
 /// Draws the lines alone. Only for a picture in which nothing else changed.
 pub(super) unsafe fn quick(st: &mut UiState, dc: HDC, part: RECT) -> bool {
+    let covered = below(st);
     let Some(mut quick) = st.stage.quick.take() else { return false };
     let r = quick.view;
     let within = part.left >= r.left - s(4, st.dpi) && part.top >= r.top && part.right <= quick.area.right && part.bottom <= r.bottom;
-    if !within || st.page != "lyrics" || st.popover != ActivePopover::None || st.notice_until.is_some() || quick.hits.1 > st.hits.len() {
+    if !within || covered || st.page != "lyrics" || st.popover != ActivePopover::None || st.notice_until.is_some() || quick.hits.1 > st.hits.len() {
         return false;
     }
     let snap = st.kernel.lock().unwrap().snapshot("Windows Native · Apple & LX Full Plugins");
@@ -344,7 +351,7 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
         buttons.push(("评论".into(), 54, talk.open, HitAction::Run(talk::command(action))));
     }
     if film.available && film.ready {
-        buttons.push(("视频".into(), 54, film.on, HitAction::Run(video::command(VideoAction::Show { on: !film.on }))));
+        buttons.push(("视频".into(), 54, film.on, if film.on || snap.mpv.found { HitAction::Run(video::command(VideoAction::Show { on: !film.on })) } else { HitAction::Later(PostAction::FirstFilm) }));
     }
     own::arrange(&mut buttons, |b| b.0.clone());
     for (label, action) in own::buttons("lyrics") {
@@ -502,6 +509,7 @@ unsafe fn lines(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage, view: RE
         dpi: p.st.dpi,
         family: p.st.font_family.clone(),
         size: p.st.font_size,
+        weight: p.st.font_weight,
         scale: snap.options.lyric_size.into(),
         translation: play.show_translation,
         roman: play.show_roman,

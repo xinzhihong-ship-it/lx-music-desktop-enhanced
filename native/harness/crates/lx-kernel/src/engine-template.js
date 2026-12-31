@@ -36,19 +36,21 @@ function open() {
   for (const name of ['time-pos', 'duration', 'pause']) say('observe_property', 1, name)
 }
 
+// MPV takes the third power of its volume. This makes it as loud as the other engines.
+const loud = percent => 100 * Math.cbrt(percent / 100)
 lx.engine({
   load({ path, position, volume, speed }) {
     open()
     clearTimeout(due); due = 0
     say('set_property', 'start', String(position))
-    say('set_property', 'volume', volume)
+    say('set_property', 'volume', loud(volume))
     say('set_property', 'speed', speed)
     say('set_property', 'pause', false)
     say('loadfile', path, 'replace')
   },
   pause: on => say('set_property', 'pause', on),
   seek: to => say('seek', to, 'absolute+exact'),
-  volume: to => say('set_property', 'volume', to),
+  volume: to => say('set_property', 'volume', loud(to)),
   speed: to => say('set_property', 'speed', to),
   stop: () => say('stop'),
 })

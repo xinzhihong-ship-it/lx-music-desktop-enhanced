@@ -1,6 +1,6 @@
 //! Official plugin `integration.video-stage`: songs with a video play with their picture.
 use lx_contract::{PluginGate, VideoAction, VideoDto};
-use lx_runtime::{library::Song, player::Video as Playing, video};
+use lx_runtime::{library::Song, mpv, player::Video as Playing, video};
 
 pub(super) const ID: &str = "integration.video-stage";
 pub(super) const PREF: &str = "video_quality";
@@ -47,7 +47,8 @@ impl Video {
         if key != self.asked.0 {
             self.asked = (key, song.is_some_and(video::available));
         }
-        let want = (self.on && gate.is_plugin_enabled(ID)).then(|| self.wanted.clone());
+        // The window shows pictures with MPV. One that is installed meanwhile begins by itself.
+        let want = (self.on && gate.is_plugin_enabled(ID) && (!video::ready() || mpv::installed())).then(|| self.wanted.clone());
         if self.sent.as_ref() == Some(&want) || self.sent.is_none() && want.is_none() {
             return None;
         }
@@ -57,6 +58,12 @@ impl Video {
     pub fn plays(&mut self, playing: Option<Playing>, note: Option<String>) {
         self.playing = playing;
         self.note = note.or(self.note.take());
+    }
+    /// The picture was asked for, and there is nothing yet that shows it.
+    pub fn lacks(&self) -> Option<String> {
+        (self.shows() && video::ready() && !mpv::installed()).then(|| {
+            if mpv::install::state().running { "MPV 装好后会自动显示画面，先只播放声音".into() } else { mpv::unseen() }
+        })
     }
     /// Pages may have the picture.
     pub fn shows(&self) -> bool {

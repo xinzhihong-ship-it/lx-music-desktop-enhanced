@@ -61,6 +61,9 @@ impl Guest {
                 self.error = why.chars().take(200).collect();
                 if self.error.is_empty() { self.error = "视频引擎插件出错了".into() }
             }
+            if report["deaf"] == true {
+                super::unrouted(&super::chosen_output());
+            }
             let number = |name: &str| report[name].as_f64().filter(|n| n.is_finite() && *n >= 0.);
             if let Some(length) = number("duration") {
                 self.duration = length;
@@ -84,6 +87,12 @@ impl Guest {
     }
 }
 
+/// The sound of videos goes to another device from now on.
+pub fn output(device: &str) {
+    if let Some(g) = guest().as_ref() {
+        g.tell("device", json!(device));
+    }
+}
 pub fn close() {
     drop(guest().take());
 }
@@ -105,7 +114,7 @@ pub fn act(plugin: &str, window: isize, a: &Value) -> Result<()> {
         foreign::news(plugin);
         *now = Some(Guest { plugin: plugin.into(), run: foreign::run_of(plugin), turn, name: a["name"].as_str().unwrap_or_default().into(), begun: false, position: at, heard: Instant::now(), duration: 0., speed: speed(), paused, waiting: false, ended: false, size: (0, 0), error: String::new(), looked: Instant::now(), sent: None });
         drop(now);
-        foreign::tell(plugin, json!({ "op": "load", "turn": turn, "url": a["url"], "position": at, "paused": paused, "volume": volume(), "speed": speed(), "window": window, "system": std::env::consts::OS }));
+        foreign::tell(plugin, json!({ "op": "load", "turn": turn, "url": a["url"], "position": at, "paused": paused, "volume": volume(), "speed": speed(), "device": super::chosen_output(), "window": window, "system": std::env::consts::OS }));
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(5));
             let mut now = guest();

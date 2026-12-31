@@ -2,7 +2,7 @@
 use super::kit::*;
 use super::slide::Slide;
 use super::*;
-use lx_contract::{FontAction, FontDto};
+use lx_contract::{FontAction, FontDto, LayoutAction};
 use serde_json::json;
 
 use own::{NOTED, ROW};
@@ -360,10 +360,12 @@ fn play(snap: &KernelSnapshot) -> Vec<Group> {
         },
         Group {
             title: "视频",
-            lines: vec![
-                line("视频引擎", Control::List(active(snap, "video-engine"), ActivePopover::SettingsVideo("video-engine"))).note("由谁解码插件里的视频。画面都在播放器的窗口里"),
-                line("视频播放器", Control::List(active(snap, "video-player"), ActivePopover::SettingsVideo("video-player"))).note("视频下方的控制条"),
-            ],
+            // With one of a kind there is nothing to choose.
+            lines: [("video-engine", "视频引擎", "由谁解码插件里的视频。画面都在播放器的窗口里"), ("video-player", "视频播放器", "视频下方的控制条")]
+                .into_iter()
+                .filter(|(group, ..)| snap.plugins.iter().filter(|p| p.manifest.group.id() == *group).count() > 1)
+                .map(|(group, name, note)| line(name, Control::List(active(snap, group), ActivePopover::SettingsVideo(group))).note(note))
+                .collect(),
         },
         Group {
             title: "播放",
@@ -464,6 +466,7 @@ fn look(snap: &KernelSnapshot, width: i32) -> Vec<Group> {
             line("界面语言", Control::Choice(snap.plugins.iter().filter(|p| p.manifest.group.id() == "language").map(|p| (p.manifest.name.clone(), p.active, run(KernelCommand::ActivatePlugin { plugin_id: p.manifest.id.clone() }))).collect())),
             line("字体", button(&font_shown(snap), HitAction::Later(PostAction::PlayerFont))).note("可以选已安装的任意字体，也可以导入字体文件，导入的字体是插件"),
             line("字号", Control::Choice(sizes.into())),
+            line("字重", Control::Choice([(300, "细"), (400, "标准"), (500, "中"), (600, "粗")].map(|(n, name)| (name.to_string(), snap.layout.font_weight == n, run(KernelCommand::Layout { action: LayoutAction::Set { layout: json!({ "font_weight": n }) } }))).into())).note("字体没有这一档时，用最接近的"),
         ] },
         Group { title: "歌词", lines: vec![
             line("歌词页字号", Control::Choice([70u16, 85, 100, 120, 140, 170, 200].map(|n| (format!("{n}%"), n == snap.options.lyric_size, run(tray::options(json!({ "lyric_size": n }))))).into())),

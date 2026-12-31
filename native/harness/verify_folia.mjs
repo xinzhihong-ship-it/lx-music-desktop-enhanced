@@ -201,6 +201,8 @@ try {
   await ask('control', { action: 'next' })
   await until('song after the removed one', () => state().musicId === songs[2].id)
   await ask('play', { target: 'queue', musicInfos: [songs[4], songs[0], songs[1]], musicId: songs[0].id })
+  // The answer comes only once the new list can be read.
+  assert.deepEqual((await ask('queue')).list.map(s => s.name), ['队列', '一', '二'])
   await until('own queue', () => state().musicId === songs[0].id && state().listId === 'temp')
   const queue = await ask('queue')
   assert.equal(queue.tempListId, 'folia__queue')

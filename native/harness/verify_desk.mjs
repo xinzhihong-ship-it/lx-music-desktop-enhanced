@@ -67,6 +67,20 @@ try {
     assert.deepEqual([s.layout.transport_position, s.layout.sidebar_width, s.layout.slots.left[0]], ['bottom', 320, 'volume'])
     assert.deepEqual(everywhere(s.layout), parts)
     await wrong('layout', { action: { op: 'set', layout: { transport_position: 'middle' } } })
+    // Where the lists of the sidebar begin. What the player writes itself is no news for the user.
+    s = await layout('set', { layout: { lists_shift: -40 } })
+    assert.equal(s.layout.lists_shift, -40)
+    await sleep(1200)
+    assert.ok(!/插件文件已更新/.test((await state()).status_message || ''), 'no notice about its own file')
+    s = await layout('set', { layout: { lists_shift: 99999 } })
+    assert.equal(s.layout.lists_shift, 2000)
+    s = await layout('set', { layout: { font_weight: 500 } })
+    assert.deepEqual([s.layout.font_weight, s.layout.lists_shift], [500, 2000])
+    // Everything the page can change it can take back.
+    const undone = (await readFile(new URL('./crates/lx-shell-web/src/desk.js', import.meta.url), 'utf8')).match(/const before = \{([^}]+)\}/)[1].split(',').map(n => n.trim())
+    for (const n of ['font_weight', 'font_size', 'lists_shift']) assert.ok(undone.includes(n), n)
+    s = await layout('set', { layout: { font_weight: 9000 } })
+    assert.equal(s.layout.font_weight, 600)
     // Kept in a file of the plugin, and as a preset of its own.
     assert.equal(active(s).id, 'layout.apple-music')
     const kept = JSON.parse(await readFile(join(plugins, 'overrides', 'layout-apple-music.plugin.json'), 'utf8'))

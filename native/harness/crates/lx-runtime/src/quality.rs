@@ -331,12 +331,14 @@ pub fn levels(platform: &str) -> Vec<Level> {
 /// Reads the start of a song on a server.
 pub(crate) fn probe(url: &str) -> crate::Result<Spec> {
     let part = |from: u64| -> crate::Result<(Vec<u8>, Option<u64>)> {
-        let site = crate::bili::media_headers(url);
-        let response = if let Some(header) = site {
-            crate::net::request(url, "GET", &header, &[])?
-        } else {
-            crate::net::get_part(url, from, HEAD as u64)?
-        };
+        if crate::bili::media_headers(url).is_some() {
+            let (mut remote, mut data) = (crate::video::Remote::open(url)?, Vec::new());
+            remote.seek(SeekFrom::Start(from))?;
+            let total = remote.length;
+            remote.take(HEAD as u64).read_to_end(&mut data)?;
+            return Ok((data, Some(total)));
+        }
+        let response = crate::net::get_part(url, from, HEAD as u64)?;
         let total = match response.status {
             206 => response.range().and_then(|r| r.rsplit('/').next()?.parse().ok()),
             200 => response.len(),
