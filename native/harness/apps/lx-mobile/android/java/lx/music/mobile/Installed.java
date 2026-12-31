@@ -27,6 +27,14 @@ public final class Installed extends BroadcastReceiver {
     /** Counts the times something came before the player. The question of the system does. */
     static volatile int covered;
 
+    /**
+     * Whether "install" goes to the system's own installer. MIUI up to Android 13 takes a session and calls it off
+     * by itself, every time (#44). So does any other system that turned one down before.
+     */
+    static boolean bySystem(Context app) {
+        return Build.VERSION.SDK_INT <= 33 && "Xiaomi".equalsIgnoreCase(Build.MANUFACTURER) || kept(app).getBoolean(BY_SYSTEM, false);
+    }
+
     static void begin(Context app, File apk) {
         say(app, "");
         PackageInstaller installer = app.getPackageManager().getPackageInstaller();
@@ -66,23 +74,29 @@ public final class Installed extends BroadcastReceiver {
                 context.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             } catch (RuntimeException e) {
                 Log.w(Core.TAG, "install", e);
-                say(context, NO_WINDOW);
+                refused(context, NO_WINDOW);
                 return;
             }
             // Some systems keep the question back and tell nobody.
             Core.main.postDelayed(() -> {
-                if (covered == before) say(context, NO_WINDOW);
+                if (covered == before) refused(context, NO_WINDOW);
             }, 4000);
         } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
             // The user said no, or the system did in their name.
-            say(context, "安装被取消，或者被手机系统拦下了。可以重试，或者换一种办法安装");
+            refused(context, "安装被取消，或者被手机系统拦下了。可以重试，或者换一种办法安装");
         } else if (status != PackageInstaller.STATUS_SUCCESS) {
             failed(context, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
         }
     }
 
     private static void failed(Context app, String why) {
-        say(app, why == null ? Core.words("没有装上新版本")[0] : Core.words("没有装上新版本：{}")[0].replace("{}", why));
+        refused(app, why == null ? Core.words("没有装上新版本")[0] : Core.words("没有装上新版本：{}")[0].replace("{}", why));
+    }
+
+    /** The next try takes the other way. */
+    private static void refused(Context context, String why) {
+        kept(context).edit().putBoolean(BY_SYSTEM, true).apply();
+        say(context, why);
     }
 
     /** The card about the new version shows it, with other ways to install it. */
@@ -95,7 +109,7 @@ public final class Installed extends BroadcastReceiver {
         Core.later(() -> tell(app));
     }
 
-    private static final String WHY = "refused";
+    private static final String WHY = "refused", BY_SYSTEM = "by-system";
 
     private static SharedPreferences kept(Context app) {
         return app.getSharedPreferences("install", Context.MODE_PRIVATE);
