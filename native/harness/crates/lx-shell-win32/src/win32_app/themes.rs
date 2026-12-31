@@ -58,6 +58,12 @@ pub(super) unsafe fn prepare(st: &mut UiState, snap: &KernelSnapshot, dc: HDC, w
         GdipDeleteGraphics(g);
     }
 }
+impl Backdrop {
+    /// Nothing but one colour lies behind the pages.
+    pub fn plain(&self) -> bool {
+        self.plain.is_none() && (self.picture.is_none() || self.dc.is_null())
+    }
+}
 /// The ground of a part of the window. `cover` is how much of the picture its colour hides.
 pub(super) unsafe fn ground(st: &UiState, dc: HDC, g: *mut GpGraphics, r: RECT, color: &str, cover: u8) {
     if let Some(plain) = &st.backdrop.plain {

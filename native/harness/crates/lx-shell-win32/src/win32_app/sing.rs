@@ -142,7 +142,7 @@ impl karaoke::Pen for Pen<'_> {
 }
 
 /// The moving part, on what is already drawn. `still` puts everything where it belongs at once.
-pub(super) unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, st: &mut Singing, faces: &mut Faces, view: RECT, accent: [u8; 3]) {
+pub(super) unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, st: &mut Singing, faces: &mut Faces, view: RECT, ink: [u8; 3], accent: [u8; 3]) {
     let play = &snap.playback;
     st.board.open(&snap.sing.lines, &snap.lyrics_lines);
     let u = p.st.dpi as f64 / 96.;
@@ -165,7 +165,8 @@ pub(super) unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, st: &mut Singing,
         still: !play.playing || p.st.still || p.st.is_screenshot,
         letters: 0.,
         scale: (snap.options.lyric_size as f64 / 100.).min(1.4),
-        ink: [255; 3],
+        ink,
+        mark: ink,
         accent,
         level: 1.,
         ground: 0.2,
@@ -258,8 +259,8 @@ unsafe fn pill(p: &mut Pane, x: &mut i32, r: RECT, label: &str, wide: i32, (on, 
     let w = if wide > 0 { p.px(wide) } else { language::width(p.dc, p.st.fonts[CAPTION], label) + p.px(24) };
     let r = rc(*x, r.top, w, p.px(26));
     let hover = !off && p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
-    p.fill(r, 13, Some(argb_rgb(255, 255, 255, if on { 230 } else if hover { 56 } else { 30 })), None);
-    p.text(CAPTION, r, label, &if on { "#2B2226".to_string() } else { shade(if off { 0.35 } else { 0.95 }) }, CENTER);
+    p.fill(r, 13, Some(argb(&shade(1.), if on { 230 } else if hover { 56 } else { 30 })), None);
+    p.text(CAPTION, r, label, &if on { stage::over(&shade(1.)).to_string() } else { shade(if off { 0.35 } else { 0.95 }) }, CENTER);
     if !off {
         p.hit(r, action);
     }
@@ -296,7 +297,7 @@ pub(super) unsafe fn keys(p: &mut Pane, snap: &KernelSnapshot, st: &Singing, r: 
         let text = language::width(p.dc, p.st.fonts[CAPTION], &label).min(most);
         let r = rc(x, r.top, text + meter + p.px(31), p.px(26));
         let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
-        p.fill(r, 13, Some(argb_rgb(255, 255, 255, if hover { 56 } else { 30 })), None);
+        p.fill(r, 13, Some(argb(&shade(1.), if hover { 56 } else { 30 })), None);
         p.meter(rc(r.left + p.px(12), (r.top + r.bottom) / 2 - p.px(3), meter, p.px(6)));
         Pane::plain(p, CAPTION, RECT { left: r.left + p.px(19) + meter, ..r }, &label, &shade(0.95), LEFT);
         p.hit(r, HitAction::Later(PostAction::MicMenu));

@@ -242,7 +242,7 @@ struct Pane {
 struct Menu {
     panes: Vec<Pane>,
     theme: lx_contract::ThemeTokens,
-    fonts: [HFONT; 7],
+    fonts: [HFONT; 8],
     dpi: i32,
     /// Fades in.
     soft: bool,

@@ -102,6 +102,7 @@ struct Shades {
     strong: String,
     soft: String,
     faint: String,
+    full: String,
 }
 
 unsafe fn text_rows(p: &mut Pane, x: i32, y: &mut i32, text: &str, rows: &[Row], color: &str) {
@@ -115,7 +116,7 @@ unsafe fn text_rows(p: &mut Pane, x: i32, y: &mut i32, text: &str, rows: &[Row],
 }
 
 pub(super) unsafe fn render(p: &mut Pane, talk: &mut Talk, d: &CommentsDto, view: RECT, shade: impl Fn(f32) -> String) {
-    let shades = Shades { strong: shade(0.95), soft: shade(0.62), faint: shade(0.42) };
+    let shades = Shades { strong: shade(0.95), soft: shade(0.62), faint: shade(0.42), full: shade(1.) };
     let outer = std::mem::replace(&mut p.area, view);
     let width = p.width();
     let middle = rc(view.left, (view.top + view.bottom) / 2 - p.px(20), width, p.px(40));
@@ -186,7 +187,7 @@ pub(super) unsafe fn render(p: &mut Pane, talk: &mut Talk, d: &CommentsDto, view
         if !item.replies.is_empty() {
             y += p.px(8);
             let bottom = top + item.top + item.height;
-            p.fill(RECT { left: x, top: y, right: view.right - p.px(10), bottom }, 10, Some(argb_rgb(255, 255, 255, 18)), None);
+            p.fill(RECT { left: x, top: y, right: view.right - p.px(10), bottom }, 10, Some(argb(&shades.full, 18)), None);
             y += p.px(8);
             for (reply, rows) in c.replies.iter().zip(&item.replies) {
                 let line = rc(x + p.px(12), y, width - inner - p.px(34), p.px(22));

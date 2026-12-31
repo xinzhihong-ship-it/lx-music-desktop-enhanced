@@ -206,6 +206,65 @@ pub(super) unsafe fn edited(h: HWND, edit: HWND) {
     if windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus() == edit {
         SetTimer(h, TIMER, PAUSE, None);
     }
+    // The cross comes with the first letter and goes with the last.
+    let filled = GetWindowTextLengthW(edit) > 0;
+    if FILLED.replace(filled) != filled {
+        InvalidateRect(h, null(), 0);
+    }
+}
+thread_local! {static FILLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };}
+/// Empties the box. The page shows the words to begin with again.
+pub(super) unsafe fn clear(st: &mut UiState) {
+    close(st);
+    SetWindowTextW(st.search_hwnd, [0].as_ptr());
+    if st.page == "search" {
+        st.last_query.clear();
+        st.scroll_y = 0;
+    }
+}
+/// What every box for text does, but the old one of Windows does not: Ctrl+A chooses everything, Ctrl+Backspace
+/// takes a word away.
+pub(super) unsafe fn usual_key(edit: HWND, msg: u32, key: usize) -> bool {
+    use windows_sys::Win32::UI::Controls::{EM_GETSEL, EM_REPLACESEL, EM_SETSEL};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU};
+    match (msg, key) {
+        // AltGr is Ctrl with Alt.
+        (WM_KEYDOWN, 0x41) if GetKeyState(VK_CONTROL as i32) < 0 && GetKeyState(VK_MENU as i32) >= 0 => _ = SendMessageW(edit, EM_SETSEL, 0, -1),
+        // The letters these make. The box would beep, or write a square.
+        (WM_CHAR, 1) => {}
+        (WM_CHAR, 0x7f) => {
+            let (mut from, mut to) = (0u32, 0u32);
+            SendMessageW(edit, EM_GETSEL, &mut from as *mut _ as usize, &mut to as *mut _ as isize);
+            if from == to {
+                let mut text = vec![0u16; GetWindowTextLengthW(edit) as usize + 1];
+                GetWindowTextW(edit, text.as_mut_ptr(), text.len() as i32);
+                let blank = |i: u32| text.get(i as usize - 1).is_none_or(|c| matches!(c, 9 | 10 | 13 | 32 | 0x3000));
+                while from > 0 && blank(from) {
+                    from -= 1;
+                }
+                while from > 0 && !blank(from) {
+                    from -= 1;
+                }
+                SendMessageW(edit, EM_SETSEL, from as usize, to as isize);
+            }
+            SendMessageW(edit, EM_REPLACESEL, 1, [0u16].as_ptr() as isize);
+        }
+        _ => return false,
+    }
+    true
+}
+/// Gives these keys to a box that has none of its own.
+pub(super) unsafe fn usual_keys(edit: HWND) {
+    unsafe extern "system" fn with(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if usual_key(h, msg, w) {
+            return 0;
+        }
+        let usual: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT = std::mem::transmute(GetWindowLongPtrW(h, GWLP_USERDATA));
+        CallWindowProcW(Some(usual), h, msg, w, l)
+    }
+    let usual = GetWindowLongPtrW(edit, GWLP_WNDPROC);
+    SetWindowLongPtrW(edit, GWLP_USERDATA, usual);
+    SetWindowLongPtrW(edit, GWLP_WNDPROC, with as *const () as isize);
 }
 pub(super) unsafe fn suggest(h: HWND) {
     KillTimer(h, TIMER);
@@ -241,6 +300,10 @@ pub(super) unsafe fn key(h: HWND, key: u16) -> bool {
     let used = with(|st| {
         let tips = st.kernel.lock().unwrap().snapshot("").search.tips.len();
         if st.popover != ActivePopover::SearchTips || tips == 0 {
+            if key == VK_ESCAPE && GetWindowTextLengthW(st.search_hwnd) > 0 {
+                clear(st);
+                return true;
+            }
             return false;
         }
         let pick = st.search_box.pick;
@@ -317,4 +380,34 @@ pub(super) unsafe fn hint(edit: HWND) {
         SelectObject(dc, old);
         ReleaseDC(edit, dc);
     });
+}
+
+#[test]
+fn a_box_knows_the_usual_keys() {
+    use windows_sys::Win32::UI::Controls::EM_GETSEL;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetKeyboardState, VK_CONTROL};
+    unsafe {
+        let edit = CreateWindowExW(0, wide("EDIT").as_ptr(), wide("one 两个 字").as_ptr(), WS_POPUP, 0, 0, 100, 20, null_mut(), null_mut(), null_mut(), null());
+        usual_keys(edit);
+        let chosen = || {
+            let (mut from, mut to) = (0u32, 0u32);
+            SendMessageW(edit, EM_GETSEL, &mut from as *mut _ as usize, &mut to as *mut _ as isize);
+            (from, to)
+        };
+        SendMessageW(edit, WM_KEYDOWN, 0x41, 0);
+        assert_eq!(chosen(), (0, 0), "A alone is a letter");
+        let mut keys = [0u8; 256];
+        keys[VK_CONTROL as usize] = 0x80;
+        SetKeyboardState(keys.as_ptr());
+        SendMessageW(edit, WM_KEYDOWN, 0x41, 0);
+        SendMessageW(edit, WM_CHAR, 1, 0);
+        assert_eq!(chosen(), (0, 8));
+        SetKeyboardState([0u8; 256].as_ptr());
+        SendMessageW(edit, windows_sys::Win32::UI::Controls::EM_SETSEL, 8, 8);
+        for left in ["one 两个 ", "one ", "", ""] {
+            SendMessageW(edit, WM_CHAR, 0x7f, 0);
+            assert_eq!(get_search_text(edit), left);
+        }
+        DestroyWindow(edit);
+    }
 }

@@ -139,7 +139,8 @@ unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT,
     let local = t.platform == "local";
     let button = p.px(ACTION);
     let clock = rc(r.right - p.px(56), r.top, p.px(46), height);
-    let time = if t.duration_sec > 0 { format!("{}:{:02}", t.duration_sec / 60, t.duration_sec % 60) } else { "–".into() };
+    let says = |part: &str| snap.layout.row_parts.iter().any(|p| p == part);
+    let time = if !says("time") { String::new() } else if t.duration_sec > 0 { format!("{}:{:02}", t.duration_sec / 60, t.duration_sec % 60) } else { "–".into() };
     if hover && p.st.reorder.takes() && !p.g.is_null() {
         // It can be taken anywhere, this says so.
         queue::grip(p, rc(clock.right - p.px(32), r.top, p.px(38), height), &th.text_muted);
@@ -179,15 +180,15 @@ unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT,
     } else {
         let w = language::width(p.dc, p.st.fonts[CAPTION], &t.quality) + p.px(12);
         let tag = rc(clock.left - p.px(6) - w, r.top + (height - p.px(20)) / 2, w, p.px(20));
-        if !t.quality.is_empty() && !own::hidden(&t.quality) {
+        if says("quality") && !t.quality.is_empty() && !own::hidden(&t.quality) {
             let fill = p.tint(false);
             p.fill(tag, 6, Some(fill), None);
             p.text(CAPTION, tag, &t.quality, &th.text_muted, CENTER);
         }
-        if t.liked {
+        if says("like") && t.liked {
             let at = rc(clock.left - p.px(96), r.top, p.px(20), height);
             if !p.g.is_null() {
-                draw_apple_icon(p.g, (at.left + at.right) as f32 / 2., (at.top + at.bottom) as f32 / 2., p.px(11) as f32, AppleIcon::HeartFull, argb(&th.accent, 255));
+                draw_apple_icon(p.g, (at.left + at.right) as f32 / 2., (at.top + at.bottom) as f32 / 2., p.px(11) as f32, AppleIcon::HeartFull, argb(tone::ink(snap), 255));
             }
         }
     }
@@ -195,7 +196,7 @@ unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT,
     // The columns stay where they are when the pointer comes.
     let right = clock.left - button * (4 + i32::from(removable));
     let left = thumb.right + p.px(12);
-    let middle = left + (right - left) * 6 / 10;
+    let middle = if says("album") { left + (right - left) * 6 / 10 } else { right };
     let line = p.px(20);
     let y = r.top + (height - line * 2) / 2;
     let badge = language::width(p.dc, p.st.fonts[CAPTION], &t.platform_badge) + p.px(10);
@@ -208,5 +209,8 @@ unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT,
         p.text(CAPTION, tag, &t.platform_badge, &th.text_muted, CENTER);
     }
     p.text(SMALL, rc(left, y + line, middle - left - p.px(12), line), &note(t), &th.text_muted, LEFT);
-    p.plain(SMALL, rc(middle, r.top, right - middle - p.px(12), height), &t.album, &th.text_secondary, LEFT);
+    // A single is called like its song, which stands there already.
+    if says("album") && t.album != t.title {
+        p.plain(SMALL, rc(middle, r.top, right - middle - p.px(12), height), &t.album, &th.text_secondary, LEFT);
+    }
 }

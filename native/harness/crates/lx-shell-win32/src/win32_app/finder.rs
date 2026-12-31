@@ -26,8 +26,8 @@ unsafe fn pill(p: &mut Pane, x: i32, y: i32, label: &str, on: bool, shade: &dyn 
     let w = language::width(p.dc, p.st.fonts[CAPTION], label) + p.px(24);
     let r = rc(x, y, w, p.px(26));
     let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
-    p.fill(r, 13, Some(argb_rgb(255, 255, 255, if on { 230 } else if hover { 56 } else { 30 })), None);
-    p.text(CAPTION, r, label, &if on { "#2B2226".to_string() } else { shade(0.95) }, CENTER);
+    p.fill(r, 13, Some(argb(&shade(1.), if on { 230 } else if hover { 56 } else { 30 })), None);
+    p.text(CAPTION, r, label, &if on { stage::over(&shade(1.)).to_string() } else { shade(0.95) }, CENTER);
     p.hit(r, action);
     r.right + p.px(8)
 }
@@ -49,7 +49,7 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, sha
     pill(p, own.left, own.top, label, false, shade, HitAction::Later(PostAction::LyricFile));
     let field = rc(view.left, y, own.left - p.px(10) - view.left, p.px(36));
     let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&field, x, y));
-    p.fill(field, 10, Some(argb_rgb(255, 255, 255, if hover { 44 } else { 28 })), None);
+    p.fill(field, 10, Some(argb(&shade(1.), if hover { 44 } else { 28 })), None);
     p.text(BODY, RECT { left: field.left + p.px(14), right: field.right - p.px(60), ..field }, &d.text, &strong, LEFT);
     p.text(CAPTION, RECT { right: field.right - p.px(14), ..field }, "修改", &soft, RIGHT);
     p.hit(field, HitAction::Later(PostAction::LyricWords));
@@ -111,7 +111,7 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, sha
         let row = RECT { bottom: all.top + p.px(ROW - 4), ..all };
         let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&row, x, y));
         if on || hover {
-            p.fill(all, 10, Some(argb_rgb(255, 255, 255, if on { 30 } else { 16 })), None);
+            p.fill(all, 10, Some(argb(&shade(1.), if on { 30 } else { 16 })), None);
         }
         let (name, note) = if f.doubtful { (&soft, &faint) } else { (&strong, &soft) };
         let left = row.left + p.px(12);

@@ -71,19 +71,21 @@ fn button(label: &str, action: HitAction) -> Control {
     Control::Buttons(vec![(label.into(), action)])
 }
 
-const TABS: [(&str, &str); 6] = [("play", "播放"), ("look", "外观"), ("desktop", "桌面歌词"), ("download", "下载"), ("keys", "快捷键"), ("link", "连接与备份")];
+use lx_contract::settings::TABS;
 
 pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     let head = p.header("设置", "");
-    let tabs: Vec<_> = TABS.iter().map(|(id, name)| (name.to_string(), p.st.settings_tab == *id, HitAction::SettingsTab(id))).collect();
+    let tabs: Vec<_> = TABS.iter().map(|(id, name, _)| (name.to_string(), p.st.settings_tab == *id, HitAction::SettingsTab(id))).collect();
     let x = p.after(&head, "设置");
     p.segments(x, head.top + p.px(2), &tabs);
     let groups = match p.st.settings_tab {
+        "lyrics" => lyrics(snap),
         "look" => look(snap, p.width() * 96 / p.st.dpi),
         "desktop" => desktop(snap, p.st.web_url.as_deref()),
         "download" => download(snap),
         "keys" => shortcuts(snap),
         "link" => link(snap, p.st.web_url.as_deref()),
+        "general" => general(snap),
         _ => play(snap),
     };
     let tab = TABS.iter().find(|t| t.0 == p.st.settings_tab).map_or("", |t| t.1);
@@ -347,6 +349,12 @@ fn play(snap: &KernelSnapshot) -> Vec<Group> {
         trouble.push(flag("严格音质", "strict_quality", o.strict_quality).note("实际音质低于音源所说的音质时，按上面的顺序继续尝试"));
     }
     trouble.push(line("仍然失败时自动切歌", Control::Switch(now.auto_skip_on_error, HitAction::SetAutoSkipOnError(!now.auto_skip_on_error))));
+    let mut songs = vec![
+        line("音源", Control::List(active_lx_source_display(snap), ActivePopover::SettingsSource)).note("音源负责提供歌曲的播放地址"),
+    ];
+    if plugin(snap, "source.song-index") {
+        songs.push(line("歌曲索引", button(if o.song_index.is_empty() { "填写…" } else { "修改…" }, HitAction::Later(PostAction::SongIndex))).note(if o.song_index.is_empty() { "搜索和播放自己服务器或代码仓库里的歌曲" } else { &o.song_index }));
+    }
     let mut all = vec![
         Group {
             title: "声音",
@@ -354,10 +362,10 @@ fn play(snap: &KernelSnapshot) -> Vec<Group> {
                 line("播放引擎", Control::List(now.active_engine.clone(), ActivePopover::SettingsEngine)),
                 line("输出设备", Control::List(now.active_device.clone(), ActivePopover::SettingsDevice)),
                 line("优先音质", Control::List(quality_full_label(&now.preferred_quality).into(), ActivePopover::SettingsQuality)).note("歌曲没有这个音质时，按下面「无法播放时」的顺序处理"),
-                line("音源", Control::List(active_lx_source_display(snap), ActivePopover::SettingsSource)).note("音源负责提供歌曲的播放地址"),
                 line("音效", button("打开", HitAction::SwitchPage("effects".into()))),
             ],
         },
+        Group { title: "音源", lines: songs },
         Group {
             title: "视频",
             // With one of a kind there is nothing to choose.
@@ -375,25 +383,14 @@ fn play(snap: &KernelSnapshot) -> Vec<Group> {
                 line("启动后自动播放", Control::Switch(now.startup_auto_play, HitAction::SetStartupAutoPlay(!now.startup_auto_play))),
                 flag("记住播放进度", "keep_position", o.keep_position).note("下次启动时从上次的位置继续"),
                 flag("提前加载下一首", "prepare_next", o.prepare_next).note("切到下一首时不用等待"),
-                flag("播放时阻止电脑睡眠", "keep_awake", o.keep_awake).note("屏幕仍然可以关闭"),
-                flag("输出设备断开时暂停", "stop_on_unplug", o.stop_on_unplug).note("关闭时改用系统默认设备继续播放"),
-                flag("定时停止前播完当前歌曲", "finish_song", o.finish_song).note("时间到了也先把这首歌放完"),
                 flag("手动选歌后重新随机", "fresh_shuffle", o.fresh_shuffle).note("随机播放会放完整个歌单再重复，开启后每次选歌都重新开始"),
+                flag("定时停止前播完当前歌曲", "finish_song", o.finish_song).note("时间到了也先把这首歌放完"),
+                flag("输出设备断开时暂停", "stop_on_unplug", o.stop_on_unplug).note("关闭时改用系统默认设备继续播放"),
+                flag("播放时阻止电脑睡眠", "keep_awake", o.keep_awake).note("屏幕仍然可以关闭"),
             ],
         },
         Group { title: "无法播放时", lines: trouble },
-        Group {
-            title: "歌单与搜索",
-            lines: vec![flag("显示歌曲的平台", "show_platform", o.show_platform).note("在歌曲列表里标出来自哪个平台"),
-                flag("试听的歌自动加入「试听列表」", "keep_tried", o.keep_tried).note("在搜索、排行榜和歌单广场里点歌播放时"),
-                line("搜索记录", number("history", o.history, &[(0, "不保存"), (12, "12 条"), (30, "30 条"), (50, "50 条")])),
-                flag("显示热门搜索", "hot_search", o.hot_search),
-                flag("打开搜索页时定位到搜索框", "focus_search", o.focus_search),
-                flag("离开搜索页时清空搜索框", "clear_search", o.clear_search),
-                line("新添加的歌曲", Control::Choice([("放在顶部", true), ("放在底部", false)].map(|(name, on)| {
-                (name.to_string(), snap.lists.add_first == on, HitAction::Run(KernelCommand::Lists { action: lx_contract::ListsAction::AddFirst { on } }))
-            }).into()))],
-        },
+        record(snap),
     ];
     if let Some(wanted) = mpv_wanted(&snap.mpv) {
         all[0].lines.insert(1, wanted);
@@ -444,58 +441,100 @@ fn look(snap: &KernelSnapshot, width: i32) -> Vec<Group> {
     use lx_contract::AppearanceAction::*;
     let a = &snap.appearance;
     let halves = a.follow.then(|| (a.light.clone(), a.dark.clone()));
-    let choose = |key: &str, now: &str, items: &[(&str, &str)]| Control::Choice(items.iter().map(|(id, name)| (name.to_string(), *id == now, run(tray::options(json!({ key: id }))))).collect());
     let mut groups = vec![Group { title: "主题", lines: vec![
         line("跟随系统深浅色", Control::Switch(a.follow, run(themes::act(Follow { on: !a.follow })))).note(if a.follow { "分别选择一个浅色主题和一个深色主题" } else { "Windows 切换深浅色时，自动更换主题" }),
         line("", Control::Themes(a.themes.clone(), a.active.clone(), halves, themes::height(a.themes.len(), width))),
         line("新建主题", button("新建", run(themes::act(New { name: String::new() })))).note("以正在使用的主题为起点，改动立即可见"),
     ] }];
     groups.extend(theme_editor(snap));
-    let mut views = vec![("scroll", "滚动"), ("flow", "流动"), ("steps", "阶梯"), ("tilt", "倾诉")];
-    if snap.sing.enabled {
-        views.push(("sing", "K 歌"));
-    }
     let sizes = [(15, "小"), (16, "标准"), (18, "大")].map(|(n, name)| (name.to_string(), snap.layout.font_size == n, HitAction::FontSize(n)));
     let presets = snap.presets.iter().map(|preset| {
         let control = button(if preset.id == snap.active_preset { "恢复" } else { "应用" }, HitAction::ApplyPreset(preset.id.clone()));
         line(&preset.name, control).note(&preset.description)
     });
-    let percent = |key: &str, now: u16, all: &[u16]| Control::Choice(all.iter().map(|n| (format!("{n}%"), *n == now, run(tray::options(json!({ key: n }))))).collect());
     groups.extend([
+        covered(snap),
         Group { title: "文字", lines: vec![
             line("界面语言", Control::Choice(snap.plugins.iter().filter(|p| p.manifest.group.id() == "language").map(|p| (p.manifest.name.clone(), p.active, run(KernelCommand::ActivatePlugin { plugin_id: p.manifest.id.clone() }))).collect())),
             line("字体", button(&font_shown(snap), HitAction::Later(PostAction::PlayerFont))).note("可以选已安装的任意字体，也可以导入字体文件，导入的字体是插件"),
             line("字号", Control::Choice(sizes.into())),
             line("字重", Control::Choice([(300, "细"), (400, "标准"), (500, "中"), (600, "粗")].map(|(n, name)| (name.to_string(), snap.layout.font_weight == n, run(KernelCommand::Layout { action: LayoutAction::Set { layout: json!({ "font_weight": n }) } }))).into())).note("字体没有这一档时，用最接近的"),
         ] },
-        Group { title: "歌词", lines: vec![
-            line("歌词页字号", Control::Choice([70u16, 85, 100, 120, 140, 170, 200].map(|n| (format!("{n}%"), n == snap.options.lyric_size, run(tray::options(json!({ "lyric_size": n }))))).into())),
-            line("显示方式", choose("lyric_view", &snap.options.lyric_view, &views)).note("滚动显示整首歌词，流动、阶梯、倾诉每次演一句，K 歌显示音高和下一句的开始时间"),
-            flag("火花", "lyric_sparks", snap.options.lyric_sparks).note("每个字唱出时向四周散开，滚动时不显示"),
-            line("K 歌下方的字", percent("sing_words", snap.options.sing_words, &[60, 80, 100, 125, 150, 200, 250])).note("音高条下面那排字，直播歌词也用这个大小"),
-            line("音高区高度", percent("sing_band", snap.options.sing_band, &[40, 60, 80, 100, 125, 150, 200])).note("K 歌和直播歌词里音高条占的高度"),
-            line("对齐", choose("lyric_align", &snap.options.lyric_align, &[("left", "靠左"), ("center", "居中"), ("right", "靠右")])),
-            flag("逐字点亮", "lyric_words", snap.options.lyric_words).note("关闭后整行一起点亮"),
-            line("歌词时间每次移动", button(&format!("{} 秒", lx_contract::seconds(snap.options.lyric_step.into(), false)), HitAction::Later(PostAction::LyricSteps))).note("歌词页调整时间的菜单每按一次，歌词提前或延后多少"),
-            flag("显示繁体字", "traditional", snap.options.traditional),
-            flag("罗马音放在译文上方", "swap_lyrics", snap.options.swap_lyrics),
-            line("频谱", Control::Switch(plugin(snap, bars::ID), HitAction::TogglePlugin(bars::ID.into()))).note("在歌词页随音乐起伏"),
-        ] },
-        Group { title: "窗口", lines: vec![
-            flag("动画", "animations", snap.options.animations).note("关闭后页面直接到位，也更省电"),
-            line("启动方式", choose("start_in", &snap.options.start_in, &[("", "每次询问"), ("window", "应用窗口"), ("browser", "网页")])).note("网页在浏览器里打开，程序留在托盘"),
-            flag("启动时全屏显示歌词", "start_full", snap.options.start_full),
-            flag("关闭窗口时收到托盘", "close_to_tray", snap.options.close_to_tray).note("继续在后台播放，从托盘图标打开或退出"),
-            line("托盘图标", choose("tray_icon", &snap.options.tray_icon, &[("app", "软件图标"), ("origin", "原版绿色"), ("white", "白色"), ("black", "黑色"), ("auto", "跟随系统深浅")])),
-            flag("在任务栏图标上显示进度", "taskbar_progress", snap.options.taskbar_progress),
-            flag("在系统媒体面板中显示", "media_card", snap.options.media_card),
-        ] },
         Group { title: "预设", lines: presets.collect() },
-        Group { title: "插件", lines: vec![line("插件中心", button("打开", HitAction::SwitchPage("plugins".into()))).note(&snap.plugins_dir)] },
     ]);
     groups
 }
 
+/// What the layout says about covers and colours, and which one is in use.
+fn covered(snap: &KernelSnapshot) -> Group {
+    let l = &snap.layout;
+    let set = |key: &str, value: serde_json::Value| run(KernelCommand::Layout { action: LayoutAction::Set { layout: json!({ key: value }) } });
+    let mut tints = vec![(0, "关"), (30, "淡"), (60, "标准"), (90, "浓")];
+    let own = format!("{}%", l.cover_tint);
+    if tints.iter().all(|t| t.0 != l.cover_tint) {
+        tints.push((l.cover_tint, &own));
+    }
+    let icons = [("", "跟随主题"), ("quiet", "灰色")];
+    let mut inks: Vec<_> = icons.iter().map(|(id, name)| (name.to_string(), l.icons == *id, set("icons", json!(id)))).collect();
+    inks.push(("自定义…".into(), icons.iter().all(|i| i.0 != l.icons), HitAction::Later(PostAction::LyricColor("icons"))));
+    let parts = lx_contract::ROW_PARTS.iter().map(|(id, name)| {
+        let on = l.row_parts.iter().any(|p| p == id);
+        let rest: Vec<_> = l.row_parts.iter().filter(|p| p != id).cloned().chain((!on).then(|| id.to_string())).collect();
+        (name.to_string(), on, set("row_parts", json!(rest)))
+    });
+    Group { title: "界面样式", lines: vec![
+        line("布局", button(&active(snap, "layout"), HitAction::Later(PostAction::LayoutPresets))).note("每套布局都记得自己的设置，随时可以换回来"),
+        line("调整布局", button("开始", HitAction::Arrange(true))).note("拖动界面上的部件，松开就保存。可以存成多套预设"),
+        line("封面颜色", Control::Choice(tints.iter().map(|(n, name)| (name.to_string(), *n == l.cover_tint, set("cover_tint", json!(n)))).collect())).note("主页和歌单的顶部带上封面的颜色。车机上不显示，避免滑动变慢"),
+        line("歌单顶部", Control::Choice([("cover", "大封面"), ("plain", "一行标题")].map(|(id, name)| (name.to_string(), l.list_header == id, set("list_header", json!(id)))).into())),
+        line("图标颜色", Control::Choice(inks)),
+        line("侧边栏显示歌单封面", Control::Switch(l.list_covers, set("list_covers", json!(!l.list_covers)))),
+        line("歌曲行显示", Control::Choice(parts.collect())),
+        flag("显示歌曲的平台", "show_platform", snap.options.show_platform).note("在歌曲列表里标出来自哪个平台"),
+        flag("动画", "animations", snap.options.animations).note("关闭后页面直接到位，也更省电"),
+    ] }
+}
+/// Everything about lyrics in the player itself.
+fn lyrics(snap: &KernelSnapshot) -> Vec<Group> {
+    let choose = |key: &str, now: &str, items: &[(&str, &str)]| Control::Choice(items.iter().map(|(id, name)| (name.to_string(), *id == now, run(tray::options(json!({ key: id }))))).collect());
+    let percent = |key: &str, now: u16, all: &[u16]| Control::Choice(all.iter().map(|n| (format!("{n}%"), *n == now, run(tray::options(json!({ key: n }))))).collect());
+    let mut views = vec![("scroll", "滚动"), ("flow", "流动"), ("steps", "阶梯"), ("tilt", "倾诉")];
+    if snap.sing.enabled {
+        views.push(("sing", "K 歌"));
+    }
+    let l = &snap.layout;
+    let set = |change: serde_json::Value| run(KernelCommand::Layout { action: LayoutAction::Set { layout: change } });
+    let pick = |key: &'static str, now: &str, usual: &str, own: &str| {
+        let own = if now.is_empty() { own.to_string() } else { format!("{own} {now}") };
+        Control::Choice(vec![(usual.into(), now.is_empty(), set(json!({ key: "" }))), (own, !now.is_empty(), HitAction::Later(PostAction::LyricColor(key)))])
+    };
+    let mut page = vec![
+        line("显示方式", choose("lyric_view", &snap.options.lyric_view, &views)).note("滚动显示整首歌词，流动、阶梯、倾诉每次演一句，K 歌显示音高和下一句的开始时间"),
+        line("背景", pick("lyric_back", &l.lyric_back, "跟随封面", "统一颜色")).note("统一颜色用在所有歌曲上，动效歌词和 K 歌也一样"),
+        line("文字颜色", pick("lyric_ink", &l.lyric_ink, "自动", "自定义")).note("自动会按背景选白字或黑字。其他句和译文比正在唱的一句淡"),
+        line("歌词页字号", Control::Choice([70u16, 85, 100, 120, 140, 170, 200].map(|n| (format!("{n}%"), n == snap.options.lyric_size, run(tray::options(json!({ "lyric_size": n }))))).into())),
+        line("对齐", choose("lyric_align", &snap.options.lyric_align, &[("left", "靠左"), ("center", "居中"), ("right", "靠右")])),
+        flag("逐字点亮", "lyric_words", snap.options.lyric_words).note("关闭后整行一起点亮"),
+        flag("火花", "lyric_sparks", snap.options.lyric_sparks).note("每个字唱出时向四周散开，滚动时不显示"),
+        line("频谱", Control::Switch(plugin(snap, bars::ID), HitAction::TogglePlugin(bars::ID.into()))).note("在歌词页随音乐起伏"),
+        flag("启动时全屏显示歌词", "start_full", snap.options.start_full),
+    ];
+    if !(l.lyric_back.is_empty() && l.lyric_ink.is_empty()) {
+        page.insert(3, line("歌词页的颜色", button("恢复默认", set(json!({ "lyric_back": "", "lyric_ink": "" })))));
+    }
+    vec![
+        Group { title: "歌词页", lines: page },
+        Group { title: "歌词内容", lines: vec![
+            flag("显示繁体字", "traditional", snap.options.traditional),
+            flag("罗马音放在译文上方", "swap_lyrics", snap.options.swap_lyrics),
+            line("歌词时间每次移动", button(&format!("{} 秒", lx_contract::seconds(snap.options.lyric_step.into(), false)), HitAction::Later(PostAction::LyricSteps))).note("歌词页调整时间的菜单每按一次，歌词提前或延后多少"),
+        ] },
+        Group { title: "K 歌", lines: vec![
+            line("K 歌下方的字", percent("sing_words", snap.options.sing_words, &[60, 80, 100, 125, 150, 200, 250])).note("音高条下面那排字，直播歌词也用这个大小"),
+            line("音高区高度", percent("sing_band", snap.options.sing_band, &[40, 60, 80, 100, 125, 150, 200])).note("K 歌和直播歌词里音高条占的高度"),
+        ] },
+    ]
+}
 fn font_shown(snap: &KernelSnapshot) -> String {
     let font = &snap.theme.font;
     snap.appearance.fonts.iter().find(|f| f.family == *font).map_or(if font.is_empty() { "跟随主题" } else { font }, |f| &f.name).into()
@@ -515,7 +554,7 @@ fn island(snap: &KernelSnapshot) -> Group {
 fn desktop(snap: &KernelSnapshot, web: Option<&str>) -> Vec<Group> {
     let id = "lyrics.desktop-overlay";
     if !plugin(snap, id) {
-        return vec![island(snap), Group { title: "桌面歌词", lines: vec![line("桌面歌词插件已停用", button("启用插件", HitAction::TogglePlugin(id.into())))] }];
+        return vec![Group { title: "桌面歌词", lines: vec![line("桌面歌词插件已停用", button("启用插件", HitAction::TogglePlugin(id.into())))] }, island(snap)];
     }
     let d = &snap.desktop_lyric;
     let set = |key: &str, value: serde_json::Value| run(desk::set(json!({ key: value })));
@@ -524,7 +563,6 @@ fn desktop(snap: &KernelSnapshot, web: Option<&str>) -> Vec<Group> {
     let slide = |now: u16, low: u16, high: u16, unit: &str, kind| Control::Slide((now.saturating_sub(low)) as f32 / (high - low) as f32, 0., format!("{now}{unit}"), kind);
     let split = d.mode != "single";
     vec![
-        island(snap),
         Group {
             title: "桌面歌词",
             lines: vec![
@@ -548,18 +586,6 @@ fn desktop(snap: &KernelSnapshot, web: Option<&str>) -> Vec<Group> {
             ],
         },
         Group {
-            title: "直播",
-            lines: vec![
-                line("背景", Control::Choice(lx_contract::overlay::BACKDROPS.iter().map(|(hex, name)| (name.to_string(), d.backdrop.eq_ignore_ascii_case(hex), set("backdrop", json!(hex)))).chain([("自定义…".to_string(), lx_contract::overlay::BACKDROPS.iter().all(|b| !d.backdrop.eq_ignore_ascii_case(b.0)), HitAction::Later(PostAction::LyricColor("backdrop")))]).collect()))
-                    .note("录屏软件抠像时选一种纯色。显示方式选「直播」时和歌词页的 K 歌一样，窗口可以被录屏软件找到"),
-                line("OBS 浏览器源", match web {
-                    Some(web) => button("复制地址", HitAction::Later(PostAction::CopyText(format!("{}/live", web.trim_end_matches('/'))))),
-                    None => button("网页服务没有运行", HitAction::SwitchPage("settings".into())),
-                }).note("在 OBS 里添加「浏览器」来源并填入地址，背景透明，不用显示歌词窗口。字体、字号和颜色跟随上面的设置"),
-            ],
-        },
-        record(snap),
-        Group {
             title: "窗口",
             lines: vec![
                 flag("锁定歌词", "locked", d.locked).note("鼠标穿透。把鼠标移到歌词上，点出现的锁即可解锁"),
@@ -576,6 +602,18 @@ fn desktop(snap: &KernelSnapshot, web: Option<&str>) -> Vec<Group> {
                 ])),
             ],
         },
+        Group {
+            title: "直播",
+            lines: vec![
+                line("背景", Control::Choice(lx_contract::overlay::BACKDROPS.iter().map(|(hex, name)| (name.to_string(), d.backdrop.eq_ignore_ascii_case(hex), set("backdrop", json!(hex)))).chain([("自定义…".to_string(), lx_contract::overlay::BACKDROPS.iter().all(|b| !d.backdrop.eq_ignore_ascii_case(b.0)), HitAction::Later(PostAction::LyricColor("backdrop")))]).collect()))
+                    .note("录屏软件抠像时选一种纯色。显示方式选「直播」时和歌词页的 K 歌一样，窗口可以被录屏软件找到"),
+                line("OBS 浏览器源", match web {
+                    Some(web) => button("复制地址", HitAction::Later(PostAction::CopyText(format!("{}/live", web.trim_end_matches('/'))))),
+                    None => button("网页服务没有运行", HitAction::SwitchPage("settings".into())),
+                }).note("在 OBS 里添加「浏览器」来源并填入地址，背景透明，不用显示歌词窗口。字体、字号和颜色跟随上面的设置"),
+            ],
+        },
+        island(snap),
     ]
 }
 
@@ -678,7 +716,7 @@ fn shortcuts(snap: &KernelSnapshot) -> Vec<Group> {
             line("窗口内快捷键", Control::Switch(keys.local_on, act(HotkeyAction::Enable { scope: Local, on: !keys.local_on }))),
             line("全局快捷键", Control::Switch(keys.global_on, act(HotkeyAction::Enable { scope: Global, on: !keys.global_on }))).note("在其他程序里也能使用"),
             if system::has_card() {
-                line("键盘上的播放键", Control::Nothing).note("由系统媒体面板处理，可在「外观」中关闭面板后单独设置")
+                line("键盘上的播放键", Control::Nothing).note("由系统媒体面板处理，可在「常规」中关闭面板后单独设置")
             } else {
                 line("键盘上的播放键", Control::Switch(keys.media, act(HotkeyAction::Media { on: !keys.media })))
             },
@@ -904,22 +942,20 @@ fn link(snap: &KernelSnapshot, web: Option<&str>) -> Vec<Group> {
         reach.push(flag("打开 lxmusic:// 链接", "links", snap.options.links).note("点击网页里的链接时搜索、打开歌单或播放"));
     }
     let o = &snap.options;
+    let mut api = vec![];
     if plugin(snap, "integration.open-api") {
         let state = &snap.open_api;
         let note = if !state.error.is_empty() { state.error.clone() } else if state.addresses.is_empty() { "供直播歌词等第三方程序读取播放状态和控制播放。开启后任何网页都能使用".into() } else { state.addresses.join("　") };
-        reach.push(flag("开放 API 端口", "api_on", o.api_on).note(note));
+        api.push(flag("开放 API 端口", "api_on", o.api_on).note(note));
         if o.api_on {
-            reach.push(flag("局域网内的设备也能使用", "api_lan", o.api_lan));
-            reach.push(line("端口", button(&o.api_port.to_string(), HitAction::Later(PostAction::ApiPort))));
+            api.push(flag("局域网内的设备也能使用", "api_lan", o.api_lan));
+            api.push(line("端口", button(&o.api_port.to_string(), HitAction::Later(PostAction::ApiPort))));
         }
     }
-    let mut network = vec![
+    let network = vec![
         flag("使用代理", "proxy_on", o.proxy_on).note("关闭时按系统设置连接。局域网内的地址不经过代理"),
         line("代理地址", button(if o.proxy.is_empty() { "填写…" } else { &o.proxy }, HitAction::Later(PostAction::Proxy))),
     ];
-    if plugin(snap, "source.song-index") {
-        network.push(line("歌曲索引", button(if o.song_index.is_empty() { "填写…" } else { "修改…" }, HitAction::Later(PostAction::SongIndex))).note(if o.song_index.is_empty() { "搜索和播放自己服务器或代码仓库里的歌曲" } else { &o.song_index }));
-    }
     let mut keep = vec![];
     if plugin(snap, "integration.webdav-sync") {
         keep.push(line("导入备份", button("选择文件…", HitAction::ImportBackupPicker)).note("歌单或设置，也可以是原版导出的文件"));
@@ -930,28 +966,70 @@ fn link(snap: &KernelSnapshot, web: Option<&str>) -> Vec<Group> {
         keep.push(line("从原版 LX Music 导入", button("导入…", HitAction::Later(PostAction::MoveIn))).note(note));
     }
     keep.push(line("设备同步与 WebDAV", button("打开", HitAction::SwitchPage("sync".into()))));
+    if let Some(dir) = lx_runtime::store::path().ok().and_then(|p| p.parent().map(PathBuf::from)) {
+        let note = dir.display().to_string();
+        keep.push(line("数据文件夹", button("打开", HitAction::Later(PostAction::OpenFolder(dir)))).note(note));
+    }
+    vec![
+        Group { title: "连接", lines: reach },
+        Group { title: "开放 API", lines: api },
+        Group { title: "网络", lines: network },
+        Group { title: "数据", lines: keep },
+    ]
+}
+/// The program itself: how it starts, lists, the search, updates.
+fn general(snap: &KernelSnapshot) -> Vec<Group> {
+    let choose = |key: &str, now: &str, items: &[(&str, &str)]| Control::Choice(items.iter().map(|(id, name)| (name.to_string(), *id == now, run(tray::options(json!({ key: id }))))).collect());
+    let o = &snap.options;
+    let mut lists = vec![
+        line("新添加的歌曲", Control::Choice([("放在顶部", true), ("放在底部", false)].map(|(name, on)| {
+            (name.to_string(), snap.lists.add_first == on, HitAction::Run(KernelCommand::Lists { action: lx_contract::ListsAction::AddFirst { on } }))
+        }).into())),
+        flag("试听的歌自动加入「试听列表」", "keep_tried", o.keep_tried).note("在搜索、排行榜和歌单广场里点歌播放时"),
+    ];
     if plugin(snap, "library.dislike-list") {
         let count = if snap.disliked_count > 0 { format!("{} 条", snap.disliked_count) } else { "没有规则".into() };
-        keep.push(line("不喜欢的歌曲", button("编辑…", HitAction::Later(PostAction::EditDislikes))).note(count));
+        lists.push(line("不喜欢的歌曲", button("编辑…", HitAction::Later(PostAction::EditDislikes))).note(count));
     }
     let site = |name: &str, page: &str| (name.to_string(), HitAction::OpenWebUrl(format!("{HOME}{page}")));
     let mut sites = vec![site("项目主页", ""), site("反馈问题", "/issues")];
     if !snap.update.enabled {
         sites.insert(1, site("下载新版本", "/releases"));
     }
-    let mut about = updates(snap);
-    about.extend([
+    let mut news = updates(snap);
+    news.push(line("插件中心", button("打开", HitAction::SwitchPage("plugins".into()))).note(&snap.plugins_dir));
+    let about = vec![
         line(concat!("LX Music 原生版 ", env!("CARGO_PKG_VERSION")), Control::Buttons(sites)).note(format!("预览版 · Apache License 2.0 · 内存占用 {:.0} MB", process_memory_mib())),
         line("声明", Control::Nothing).note("非官方的个人分支，与 LX Music 原作者无关。播放器本身不提供音频、歌词和封面，代码由 AI 编程助手完成。"),
-    ]);
-    if let Some(dir) = lx_runtime::store::path().ok().and_then(|p| p.parent().map(PathBuf::from)) {
-        let note = dir.display().to_string();
-        about.push(line("数据文件夹", button("打开", HitAction::Later(PostAction::OpenFolder(dir)))).note(note));
+    ];
+    let mut files = Vec::new();
+    if plugin(snap, instance::ID) {
+        files.push(flag("用 LX Music 打开歌曲文件", "files", snap.options.files).note("在资源管理器里双击歌曲就能播放，右键的「打开方式」里也有"));
+        if snap.options.files {
+            files.push(line("默认播放器", button("打开系统设置", HitAction::OpenWebUrl(instance::DEFAULTS.into()))).note("Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲选成 LX Music"));
+        }
     }
     vec![
-        Group { title: "连接方式", lines: reach },
-        Group { title: "网络", lines: network },
-        Group { title: "数据", lines: keep },
+        Group { title: "启动与窗口", lines: vec![
+            line("启动方式", choose("start_in", &snap.options.start_in, &[("", "每次询问"), ("window", "应用窗口"), ("browser", "网页")])).note("网页在浏览器里打开，程序留在托盘"),
+        ]
+        .into_iter()
+        .chain(files)
+        .chain([
+            flag("关闭窗口时收到托盘", "close_to_tray", snap.options.close_to_tray).note("继续在后台播放，从托盘图标打开或退出"),
+            line("托盘图标", choose("tray_icon", &snap.options.tray_icon, &[("app", "软件图标"), ("origin", "原版绿色"), ("white", "白色"), ("black", "黑色"), ("auto", "跟随系统深浅")])),
+            flag("在任务栏图标上显示进度", "taskbar_progress", snap.options.taskbar_progress),
+            flag("在系统媒体面板中显示", "media_card", snap.options.media_card),
+        ])
+        .collect() },
+        Group { title: "歌单", lines: lists },
+        Group { title: "搜索", lines: vec![
+            line("搜索记录", number("history", o.history, &[(0, "不保存"), (12, "12 条"), (30, "30 条"), (50, "50 条")])),
+            flag("显示热门搜索", "hot_search", o.hot_search),
+            flag("打开搜索页时定位到搜索框", "focus_search", o.focus_search),
+            flag("离开搜索页时清空搜索框", "clear_search", o.clear_search),
+        ] },
+        Group { title: "更新与插件", lines: news },
         Group { title: "关于", lines: about },
     ]
 }
@@ -1015,6 +1093,18 @@ pub(super) unsafe fn color(h: HWND, key: &'static str) {
         return themes::color(h, key);
     }
     let Some(kernel) = tray::kernel() else { return };
+    if ["icons", "lyric_back", "lyric_ink"].contains(&key) {
+        let l = kernel.lock().unwrap().active_layout();
+        let old = match key {
+            "lyric_back" => l.lyric_back,
+            "lyric_ink" => l.lyric_ink,
+            _ => l.icons,
+        };
+        if let Some(hex) = desk::pick_color(h, if old == "quiet" { "" } else { &old }) {
+            tray::run(h, KernelCommand::Layout { action: LayoutAction::Set { layout: json!({ key: hex }) } });
+        }
+        return;
+    }
     let d = kernel.lock().unwrap().snapshot("Win32").desktop_lyric;
     let old = match key {
         "played" => d.played,
@@ -1055,5 +1145,27 @@ pub(super) unsafe fn font_file(h: HWND, lyric: bool) {
     tray::run(h, KernelCommand::Font { action: FontAction::Import { path, apply: !lyric } });
     if let Some(new) = own().iter().find(|f| lyric && !before.contains(f)) {
         tray::run(h, desk::set(json!({ "font": new.family })));
+    }
+}
+
+#[test]
+fn everything_is_where_the_shared_map_says() {
+    let snap = KernelSnapshot::default();
+    for (tab, name, groups) in TABS {
+        let shown = match tab {
+            "play" => play(&snap),
+            "lyrics" => lyrics(&snap),
+            "desktop" => desktop(&snap, None),
+            "look" => look(&snap, 800),
+            "download" => download(&snap),
+            "keys" => shortcuts(&snap),
+            "link" => link(&snap, None),
+            _ => general(&snap),
+        };
+        let mut left = groups.iter();
+        for group in shown.iter().filter(|g| !g.lines.is_empty()) {
+            // A plugin that is off shows its own name, with the button that turns it on.
+            assert!(left.any(|g| *g == group.title) || group.title == name, "{name}: {} is not there, or out of order", group.title);
+        }
     }
 }

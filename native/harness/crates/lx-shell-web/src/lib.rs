@@ -408,6 +408,21 @@ fn handle_client(
                 None => write_response(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not Found"),
             }
         }
+        // The colours of a cover for the top of a page. Without an address: of the song that plays.
+        ("GET", "/api/tone") => {
+            let cover = extract_query_param(query, "cover").unwrap_or_default();
+            let found = if cover.is_empty() {
+                // The song may have changed since the page asked.
+                let song = extract_query_param(query, "song").unwrap_or_default();
+                let snap = kernel.lock().unwrap().snapshot(platform_label);
+                let same = song.is_empty() || snap.playback.current_track.as_ref().is_some_and(|t| t.id == song);
+                snap.artwork.filter(|_| same).map(|a| lx_contract::tones(&a))
+            } else {
+                let ask = kernel.lock().unwrap().tones();
+                ask.and_then(|ask| ask(&cover))
+            };
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &serde_json::to_vec(&found).unwrap_or_default())
+        }
         ("GET", "/api/lang") => {
             let table = lx_contract::lang::table(&extract_query_param(query, "base").unwrap_or_default());
             let status = if table.is_some() { "200 OK" } else { "404 Not Found" };

@@ -123,11 +123,15 @@ for (const kind of ['pointerup', 'pointercancel']) document.addEventListener(kin
 }
 
 /** What the playing page has no room for on a phone and in a car. */
+const sleepItems = () => {
+  const rest = snap.playback.sleep_timer_rem_sec, left = rest ? Math.max(1, Math.ceil(rest / 60)) : 0
+  return [...(left ? [[`剩余 ${left} 分，选此关闭`, () => setSleep(0), true]] : []), ...[15, 30, 60, 90].map(n => [`${n} 分钟后暂停`, () => setSleep(n)]), ['其他时间…', () => setSleep(-1)]]
+}
 function playingMenu() {
   const p = snap.playback, t = p.current_track, talk = snap.comments, find = snap.lyric_finder, step = snap.options.lyric_step, at = p.lyric_offset_ms || 0
   const picture = filmOn(snap)
   menu('', [
-    ['音质', levelItems()], ['播放速度', speedItems()], null,
+    ['音质', levelItems()], ['播放速度', speedItems()], ['定时停止', sleepItems()], null,
     ['显示方式', views().map(([id, name]) => [name, () => sendCmd(options({ lyric_view: id })), id === viewNow()])],
     ['译文', () => sendCmd({ cmd: 'toggle-lyric-translation' }), p.show_translation], ['罗马音', () => sendCmd({ cmd: 'toggle-lyric-roman' }), p.show_roman],
     ['歌词时间', lyricTimes()],
@@ -187,7 +191,6 @@ function phoneSettings(s) {
   const flag = optionFlag(s), android = s.system === 'android', app = onPhone() && inApp
   return group(onPhone() ? '手机与车机' : '车机', [
     pluginOn('integration.car') && row('车机模式', choose(s.options.car, [['auto', '自动'], ['on', '总是'], ['off', '关闭']], options(), 'action.settings.car'), '横屏时用大字和大按钮，适合开车。自动时由系统判断是不是车机'),
-    app && flag('在车载屏幕上显示歌词', 'title_lyric', '把正在唱的一句放在系统显示歌名的地方，用蓝牙连接的汽车和手表也能看到'),
     app && android && flag('开机后自动启动', 'boot', '适合车机。有的系统还要在它自己的设置里允许自启动'),
     app && android && row('读取全部文件', '<button class="btn" onclick="phoneMay(\'all-files\').then(ok=>ok&&toast(\'已允许\'))">允许…</button>', '用来播放 U 盘里的歌曲、把歌曲下载到任意文件夹。只听手机里的歌曲时不用打开'),
     app && android && row('退出', '<button class="btn" onclick="fetch(\'/api/window?do=quit\',{method:\'POST\'})">退出 LX Music</button>', '停止播放并关闭后台服务'),

@@ -135,8 +135,14 @@ impl Scripts {
             let parts = bus::ui::parts();
             let go = bus::ui::goal();
             UiDto {
-                entries: Arc::new(parts.iter().flat_map(|p| read(&p.entries, &p.plugin, "界面", |e: &mut EntryDto| e.plugin.clone_from(&p.plugin))).collect()),
-                changes: Arc::new(parts.iter().flat_map(|p| read(&p.changes, &p.plugin, "界面", |c: &mut ChangeDto| c.plugin.clone_from(&p.plugin))).collect()),
+                entries: Arc::new(parts.iter().flat_map(|p| read(&p.entries, &p.plugin, "界面", |e: &mut EntryDto| {
+                    e.plugin.clone_from(&p.plugin);
+                    e.at = lx_contract::settings::moved(&e.at);
+                })).collect()),
+                changes: Arc::new(parts.iter().flat_map(|p| read(&p.changes, &p.plugin, "界面", |c: &mut ChangeDto| {
+                    c.plugin.clone_from(&p.plugin);
+                    c.what = lx_contract::settings::moved(&c.what);
+                })).collect()),
                 styles: Arc::new(parts.iter().filter(|p| !p.style.trim().is_empty()).map(|p| StyleDto { plugin: p.plugin.clone(), css: p.style.clone() }).collect()),
                 players: Arc::new(parts.iter().filter(|p| p.player["html"].is_string()).map(|p| PlayerDto { plugin: p.plugin.clone(), html: p.player["html"].as_str().unwrap_or_default().into(), height: p.player["height"].as_f64().unwrap_or_default() }).collect()),
                 pages: Arc::new(bus::ui::pages().into_iter().map(page).collect()),

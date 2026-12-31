@@ -1936,6 +1936,29 @@ impl Default for OfficialRuntime {
     }
 }
 
+/// The colours of a cover, see `lx_contract::tones`. The latest are remembered. Blocks.
+fn tones(source: &str) -> Option<[String; 2]> {
+    static KNOWN: std::sync::Mutex<Vec<(String, [String; 2])>> = std::sync::Mutex::new(Vec::new());
+    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    // Pictures of files on this computer are not for pages that only have to name one.
+    if source.is_empty() || source.starts_with("file:") {
+        return None;
+    }
+    if let Some(found) = known().iter().find(|k| k.0 == source) {
+        return Some(found.1.clone());
+    }
+    let image = lx_runtime::media::outside_picture(source, 48)?;
+    let (width, height) = image.dimensions();
+    let mut bgra = image.into_raw();
+    bgra.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    let colors = lx_contract::tones(&lx_contract::Artwork { width, height, bgra });
+    let mut known = known();
+    if known.len() >= 64 {
+        known.remove(0);
+    }
+    known.push((source.into(), colors.clone()));
+    Some(colors)
+}
 impl CapabilityRuntime for OfficialRuntime {
     fn caller(&self) -> Option<lx_contract::Caller> {
         Some(std::sync::Arc::new(scripts::ask))
@@ -3397,13 +3420,17 @@ impl CapabilityRuntime for OfficialRuntime {
                 }
                 Ok(None)
             }
-            KernelCommand::ImportLocalPaths { paths } => {
+            KernelCommand::ImportLocalPaths { paths, play } => {
                 if !gate.is_plugin_enabled("library.local-folder") {
                     return Err("本地文件夹扫描插件已停用".into());
                 }
                 let mut audio_files = Vec::new();
                 for p in paths {
                     collect_audio_files(Path::new(p), &mut audio_files);
+                }
+                // The file manager names the chosen songs in an order of its own.
+                if *play {
+                    audio_files.sort_by_cached_key(|p| in_order(&p.file_name().unwrap_or_default().to_string_lossy()));
                 }
                 let songs: Vec<Song> = audio_files.into_iter().map(media::tags).collect();
                 let count = songs.len();
@@ -3424,6 +3451,10 @@ impl CapabilityRuntime for OfficialRuntime {
                 self.current_view = Library::Songs(Arc::new(songs.clone())).search("").ok();
                 *self.current_songs = songs;
                 self.refresh_favorites_cache();
+                if let Some(first) = self.current_songs.first().filter(|_| *play).map(Song::key) {
+                    self.status_message = None;
+                    return self.handle(&KernelCommand::PlayTrack { track_id: first }, gate);
+                }
                 self.status_message =
                     Some(format!("已扫描导入 {} 首本地歌曲，点击即可播放", count));
                 Ok(Some(format!("已扫描导入 {} 首本地歌曲", count)))
@@ -3731,6 +3762,9 @@ impl CapabilityRuntime for OfficialRuntime {
     fn find_covers(&self) -> Option<fn(&[String]) -> Vec<String>> {
         Some(lx_runtime::covers::find)
     }
+    fn tones(&self) -> Option<fn(&str) -> Option<[String; 2]>> {
+        Some(tones)
+    }
     fn fonts(&self) -> Option<fn() -> Vec<lx_contract::FontDto>> {
         Some(|| {
             let all = lx_runtime::fonts::installed().into_iter().filter(|f| lx_contract::is_font_name(&f.family));
@@ -3783,10 +3817,7 @@ fn collect_audio_files(path: &Path, out: &mut Vec<PathBuf>) {
     if path.is_file() {
         if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
             let e = ext.to_ascii_lowercase();
-            if matches!(
-                e.as_str(),
-                "mp3" | "flac" | "wav" | "m4a" | "ogg" | "aac" | "alac" | "opus"
-            ) || lx_runtime::video::is_video(path) {
+            if lx_contract::SONG_FILES.contains(&e.as_str()) || lx_runtime::video::is_video(path) {
                 out.push(path.to_path_buf());
             }
         }

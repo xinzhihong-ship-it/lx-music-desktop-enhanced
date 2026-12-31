@@ -41,7 +41,7 @@ try {
     const js = async code => { const r = await send('Runtime.evaluate', { expression: `(async () => { ${code} })()`, awaitPromise: true, returnByValue: true }); assert.ok(!r.exceptionDetails, JSON.stringify(r.exceptionDetails)); return r.result.value }
     const until = async (what, code) => { for (let i = 0; i < 80; i++) { if (await js(`return !!(${code})`).catch(() => false)) return; await sleep(100) } assert.fail(what) }
     await send('Runtime.enable'); await send('Page.enable')
-    await send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = window.fetch; window.asked = []; window.fetch = (url, o) => { if (url !== '/api/covers') return real(url, o); const all = JSON.parse(o.body); asked.push(all); return new Promise(done => setTimeout(() => done(new Response(JSON.stringify(all.map(u => u.includes('wy') ? '' : 'https://pictures.example/' + u.split(':')[2] + '.jpg')))), 50)) } }` })
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = window.fetch; window.askedOf = []; window.fetch = (url, o) => { if (url !== '/api/covers') return real(url, o); const all = JSON.parse(o.body); askedOf.push(all); return new Promise(done => setTimeout(() => done(new Response(JSON.stringify(all.map(u => u.includes('wy') ? '' : 'https://pictures.example/' + u.split(':')[2] + '.jpg')))), 50)) } }` })
     await send('Emulation.setDeviceMetricsOverride', { width: 1193, height: 836, deviceScaleFactor: 1, mobile: false })
     await send('Page.navigate', { url: web }); await until('the page opens', 'typeof snap !== "undefined" && snap')
     await js(`setPage('library')`)
@@ -50,7 +50,7 @@ try {
     const seen = await js(`return ${arts}`)
     assert.ok(seen[0].includes('AB12.jpg') && seen[1].includes('228908.jpg') && seen[3].includes('0039MnYb0qxYhV.jpg') && !seen[2].includes('url('), seen.join('\n'))
     await js(`setPage('home')`); await sleep(300); await js(`setPage('library')`); await sleep(400)
-    const asked = await js('return asked')
+    const asked = await js('return askedOf')
     assert.ok(asked.length === 4 && new Set(asked.flat()).size === 4, 'each platform once, and nothing again: ' + JSON.stringify(asked))
 
     // The bar.
@@ -65,8 +65,8 @@ try {
         assert.ok(Math.abs(v.bar.left - v.side.right) <= 1 && Math.abs(v.bar.right - width) <= 1 && v.bar.height <= 66, 'one line beside the sidebar: ' + what)
         assert.ok(v.over <= 0 && v.parts.every((p, i) => (!i || p.left >= v.parts[i - 1].right - 1) && p.right <= width), 'nothing lies on something else: ' + what)
         const now = v.parts.find(p => p.id === 'now'); assert.ok(now.right - now.left >= 165 && v.parts.some(p => p.id === 'controls'), what)
-        // Only Windows has desktop lyrics, and a button for them.
-        if (width === 1500) assert.equal(v.parts.length, process.platform === 'win32' ? 9 : 8, what)
+        // Only Windows has desktop lyrics, and a button for them. The timer and the output device are in the bar as well.
+        if (width === 1500) assert.equal(v.parts.length, process.platform === 'win32' ? 11 : 10, what)
       }
     }
     assert.deepEqual(wrong, [])

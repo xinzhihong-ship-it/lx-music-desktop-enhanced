@@ -245,6 +245,9 @@ fn others(song: &Song, wanted: bool) -> Vec<serde_json::Value> {
     catalog::same_songs(song, &platforms).iter().filter_map(|s| s.info().ok()).collect()
 }
 fn remote_cover(url: &str, thumb: bool) -> Option<std::sync::Arc<image::RgbaImage>> {
+    remote_cover_by(url, thumb, net::bytes)
+}
+fn remote_cover_by(url: &str, thumb: bool, load: fn(&str, usize) -> crate::Result<Vec<u8>>) -> Option<std::sync::Arc<image::RgbaImage>> {
     if crate::song_index::owns(url) {
         return cover(&crate::song_index::fetch(url, 12 * 1024 * 1024).ok()?);
     }
@@ -271,7 +274,7 @@ fn remote_cover(url: &str, thumb: bool) -> Option<std::sync::Arc<image::RgbaImag
             url = url.replace("/albumcover/500/", "/albumcover/150/");
         }
     }
-    cover(&net::bytes(&url, if thumb { 1024 * 1024 } else { 12 * 1024 * 1024 }).ok()?)
+    cover(&load(&url, if thumb { 1024 * 1024 } else { 12 * 1024 * 1024 }).ok()?)
 }
 fn beside(path: &Path) -> [PathBuf; 5] {
     [
@@ -360,6 +363,13 @@ fn local_cover(path: &Path) -> Option<std::sync::Arc<image::RgbaImage>> {
 }
 /// A small square picture for lists. `source` is an address, one of `covers`, or `file:` and the path of a song.
 pub fn small_picture(source: &str, side: u32) -> Option<image::RgbaImage> {
+    small_picture_by(source, side, net::bytes)
+}
+/// The same for an address a page has named. It may lead to no file and nowhere in the network of the user.
+pub fn outside_picture(source: &str, side: u32) -> Option<image::RgbaImage> {
+    if source.starts_with("file:") { None } else { small_picture_by(source, side, net::bytes_outside) }
+}
+fn small_picture_by(source: &str, side: u32, load: fn(&str, usize) -> crate::Result<Vec<u8>>) -> Option<image::RgbaImage> {
     let image = if let Some(path) = source.strip_prefix("file:") {
         let path = Path::new(path);
         local_cover(path).or_else(|| {
@@ -368,7 +378,7 @@ pub fn small_picture(source: &str, side: u32) -> Option<image::RgbaImage> {
     } else if covers::is_wanted(source) {
         remote_cover(&covers::find(&[source.to_owned()]).pop().filter(|url| !url.is_empty())?, true)?
     } else {
-        remote_cover(source, true)?
+        remote_cover_by(source, true, load)?
     };
     let edge = image.width().min(image.height());
     let square = image::imageops::crop_imm(&*image, (image.width() - edge) / 2, (image.height() - edge) / 2, edge, edge).to_image();

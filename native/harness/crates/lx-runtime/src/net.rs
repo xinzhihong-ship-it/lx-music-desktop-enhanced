@@ -81,6 +81,13 @@ pub(crate) fn near(host: &str) -> bool {
     }
 }
 #[test]
+fn addresses_at_home_are_known() {
+    for (ip, home) in [("127.0.0.1", true), ("10.1.2.3", true), ("169.254.169.254", true), ("::1", true), ("fd12::1", true), ("fe80::1", true), ("::ffff:192.168.1.2", true), ("1.1.1.1", false), ("2606:4700::1111", false)] {
+        assert_eq!(at_home(ip.parse().unwrap()), home, "{ip}");
+    }
+    assert!(outside("https://192.168.1.1/a.jpg").is_err() && outside("https://localhost/a.jpg").is_err() && outside("https://nas.local/a.jpg").is_err());
+}
+#[test]
 fn a_proxy_is_checked_and_not_used_at_home() {
     for (text, want) in [(" 127.0.0.1:7890 ", "127.0.0.1:7890"), ("http://proxy.example:80/", "proxy.example:80"), ("", "")] {
         assert_eq!(tidy_proxy(text).unwrap(), want);
@@ -300,8 +307,13 @@ pub(crate) fn get_part(url: &str, from: u64, count: u64) -> Result<Response> {
     follow(url, &format!("Accept: */*\r\nRange: bytes={from}-{}\r\n", from + count - 1), true)
 }
 pub(crate) fn follow(url: &str, headers: &str, allow_http: bool) -> Result<Response> {
+    follow_where(url, headers, allow_http, |_| Ok(()))
+}
+/// `fine` is asked about every address on the way.
+fn follow_where(url: &str, headers: &str, allow_http: bool, fine: impl Fn(&str) -> Result<()>) -> Result<Response> {
     let mut next = url.to_owned();
     for _ in 0..6 {
+        fine(&next)?;
         let response = request_ex(&next, "GET", headers, &[], allow_http)?;
         match response.status {
             200 | 206 => return Ok(response),
@@ -383,7 +395,29 @@ pub(crate) fn get(url: &str) -> Result<Response> {
     follow(url, "Accept: */*\r\n", false)
 }
 pub(crate) fn bytes(url: &str, limit: usize) -> Result<Vec<u8>> {
-    let response = get(url)?;
+    whole(get(url)?, limit)
+}
+/// The same for an address a page has named: nothing is asked in the network of the user, wherever the servers send us.
+pub(crate) fn bytes_outside(url: &str, limit: usize) -> Result<Vec<u8>> {
+    whole(follow_where(url, "Accept: */*\r\n", false, outside)?, limit)
+}
+fn outside(url: &str) -> Result<()> {
+    use std::net::ToSocketAddrs;
+    let (host, port, ..) = address(url)?;
+    // Behind a proxy it is the proxy that looks for the server.
+    let home = near(host) || proxy_for(host).is_none() && (host, port).to_socket_addrs()?.any(|a| at_home(a.ip()));
+    if home { Err("地址在本地网络里".into()) } else { Ok(()) }
+}
+fn at_home(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => near(&ip.to_string()),
+        std::net::IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(ip) => near(&ip.to_string()),
+            None => ip.is_loopback() || ip.is_unspecified() || ip.segments()[0] & 0xfe00 == 0xfc00 || ip.segments()[0] & 0xffc0 == 0xfe80,
+        },
+    }
+}
+fn whole(response: Response, limit: usize) -> Result<Vec<u8>> {
     if response.status != 200 || response.len().is_some_and(|n| n > limit as u64) {
         return Err("响应不完整或过大".into());
     }

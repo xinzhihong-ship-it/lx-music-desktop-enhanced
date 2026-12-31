@@ -135,6 +135,8 @@ pub struct Kernel {
     /// Chosen plugins whose files are gone or cannot be read, in groups that need one.
     gone: BTreeMap<PluginGroup, String>,
     market: market::Market,
+    /// The player is from before this look and gets it now.
+    old_look: bool,
     /// Files that came with a plugin besides those it names.
     packages: BTreeMap<String, Vec<String>>,
 }
@@ -165,7 +167,13 @@ struct PluginChoices {
     /// The new versions the user does not want, by plugin.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     declined: BTreeMap<String, String>,
+    /// The latest look this player was given, see `LOOK`.
+    #[serde(default)]
+    look: u32,
 }
+/// 1: covers. Players from before get it once, with what their user had set.
+const LOOK: u32 = 1;
+const COVERS: &str = "layout.cover";
 
 /// The copy of an official plugin the user edits holds its settings and texts. What the plugin can do
 /// is in the program, so an older copy must not go on saying what was true then.
@@ -205,6 +213,8 @@ impl Kernel {
             }
         }
         self.ask_for_programs();
+        self.old_look = !self.fresh && choices.look < LOOK;
+        let before = choices.changes.iter().filter(|c| *c.1).map(|c| c.0.clone()).find(|id| self.records.get(id).is_some_and(|r| r.manifest.group == PluginGroup::Layout));
         let preset = if self.presets.iter().any(|p|p.id==choices.preset) {
             choices.preset
         } else {self.active_preset.clone()};
@@ -215,7 +225,38 @@ impl Kernel {
             if enabled { self.activate_plugin(&id); }
             else if !record.manifest.group.is_exclusive() { self.toggle_plugin(&id); }
         }
+        if self.old_look {
+            // The layout of these presets was another one.
+            if before.is_none() && ["preset.official-original", "preset.apple-light"].contains(&self.active_preset.as_str()) {
+                self.activate_plugin("layout.apple-music");
+            }
+            self.dress();
+        }
         self.settle_theme();
+    }
+    /// Gives an older player the look with covers. Its own layout stays as it is, and can be chosen again.
+    fn dress(&mut self) {
+        let before = self.active_layout_id();
+        if before == COVERS || !self.records.contains_key(COVERS) {
+            self.old_look = false;
+            return self.write_choices();
+        }
+        let look = self.active_layout().with_covers();
+        self.activate_plugin(COVERS);
+        let same = |a: &LayoutTokens, b: &LayoutTokens| serde_json::to_value(a).ok() == serde_json::to_value(b).ok();
+        if !same(&look, &self.active_layout()) {
+            if let Err(e) = self.write_layout(&look) {
+                // Nothing the user has set may be lost: the old look stays, and the next start tries it again.
+                self.log(format!("布局未能保存：{e}"));
+                self.activate_plugin(&before);
+                return self.write_choices();
+            }
+        }
+        self.old_look = false;
+        self.write_choices();
+        // For a while: the window may only be opened later.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        self.kernel_notice = Some(("界面换成了新外观。想换回去，在「设置 › 外观 › 界面样式 › 布局」里选".into(), until));
     }
 
     fn save_choices(&mut self) {
@@ -228,6 +269,7 @@ impl Kernel {
         let mut choices = PluginChoices { preset:self.active_preset.clone(), themes:self.halves.clone(), font:self.system_font.clone(), categories:self.categories.to_vec(), places:self.places.clone(), agreed:self.agreed.clone(), allowed:self.allowed.clone(), packages:self.packages.clone(), uninstalled:self.uninstalled.keys().cloned().collect(), ..Default::default() };
         choices.market_downloads = self.market.downloads.clone();
         choices.declined = self.market.declined.clone();
+        choices.look = if self.old_look { 0 } else { LOOK };
         for (id,record) in self.records.iter() {
             if matches!(record.security, SecurityLevel::Blocked(_)) {continue;}
             let exclusive=record.manifest.group.is_exclusive();
@@ -278,6 +320,7 @@ impl Kernel {
             copying: false,
             gone: BTreeMap::new(),
             market: Default::default(),
+            old_look: false,
             packages: BTreeMap::new(),
         };
         kernel.log("微内核启动 · lx-kernel v0.3 (无特权全插件 + MCP 协同)");
@@ -437,6 +480,10 @@ impl Kernel {
     /// Looks up covers that a list lacks, without holding the kernel meanwhile.
     pub fn find_covers(&self) -> Option<fn(&[String]) -> Vec<String>> {
         self.runtime.as_ref()?.find_covers()
+    }
+    /// Reads the colours of a cover, without holding the kernel meanwhile.
+    pub fn tones(&self) -> Option<fn(&str) -> Option<[String; 2]>> {
+        self.runtime.as_ref()?.tones()
     }
     pub fn microphone(&self) -> Option<u8> {
         self.runtime.as_ref()?.microphone()
@@ -886,6 +933,8 @@ impl Kernel {
             }
             KernelCommand::ActivatePlugin { plugin_id } => {
                 self.activate_plugin(&plugin_id);
+                // Whoever chooses a layout keeps it, also when the new look could not be given before.
+                self.old_look &= !self.records.get(&plugin_id).is_some_and(|r| r.manifest.group == PluginGroup::Layout);
                 self.theme_chosen();
                 self.save_choices();
                 self.poll_runtime();
@@ -905,6 +954,7 @@ impl Kernel {
                 Ok("ok".into())
             }
             KernelCommand::ApplyPreset { preset_id } => {
+                self.old_look = false;
                 self.apply_preset(&preset_id);
                 self.theme_chosen();
                 self.save_choices();
@@ -1250,7 +1300,7 @@ impl Kernel {
     }
 
     fn active_layout_id(&self) -> String {
-        self.records.values().find(|r| r.manifest.group == PluginGroup::Layout && r.active).map_or_else(|| "layout.apple-music".into(), |r| r.manifest.id.clone())
+        self.records.values().find(|r| r.manifest.group == PluginGroup::Layout && r.active).map_or_else(|| COVERS.into(), |r| r.manifest.id.clone())
     }
     pub fn active_layout(&self) -> LayoutTokens {
         let used = self.records.values().filter(|r| r.manifest.group == PluginGroup::Layout && r.active);

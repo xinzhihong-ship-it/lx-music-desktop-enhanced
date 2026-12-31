@@ -56,7 +56,7 @@ pub(super) struct Stage {
 struct Quick {
     area: RECT,
     view: RECT,
-    base: Rgb,
+    paint: Paint,
     /// Where their places stand among those that can be clicked.
     hits: (usize, usize),
 }
@@ -110,22 +110,46 @@ fn light(c: Rgb) -> Rgb {
     mix(c.map(|v| (v * 170. / bright(c).max(12.)).min(255.)), WHITE, 0.25)
 }
 
-/// The colour that stands out in a picture. Greys count little, near black and near white less.
-fn dominant(art: &Artwork) -> Rgb {
-    let mut bins = [(0f32, [0f32; 3]); 64];
-    let step = (art.bgra.len() / 4 / 4096).max(1);
-    for p in art.bgra.chunks_exact(4).step_by(step) {
-        let c = [p[2] as f32, p[1] as f32, p[0] as f32];
-        let (hi, lo) = (c.iter().copied().fold(0., f32::max), c.iter().copied().fold(255., f32::min));
-        let weight = 0.04 + (hi - lo) / 255. * (hi / 255.);
-        let bin = &mut bins[(p[2] >> 6) as usize * 16 + (p[1] >> 6) as usize * 4 + (p[0] >> 6) as usize];
-        bin.0 += weight;
-        for i in 0..3 {
-            bin.1[i] += c[i] * weight;
-        }
+fn rgb(c: &str) -> Rgb {
+    let (r, g, b) = parse_hex_rgb(c);
+    [r as f32, g as f32, b as f32]
+}
+/// What is written on a button filled with the colour of the words.
+pub(super) fn over(ink: &str) -> &'static str {
+    if bright(rgb(ink)) < 128. { "#FFFFFF" } else { "#2B2226" }
+}
+/// The colours of the page: behind the words, the words, and what stands out among them.
+#[derive(Clone, Copy)]
+struct Paint {
+    upper: Rgb,
+    lower: Rgb,
+    ink: Rgb,
+    accent: Rgb,
+}
+impl Paint {
+    /// Those of a cover, unless the user or the layout names others. A colour of one's own is taken as it is.
+    fn of(base: Rgb, layout: &lx_contract::LayoutTokens, theme: &str) -> Self {
+        let own = !layout.lyric_back.is_empty();
+        let (upper, lower) = if own { (rgb(&layout.lyric_back), rgb(&layout.lyric_back)) } else { ground(base) };
+        let ink = match layout.lyric_ink.as_str() {
+            "" if own => rgb(lx_contract::ink_on(&layout.lyric_back)),
+            "" => WHITE,
+            ink => rgb(ink),
+        };
+        let paint = Self { upper, lower, ink, accent: WHITE };
+        Self { accent: paint.lift(if own { rgb(theme) } else { base }), ..paint }
     }
-    let (weight, sum) = bins.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
-    sum.map(|v| v / weight.max(0.001))
+    /// The same colour, to be seen on this page.
+    fn lift(&self, c: Rgb) -> Rgb {
+        if lx_contract::ink_on(&hex(self.upper)) == "#FFFFFF" { light(c) } else { dark(c, 90.) }
+    }
+    fn back(&self, area: RECT, y: i32) -> Rgb {
+        mix(self.upper, self.lower, ((y - area.top) as f32 / (area.bottom - area.top).max(1) as f32).clamp(0., 1.))
+    }
+}
+/// Whether the page is dark, for the buttons of the window that lie on it.
+pub(super) fn is_dark(layout: &lx_contract::LayoutTokens) -> bool {
+    layout.lyric_back.is_empty() || lx_contract::ink_on(&layout.lyric_back) == "#FFFFFF"
 }
 
 /// Break before a word that does not fit. Chinese breaks anywhere.
@@ -249,12 +273,12 @@ pub(super) unsafe fn quick(st: &mut UiState, dc: HDC, part: RECT) -> bool {
     }
     GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
     GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
-    let (upper, lower) = ground(quick.base);
-    gradient(g, quick.area, solid(upper, 255), solid(lower, 255));
+    let paint = quick.paint;
+    gradient(g, quick.area, solid(paint.upper, 255), solid(paint.lower, 255));
     let after = st.hits.split_off(quick.hits.1);
     st.hits.truncate(quick.hits.0);
     let mut stage = std::mem::take(&mut st.stage);
-    lines(&mut Pane::new(dc, g, st, &snap, quick.area), &snap, &mut stage, quick.view, quick.base);
+    lines(&mut Pane::new(dc, g, st, &snap, quick.area), &snap, &mut stage, quick.view, paint);
     quick.hits.1 = st.hits.len();
     st.hits.extend(after);
     stage.quick = Some(quick);
@@ -282,7 +306,7 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
     let base = match &snap.artwork {
         Some(art) => {
             if !stage.cover.as_ref().is_some_and(|(old, _)| Arc::ptr_eq(old, art)) {
-                stage.cover = Some((art.clone(), dominant(art)));
+                stage.cover = Some((art.clone(), lx_contract::dominant(art)));
             }
             stage.cover.as_ref().unwrap().1
         }
@@ -292,11 +316,11 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
             mix([r as f32, g as f32, b as f32], [90., 90., 110.], 0.45)
         }
     };
-    let (upper, lower) = ground(base);
-    let height = (whole.bottom - whole.top).max(1) as f32;
-    let back = |y: i32| mix(upper, lower, ((y - whole.top) as f32 / height).clamp(0., 1.));
+    let paint = Paint::of(base, &snap.layout, &p.th.accent);
+    let (ink, words) = (paint.ink, hex(paint.ink));
+    let back = |y: i32| paint.back(whole, y);
     // The sections do not overlap, so that a partial picture costs little.
-    gradient(p.g, whole, solid(upper, 255), solid(lower, 255));
+    gradient(p.g, whole, solid(paint.upper, 255), solid(paint.lower, 255));
 
     let pad = p.px(28);
     let bar = a.top + p.px(16);
@@ -305,8 +329,8 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
             return;
         }
         let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
-        p.fill(r, 13, Some(argb_rgb(255, 255, 255, if on { 230 } else if hover { 56 } else { 30 })), None);
-        let color = if on { hex(dark(base, 60.)) } else { "#FFFFFF".into() };
+        p.fill(r, 13, Some(solid(ink, if on { 230 } else if hover { 56 } else { 30 })), None);
+        let color = if !on { words.clone() } else if ink == WHITE && snap.layout.lyric_back.is_empty() { hex(dark(base, 60.)) } else { over(&words).into() };
         p.text(kit::CAPTION, r, label, &color, CENTER);
         p.hit(r, action);
     };
@@ -382,11 +406,11 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
         // Singing needs the whole width.
         let foot = rc(a.left + pad, a.bottom - p.px(40), a.right - a.left - pad * 2, p.px(26));
         let around = back(foot.top);
-        sing::keys(p, snap, &stage.sing, foot, &|level| hex(mix(around, WHITE, level)));
+        sing::keys(p, snap, &stage.sing, foot, &|level| hex(mix(around, ink, level)));
         let view = RECT { left: foot.left, top, right: foot.right, bottom: foot.top - p.px(12) };
         let from = p.st.hits.len();
-        lines(p, snap, stage, view, base);
-        stage.quick = Some(Quick { area: whole, view, base, hits: (from, p.st.hits.len()) });
+        lines(p, snap, stage, view, paint);
+        stage.quick = Some(Quick { area: whole, view, paint, hits: (from, p.st.hits.len()) });
         return;
     }
 
@@ -437,14 +461,14 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
         }
         None => ("LX Music".into(), "还没有播放歌曲".into()),
     };
-    p.text(kit::HEADING, rc(cover.left, cover.bottom + p.px(18), side, p.px(30)), &title, "#FFFFFF", LEFT);
+    p.text(kit::HEADING, rc(cover.left, cover.bottom + p.px(18), side, p.px(30)), &title, &words, LEFT);
     let line = rc(cover.left, cover.bottom + p.px(49), side, p.px(22));
-    let taken = key::label(p, snap, line, &|level| hex(mix(under, WHITE, level)));
-    p.text(kit::BODY, rc(cover.left, cover.bottom + p.px(48), side - taken, p.px(24)), &artist, &hex(mix(under, WHITE, 0.66)), LEFT);
+    let taken = key::label(p, snap, line, &|level| hex(mix(under, ink, level)));
+    p.text(kit::BODY, rc(cover.left, cover.bottom + p.px(48), side - taken, p.px(24)), &artist, &hex(mix(under, ink, 0.66)), LEFT);
     // An open menu may lie above them.
     if moving && p.st.popover == ActivePopover::None {
         let dc = p.dc;
-        bars::place(p.st, dc, rc(cover.left, cover.bottom + p.px(86), side, p.px(44)));
+        bars::place(p.st, dc, ink.map(|v| v as u8), rc(cover.left, cover.bottom + p.px(86), side, p.px(44)));
     }
 
     if film.showing && !talk.open {
@@ -460,14 +484,16 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
         let mut shown = std::mem::take(&mut p.st.talk);
         let around = back((view.top + view.bottom) / 2);
         let mut p2 = Pane::new(p.dc, p.g, &mut *p.st, snap, view);
-        talk::render(&mut p2, &mut shown, talk, view, |level| hex(mix(around, WHITE, level)));
+        // A colour of the user's own may leave little room between the page and the words.
+        let more = if snap.layout.lyric_back.is_empty() { 0. } else { 0.5 };
+        talk::render(&mut p2, &mut shown, talk, view, |level| hex(mix(around, ink, level + (1. - level) * more)));
         p.st.talk = shown;
         return;
     }
     if finding {
         let around = back((view.top + view.bottom) / 2);
         let mut p2 = Pane::new(p.dc, p.g, &mut *p.st, snap, view);
-        finder::render(&mut p2, snap, view, &|level| hex(mix(around, WHITE, level)));
+        finder::render(&mut p2, snap, view, &|level| hex(mix(around, ink, level)));
         return;
     }
     if tuning {
@@ -475,13 +501,13 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
         // The time in the panel moves on.
         p.st.still_until = Some(play.position_ms / 1000 * 1000 + 1000);
         let mut p2 = Pane::new(p.dc, p.g, &mut *p.st, snap, view);
-        key::render(&mut p2, snap, view, &key::Look { shade: &|level| hex(mix(around, WHITE, level)), card: None });
+        key::render(&mut p2, snap, view, &key::Look { shade: &|level| hex(mix(around, ink, level)), card: None });
         return;
     }
     if snap.lyrics_lines.is_empty() {
         let middle = (view.top + view.bottom) / 2;
         let text = if play.current_track.is_some() { "这首歌暂时没有歌词" } else { "播放歌曲后在这里显示歌词" };
-        p.text(kit::HEADING, rc(left, middle - p.px(20), view.right - left, p.px(40)), text, &hex(mix(back(middle), WHITE, 0.5)), LEFT);
+        p.text(kit::HEADING, rc(left, middle - p.px(20), view.right - left, p.px(40)), text, &hex(mix(back(middle), ink, 0.5)), LEFT);
         if play.current_track.is_some() && snap.lyric_finder.enabled {
             let r = rc(left, middle + p.px(24), p.px(92), p.px(28));
             pill(p, r, "搜索歌词", false, HitAction::Run(finder::command(lx_contract::LyricFinderAction::Open)));
@@ -491,24 +517,23 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
         return;
     }
     let from = p.st.hits.len();
-    lines(p, snap, stage, view, base);
-    stage.quick = Some(Quick { area: whole, view, base, hits: (from, p.st.hits.len()) });
+    lines(p, snap, stage, view, paint);
+    stage.quick = Some(Quick { area: whole, view, paint, hits: (from, p.st.hits.len()) });
 }
 
 /// The words of the song in `view`, on what is already drawn.
-unsafe fn lines(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage, view: RECT, base: Rgb) {
+unsafe fn lines(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage, view: RECT, paint: Paint) {
     let a = p.area;
     if sing::ready(snap) {
         stage.faces.choose(if p.st.font_family.trim().is_empty() { "Microsoft YaHei UI" } else { &p.st.font_family });
         // Covers without colours would leave the sung part white.
-        let (r, g, b) = parse_hex_rgb(&p.th.accent);
-        let accent = light([r as f32, g as f32, b as f32]);
-        return sing::draw(p, snap, &mut stage.sing, &mut stage.faces, view, accent.map(|v| v as u8));
+        let bytes = |c: Rgb| c.map(|v| v as u8);
+        let accent = paint.lift(rgb(&p.th.accent));
+        return sing::draw(p, snap, &mut stage.sing, &mut stage.faces, view, bytes(paint.ink), bytes(accent));
     }
     let play = &snap.playback;
-    let (upper, lower) = ground(base);
-    let height = (a.bottom - a.top).max(1) as f32;
-    let back = |y: i32| mix(upper, lower, ((y - a.top) as f32 / height).clamp(0., 1.));
+    let (ink, sung) = (paint.ink, colorref(&hex(paint.ink)));
+    let back = |y: i32| paint.back(a, y);
     let shape = Shape {
         width: view.right - view.left,
         dpi: p.st.dpi,
@@ -521,7 +546,7 @@ unsafe fn lines(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage, view: RE
     };
     stage.arrange(p.dc, shape, &snap.lyrics_lines);
     if scene::is(&snap.options.lyric_view) {
-        return perform(p, snap, stage, view, light(base), &back);
+        return perform(p, snap, stage, view, paint, &back);
     }
 
     let at = play.position_ms.saturating_add_signed(play.lyric_offset_ms as i64);
@@ -573,7 +598,7 @@ unsafe fn lines(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage, view: RE
         // Lines fade towards the edges of the page.
         let near = ((y - view.top).min(view.bottom - y - block.height) as f32 / edge as f32).clamp(0., 1.);
         let near = if on { 1. } else { near };
-        let shade = |level: f32| colorref(&hex(mix(around, WHITE, level * near)));
+        let shade = |level: f32| colorref(&hex(mix(around, ink, level * near)));
         let rest = if browsing { 0.62 } else { 0.4 };
         let mut top = y;
         for row in &block.rows {
@@ -587,7 +612,7 @@ unsafe fn lines(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage, view: RE
                 if end > 0 {
                     let part = SaveDC(p.dc);
                     IntersectClipRect(p.dc, r.left, r.top, r.left + end, r.bottom);
-                    draw_plain(p.dc, stage.fonts[0], r, text, 0xffffff, LEFT);
+                    draw_plain(p.dc, stage.fonts[0], r, text, sung, LEFT);
                     RestoreDC(p.dc, part);
                 }
             }
@@ -636,7 +661,7 @@ unsafe fn lines(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage, view: RE
 }
 
 /// One line at a time, with its translation and the next line below.
-unsafe fn perform(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage, view: RECT, accent: Rgb, back: &dyn Fn(i32) -> Rgb) {
+unsafe fn perform(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage, view: RECT, paint: Paint, back: &dyn Fn(i32) -> Rgb) {
     let play = &snap.playback;
     let at = play.position_ms.saturating_add_signed(play.lyric_offset_ms as i64);
     let passed = snap.lyrics_lines.partition_point(|l| l.time_ms <= at);
@@ -658,13 +683,13 @@ unsafe fn perform(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage, view: 
     GdipSetClipRectI(p.g, view.left, view.top, view.right - view.left, view.bottom - view.top, CombineModeIntersect);
     let bytes = |c: Rgb| c.map(|v| v as u8);
     let sheet = scene::Sheet::of(p.dc, view);
-    scene::paint(p.g, &sheet, &scene, &mut stage.faces, (hall.left, hall.top), [255; 3], bytes(accent), 1., None);
+    scene::paint(p.g, &sheet, &scene, &mut stage.faces, (hall.left, hall.top), bytes(paint.ink), bytes(paint.accent), 1., None);
     GdipRestoreGraphics(p.g, state);
 
     let mut y = view.bottom - p.px(24);
     let mut foot = |text: &str, font, height: i32, level: f32| {
         y -= height;
-        let color = colorref(&hex(mix(back(y), WHITE, level)));
+        let color = colorref(&hex(mix(back(y), paint.ink, level)));
         draw_plain(p.dc, font, RECT { top: y, bottom: y + height, ..view }, text, color, CENTER);
     };
     if let Some(next) = snap.lyrics_lines.get(passed) {
@@ -830,10 +855,28 @@ mod tests {
     fn finds_the_colour_of_a_cover() {
         let mut bgra = [20u8, 20, 20, 255].repeat(700);
         bgra.extend([200u8, 80, 30, 255].repeat(300));
-        let c = dominant(&Artwork { width: 100, height: 10, bgra });
+        let c = lx_contract::dominant(&Artwork { width: 100, height: 10, bgra });
         assert!(c[2] > 150. && c[0] < 60., "{c:?}");
         assert!(bright(dark(WHITE, 74.)) < 75.);
         assert_eq!(dark([10., 10., 10.], 74.), [10.; 3]);
+    }
+
+    #[test]
+    fn colours_of_ones_own_are_taken_as_they_are() {
+        let red = [230., 10., 20.];
+        let paint = |back: &str, ink: &str| Paint::of(red, &lx_contract::LayoutTokens { lyric_back: back.into(), lyric_ink: ink.into(), ..Default::default() }, "#FF4060");
+        let usual = paint("", "");
+        assert_eq!(((usual.upper, usual.lower), usual.ink, usual.accent), (ground(red), WHITE, light(red)));
+        // No calmer, no darker, and the same from top to bottom.
+        let own = paint("#B00000", "");
+        assert_eq!((own.upper, own.lower, own.ink), ([176., 0., 0.], [176., 0., 0.], WHITE));
+        let paper = paint("#F4EFE6", "");
+        assert!(bright(paper.ink) < 40. && bright(paper.accent) < 95.);
+        // The line that plays, the others and their translations keep their order.
+        let far = |level: f32| (bright(mix(paper.upper, paper.ink, level)) - bright(paper.upper)).abs();
+        assert!(far(1.) > far(0.8) && far(0.8) > far(0.4) && far(0.4) > far(0.34) && far(0.34) > 60.);
+        assert_eq!(hex(paint("", "#80C0FF").ink), "#80C0FF");
+        assert_eq!((over("#FFFFFF"), over("#1B1B1F")), ("#2B2226", "#FFFFFF"));
     }
 
     #[test]

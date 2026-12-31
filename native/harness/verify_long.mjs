@@ -49,6 +49,15 @@ try {
   await choose('loadList()', 'many.json')
   await until('the list is there', `snap.playlists.some(l => l.name === '很多' && l.count === ${MANY})`)
 
+  // ---- Another width: the bar fits itself, no observer complains, and the page knows its height ----
+  await js(`window.told = []; addEventListener('error', e => told.push(e.message))`)
+  for (const width of [1440, 1080, 800, 1280, 960, 1024]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 780, deviceScaleFactor: 1, mobile: false }); await sleep(250)
+    const [known, high, over] = await js(`const b = document.querySelector('.topbar'); return [parseInt(document.documentElement.style.getPropertyValue('--bar-h')), Math.ceil(b.getBoundingClientRect().height), b.scrollWidth - b.clientWidth]`)
+    assert.equal(known, high, `the bar at ${width}`); assert.ok(over <= 0, `the bar is ${over} too wide at ${width}`)
+  }
+  assert.deepEqual(await js('return told'), [])
+
   // ---- The rows ----
   const see = () => js(`const st = document.getElementById('stage'), r = st.getBoundingClientRect(), rows = [...document.querySelectorAll('.track-row')]
     const seen = rows.filter(e => { const q = e.getBoundingClientRect(); return q.bottom > r.top + 1 && q.top < r.bottom - 1 }).map(e => +e.querySelector('.t-name span').textContent.slice(1))
@@ -128,7 +137,8 @@ try {
     // Held for long it must not mark text: an iPhone then opens its menu for copying.
     assert.equal(await js(`return getComputedStyle(document.querySelector('.t-grips')).userSelect`), 'none')
     await drag([a[0] - 0, a[1]], [a[0], b[1] + b[2] * .3], finger); assert.deepEqual((await all()).slice(0, 4), [order[1], order[2], order[0], order[3]], width + ' by the grip'); assert.deepEqual(await sentNow(), ['lists place']); await nothingLeft()
-    a = await spot(order[5]); await drag(a, [a[0], a[1] - 150], finger); await sleep(300); assert.ok((await see()).top > 60, width + ': the page slides'); assert.deepEqual(await sentNow(), []); await nothingLeft()
+    // The large cover above the songs leaves room for fewer of them on a low screen.
+    a = await spot(order[5]); if (a[1] > height - 40) a = await spot(order[2]); assert.ok(a[1] < height - 20, width + ': a song on the screen'); await drag(a, [a[0], a[1] - 150], finger); await sleep(300); assert.ok((await see()).top > 60, width + ': the page slides'); assert.deepEqual(await sentNow(), []); await nothingLeft()
     // Interrupted, as by a call.
     await top(); a = await gripOf(order[1]); await drag(a, [a[0], a[1] + 130], finger, false); await finger('touchCancel'); await sleep(200); assert.deepEqual(await sentNow(), []); await nothingLeft()
     // A touch that moves nothing is one of the song below.

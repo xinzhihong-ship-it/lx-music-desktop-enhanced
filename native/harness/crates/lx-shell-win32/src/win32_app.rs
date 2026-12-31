@@ -36,6 +36,7 @@ mod sources;
 mod scene;
 mod sing;
 mod split;
+mod tone;
 mod stage;
 mod talk;
 mod finder;
@@ -241,6 +242,7 @@ enum HitAction {
     QueuePanel(bool),
     ImportPlaylistFromSearch,
     TriggerSearch,
+    ClearSearch,
     ApplyPreset(String),
     ActivatePlugin(String),
     TogglePlugin(String),
@@ -297,6 +299,8 @@ enum HitAction {
 
 #[derive(Clone)]
 enum PostAction {
+    /// The cursor goes into the search box.
+    TypeSearch,
     /// Something of a plugin of the user.
     Own(Box<own::Do>),
     LayoutPresets,
@@ -465,6 +469,8 @@ struct UiState {
     picked: picked::Picked,
     list_region:RECT,
     split: split::Split,
+    /// The colour of a cover behind the page, see `tone`.
+    tone: tone::Known,
     list_offset:usize,
     effect_filter: String,
     effect_typing: bool,
@@ -525,7 +531,7 @@ struct UiState {
     font_size:u32,
     font_weight:u32,
     font_family:String,
-    fonts: [HFONT; 7],
+    fonts: [HFONT; 8],
     search_hwnd: HWND,
     url_hwnd: HWND,
     settings_tab: &'static str,
@@ -615,12 +621,12 @@ unsafe fn make_font(dpi: i32, height: i32, weight: i32, family: &str) -> HFONT {
     )
 }
 
-unsafe fn create_fonts(dpi:i32,body:u32,weight:u32,family:&str)->[HFONT;7]{
+unsafe fn create_fonts(dpi:i32,body:u32,weight:u32,family:&str)->[HFONT;8]{
     typography::clear();
     let n=body.clamp(15,18) as i32;
     let family=if family.trim().is_empty(){typography::USUAL}else{family};
     typography::family(family, weight);
-    [(n,400),((n-2).min(15),400),(n,400),(28,700),(13,400),(19,700),(25,700)]
+    [(n,400),((n-2).min(15),400),(n,400),(28,700),(13,400),(19,700),(25,700),(38,700)]
         .map(|(height,weight)|make_font(dpi,height,weight,family))
 }
 
@@ -1129,7 +1135,8 @@ unsafe fn position_search_edit(st: &UiState, side_x: i32, sidebar_w: i32, top: i
     let x = side_x + s(25, dpi);
     let _in = own::inside(&["侧栏", "侧边栏"]);
     let y = if own::hidden(SEARCH_BOX) { -s(100, dpi) } else { top + s(19, dpi) };
-    let w = (sidebar_w - s(72, dpi)).max(s(60, dpi));
+    let cross = if GetWindowTextLengthW(st.search_hwnd) > 0 { s(22, dpi) } else { 0 };
+    let w = (sidebar_w - s(72, dpi) - cross).max(s(60, dpi));
     let h = s(20, dpi);
     MoveWindow(st.search_hwnd, x, y, w, h, 1);
 }
@@ -1234,6 +1241,8 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     themes::prepare(st, &snap, dc, width, height);
     themes::ground(st, dc, g, rc(0, 0, width, height), &th.bg_canvas, 0);
 
+    let tinted = lay.cover_tint > 0;
+    let tone = tone::of(st, &snap);
     let sidebar_w = s(lay.sidebar_width as i32, dpi).clamp(s(186, dpi), s(310, dpi));
     let sidebar_right = lay.sidebar_position == "right";
     let transport_bottom = lay.transport_position == "bottom" || full;
@@ -1244,7 +1253,9 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     let side_h = height;
     let main_x = if sidebar_right || full { 0 } else { sidebar_w };
     let main_w = if full { width } else { (width - sidebar_w).max(320) };
-    let show_subbar = lay.show_audio_bar
+    // Without parts there is no room for it either, except to put some there.
+    let quick = |zone| lay.slots.get(zone).is_some_and(|parts: &Vec<String>| !parts.is_empty());
+    let show_subbar = (st.arrange.on || lay.show_audio_bar && (quick("quick-left") || quick("quick-right")))
         && matches!(
             st.page.as_str(),
             "home" | "shelf" | "search" | "library" | "charts" | "songlist"
@@ -1270,7 +1281,9 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     themes::ground(st, dc, g, rc(side_x, 0, sidebar_w, side_h), &th.bg_sidebar, 150);
     if !g.is_null() {
         let div_x = if sidebar_right { side_x } else { side_x + sidebar_w - 1 };
-        gp_round_rect(g, rc(div_x, 0, 1, side_h), 0.0, Some(hairline), None);
+        if !tinted {
+            gp_round_rect(g, rc(div_x, 0, 1, side_h), 0.0, Some(hairline), None);
+        }
     }
 
     let search_place = own::inside(&["侧栏", "侧边栏"]);
@@ -1287,6 +1300,15 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
             draw_apple_icon(g, (go_btn.left + s(15, dpi)) as f32, (go_btn.top + s(16, dpi)) as f32, s(12, dpi) as f32, AppleIcon::Search, argb(if over { &th.accent } else { &th.text_secondary }, 255));
         }
         st.hits.push(HitBox { rect: go_btn, action: HitAction::TriggerSearch });
+        if !st.search_hwnd.is_null() && GetWindowTextLengthW(st.search_hwnd) > 0 {
+            let cross = rc(go_btn.left - s(22, dpi), go_btn.top, s(24, dpi), s(32, dpi));
+            if own::drawn(&cross, "清空搜索框") && !g.is_null() {
+                let over = st.hover_pt.is_some_and(|(x, y)| pt_in(&cross, x, y));
+                draw_apple_icon(g, (cross.left + s(12, dpi)) as f32, (cross.top + s(16, dpi)) as f32, s(11, dpi) as f32, AppleIcon::Remove, argb(if over { &th.text_primary } else { &th.text_muted }, 255));
+            }
+            st.hits.push(HitBox { rect: cross, action: HitAction::ClearSearch });
+            st.hints.push((cross, "清空搜索框".into()));
+        }
     }
     drop(search_place);
 
@@ -1342,7 +1364,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         if !g.is_null() && item.on {
             gp_round_rect(g, ir, s(10, dpi) as f32, Some(sidebar_sel), None);
         }
-        item.icon.draw(dc, g, st.fonts[4], ir.left + s(16, dpi), ir.top + s(15, dpi), s(13, dpi), argb(&th.accent, if item.visible { 255 } else { 90 }));
+        item.icon.draw(dc, g, st.fonts[4], ir.left + s(16, dpi), ir.top + s(15, dpi), s(13, dpi), argb(if item.on { &th.accent } else { tone::ink(&snap) }, if item.visible { 255 } else { 90 }));
         draw_text(
             dc,
             if item.on { st.fonts[2] } else { st.fonts[0] },
@@ -1395,19 +1417,26 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         ny += s(21, dpi);
 
         let lists = snap.playlists.iter().enumerate().filter(|(_, l)| lists::beside(l) && !own::hidden(&l.name)).collect::<Vec<_>>();
-        let visible=((bottom_util_y-s(7,dpi)-ny)/s(29,dpi)).max(0) as usize;
+        // With their covers the lists need a little more room.
+        let pictured = lay.list_covers;
+        let tall = s(if pictured { 36 } else { 29 }, dpi);
+        let row = tall - s(2, dpi);
+        let visible=((bottom_util_y-s(7,dpi)-ny)/tall).max(0) as usize;
         st.list_offset=st.list_offset.min(lists.len().saturating_sub(visible));
         st.list_region=rc(side_x,ny,sidebar_w,bottom_util_y-ny);
         for (idx, pl) in lists.into_iter().skip(st.list_offset) {
-            if ny + s(28, dpi) > bottom_util_y - s(8, dpi) {
+            if ny + row > bottom_util_y - s(8, dpi) {
                 break;
             }
-            let ir = rc(side_x + s(10, dpi), ny, sidebar_w - s(20, dpi), s(27, dpi));
+            let ir = rc(side_x + s(10, dpi), ny, sidebar_w - s(20, dpi), row);
             let act = st.page == "library" && snap.active_playlist_id == pl.id;
             if !g.is_null() && act {
                 gp_round_rect(g, ir, s(9, dpi) as f32, Some(sidebar_sel), None);
             }
-            if !g.is_null() && pl.id == "native:favorites" {
+            if pictured {
+                let face = rc(ir.left + s(8, dpi), ir.top + (row - s(26, dpi)) / 2, s(26, dpi), s(26, dpi));
+                tone::face(&mut kit::Pane::new(dc, g, st, &snap, ir), face, pl, idx + 1, 6);
+            } else if !g.is_null() && pl.id == "native:favorites" {
                 draw_apple_icon(g, (ir.left + s(18, dpi)) as f32, (ir.top + s(13, dpi)) as f32, s(14, dpi) as f32, AppleIcon::HeartFull, argb(&th.accent, 255));
             } else if !g.is_null() {
                 draw_apple_art(
@@ -1422,18 +1451,18 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
             }
             let menu = pl.id.starts_with("native:");
             let right_pad = if menu { s(50, dpi) } else { s(34, dpi) };
-            draw_text(
-                dc,
-                st.fonts[0],
-                rc(ir.left + s(32, dpi), ir.top, ir.right - ir.left - s(32, dpi) - right_pad, s(27, dpi)),
-                &pl.name,
-                colorref(&th.text_secondary),
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-            );
+            let text_at = s(if pictured { 42 } else { 32 }, dpi);
+            let at = rc(ir.left + text_at, ir.top, ir.right - ir.left - text_at - right_pad, row);
+            let flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE;
+            if !lists::named_by_user(pl) {
+                draw_text(dc, st.fonts[0], at, &pl.name, colorref(&th.text_secondary), flags);
+            } else if own::drawn(&at, &pl.name) {
+                draw_plain(dc, st.fonts[0], at, &pl.name, colorref(&th.text_secondary), flags);
+            }
             draw_text(
                 dc,
                 st.fonts[4],
-                rc(ir.right - right_pad, ir.top, s(24, dpi), s(27, dpi)),
+                rc(ir.right - right_pad, ir.top, s(24, dpi), row),
                 &if pl.updating { "↻".to_string() } else { pl.count.to_string() },
                 colorref(&th.text_muted),
                 DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
@@ -1443,14 +1472,14 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
                 action: HitAction::OpenPlaylist(pl.id.clone()),
             });
             if menu {
-                let del_r = rc(ir.right - s(22, dpi), ir.top + s(3, dpi), s(18, dpi), s(20, dpi));
+                let del_r = rc(ir.right - s(22, dpi), ir.top + (row - s(20, dpi)) / 2, s(18, dpi), s(20, dpi));
                 draw_text(dc, st.fonts[4], del_r, "⋯", colorref(&th.text_muted), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 st.hits.push(HitBox {
                     rect: del_r,
                     action: HitAction::ListMenu(pl.id.clone()),
                 });
             }
-            ny += s(29, dpi);
+            ny += tall;
         }
     }
 
@@ -1483,7 +1512,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
             if item.on { st.fonts[2] } else { st.fonts[0] },
             rc(ir.left + s(34, dpi), ir.top, ir.right - ir.left - s(40, dpi) - badge_w, s(30, dpi)),
             &item.label,
-            colorref(if item.on { &th.accent } else { &th.text_primary }),
+            colorref(&th.text_primary),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
         draw_text(
@@ -1513,8 +1542,12 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     // Beside the sidebar either way, which keeps its full height.
     let (tb_x, tb_y, tb_w) = (main_x, if transport_bottom { height - transport_h } else { 0 }, main_w);
     st.transport = rc(tb_x, tb_y, tb_w, transport_h);
-    themes::ground(st, dc, g, st.transport, &th.bg_footer, 150);
-    if !g.is_null() {
+    let plain = tinted && st.backdrop.plain();
+    themes::ground(st, dc, g, st.transport, if plain { &th.bg_canvas } else { &th.bg_footer }, 150);
+    if let Some(tone) = tone.as_ref().filter(|_| !transport_bottom) {
+        tone::plate(st, dc, g, st.transport, &th.bg_canvas, tone);
+    }
+    if !g.is_null() && !(tinted && plain) {
         let border_y = if transport_bottom { tb_y } else { tb_y + transport_h - 1 };
         gp_round_rect(g, rc(tb_x, border_y, tb_w, 1), 0.0, Some(hairline), None);
     }
@@ -1534,6 +1567,9 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     if show_subbar {
         let aby = stage_y0;
         themes::ground(st, dc, g, rc(main_x, aby, main_w, subbar_h), &th.bg_canvas, 0);
+        if let Some(tone) = &tone {
+            tone::plate(st, dc, g, rc(main_x, aby, main_w, subbar_h), &th.bg_canvas, tone);
+        }
         let inner = rc(main_x + s(24, dpi), aby, main_w - s(48, dpi) - if transport_bottom { (beside - s(10, dpi)).max(0) } else { 0 }, subbar_h);
         parts::row(&mut kit::Pane::new(dc, g, st, &snap, inner), &snap, inner, &["quick-left", "quick-right"]);
     }
@@ -1560,6 +1596,12 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         st.places.0 = place;
     }
     st.still = !snap.options.animations;
+    if let Some(tone) = &tone {
+        // It begins right below the bars and goes away with the page.
+        let top = stage_top - lead;
+        let view = rc(main_x, top, main_w, stage_bottom_limit - top);
+        tone::fade(st, dc, g, rc(main_x, top - st.scroll_y, main_w, s(300, dpi)), view, &th.bg_canvas, tone);
+    }
 
     let place = own::on_page(&st.page.clone());
     let mut room = rc(cx, cy, cw, max_y - cy);
@@ -1654,7 +1696,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         hairline,
     );
     own::finish(&mut st.hits);
-    let light = st.page == "lyrics" && transport_bottom && !sidebar_right;
+    let light = st.page == "lyrics" && transport_bottom && !sidebar_right && stage::is_dark(&snap.layout);
     frame::draw(hwnd, g, if light { "#FFFFFF" } else { &th.text_primary }, dpi);
     if st.screen.place() {
         // The place of the picture was left out of this drawing.
@@ -2351,7 +2393,7 @@ unsafe fn render_popovers(
                 .iter()
                 .find(|p| p.manifest.group.id() == "layout" && p.active)
                 .map(|p| p.manifest.id.clone())
-                .unwrap_or_else(|| "layout.apple-music".into());
+                .unwrap_or_else(|| "layout.cover".into());
             st.hits.push(HitBox {
                 rect: edit_lay,
                 action: HitAction::EditAnyPlugin(active_lay_id),
@@ -2429,6 +2471,10 @@ unsafe fn save_window_bmp(hwnd: HWND, path: &Path) -> Result<(), String> {
 /// Spawn an external editor or shell dialog OUTSIDE any `STATE` RefCell borrow.
 fn run_post_action(hwnd: HWND, action: PostAction) {
     match action {
+        PostAction::TypeSearch => unsafe {
+            let edit = STATE.with(|c| c.try_borrow().ok()?.as_ref().map(|st| st.search_hwnd));
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(edit.unwrap_or(hwnd));
+        },
         PostAction::Own(what) => unsafe { own::run(hwnd, *what) },
         PostAction::RecordKey(scope, action) => unsafe { hotkeys::record(hwnd, scope, action) },
         PostAction::SleepTime => unsafe { settings::sleep_time(hwnd) },
@@ -2476,6 +2522,8 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
             // Not through `cmd`, which would run what follows an `&` in the address.
             if url.starts_with("https://") || url.starts_with("http://") {
                 let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &url]).spawn();
+            } else if url == instance::DEFAULTS {
+                let _ = std::process::Command::new("explorer.exe").arg(&url).spawn();
             }
         }
         PostAction::ImportLxOnline(url) => unsafe {
@@ -2601,7 +2649,7 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::PickLocalAudio => {
             let paths=unsafe{lists::files(hwnd, "导入本地音乐，可多选")};
             if !paths.is_empty(){
-                unsafe{tray::run(hwnd,KernelCommand::ImportLocalPaths{paths});}
+                unsafe{tray::run(hwnd,KernelCommand::ImportLocalPaths{paths,play:false});}
                 STATE.with(|cell|if let Some(st)=cell.borrow_mut().as_mut(){st.page="library".into();st.scroll_y=0;});
             }
         }
@@ -2767,6 +2815,9 @@ unsafe extern "system" fn url_edit_subclass_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if search::usual_key(hwnd, msg, wparam) {
+        return 0;
+    }
     if msg == WM_KEYDOWN {
         if wparam == VK_RETURN as usize {
             let parent = GetParent(hwnd);
@@ -2808,7 +2859,7 @@ unsafe extern "system" fn edit_subclass_proc(
         windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(parent);
         return 0;
     }
-    if msg == WM_KEYDOWN && search::key(GetParent(hwnd), wparam as u16) {
+    if search::usual_key(hwnd, msg, wparam) || msg == WM_KEYDOWN && search::key(GetParent(hwnd), wparam as u16) {
         return 0;
     }
     // A box of one line beeps at these.
@@ -2881,6 +2932,10 @@ unsafe extern "system" fn wndproc(
             }
             0
         }
+        WM_TIMER if wparam == instance::TIMER => {
+            instance::gathered(hwnd);
+            0
+        }
         WM_TIMER if wparam == search::TIMER => {
             search::suggest(hwnd);
             0
@@ -2906,7 +2961,8 @@ unsafe extern "system" fn wndproc(
             let snap = STATE.with(|cell| canvas::tick(hwnd, cell.try_borrow_mut().ok()?.as_mut()?));
             if let Some(snap) = snap {
                 system::follow(hwnd, &snap);
-                instance::follow(hwnd, snap.options.links && tray::enabled(&snap, instance::ID));
+                let reach = tray::enabled(&snap, instance::ID);
+                instance::follow(hwnd, snap.options.links && reach, snap.options.files && reach);
                 tray::look(hwnd);
             }
             video::settle(hwnd);
@@ -3318,6 +3374,10 @@ unsafe extern "system" fn wndproc(
                                     st.scroll_y = 0;
                                 }
                                 HitAction::ClearHistory=>{let _=st.kernel.lock().unwrap().execute(KernelCommand::ClearSearchHistory);}
+                                HitAction::ClearSearch => {
+                                    search::clear(st);
+                                    post = Some(PostAction::TypeSearch);
+                                }
                                 HitAction::TriggerSearch => {
                                     let query = get_search_text(st.search_hwnd);
                                     let trimmed = query.trim().to_string();
@@ -3716,6 +3776,8 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
         } else if let Some(q) = opts.initial_view.strip_prefix("search:") {
             initial_query = q.trim().to_string();
             ("search".to_string(), "theme".to_string())
+        } else if opts.initial_view.starts_with("settings:") {
+            ("settings".into(), "theme".to_string())
         } else if opts.initial_view == "popover:quality" {
             initial_popover = ActivePopover::Quality;
             ("home".to_string(), "theme".to_string())
@@ -3869,6 +3931,7 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
                 dpi,
                 list_region:RECT::default(),
                 split: Default::default(),
+                tone: Default::default(),
                 list_offset:0,
                 effect_filter: String::new(),
                 effect_typing: false,
@@ -3890,7 +3953,7 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
                 fonts,
                 search_hwnd,
                 url_hwnd,
-                settings_tab: "play",
+                settings_tab: lx_contract::settings::TABS.iter().find(|t| opts.initial_view.strip_prefix("settings:") == Some(t.0)).map_or("play", |t| t.0),
                 searching: false,
                 download_tab: "all",
                 jobs_small: false,
@@ -3948,6 +4011,8 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
             let res = save_window_bmp(hwnd, shot_path);
             DestroyWindow(hwnd);
             typography::clear();
+            // Letter outlines belong to GDI+: freed after its end they would bring the program down.
+            drop(STATE.with(|cell| cell.borrow_mut().take()));
             GdiplusShutdown(gp_token);
             return res;
         }
@@ -3970,7 +4035,7 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
         if opts.browser {
             tray::in_browser(hwnd);
         }
-        instance::open(hwnd, opts.open);
+        instance::start(hwnd, opts.open);
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -3980,6 +4045,8 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
 
         KillTimer(hwnd, 1);
         typography::clear();
+        // Letter outlines belong to GDI+: freed after its end they would bring the program down.
+        drop(STATE.with(|cell| cell.borrow_mut().take()));
         GdiplusShutdown(gp_token);
     }
     std::result::Result::Ok(())

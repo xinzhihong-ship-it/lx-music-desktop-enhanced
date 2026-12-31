@@ -8,6 +8,7 @@ use std::{rc::Rc, sync::Arc, time::Instant};
 const BEFORE: f64 = 2000.;
 const AFTER: f64 = 5600.;
 const PAUSE: f64 = 1800.;
+#[cfg(test)]
 const WHITE: [u8; 3] = [255; 3];
 
 /// How high the picture is above the desktop, for letters of this size.
@@ -62,6 +63,8 @@ pub struct Order<'a> {
     pub letters: f64,
     pub scale: f64,
     pub ink: [u8; 3],
+    /// What is written and marked in the band of notes.
+    pub mark: [u8; 3],
     pub accent: [u8; 3],
     pub level: f64,
     /// How dark the band is.
@@ -237,7 +240,7 @@ impl Board {
         let level = o.level;
         pen.bar([0., top, w, band], 14., [0; 3], o.ground * level);
         for i in 0..5 {
-            pen.bar([0., (top + head + field * i as f64 / 4.).round(), w, 1.], 0., WHITE, 0.07 * level);
+            pen.bar([0., (top + head + field * i as f64 / 4.).round(), w, 1.], 0., o.mark, 0.07 * level);
         }
         let mut free = f64::MIN;
         let noted = if o.note.is_empty() { f64::MAX } else { w - 12. - pen.width(Cut::Usual, &o.note.into()) * 12. };
@@ -251,7 +254,7 @@ impl Board {
             }
             // The place where a line begins, with the time until then.
             if x >= 0. {
-                pen.bar([x - 0.5, top + 6., 1., floor - top - 2.], 0., WHITE, if line.at > at { 0.5 } else { 0.16 } * level);
+                pen.bar([x - 0.5, top + 6., 1., floor - top - 2.], 0., o.mark, if line.at > at { 0.5 } else { 0.16 } * level);
             }
             // Not where the note stands, in the same row at the right.
             if line.at > at && x < noted - 56. {
@@ -260,7 +263,7 @@ impl Board {
                 let mut left = x + 6.;
                 for part in text.chars() {
                     let part: Rc<str> = part.to_string().into();
-                    pen.text(Cut::Heavy, 12., left, top + 13., &part, WHITE, 0.92 * level);
+                    pen.text(Cut::Heavy, 12., left, top + 13., &part, o.mark, 0.92 * level);
                     left += pen.width(Cut::Heavy, &part) * 12.;
                 }
             }
@@ -274,7 +277,7 @@ impl Board {
                     continue;
                 }
                 let part = unit((at - from) / len);
-                let (color, alpha) = if part >= 1. { (o.accent, 0.34) } else { (WHITE, 0.62) };
+                let (color, alpha) = if part >= 1. { (o.accent, 0.34) } else { (o.mark, 0.62) };
                 pen.bar([x, y, wide, bold], bold / 2., color, alpha * seen * level);
                 if part > 0. && part < 1. {
                     pen.within([x, y, start - x, bold], |pen| pen.bar([x, y, wide, bold], bold / 2., o.accent, seen * level));
@@ -294,7 +297,7 @@ impl Board {
                     continue;
                 }
                 let sung = at >= q.at && at < q.at + q.len;
-                let (color, alpha) = if sung { (o.accent, 1.) } else { (WHITE, if at >= q.at { 0.35 } else { 0.72 }) };
+                let (color, alpha) = if sung { (o.accent, 1.) } else { (o.mark, if at >= q.at { 0.35 } else { 0.72 }) };
                 pen.text(if sung { Cut::Heavy } else { Cut::Usual }, size, x, h - foot / 2. - 1., &q.bare, color, alpha * level);
                 free = x + wide * size + 3.;
             }
@@ -308,11 +311,11 @@ impl Board {
         }
         pen.bar([start - 1., top, 2., floor - top + 4.], 0., o.accent, level);
         if let Some(v) = o.voice.last().filter(|v| at - v.0 < 200.) {
-            pen.dot(start, height(v.1) + thick / 2., 6., WHITE, level);
+            pen.dot(start, height(v.1) + thick / 2., 6., o.mark, level);
         }
         if !o.note.is_empty() {
             let text: Rc<str> = o.note.into();
-            pen.text(Cut::Usual, 12., noted, top + 13., &text, WHITE, 0.8 * level);
+            pen.text(Cut::Usual, 12., noted, top + 13., &text, o.mark, 0.8 * level);
         }
     }
 }
@@ -331,7 +334,7 @@ mod tests {
     }
     #[test]
     fn the_words_have_more_room_than_before() {
-        let order = |size, letters, words, tall| Order { size, at: 0., still: true, letters, scale: 1., ink: WHITE, accent: WHITE, level: 1., ground: 0.2, voice: &[], note: "", title: "", say: &|t| t.into(), words, tall };
+        let order = |size, letters, words, tall| Order { size, at: 0., still: true, letters, scale: 1., ink: WHITE, mark: WHITE, accent: WHITE, level: 1., ground: 0.2, voice: &[], note: "", title: "", say: &|t| t.into(), words, tall };
         let (size, foot, field) = below(&order((1069., 700.), 0., 1., 1.));
         assert!(size > 21. && HEAD + field + REST + foot < 185., "{size} {foot} {field}");
         for (size, letters) in [((380., 420.), 0.), ((900., 288.), 32.), ((2400., 640.), 96.)] {

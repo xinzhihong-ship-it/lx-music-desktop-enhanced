@@ -191,11 +191,16 @@
     "font_size": 16,
     "font_weight": 400,
     "density": "apple",
+    "cover_tint": 60,
+    "icons": "quiet",
+    "list_header": "cover",
+    "list_covers": true,
+    "row_parts": ["album", "like", "quality", "time"],
     "slots": {
       "left": ["now"],
       "center": ["controls"],
       "right": ["queue", "layout"],
-      "home": ["charts", "recent", "songs"],
+      "home": ["charts", "lists", "recent", "songs"],
       "hidden": ["mcp", "speed"]
     },
     "free": { "volume": [0.98, 0.8] }
@@ -217,6 +222,18 @@
 
 `lists_shift` 写侧边栏里「我的歌单」离平常位置多远，单位是像素：大于 0 往下，小于 0 往上（上面的菜单放不下时可以滚动），0 是平常的位置。
 
+下面几项决定封面和颜色，在「设置 › 外观 › 界面样式」里也能改。不写就和以前的外观一样：
+
+| 字段 | 写法 |
+| --- | --- |
+| `cover_tint` | 主页和歌单顶部带上封面的颜色，0 不带，最浓 100，官方布局用 60。车机上不显示 |
+| `icons` | 图标颜色：留空跟随主题色，`quiet` 是灰色，也可以写 `#RRGGBB`。侧边栏里正在看的一项总用主题色 |
+| `list_header` | 歌单顶部：`plain` 一行标题，`cover` 大封面 |
+| `list_covers` | 侧边栏里的歌单显示封面，`true` 或 `false` |
+| `lyric_back` | 歌词页的背景：留空跟随封面，写 `#RRGGBB` 时所有歌都用这个颜色，写什么就是什么 |
+| `lyric_ink` | 歌词页的文字颜色：留空自动（深色背景用白字，浅色背景用黑字），或者写 `#RRGGBB`。其他句和译文按同一个颜色变淡 |
+| `row_parts` | 歌曲行除了歌名和歌手还显示什么：`album` 专辑、`like` 喜欢标记、`quality` 音质、`time` 时长 |
+
 `free` 写悬浮在窗口里的部件，两个数字是从左到右、从上到下的位置，0 到 1。没有写到的部件留在平常的位置。
 
 | 部件 | 名称 |
@@ -224,7 +241,7 @@
 | `controls` `mode` `speed` `now` | 播放控制、播放模式、播放速度、正在播放 |
 | `quality` `lyrics` `volume` `queue` `layout` | 音质、桌面歌词、音量、播放列表、布局 |
 | `sound` `sleep` `output` `mcp` | 音效、定时停止、播放位置、MCP |
-| `recent` `charts` `songs` | 主页的最近播放、排行榜、歌曲，只能放在主页或收起来 |
+| `charts` `lists` `recent` `songs` | 主页的排行榜、我的歌单、最近播放、歌曲，只能放在主页或收起来。没有写到 `lists` 时它收着 |
 
 侧边栏的菜单写在 `sidebar_items` 里，每一项有 `id`、`label` 和 `visible`。
 
@@ -525,7 +542,7 @@ lx.page({ id: 'watch', name: '看视频', show: async ({ series }) => {
 lx.change('平台音乐', { hide: true })
 lx.change('下载管理', { name: '下载', before: '主页' })
 lx.change('设置 › 播放 › 优先音质', { name: '默认音质', note: '自己写的说明' })
-lx.change('设置 › 外观 › 歌词页字号', { choice: [[80, '小'], [100, '中'], [140, '大']] })
+lx.change('设置 › 歌词 › 歌词页字号', { choice: [[80, '小'], [100, '中'], [140, '大']] })
 lx.change('歌曲菜单 › 不喜欢，以后跳过', { hide: true })
 lx.change('command:next-track', { do: () => lx.notice('换成别的作用') })
 lx.style('.lcd-title { letter-spacing: 1px }')
