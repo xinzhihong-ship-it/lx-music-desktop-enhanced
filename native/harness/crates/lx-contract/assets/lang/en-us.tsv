@@ -3741,7 +3741,10 @@ Apple Music 顶部播控布局	Playback bar at the top
 歌词页的颜色只能留空或写成 #RRGGBB	Colours of the lyrics page can only be empty or #RRGGBB
 用 LX Music 打开歌曲文件	Open song files with LX Music
 在资源管理器里双击歌曲就能播放，右键的「打开方式」里也有	Double-click a song in File Explorer to play it. Also listed under Open with
-在访达里双击歌曲就能播放，关掉后还给原来的程序。右键的「打开方式」里一直都有	Double-click a song in the Finder to play it. Turning this off gives songs back to the previous app. LX Music is always listed under Open With
+在访达里双击歌曲就能播放。macOS 会每种格式问一次。右键的「打开方式」里一直都有	Double-click a song in the Finder to play it. macOS asks once for each format. LX Music is always listed under Open With
+设为默认…	Set as default…
+请在系统弹出的窗口里选择 LX Music	Choose LX Music in the windows macOS shows
+已经是默认播放器	Already the default player
 默认播放器	Default player
 打开系统设置	Open system settings
 Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲选成 LX Music	Windows lets only you choose default apps: pick LX Music for songs on the page that opens

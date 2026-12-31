@@ -61,7 +61,7 @@ pub struct OptionsDto {
     pub menu_lyric: bool,
     /// `lxmusic://` links open this program.
     pub links: bool,
-    /// Windows and macOS: songs in the file manager open this program.
+    /// Windows: songs in the file manager open this program. macOS asks the user, see `open_songs`.
     pub files: bool,
     /// Requests to platforms go through `proxy`, an HTTP proxy such as `127.0.0.1:7890`.
     pub proxy_on: bool,

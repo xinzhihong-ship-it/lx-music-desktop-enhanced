@@ -199,7 +199,7 @@ static MARKET: [Field; 5] = [
 static UPDATE: [Field; 1] = [field("update", One(&["auto", "tell", "off"]), O, "有新版本时：auto 自动下载，退出时装好；tell 先问用户；off 不检查")];
 static LINKS: [Field; 2] = [
     field("links", Switch, O, "用这个播放器打开 lxmusic:// 链接"),
-    field("files", Switch, O, "双击歌曲文件时用这个播放器打开（Windows、macOS）"),
+    field("files", Switch, O, "双击歌曲文件时用这个播放器打开（Windows）"),
 ];
 static CAR: [Field; 3] = [
     field("car", One(&["auto", "on", "off"]), O, "开车时用的大字界面。auto 由系统判断是不是车机"),
