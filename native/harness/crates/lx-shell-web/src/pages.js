@@ -1545,10 +1545,11 @@ function drawTone() {
   if (key && known === undefined) {
     if (tones.size > 200) tones.clear()
     tones.set(key, 0)
-    fetch('/api/tone?' + key).then(r => r.json()).catch(() => null).then(pair => {
+    let failed = false
+    fetch('/api/tone?' + key).then(r => r.json()).catch(() => { failed = true; return null }).then(pair => {
       tones.set(key, pair)
       // A file without a picture will not get one while we wait.
-      if (!pair && file && key.startsWith('cover=')) return drawTone()
+      if (!pair && !failed && file && key.startsWith('cover=')) return drawTone()
       if (!pair) setTimeout(() => { tones.delete(key); if (!drawTone.again) { drawTone.again = true; drawTone() } }, drawTone.again ? 15000 : 3000)
       else drawTone.again = false
       drawTone()
