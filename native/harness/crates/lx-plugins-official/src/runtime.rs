@@ -2052,9 +2052,6 @@ impl CapabilityRuntime for OfficialRuntime {
             self.status_message = Some(news);
         }
         lx_runtime::film::output(if self.active_device == DEFAULT_OUTPUT { "" } else { &self.active_device });
-        if let Some(news) = lx_runtime::film::trouble() {
-            self.status_message = Some(news);
-        }
         if let Some(wanted) = self.video.poll(gate, self.current_song.as_ref()) {
             let _ = self.player_tx.send(PlayerCmd::Video(wanted));
         }
@@ -2101,6 +2098,10 @@ impl CapabilityRuntime for OfficialRuntime {
             Some(own) => own,
         });
         if let Some(news)=self.mpv.poll(gate){self.status_message=Some(news);}
+        // It is told only once: after the notices above, or one of them hides it for good.
+        if let Some(news) = lx_runtime::film::trouble() {
+            self.status_message = Some(news);
+        }
         let missing=engine=="audio.mpv-adapter" && !lx_runtime::mpv::installed();
         let config=(engine,folia,missing);
         if self.engine_config.as_ref()!=Some(&config) {
@@ -2397,10 +2398,7 @@ impl CapabilityRuntime for OfficialRuntime {
         let playback_modes = MODES.iter().map(|(_, label)| (*label).into()).chain(lx_runtime::bus::modes().into_iter().map(|m| m.name)).collect();
         let (downloads, downloads_dir) = self.downloads_snapshot(gate);
         let position = self.position_now();
-        let sleep_timer_rem_sec = self.sleep_deadline.and_then(|dl| {
-            dl.checked_duration_since(Instant::now())
-                .map(|d| d.as_secs() as u32)
-        });
+        let sleep_timer_rem_sec = sleep_left(self.sleep_deadline, self.last_one, Instant::now());
 
         let fetching = mpv::now();
         RuntimeProjection {
@@ -3879,9 +3877,27 @@ fn songs_of_a_folder_come_by_name() {
     names.sort_by_key(|n| in_order(n));
     assert_eq!(names, ["01 - c.mp3", "2 - z.mp3", "10 - a.mp3", "B1.mp3", "b2.mp3", "b10.mp3", "第一首.mp3", "第二首.mp3"]);
 }
+/// What the sleep timer has left, in seconds. 0: the time is up, and the music stops after this song.
+fn sleep_left(deadline: Option<Instant>, last_one: bool, now: Instant) -> Option<u32> {
+    if last_one {
+        return Some(0);
+    }
+    deadline.map(|end| (end.saturating_duration_since(now).as_secs() as u32).max(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Until the last song is over there must be something to turn off (it could not be, in the browser).
+    #[test]
+    fn sleep_timer_shows_until_the_last_song_ends() {
+        let now = Instant::now();
+        assert_eq!(sleep_left(None, false, now), None);
+        assert_eq!(sleep_left(Some(now + Duration::from_secs(90)), false, now), Some(90));
+        assert_eq!(sleep_left(Some(now), false, now), Some(1));
+        assert_eq!(sleep_left(None, true, now), Some(0));
+    }
 
     #[test]
     fn only_latest_catalog_request_can_publish() {

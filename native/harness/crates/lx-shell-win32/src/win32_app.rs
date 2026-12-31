@@ -1986,7 +1986,7 @@ unsafe fn render_popovers(
             let mut items: Vec<(String, bool, HitAction)> = opts
                 .iter()
                 .map(|&(m, lbl)| {
-                    let act = (m == 0 && cur_mins == 0)
+                    let act = (m == 0 && snap.playback.sleep_timer_rem_sec.is_none())
                         || (m > 0 && cur_mins > 0 && cur_mins.abs_diff(m) <= 5);
                     (lbl.to_string(), act, HitAction::SetSleepTimerMinutes(m))
                 })

@@ -704,6 +704,7 @@ pub struct PlaybackSnapshot {
     /// The list that plays: its identifier, how many songs, and the place of the playing one.
     #[serde(default)]
     pub list: PlayingListDto,
+    /// 0: the time is up, and the music stops after this song.
     #[serde(default)]
     pub sleep_timer_rem_sec: Option<u32>,
     #[serde(default)]
