@@ -3719,7 +3719,7 @@ position、before 和 after 要填一个，也只能填一个	Give exactly one o
 封面（默认）	Covers (default)
 Apple Music 顶部播控布局	Playback bar at the top
 主页和歌单带上封面的颜色，歌单顶部是大封面，侧边栏显示歌单封面，图标用灰色。每一项都能改。	The home page and playlists take the colour of a cover, playlists begin with a large one, the sidebar shows covers and icons are grey. Everything can be changed.
-界面换成了新外观。想换回去，在「设置 › 外观 › 布局」里选	The player has a new look. To go back, choose another layout in Settings › Appearance
+界面换成了新外观。想换回去，在「设置 › 外观 › 界面样式 › 布局」里选	The player has a new look. To go back, choose another layout in Settings › Appearance › Look
 歌词页	Lyrics page
 跟随封面	From the cover
 统一颜色	One colour
@@ -3736,3 +3736,6 @@ Apple Music 顶部播控布局	Playback bar at the top
 更新与插件	Updates and plugins
 开放 API	Open API
 正在唱的一句跟在图标右边。图标在「常规」里打开	The line being sung, to the right of the icon. Turn on the icon under General
+歌单顶部只能是 plain 或 cover	The top of a playlist can only be plain or cover
+图标颜色只能留空、写 quiet 或写成 #RRGGBB	The icon colour can only be empty, quiet or #RRGGBB
+歌词页的颜色只能留空或写成 #RRGGBB	Colours of the lyrics page can only be empty or #RRGGBB

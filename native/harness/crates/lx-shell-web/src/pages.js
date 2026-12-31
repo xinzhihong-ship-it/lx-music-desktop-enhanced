@@ -864,11 +864,13 @@ function findBacking() {
 const rgbOf = c => c.match(/[0-9a-f]{2}/gi).map(v => parseInt(v, 16)), brightness = ([r, g, b]) => r * 0.3 + g * 0.59 + b * 0.11
 /** How much light a colour gives, 0 to 1, as the eye sees it (WCAG). */
 const glow = c => rgbOf(c).reduce((n, v, i) => n + [0.2126, 0.7152, 0.0722][i] * (v < 11 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4), 0)
+/** Whether nearly black stands out more on this colour than white. */
+const isLight = c => (glow(c) + 0.05) ** 2 > 1.05 * (glow('#1B1B1F') + 0.05)
 /** The colour of the words on the lyrics page: the chosen one, or the one that can be read there, as `ink_on` does it. */
-const lyricInk = l => l.lyric_ink || (l.lyric_back && glow(l.lyric_back) >= 0.203 ? '#1B1B1F' : '#FFFFFF')
+const lyricInk = l => l.lyric_ink || (l.lyric_back && isLight(l.lyric_back) ? '#1B1B1F' : '#FFFFFF')
 const lightAccent = () => {
   const [r, g, b] = rgbOf(snap.theme.accent), own = snap.layout.lyric_back, level = 170 / Math.max(12, brightness([r, g, b]))
-  if (own && glow(own) >= 0.203) return `rgb(${[r, g, b].map(v => Math.round(v * 90 / Math.max(90, brightness([r, g, b]))))})`
+  if (own && isLight(own)) return `rgb(${[r, g, b].map(v => Math.round(v * 90 / Math.max(90, brightness([r, g, b]))))})`
   return `rgb(${[r, g, b].map(v => Math.round(Math.min(255, v * level) * 0.75 + 64))})`
 }
 // The stage draws as often as something on it moves.

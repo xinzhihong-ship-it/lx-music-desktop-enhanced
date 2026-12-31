@@ -228,8 +228,8 @@ pub(super) unsafe fn shelf(mut p: kit::Pane, snap: &KernelSnapshot) {
         let face = rc(r.left + p.px(10), r.top + p.px(10), p.px(50), p.px(50));
         tone::face(&mut p, face, l, i, 12);
         let (left, w) = (face.right + p.px(12), r.right - face.right - p.px(22));
-        let name = if l.id == "native:favorites" { "我喜欢的歌曲" } else { &l.name };
-        p.text(SMALL, rc(left, r.top + p.px(14), w, p.px(22)), name, &th.text_primary, LEFT);
+        let at = rc(left, r.top + p.px(14), w, p.px(22));
+        name(&mut p, at, l);
         p.text(CAPTION, rc(left, r.top + p.px(36), w, p.px(18)), &format!("{} 首", l.count), &th.text_muted, LEFT);
         p.hit(r, HitAction::OpenPlaylist(l.id.clone()));
         if l.count > 0 {
@@ -359,11 +359,29 @@ unsafe fn with_cover(p: kit::Pane, snap: &KernelSnapshot) {
             x += w + p.px(10);
         }
         let filter = if snap.playlist_filter.is_empty() { "筛选".to_string() } else { format!("筛选：{}", snap.playlist_filter) };
-        let w = p.chip_width(&filter).min(p.px(200));
-        if p.area.right - w > x {
-            p.button(rc(p.area.right - w, line + p.px(10), w, p.px(28)), &filter, if snap.playlist_filter.is_empty() { Tone::Plain } else { Tone::Soft }, Some(HitAction::FilterList));
-        }
+        // Where little room is left the words of the filter are cut, but it can always be changed.
+        let least = p.chip_width("筛选");
+        let w = p.chip_width(&filter).min(p.px(200)).min((p.area.right - x).max(least));
+        let tone = if snap.playlist_filter.is_empty() { Tone::Plain } else { Tone::Soft };
+        p.button(rc(p.area.right - w, line + p.px(10), w, p.px(28)), &filter, tone, Some(HitAction::FilterList));
     });
+}
+
+/// Whether the name comes from the user or a platform. Those are the same in every language.
+pub(super) fn named_by_user(l: &lx_contract::PlaylistSummary) -> bool {
+    l.id.starts_with("native:user-") || !l.id.starts_with("native:")
+}
+/// The name of a list. What the user has called one is not translated.
+pub(super) unsafe fn name(p: &mut kit::Pane, r: RECT, l: &lx_contract::PlaylistSummary) {
+    use kit::*;
+    let ink = &p.th.text_primary;
+    if l.id == "native:favorites" {
+        p.text(SMALL, r, "我喜欢的歌曲", ink, LEFT);
+    } else if !named_by_user(l) {
+        p.text(SMALL, r, &l.name, ink, LEFT);
+    } else if own::drawn(&r, &l.name) {
+        p.plain(SMALL, r, &l.name, ink, LEFT);
+    }
 }
 
 /// The songs of a list, of a search in the platforms' lists or of a folder.

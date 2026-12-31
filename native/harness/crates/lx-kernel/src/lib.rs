@@ -236,8 +236,9 @@ impl Kernel {
     }
     /// Gives an older player the look with covers. Its own layout stays as it is, and can be chosen again.
     fn dress(&mut self) {
-        self.old_look = false;
-        if self.active_layout_id() == COVERS || !self.records.contains_key(COVERS) {
+        let before = self.active_layout_id();
+        if before == COVERS || !self.records.contains_key(COVERS) {
+            self.old_look = false;
             return self.write_choices();
         }
         let look = self.active_layout().with_covers();
@@ -245,13 +246,17 @@ impl Kernel {
         let same = |a: &LayoutTokens, b: &LayoutTokens| serde_json::to_value(a).ok() == serde_json::to_value(b).ok();
         if !same(&look, &self.active_layout()) {
             if let Err(e) = self.write_layout(&look) {
+                // Nothing the user has set may be lost: the old look stays, and the next start tries it again.
                 self.log(format!("布局未能保存：{e}"));
+                self.activate_plugin(&before);
+                return self.write_choices();
             }
         }
+        self.old_look = false;
         self.write_choices();
         // For a while: the window may only be opened later.
         let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        self.kernel_notice = Some(("界面换成了新外观。想换回去，在「设置 › 外观 › 布局」里选".into(), until));
+        self.kernel_notice = Some(("界面换成了新外观。想换回去，在「设置 › 外观 › 界面样式 › 布局」里选".into(), until));
     }
 
     fn save_choices(&mut self) {

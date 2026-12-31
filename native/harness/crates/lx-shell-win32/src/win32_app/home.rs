@@ -41,8 +41,8 @@ unsafe fn list_tile(p: &mut Pane, r: RECT, l: &lx_contract::PlaylistSummary, see
     let face = rc(r.left, r.top, side, side);
     tone::face(p, face, l, seed, 12);
     let (left, w) = (face.right + p.px(12), r.right - face.right - p.px(if over { 62 } else { 22 }));
-    let name = if l.id == "native:favorites" { "我喜欢的歌曲" } else { &l.name };
-    p.text(SMALL, rc(left, r.top + p.px(12), w, p.px(21)), name, &th.text_primary, LEFT);
+    let at = rc(left, r.top + p.px(12), w, p.px(21));
+    lists::name(p, at, l);
     p.text(CAPTION, rc(left, r.top + p.px(33), w, p.px(18)), &format!("{} 首", l.count), &th.text_muted, LEFT);
     p.hit(r, HitAction::OpenPlaylist(l.id.clone()));
     p.play_over(r, (r.right, r.bottom - p.px(4)), KernelCommand::Lists { action: ListsAction::Play { list_id: l.id.clone(), track_id: String::new() } });

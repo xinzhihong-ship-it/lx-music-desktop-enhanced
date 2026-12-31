@@ -39,7 +39,7 @@ try {
       const tabs = [...new DOMParser().parseFromString(PAGES.settings(snap), 'text/html').querySelectorAll('.plaza-bar .seg button')].map(b => [b.getAttribute('onclick').match(/'(\\w+)'/)[1], b.textContent])
       for (const [id, title] of tabs) {
         const page = new DOMParser().parseFromString(SETTINGS[id](snap), 'text/html')
-        out.push([id, title, [...page.querySelectorAll('.s-head')].map(h => (h.querySelector('span') || h).textContent), [...page.querySelectorAll('[data-send]')].map(e => e.dataset.send + ' ' + e.dataset.path), page.querySelectorAll('.s-row').length])
+        out.push([id, title, [...page.querySelectorAll('.s-head')].map(h => (h.querySelector('span') || h).textContent), [...page.querySelectorAll('.s-row')].flatMap(r => [...new Set([...r.querySelectorAll('[data-send]')].map(e => e.dataset.send + ' ' + e.dataset.path))]), page.querySelectorAll('.s-row').length])
       }
       snap = real; return out`)
     const order = table.map(t => t[0]).filter(t => shown.some(s => s[0] === t))
@@ -52,7 +52,7 @@ try {
       for (const g of groups) { const at = all.indexOf(g, from); assert.ok(at >= 0, `${name} › ${title}: 「${g}」 is not in the map, or out of order`); from = at + 1 }
     }
     const seen = new Map()
-    for (const [id, title, , sends] of shown) for (const s of new Set(sends)) { assert.ok(!seen.has(s), `${name}: ${s} is under ${seen.get(s)} and ${title}`); seen.set(s, title) }
+    for (const [id, title, , sends] of shown) for (const s of sends) { assert.ok(!seen.has(s), `${name}: ${s} is under ${seen.get(s)} and ${title}`); seen.set(s, title) }
     console.log(name, shown.map(s => `${s[1]} ${s[4]}`).join(' · '))
   }
   console.log('settings ok')

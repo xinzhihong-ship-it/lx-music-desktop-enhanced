@@ -70,6 +70,15 @@ impl LayoutTokens {
     }
     /// Whatever a file says, every part is in exactly one place afterwards, and new ones where they usually are.
     pub fn settle(&mut self) {
+        // Files are written by hand too. What is no colour there gives the usual one.
+        for color in [&mut self.lyric_back, &mut self.lyric_ink] {
+            if !crate::appearance::is_hex(color) {
+                color.clear();
+            }
+        }
+        if self.icons != "quiet" && !crate::appearance::is_hex(&self.icons) {
+            self.icons.clear();
+        }
         self.free.retain(|part, _| fits(part, "free"));
         for at in self.free.values_mut() {
             *at = at.map(|v| if v.is_finite() { v.clamp(0., 1.) } else { 0.5 });

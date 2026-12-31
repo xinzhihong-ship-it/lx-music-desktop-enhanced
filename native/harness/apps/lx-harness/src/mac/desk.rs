@@ -567,6 +567,7 @@ impl Desk {
                 letters: self.set.size as f64,
                 scale: 1.,
                 ink: rgb(&self.set.color),
+                mark: [255; 3],
                 accent: rgb(if self.set.played.is_empty() { &self.accent } else { &self.set.played }),
                 level,
                 // Half of a colour that is to be cut out would stay in the recording.

@@ -412,8 +412,11 @@ fn handle_client(
         ("GET", "/api/tone") => {
             let cover = extract_query_param(query, "cover").unwrap_or_default();
             let found = if cover.is_empty() {
-                let art = kernel.lock().unwrap().snapshot(platform_label).artwork;
-                art.map(|a| lx_contract::tones(&a))
+                // The song may have changed since the page asked.
+                let song = extract_query_param(query, "song").unwrap_or_default();
+                let snap = kernel.lock().unwrap().snapshot(platform_label);
+                let same = song.is_empty() || snap.playback.current_track.as_ref().is_some_and(|t| t.id == song);
+                snap.artwork.filter(|_| same).map(|a| lx_contract::tones(&a))
             } else {
                 let ask = kernel.lock().unwrap().tones();
                 ask.and_then(|ask| ask(&cover))

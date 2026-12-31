@@ -78,6 +78,30 @@ try {
     assert.deepEqual([back.sidebar_width, back.cover_tint, back.slots.side, back.slots.hidden], [280, 0, ['sleep'], ['lists']])
   }))
 
+  // Where the new layout cannot be saved the old look stays, with all that was set, and the next start tries again.
+  await player({ 'active-plugins.json': { preset: 'preset.apple-light', changes: {} }, 'overrides/layout-apple-music.plugin.json': own }, async start => {
+    const taken = plugins => join(plugins, 'overrides', 'layout-cover.plugin.json')
+    let at
+    await start(async ({ plugins, state }) => { at = plugins; await state() })
+    await rm(taken(at)); await mkdir(taken(at))
+    await writeFile(join(at, 'active-plugins.json'), JSON.stringify({ preset: 'preset.apple-light', changes: {} }))
+    await start(async ({ state }) => {
+      const s = await state()
+      assert.deepEqual([used(s), s.layout.sidebar_width, s.layout.cover_tint, /新外观/.test(s.status_message || ''), (await choices(at)).look], ['layout.apple-music', 280, 0, false, 0])
+    })
+    await rm(taken(at), { recursive: true })
+    await start(async ({ state }) => {
+      const s = await state()
+      assert.deepEqual([used(s), s.layout.sidebar_width, s.layout.cover_tint, (await choices(at)).look], ['layout.cover', 280, 60, 1])
+    })
+  })
+
+  // A file written by hand may hold no colour at all.
+  await player({ 'active-plugins.json': { preset: 'preset.apple-light', look: 1, changes: { 'layout.apple-music': true } }, 'overrides/layout-apple-music.plugin.json': { ...own, config: { ...own.config, lyric_back: 'white', lyric_ink: '#12', icons: 'red' } } }, start => start(async ({ state }) => {
+    const l = (await state()).layout
+    assert.deepEqual([l.lyric_back, l.lyric_ink, l.icons, l.sidebar_width], ['', '', '', 280])
+  }))
+
   // So does another layout that was in use.
   await player({ 'active-plugins.json': { preset: 'preset.official-original', changes: { 'layout.zen-compact': true } } }, start => start(async ({ state }) => {
     const s = await state()

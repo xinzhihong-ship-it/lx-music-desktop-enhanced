@@ -1439,14 +1439,13 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
             let menu = pl.id.starts_with("native:");
             let right_pad = if menu { s(50, dpi) } else { s(34, dpi) };
             let text_at = s(if pictured { 42 } else { 32 }, dpi);
-            draw_text(
-                dc,
-                st.fonts[0],
-                rc(ir.left + text_at, ir.top, ir.right - ir.left - text_at - right_pad, row),
-                &pl.name,
-                colorref(&th.text_secondary),
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-            );
+            let at = rc(ir.left + text_at, ir.top, ir.right - ir.left - text_at - right_pad, row);
+            let flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE;
+            if !lists::named_by_user(pl) {
+                draw_text(dc, st.fonts[0], at, &pl.name, colorref(&th.text_secondary), flags);
+            } else if own::drawn(&at, &pl.name) {
+                draw_plain(dc, st.fonts[0], at, &pl.name, colorref(&th.text_secondary), flags);
+            }
             draw_text(
                 dc,
                 st.fonts[4],

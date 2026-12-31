@@ -312,7 +312,7 @@
   .t-time { text-align: right; font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .track-row:hover .t-tools, .track-row:focus-within .t-tools { opacity: 1; pointer-events: auto; }
   .track-row:hover .t-state, .track-row:focus-within .t-state { visibility: hidden; }
-  .t-state .liked { color: var(--icon, var(--accent)); display: flex; } .no-album .t-alb { display: none; } @media (min-width: 761px) { .no-album .track-row { grid-template-columns: 44px minmax(0, 1fr) 0 150px 44px; } }
+  .t-state .liked { color: var(--icon, var(--accent)); display: flex; } .no-album .t-alb { display: none; } @media (min-width: 1101px), (min-width: 761px) and (hover: hover) { .no-album .track-row { grid-template-columns: 44px minmax(0, 1fr) 0 150px 44px; } .no-album .t-time { grid-row: 1; grid-column: 5; } }
   .t-tools .icon-mini { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; font-size: 11px; }
   .t-tools .icon-mini:hover { background: var(--fill-more); }
   @media (hover: none) { .t-tools { opacity: 1; pointer-events: auto; } .t-state { visibility: hidden; } }
@@ -458,6 +458,7 @@
   .talk-face { width: 34px; height: 34px; border-radius: 50%; }
   .talk-head { display: flex; gap: 10px; font-size: 12.5px; color: rgba(var(--on),.55); }
   .talk-head b { font-weight: var(--w500, 500); color: rgba(var(--on),.75); }
+  .lyr-plain .talk-head { color: rgba(var(--on),.8); } .lyr-plain .talk-head b { color: rgba(var(--on),.9); } .lyr-plain .talk-tabs button:not(.on) { color: rgba(var(--on),.72); }
   .talk-head i { flex: 1; text-align: right; font-style: normal; }
   .lyr-none .btn, .find .btn { border: 0; border-radius: 99px; background: rgba(var(--on),.13); color: rgb(var(--on)); } .lyr-none .btn { margin-top: 14px; } .find .btn.on { background: rgba(var(--on),.3); color: rgb(var(--on)); }
   .lyr:not(.film-on) .lyr-song .lyr-key { margin-right: max(0px, calc(100% - 420px)); }

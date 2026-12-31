@@ -1947,7 +1947,7 @@ fn tones(source: &str) -> Option<[String; 2]> {
     if let Some(found) = known().iter().find(|k| k.0 == source) {
         return Some(found.1.clone());
     }
-    let image = lx_runtime::media::small_picture(source, 48)?;
+    let image = lx_runtime::media::outside_picture(source, 48)?;
     let (width, height) = image.dimensions();
     let mut bgra = image.into_raw();
     bgra.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));

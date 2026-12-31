@@ -135,7 +135,14 @@ pub fn tones(art: &crate::Artwork) -> [String; 2] {
         hex((v[0], v[1], v[2]))
     };
     let part = ((214. - bright) / (255. - bright).max(1.)).clamp(0., 1.);
-    [one(&|v| v * 88. / bright.max(88.)), one(&|v| v + (255. - v) * part)]
+    // Green and yellow are brighter than they are counted here, so the weaker words are tried on it.
+    let calm = |base: &str, tone: String, end: &str, words: &str, least: f32| {
+        (0..20).map(|i| mix(&tone, end, i as f32 * 0.05)).find(|t| contrast(&mix(base, t, 0.6), words) >= least).unwrap_or_else(|| end.into())
+    };
+    [
+        calm("#1C1C1E", one(&|v| v * 88. / bright.max(88.)), "#000000", "#BEBEC6", 4.5),
+        calm("#FFFFFF", one(&|v| v + (255. - v) * part), "#FFFFFF", "#6E6E73", 3.5),
+    ]
 }
 const COLORS: [&str; 12] = [
     "bg_canvas", "bg_sidebar", "bg_surface", "bg_surface_hover", "bg_footer", "border", "text_primary", "text_secondary", "text_muted", "accent", "accent_soft", "accent_text",
@@ -252,7 +259,8 @@ mod tests {
     }
     #[test]
     fn covers_give_a_colour_text_can_be_read_on() {
-        for c in [[250u8, 240, 40], [10, 10, 60], [200, 30, 40], [255, 255, 255], [0, 0, 0], [90, 160, 220]] {
+        let steps = || (0..=255u8).step_by(51);
+        for c in steps().flat_map(|r| steps().flat_map(move |g| steps().map(move |b| [r, g, b]))).chain([[250, 240, 40], [10, 10, 60], [200, 30, 40], [90, 160, 220]]) {
             let bgra = [c[2], c[1], c[0], 255].repeat(64);
             let [dark, light] = tones(&crate::Artwork { width: 8, height: 8, bgra });
             // As strong as the look with covers draws it.

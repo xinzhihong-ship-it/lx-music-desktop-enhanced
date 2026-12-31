@@ -484,7 +484,9 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
         let mut shown = std::mem::take(&mut p.st.talk);
         let around = back((view.top + view.bottom) / 2);
         let mut p2 = Pane::new(p.dc, p.g, &mut *p.st, snap, view);
-        talk::render(&mut p2, &mut shown, talk, view, |level| hex(mix(around, ink, level)));
+        // A colour of the user's own may leave little room between the page and the words.
+        let more = if snap.layout.lyric_back.is_empty() { 0. } else { 0.5 };
+        talk::render(&mut p2, &mut shown, talk, view, |level| hex(mix(around, ink, level + (1. - level) * more)));
         p.st.talk = shown;
         return;
     }
