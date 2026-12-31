@@ -560,8 +560,8 @@ pub(super) fn from_own(all: &Value, now: &KernelSnapshot) -> Vec<KernelCommand> 
 }
 
 /// Options about this machine, its system or its network, of no use to another device.
-const LOCAL: [&str; 25] = [
-    "proxy", "proxy_on", "song_index", "api_port", "mpv_args", "mpv_pure", "mpv_exclusive", "mpv_rate", "island_open", "start_in", "start_full", "close_to_tray", "tray_always", "tray_icon",
+const LOCAL: [&str; 26] = [
+    "proxy", "proxy_on", "song_index", "song_cache", "api_port", "mpv_args", "mpv_pure", "mpv_exclusive", "mpv_rate", "island_open", "start_in", "start_full", "close_to_tray", "tray_always", "tray_icon",
     "taskbar_progress", "media_card", "menu_bar", "menu_lyric", "links", "files", "car", "boot", "title_lyric", "update", "line_first",
 ];
 /// Plugins that connect a device with others or with its system, and the one that keeps the lists.

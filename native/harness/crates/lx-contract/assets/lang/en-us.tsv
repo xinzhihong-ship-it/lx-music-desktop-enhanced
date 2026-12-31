@@ -2266,6 +2266,11 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 搜索播放列表	Search the queue
 播放列表里没有找到	Not found in the queue
 只显示前 {} 首，多写几个字可以找得更准	Only the first {} are shown. More letters find it better
+歌曲缓存	Song cache
+把听过的平台歌曲留在这台设备上，再听时马上开始。在「设置 › 播放」里选最多占多少空间，默认不保存。	Keeps the platform songs you played on this device, so they start at once next time. Choose how much space they may take in Settings › Playback. Off by default.
+听过的平台歌曲再听时马上开始。满了先删最久没听的	Songs you played start at once next time. Oldest go first when full
+已缓存的歌曲	Songs kept
+已清空歌曲缓存	Cache emptied
 双击歌曲才播放	Double-click to play a song
 避免误点。只影响鼠标，手指点按仍是一下就播放	Avoids clicks by mistake. Only for the mouse, a tap still plays at once
 简体中文	简体中文

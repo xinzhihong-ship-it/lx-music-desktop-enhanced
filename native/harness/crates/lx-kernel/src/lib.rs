@@ -1565,6 +1565,7 @@ impl Kernel {
             last_search_source: proj.last_search_source,
             search_history:proj.search_history,
             disliked_count:proj.disliked_count,
+            kept_songs: proj.kept_songs,
             dislike_rules: proj.dislike_rules,
             artwork:proj.artwork,
             search_lists_mode: proj.search_lists_mode,

@@ -2014,6 +2014,10 @@ impl CapabilityRuntime for OfficialRuntime {
                 self.active_playlist_title="WebDAV 曲库插件已关闭".into();
             }
         }
+        if let Some(dir) = self.store_path.as_deref().and_then(Path::parent) {
+            let most = if gate.is_plugin_enabled(lx_contract::SONG_CACHE) { self.options.song_cache } else { 0 };
+            lx_runtime::kept::set(&dir.join("song-cache"), u64::from(most) * 1_000_000);
+        }
         let scripts = self.sources.paths(gate);
         let platforms = Self::enabled_platform_sources(gate);
         if platforms != self.platforms {
@@ -2439,6 +2443,10 @@ impl CapabilityRuntime for OfficialRuntime {
             last_search_source: self.last_search_source.clone(),
             search_history:if gate.is_plugin_enabled("library.search-history"){self.search_history.clone()}else{Vec::new()},
             disliked_count: if gate.is_plugin_enabled("library.dislike-list") { self.disliked.len() + self.rules.len() } else { 0 },
+            kept_songs: {
+                let (bytes, songs) = lx_runtime::kept::used();
+                lx_contract::KeptSongs { bytes, songs }
+            },
             dislike_rules: self.rules.text(),
             artwork:self.artwork.clone(),
             browser: self.engine_config.as_ref().filter(|c| c.0 == WEB_ENGINE).map(|_| {
@@ -3368,6 +3376,11 @@ impl CapabilityRuntime for OfficialRuntime {
                 self.handle(&KernelCommand::DesktopLyric { action: lx_contract::DesktopLyricAction::Show { on } }, gate)
             }
             KernelCommand::OpenLink { link } => self.open_link(link, gate),
+            KernelCommand::Options { action: lx_contract::OptionsAction::EmptySongs } => {
+                lx_runtime::kept::clear();
+                self.status_message = Some("已清空歌曲缓存".into());
+                Ok(self.status_message.clone())
+            }
             KernelCommand::Options { action } => {
                 let old = self.options.clone();
                 if let Some(token) = options::change(&mut self.options, action)? {
@@ -3379,6 +3392,10 @@ impl CapabilityRuntime for OfficialRuntime {
                 }
                 self.save_pref(options::PREF, &serde_json::to_string(new).unwrap_or_default());
                 let mpv = |o: &lx_contract::OptionsDto| (o.mpv_path.clone(), o.mpv_args.clone(), o.mpv_pure, o.mpv_exclusive, o.mpv_rate);
+                // Nothing is left behind that is never used again.
+                if new.song_cache == 0 && old.song_cache != 0 {
+                    lx_runtime::kept::clear();
+                }
                 if mpv(new) != mpv(&old) {
                     let _ = self.player_tx.send(PlayerCmd::Restart);
                 }

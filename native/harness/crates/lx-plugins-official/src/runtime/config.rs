@@ -59,6 +59,7 @@ static RECORDER: [Field; 8] = [
     field("music", Number(0, 300), Own, "音乐音量，百分比"),
     field("ahead", Number(0, 500), Own, "人声比听到的提前多少毫秒，人声总是慢半拍时调大"),
 ];
+static KEPT: [Field; 1] = [field("song_cache", Number(0, 1024 * 1024), O, "听过的平台歌曲最多占多少 MB，0 为不保存；改成 0 时清空已保存的")];
 static PLAYING: [Field; 7] = [
     field("double_click", Switch, O, "列表里的歌曲用鼠标双击才播放。手指点按不受影响"),
     field("keep_position", Switch, O, "重新打开后从上次的位置继续"),
@@ -250,6 +251,7 @@ fn fields(plugin: &str) -> Vec<&'static Field> {
         "integration.plugin-market" => &MARKET,
         "integration.updater" => &UPDATE,
         "integration.tray-hotkeys" => &TRAY,
+        lx_contract::SONG_CACHE => &KEPT,
         _ => &[],
     };
     one.iter().collect()

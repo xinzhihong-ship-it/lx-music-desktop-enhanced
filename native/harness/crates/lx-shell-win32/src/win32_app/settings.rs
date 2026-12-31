@@ -335,6 +335,26 @@ pub(super) unsafe fn sleep_time(h: HWND) {
     }
 }
 
+/// How much of what was played stays on this device.
+fn kept(snap: &KernelSnapshot) -> Vec<Line> {
+    if !plugin(snap, lx_contract::SONG_CACHE) {
+        return vec![];
+    }
+    let (now, has) = (snap.options.song_cache, snap.kept_songs);
+    let mut room: Vec<_> = lx_contract::SONG_ROOM.iter().map(|(n, name)| (*n, name.to_string())).collect();
+    // One that was set in another way.
+    if let Err(at) = room.binary_search_by_key(&now, |r| r.0) {
+        room.insert(at, (now, format!("{now} MB")));
+    }
+    let all = room.into_iter().map(|(n, name)| (name, n == now, run(tray::options(json!({ "song_cache": n }))))).collect();
+    let mut lines = vec![line("歌曲缓存", Control::Choice(all)).note("听过的平台歌曲再听时马上开始。满了先删最久没听的")];
+    if has.songs > 0 {
+        let empty = run(KernelCommand::Options { action: lx_contract::OptionsAction::EmptySongs });
+        lines.push(line("已缓存的歌曲", button("清空", empty)).note(format!("{} 首 · {}", has.songs, lx_contract::jobs::amount(has.bytes))));
+    }
+    lines
+}
+
 fn play(snap: &KernelSnapshot) -> Vec<Group> {
     let now = &snap.playback;
     let mode = snap.playback_modes.get(now.active_mode_idx).cloned().unwrap_or_default();
@@ -381,7 +401,7 @@ fn play(snap: &KernelSnapshot) -> Vec<Group> {
         },
         Group {
             title: "播放",
-            lines: vec![
+            lines: Vec::from([
                 line("播放模式", Control::List(mode, ActivePopover::SettingsMode)),
                 line("播放速度", Control::List(format!("{:.2}x", now.speed_percent as f32 / 100.), ActivePopover::SettingsSpeed)),
                 line("启动后自动播放", Control::Switch(now.startup_auto_play, HitAction::SetStartupAutoPlay(!now.startup_auto_play))),
@@ -392,7 +412,7 @@ fn play(snap: &KernelSnapshot) -> Vec<Group> {
                 flag("定时停止前播完当前歌曲", "finish_song", o.finish_song).note("时间到了也先把这首歌放完"),
                 flag("输出设备断开时暂停", "stop_on_unplug", o.stop_on_unplug).note("关闭时改用系统默认设备继续播放"),
                 flag("播放时阻止电脑睡眠", "keep_awake", o.keep_awake).note("屏幕仍然可以关闭"),
-            ],
+            ]).into_iter().chain(kept(snap)).collect(),
         },
         Group { title: "无法播放时", lines: trouble },
         record(snap),

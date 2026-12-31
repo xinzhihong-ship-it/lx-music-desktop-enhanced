@@ -43,6 +43,7 @@ pub fn default_presets() -> Vec<PresetConfig> {
         "library.hot-search".into(),
         "library.search-tips".into(),
         "library.dislike-list".into(),
+        lx_contract::SONG_CACHE.into(),
         "library.artwork".into(),
         "library.webdav-remote".into(),
         "dsp.equalizer".into(),

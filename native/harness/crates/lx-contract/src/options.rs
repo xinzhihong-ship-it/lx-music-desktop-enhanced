@@ -1,6 +1,15 @@
 //! Choices about playing and the window that belong to no page of their own.
 use serde::{Deserialize, Serialize};
 
+/// The plugin that keeps songs once played.
+pub const SONG_CACHE: &str = "library.song-cache";
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptSongs {
+    pub bytes: u64,
+    pub songs: usize,
+}
+/// MB that can be chosen, and how the settings call them.
+pub const SONG_ROOM: [(u32, &str); 5] = [(0, "不保存"), (500, "500 MB"), (2000, "2 GB"), (5000, "5 GB"), (20_000, "20 GB")];
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OptionsDto {
@@ -15,6 +24,8 @@ pub struct OptionsDto {
     pub fresh_shuffle: bool,
     /// Fetch the next song shortly before this one ends.
     pub prepare_next: bool,
+    /// Megabytes that songs once played may take on this device, 0 for none. Plugin `library.song-cache`.
+    pub song_cache: u32,
     /// How often a song that failed is tried again as a whole.
     pub retries: u8,
     /// How many custom sources are asked for a song, 0 for all.
@@ -129,6 +140,7 @@ impl Default for OptionsDto {
             finish_song: true,
             fresh_shuffle: false,
             prepare_next: true,
+            song_cache: 0,
             retries: 1,
             scripts: 0,
             steps: STEPS.map(|(id, _)| id.into()).into(),
@@ -248,6 +260,8 @@ pub enum OptionsAction {
         #[serde(default)]
         token: Option<String>,
     },
+    /// Takes away the songs that were kept, see `song_cache`.
+    EmptySongs,
     /// Everything but the place of the window and the song index.
     Reset,
 }

@@ -1627,6 +1627,8 @@ const convertTrack = id => pick('转换为', snap.transfers.formats.filter(f => 
 let settingsTab = 'play', downloadTab = 'all'
 const seg = (items, now, name, label) => `<div class="seg" aria-label="${label}">${items.map(([id, label]) => `<button class="${id === now ? 'on' : ''}" onclick="${name}='${id}';render()">${html(label)}</button>`).join('')}</div>`
 
+/** Bytes the way people read them, like `amount` of the contract. */
+const amount = n => n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e3)} KB`
 const options = settings => ({ cmd: 'options', action: { op: 'set', settings: settings || {} } })
 const appearance = (op, args = {}) => ({ cmd: 'appearance', action: { op, ...args } })
 function themeTile(t, a) {
@@ -1684,6 +1686,8 @@ async function openLink(input) {
   if ((await sendCmd({ cmd: 'open-link', link })).ok && goes) setPage(goes)
 }
 const optionFlag = s => (name, key, note) => row(name, toggle(s.options[key], options(), 'action.settings.' + key), note)
+/** MB for songs that were played, as in the contract. */
+const SONG_ROOM = [[0, '不保存'], [500, '500 MB'], [2000, '2 GB'], [5000, '5 GB'], [20000, '20 GB']]
 const STEPS = [['script', '换音源'], ['quality', '降低音质'], ['platform', '换平台']]
 function setStep(place, id) {
   const all = [...snap.options.steps], old = all.indexOf(id)
@@ -1858,6 +1862,8 @@ const SETTINGS = {
       !onPhone() && flag('双击歌曲才播放', 'double_click', '避免误点。只影响鼠标，手指点按仍是一下就播放'),
       flag('手动选歌后重新随机', 'fresh_shuffle', '随机播放会放完整个歌单再重复，开启后每次选歌都重新开始'), flag('定时停止前播完当前歌曲', 'finish_song', '时间到了也先把这首歌放完'),
       flag('输出设备断开时暂停', 'stop_on_unplug', '关闭时改用系统默认设备继续播放'), !['linux', 'android', 'ios'].includes(s.system) && flag('播放时阻止电脑睡眠', 'keep_awake', '屏幕仍然可以关闭'),
+      pluginOn('library.song-cache') && row('歌曲缓存', number('song_cache', SONG_ROOM.some(r => r[0] === o.song_cache) ? SONG_ROOM : [...SONG_ROOM, [o.song_cache, o.song_cache + ' MB']].sort((a, b) => a[0] - b[0])), '听过的平台歌曲再听时马上开始。满了先删最久没听的'),
+      pluginOn('library.song-cache') && s.kept_songs.songs > 0 && row('已缓存的歌曲', button('清空', { cmd: 'options', action: { op: 'empty-songs' } }), `${s.kept_songs.songs} 首 · ${amount(s.kept_songs.bytes)}`),
     ]) + group('无法播放时', [
       row('重试次数', number('retries', [[0, '不重试'], [1, '1 次'], [2, '2 次'], [3, '3 次'], [5, '5 次']]), '播放失败时，同一首歌再试几次'),
       row('每首歌询问的音源', number('scripts', [[1, '1 个'], [2, '2 个'], [3, '3 个'], [0, '全部']]), '一个音源没有找到时，最多问几个'),

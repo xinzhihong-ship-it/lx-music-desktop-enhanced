@@ -282,13 +282,31 @@ pub(crate) struct Buffer {
     pub flow: Arc<Flow>,
     pub place: Place,
     cancel: Arc<AtomicBool>,
+    /// The file is one of those that stay, see `kept`.
+    #[cfg(not(windows))]
+    stays: bool,
 }
 impl Drop for Buffer {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Release);
         #[cfg(not(windows))]
-        let _ = fs::remove_file(&self.path);
+        if !self.stays {
+            let _ = fs::remove_file(&self.path);
+        }
     }
+}
+/// A song that was kept, ready at once.
+fn here(song: &Song, wanted: &str) -> Option<Pending> {
+    let (path, size, place) = crate::kept::find(song, wanted)?;
+    // Open until the song is over, whatever happens to the file meanwhile.
+    let file = File::open(&path).ok()?;
+    let flow = Arc::new(Flow::new());
+    flow.change(|s| (s.have, s.total, s.end) = (size, Some(size), Some(Ok(()))));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (tx, result) = mpsc::channel();
+    let _ = tx.send(Ok(Buffer { path, _file: file, flow, place, cancel: cancel.clone(), #[cfg(not(windows))] stays: true }));
+    crate::pulse::wake();
+    Some(Pending { result, percent: Arc::new(AtomicU64::new(100)), cancel, taken: Default::default() })
 }
 /// Songs of an earlier run that was cut off. In a container every run has the same number.
 #[cfg(not(windows))]
@@ -376,6 +394,10 @@ fn enough(total: u64, seconds: u64) -> u64 {
 /// Fetches a song to play. With `early` the buffer comes as soon as playback can start.
 pub(crate) fn buffer(song: &Song, access: Option<Arc<crate::dav::Access>>, early: bool) -> Result<Pending> {
     let song = song.clone();
+    let wanted = crate::lx_source::preferred_quality();
+    if let Some(ready) = here(&song, &wanted) {
+        return Ok(ready);
+    }
     let path = std::env::temp_dir().join(format!(
         "lx-native-{}-{}.audio",
         std::process::id(),
@@ -400,10 +422,11 @@ pub(crate) fn buffer(song: &Song, access: Option<Arc<crate::dav::Access>>, early
     let percent = Arc::new(AtomicU64::new(0));
     let cancel = Arc::new(AtomicBool::new(false));
     let flow = Arc::new(Flow::new());
-    let mut file = Some(Buffer { path: path.clone(), _file: guard, flow: flow.clone(), place: Place::default(), cancel: cancel.clone() });
+    let mut file = Some(Buffer { path: path.clone(), _file: guard, flow: flow.clone(), place: Place::default(), cancel: cancel.clone(), #[cfg(not(windows))] stays: false });
     let request = Pending { result, percent: percent.clone(), cancel: cancel.clone(), taken: Default::default() };
     std::thread::spawn(move || {
         let seconds = song.length.split(':').fold(0, |sum, part| sum * 60 + part.trim().parse::<u64>().unwrap_or(0));
+        let mut from = Place::default();
         let result = address(&song).and_then(|place| {
             if cancel.load(Ordering::Acquire) {
                 return Err("已取消".into());
@@ -414,6 +437,7 @@ pub(crate) fn buffer(song: &Song, access: Option<Arc<crate::dav::Access>>, early
             if let Some(file) = &mut file {
                 file.place = place.clone();
             }
+            from = place.clone();
             // Whoever plays waits for every byte.
             let begun = std::cell::Cell::new(false);
             let mut take = |url: &str| receive(url, &path, None, auth, 0, |n, total, _| {
@@ -447,8 +471,13 @@ pub(crate) fn buffer(song: &Song, access: Option<Arc<crate::dav::Access>>, early
             let whole = s.have > 0 && s.total == Some(s.have);
             s.end = Some(result.clone().map(|_| ()).or_else(|e| if whole { Ok(()) } else { Err(e) }));
         });
+        let whole = result.is_ok();
         if let Some(file) = file {
             let _ = tx.send(result.map(|_| file));
+        }
+        // The file is there as long as the song plays, and this takes a moment.
+        if whole {
+            let _ = crate::kept::keep(&song, &wanted, &path, &from);
         }
     });
     Ok(request)

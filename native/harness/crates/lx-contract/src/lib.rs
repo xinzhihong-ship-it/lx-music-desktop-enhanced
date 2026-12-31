@@ -895,6 +895,9 @@ pub struct KernelSnapshot {
     pub last_search_source: String,
     pub search_history:Vec<String>,
     pub disliked_count:usize,
+    /// What the songs once played take on this device.
+    #[serde(default)]
+    pub kept_songs: KeptSongs,
     /// One rule per line: `歌名@歌手`, `歌名` or `@歌手`.
     #[serde(default)]
     pub dislike_rules: String,
@@ -1177,6 +1180,7 @@ pub struct RuntimeProjection {
     pub last_search_source: String,
     pub search_history:Vec<String>,
     pub disliked_count:usize,
+    pub kept_songs: KeptSongs,
     /// One rule per line: `歌名@歌手`, `歌名` or `@歌手`.
     pub dislike_rules: String,
     pub artwork:Option<std::sync::Arc<Artwork>>,
