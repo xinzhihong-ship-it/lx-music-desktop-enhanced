@@ -97,6 +97,11 @@
 
 - 直播方式：什么时候倒数、显示前奏还是间奏由 `overlay.rs` 的 `Cue` 决定；网页 `/live` 是独立的 `live.html`，数据来自 `lx-shell-web/src/live.rs`，歌词只在换歌时发送一次。检查用 `verify_live.mjs`。
 
+### 歌词页的背景
+
+- 默认都跟着封面走，两边的做法不同。Windows 在 `win32_app/stage.rs`：`ground` 从封面取两个颜色画成渐变，`dark` 压到白字看得清，`calm` 再把过艳的颜色收柔和，明暗不变，本来就柔和的封面不受影响。
+- 网页是封面本身模糊后压暗（`ui.html` 的 `.lyr-bg`），`brightness(.42)` 已经限制了最艳的颜色：纯红的封面显示成 `(107, 0, 0)`，而 Windows 没有 `calm` 时是 `(247, 0, 0)`。所以网页不用再收一次。
+
 ### 网页的全屏
 
 - 全屏的是整个页面（`html.full`），不是 `#stage`，这样菜单、提示和播放列表也看得见。底部的 `#fullBar` 与用户自己排的播放栏无关，代码在 `pages.js` 的 `full*`，检查用 `verify_fullscreen.mjs`。
