@@ -13,6 +13,8 @@ pub struct DesktopLyricDto {
     pub fullscreen_hide: bool,
     /// Nearly transparent while paused.
     pub pause_fade: bool,
+    /// Gone while paused, whatever `pause_fade` says.
+    pub pause_hide: bool,
     /// Nearly transparent under the mouse while locked.
     pub hover_fade: bool,
     /// Stay within the screen.
@@ -52,6 +54,7 @@ impl Default for DesktopLyricDto {
             taskbar: false,
             fullscreen_hide: true,
             pause_fade: true,
+            pause_hide: false,
             hover_fade: false,
             inside: true,
             mode: "double".into(),

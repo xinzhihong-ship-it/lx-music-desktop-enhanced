@@ -387,6 +387,7 @@ fn play(snap: &KernelSnapshot) -> Vec<Group> {
                 line("启动后自动播放", Control::Switch(now.startup_auto_play, HitAction::SetStartupAutoPlay(!now.startup_auto_play))),
                 flag("记住播放进度", "keep_position", o.keep_position).note("下次启动时从上次的位置继续"),
                 flag("提前加载下一首", "prepare_next", o.prepare_next).note("切到下一首时不用等待"),
+                flag("双击歌曲才播放", "double_click", o.double_click).note("避免误点。只影响鼠标，手指点按仍是一下就播放"),
                 flag("手动选歌后重新随机", "fresh_shuffle", o.fresh_shuffle).note("随机播放会放完整个歌单再重复，开启后每次选歌都重新开始"),
                 flag("定时停止前播完当前歌曲", "finish_song", o.finish_song).note("时间到了也先把这首歌放完"),
                 flag("输出设备断开时暂停", "stop_on_unplug", o.stop_on_unplug).note("关闭时改用系统默认设备继续播放"),
@@ -629,6 +630,7 @@ fn desktop(snap: &KernelSnapshot, web: Option<&str>) -> Vec<Group> {
                 flag("不能拖出屏幕", "inside", d.inside),
                 flag("有程序全屏时隐藏", "fullscreen_hide", d.fullscreen_hide),
                 flag("暂停时变淡", "pause_fade", d.pause_fade),
+                flag("暂停时隐藏", "pause_hide", d.pause_hide).note("继续播放时再出现"),
                 flag("锁定后鼠标移入时变淡", "hover_fade", d.hover_fade),
                 flag("在任务栏显示", "taskbar", d.taskbar).note("录屏软件找不到歌词窗口时开启"),
                 line("恢复默认", Control::Buttons(vec![
@@ -1052,6 +1054,7 @@ fn general(snap: &KernelSnapshot) -> Vec<Group> {
         .chain(files)
         .chain([
             flag("关闭窗口时收到托盘", "close_to_tray", snap.options.close_to_tray).note("继续在后台播放，从托盘图标打开或退出"),
+            flag("窗口打开时也显示托盘图标", "tray_always", snap.options.tray_always),
             line("托盘图标", choose("tray_icon", &snap.options.tray_icon, &[("app", "软件图标"), ("origin", "原版绿色"), ("white", "白色"), ("black", "黑色"), ("auto", "跟随系统深浅")])),
             flag("在任务栏图标上显示进度", "taskbar_progress", snap.options.taskbar_progress),
             flag("在系统媒体面板中显示", "media_card", snap.options.media_card),

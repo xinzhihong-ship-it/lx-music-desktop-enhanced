@@ -194,7 +194,7 @@ pub(crate) fn list(id: u64, who: &str) -> Result<Shared> {
     }
     Ok(out)
 }
-fn album(id: u64) -> Result<Shared> {
+pub(crate) fn album(id: u64) -> Result<Shared> {
     let v = ask(&[format!("{APP}/albums/{id}?{WHO}"), format!("{APP}/pc/albums/{id}?{WHO}")])?;
     let info = &v["album_info"];
     let songs: Vec<Song> = v["tracks"].as_array().into_iter().flatten().filter_map(song).collect();

@@ -56,6 +56,8 @@ use std::time::{Duration, Instant};
 const DEFAULT_OUTPUT: &str = "系统默认输出";
 /// Prefix of the list that shows what another list holds twice.
 const DOUBLES: &str = "doubles:";
+/// The list on screen with every song of this computer.
+const LOCAL: &str = "local:all";
 /// Browsers play the sound.
 const WEB_ENGINE: &str = "audio.web-stream";
 /// Plays through the complete LX application when it runs.
@@ -765,6 +767,13 @@ impl OfficialRuntime {
     /// Reads the list on screen again after it changed.
     fn show_again(&mut self) {
         self.shown_at = store::revision() + store::queue_revision();
+        if self.active_playlist_id == LOCAL {
+            let (filter, message) = (std::mem::take(&mut self.playlist_filter), self.status_message.clone());
+            let _ = self.show_local();
+            self.playlist_filter = filter;
+            self.status_message = message;
+            return;
+        }
         let Some(id) = self.own_list().map(str::to_owned) else { return };
         let Some(path) = self.store_path.clone() else { return };
         let list = Store::open(&path).and_then(|db| db.lists()).unwrap_or_default().into_iter().find(|l| l.id == id);
@@ -779,6 +788,21 @@ impl OfficialRuntime {
         let _ = self.load_native_list(&id, &name);
         self.playlist_filter = filter;
         self.status_message = message;
+    }
+    /// Every song of this computer that is in a list.
+    fn show_local(&mut self) -> Result<(), String> {
+        let path = self.store_path.as_ref().ok_or("原生曲库不可用")?;
+        let songs = Store::open(path).and_then(|db| db.of_this_computer()).map_err(|e| e.to_string())?;
+        self.playlist_filter.clear();
+        self.catalog_request.0 = None;
+        self.play_after = None;
+        self.active_playlist_id = LOCAL.into();
+        self.active_playlist_title = "本地音乐".into();
+        self.active_source_plugin = "library.local-folder".into();
+        self.current_view = Library::Songs(Arc::new(songs.clone())).search("").ok();
+        self.status_message = None;
+        *self.current_songs = songs;
+        Ok(())
     }
     fn show_doubles(&mut self, id: &str, name: &str, songs: Vec<Song>) -> usize {
         let songs: Vec<Song> = lx_runtime::lists::doubles(&songs).into_iter().map(|i| songs[i].clone()).collect();
@@ -1936,6 +1960,10 @@ impl Default for OfficialRuntime {
     }
 }
 
+/// Whether the words, in small letters, are in the name, the artist or the album.
+fn has(song: &Song, words: &str) -> bool {
+    words.is_empty() || [&song.name, &song.artist, &song.album].iter().any(|s| s.to_lowercase().contains(words))
+}
 /// The colours of a cover, see `lx_contract::tones`. The latest are remembered. Blocks.
 fn tones(source: &str) -> Option<[String; 2]> {
     static KNOWN: std::sync::Mutex<Vec<(String, [String; 2])>> = std::sync::Mutex::new(Vec::new());
@@ -2367,12 +2395,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 .current_songs
                 .iter()
                 .filter(|s| !self.hides(s, gate))
-                .filter(|s| {
-                    filter_kw.is_empty()
-                        || s.name.to_lowercase().contains(&filter_kw)
-                        || s.artist.to_lowercase().contains(&filter_kw)
-                        || s.album.to_lowercase().contains(&filter_kw)
-                })
+                .filter(|s| has(s, &filter_kw))
                 .map(|s| self.song_to_track(s))
                 .collect();
             tracks.into()
@@ -2713,6 +2736,11 @@ impl CapabilityRuntime for OfficialRuntime {
                         .unwrap_or_else(|| id.into());
                     self.load_native_list(id, &title)?;
                     Ok(None)
+                } else if playlist_id == LOCAL {
+                    if !gate.is_plugin_enabled("library.local-folder") {
+                        return Err("本地文件夹扫描插件已停用".into());
+                    }
+                    self.show_local().map(|_| None)
                 } else {
                     Err("歌单不存在".into())
                 }
@@ -3057,6 +3085,38 @@ impl CapabilityRuntime for OfficialRuntime {
                             source_plugin: plugin.into(),
                         },
                         Err(e) => BgResult::Error(format!("查询失败: {e}")),
+                    });
+                });
+                Ok(None)
+            }
+            KernelCommand::LoadAlbum { track_id } => {
+                let song = self.shown_song(track_id).ok_or("未找到目标歌曲")?;
+                let source = song.info().ok().filter(|_| !song.is_local()).map(|info| text(&info["source"])).unwrap_or_default();
+                let local = source.is_empty() || source == "local";
+                if local && song.album.trim().is_empty() {
+                    return Err("这首歌的文件里没有写专辑".into());
+                }
+                let plugin = if local { "library.local-folder" } else { platform_plugin(&source)? };
+                if !gate.is_plugin_enabled(plugin) {
+                    return Err(if local { "本地文件夹扫描插件已停用".into() } else { format!("{}插件已停用，请在插件中心启用", catalog::platform_label(&source)) });
+                }
+                let name = song.album.clone();
+                let path = self.store_path.clone();
+                let tx = self.begin_track_request(format!("正在加载专辑「{name}」…"));
+                std::thread::spawn(move || {
+                    let found = if local {
+                        path.ok_or_else(|| "原生曲库不可用".into()).and_then(|p| Store::open(&p)?.of_this_computer()).map(|mut all| {
+                            all.retain(|s| s.album == name);
+                            all.sort_by_cached_key(|s| in_order(&s.key()));
+                            (name.clone(), all)
+                        })
+                    } else {
+                        catalog::album(&source, "", &song).map(|a| (a.name, a.songs))
+                    };
+                    let _ = tx.send(match found {
+                        Ok((title, songs)) if !songs.is_empty() => BgResult::SongsLoaded { id: format!("album:{source}:{title}"), title, songs, source_plugin: plugin.into() },
+                        Ok(_) => BgResult::Error("专辑里没有可以显示的歌曲".into()),
+                        Err(e) => BgResult::Error(format!("专辑加载失败: {e}")),
                     });
                 });
                 Ok(None)
@@ -3745,6 +3805,9 @@ impl CapabilityRuntime for OfficialRuntime {
     }
     fn queue(&self, first: Option<usize>, count: usize, gate: &dyn PluginGate) -> lx_contract::PlayQueueDto {
         self.show_queue(first, count, gate)
+    }
+    fn find_in_queue(&self, words: &str, count: usize, gate: &dyn PluginGate) -> lx_contract::PlayQueueDto {
+        self.find_queued(words, count, gate)
     }
     fn sound(&self, sound: u64) -> Option<lx_contract::OpenSound> {
         let open = lx_runtime::browser::find(sound)?;

@@ -40,6 +40,8 @@ pub struct OptionsDto {
     /// Singing along: the words below the notes and the room of the notes, per cent of the usual.
     pub sing_words: u16,
     pub sing_band: u16,
+    /// The mouse starts a song in a list with two clicks. A finger still needs one tap.
+    pub double_click: bool,
     /// Which platform a song in a list is from.
     pub show_platform: bool,
     /// A song that is played from a search, a chart or a playlist of a platform goes into 试听列表.
@@ -51,6 +53,8 @@ pub struct OptionsDto {
     /// What a start shows: `window`, `browser`, or empty to ask.
     pub start_in: String,
     pub close_to_tray: bool,
+    /// Windows: the icon is there while the window is open as well.
+    pub tray_always: bool,
     /// The icon there: `app`, `origin`, `white`, `black`, or `auto` to stand out from the taskbar.
     pub tray_icon: String,
     pub taskbar_progress: bool,
@@ -139,12 +143,14 @@ impl Default for OptionsDto {
             lyric_words: true,
             sing_words: 100,
             sing_band: 100,
+            double_click: false,
             show_platform: true,
             keep_tried: false,
             history: 12,
             clear_search: false,
             start_in: String::new(),
             close_to_tray: false,
+            tray_always: false,
             tray_icon: "app".into(),
             taskbar_progress: true,
             media_card: true,

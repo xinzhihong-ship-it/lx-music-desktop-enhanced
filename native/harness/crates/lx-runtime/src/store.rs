@@ -327,6 +327,16 @@ impl Store {
         Ok(all)
     }
     /// The lists that hold a song, without the played ones and those to play next.
+    /// The songs of this computer in all lists, once each, in the order they came. Those only played or waiting are left out.
+    pub fn of_this_computer(&self) -> Result<Vec<Song>> {
+        let mut found = self.0.prepare("SELECT song,min(rowid) FROM tracks WHERE album NOT IN (?1,?2) AND identity LIKE 'path:%' GROUP BY identity ORDER BY 2")?;
+        let mut rows = found.query(params![HISTORY, QUEUE])?;
+        let mut all = Vec::new();
+        while let Some(r) = rows.next()? {
+            all.extend(serde_json::from_str::<Song>(r.get_ref(0)?.as_str()?).ok());
+        }
+        Ok(all)
+    }
     pub fn holding(&self, key: &str) -> Result<Vec<String>> {
         let mut found = self.0.prepare_cached("SELECT album FROM tracks WHERE identity=?1 AND album NOT IN (?2,?3)")?;
         let lists = found.query_map(params![key, HISTORY, QUEUE], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;

@@ -19,6 +19,11 @@ pub struct PlayQueueDto {
     /// Place of the first of `songs` in the list.
     pub first: usize,
     pub songs: Vec<Track>,
+    /// Of a search: the place of each of `songs`, which are not one after the other then, and how many there are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<usize>,
     /// Place of the song that plays or played last. Nothing while a song from elsewhere plays.
     pub now: Option<usize>,
     /// Songs that go first, whatever the list says.

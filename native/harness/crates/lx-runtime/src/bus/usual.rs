@@ -6,10 +6,11 @@ use crate::{
 };
 
 /// Name, what it does, what it gets, what it gives back.
-pub const ALL: [(&str, &str, &str, &str); 17] = [
+pub const ALL: [(&str, &str, &str, &str); 18] = [
     ("search", "在一个平台搜索歌曲", "{ source, text, page }", "{ songs, total }"),
     ("songlists", "在一个平台搜索歌单", "{ source, text, page, size }", "{ lists, total }"),
     ("songlist", "歌单里的歌曲", "{ source, id }", "{ name, cover, about, author, songs }"),
+    ("album", "专辑里的歌曲", "{ source, id, song }", "{ name, cover, about, author, songs }"),
     ("open", "用分享链接打开歌单", "{ source, text }", "{ name, cover, about, author, songs }"),
     ("plaza", "歌单广场的一页", "{ source, sort, tag, page }", "{ lists, more }"),
     ("tags", "歌单广场的分类", "{ source }", "{ hot, groups: [{ name, tags }] }"),
@@ -57,6 +58,7 @@ pub fn run(name: &str, args: &Value) -> Option<Result<Value>> {
                 let tags = |all: &[plaza::Tag]| all.iter().map(|t| json!({ "id": t.id, "name": t.name })).collect::<Vec<_>>();
                 json!({ "hot": tags(&found.hot), "groups": found.groups.iter().map(|(name, all)| json!({ "name": name, "tags": tags(all) })).collect::<Vec<_>>() })
             }
+            "album" => shared_out(&catalog::album(source, text(args, "id"), &song()?)?),
             "chart" => json!({ "songs": songs_out(&catalog::board_songs(source, list_id(source, &args["id"]))?) }),
             "hot" => words::hot(source)?.into(),
             "tips" => words::tips(source, text(args, "text"))?.into(),
@@ -73,6 +75,6 @@ pub fn run(name: &str, args: &Value) -> Option<Result<Value>> {
         // The player worked it out before it asked.
         return Some(or("next", || args.clone(), Ok, || Ok(args["usual"].clone())));
     }
-    let known = ALL.iter().take(13).any(|known| known.0 == name);
+    let known = ALL.iter().take(14).any(|known| known.0 == name);
     known.then(run)
 }

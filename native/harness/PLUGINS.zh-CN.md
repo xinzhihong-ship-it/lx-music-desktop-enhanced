@@ -245,7 +245,7 @@
 | `sound` `sleep` `output` `mcp` | 音效、定时停止、播放位置、MCP |
 | `charts` `lists` `recent` `songs` | 主页的排行榜、我的歌单、最近播放、歌曲，只能放在主页或收起来。没有写到 `lists` 时它收着 |
 
-侧边栏的菜单写在 `sidebar_items` 里，每一项有 `id`、`label` 和 `visible`。
+侧边栏的菜单写在 `sidebar_items` 里，每一项有 `id`、`label` 和 `visible`。`local` 是「本地音乐」，没有写到的内置项目会自动补在平常的位置。
 
 ## 界面语言
 
@@ -371,7 +371,7 @@ lx.action('下一首', () => lx.run({ cmd: 'next-track' }))
 | `lx.on('state', 函数)` | 播放、暂停、跳转、音量变化。得到 `playing`、`volume`、`position`（毫秒） |
 | `lx.on('line', 函数)` | 唱到新的一句。得到 `text`、`translation`、`roman`、`time` |
 | `lx.now` | 上面三项的当前值 |
-| `lx.run({ cmd: … })` | 控制播放器，例如 `toggle-play`、`next-track`、`prev-track`、`set-volume`、`play-all`、`search-online` |
+| `lx.run({ cmd: … })` | 控制播放器，例如 `toggle-play`、`next-track`、`prev-track`、`set-volume`、`play-all`、`search-online`、`load-album`（`track_id`，打开这首歌的专辑） |
 | `lx.action('名称', 函数)` | 在插件中心加一个按钮 |
 | `lx.notice('文字')` | 显示一条提示 |
 | `lx.store.get / set / delete` | 保存自己的数据，最多 256 KB |
@@ -591,6 +591,7 @@ lx.provide('lyrics', async ({ source, song }, usual) => {
 | `search` | 在一个平台搜索歌曲 | `{ source, text, page }` | `{ songs, total }` |
 | `songlists` | 在一个平台搜索歌单 | `{ source, text, page, size }` | `{ lists, total }` |
 | `songlist` | 歌单里的歌曲 | `{ source, id }` | `{ name, cover, about, author, songs }` |
+| `album` | 一首歌所在的专辑，`id` 是专辑编号，不知道时为空 | `{ source, id, song }` | `{ name, cover, about, author, songs }` |
 | `open` | 用分享链接打开歌单 | `{ source, text }` | `{ name, cover, about, author, songs }` |
 | `plaza` | 歌单广场的一页 | `{ source, sort, tag, page }` | `{ lists, more }` |
 | `tags` | 歌单广场的分类 | `{ source }` | `{ hot, groups: [{ name, tags }] }` |

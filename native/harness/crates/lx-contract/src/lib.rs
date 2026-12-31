@@ -424,6 +424,11 @@ pub fn default_sidebar_items() -> Vec<SidebarNavItem> {
             visible: true,
         },
         SidebarNavItem {
+            id: "local".into(),
+            label: "本地音乐".into(),
+            visible: true,
+        },
+        SidebarNavItem {
             id: "accounts".into(),
             label: "平台音乐".into(),
             visible: true,
@@ -1061,6 +1066,8 @@ pub enum KernelCommand {
     Layout { action: LayoutAction },
     ImportOnlinePlaylist { input: String },
     LoadRelated { track_id: String, artist_only: bool },
+    /// The songs of the album this song is on, from its platform or from this computer.
+    LoadAlbum { track_id: String },
     PlayTrack { track_id: String },
     AddToPlayQueue { track_id: String },
     AddTrackToPlaylist { track_id: String, playlist_id: String },
@@ -1338,6 +1345,10 @@ pub trait CapabilityRuntime: Send {
     }
     /// The list that plays, `count` songs of it from `first` on, or around the playing one.
     fn queue(&self, _first: Option<usize>, _count: usize, _gate: &dyn PluginGate) -> PlayQueueDto {
+        Default::default()
+    }
+    /// The songs in that list with these words, and where each is.
+    fn find_in_queue(&self, _words: &str, _count: usize, _gate: &dyn PluginGate) -> PlayQueueDto {
         Default::default()
     }
     /// A picture that comes with the official plugins.

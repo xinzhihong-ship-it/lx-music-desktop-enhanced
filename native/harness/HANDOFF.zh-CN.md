@@ -199,6 +199,13 @@ iPhone 上快点两下只来一个 `click` 和一个 `dblclick`，别的浏览�
 
 `play-all`、`queue` 命令和 `/api/queue` 在 `runtime/queue.rs`。正在播放的列表（`playback_view`）与屏幕上的列表（`current_view`）是两回事。从里面移除或移动一首歌后，它变成 `playing:` 开头的独立列表，不影响原来的歌单。
 
+- **搜索播放列表**：`/api/queue?find=文字`（`find_queued`），`places` 是每首歌在整个列表里的位置，`found` 是一共找到几首。找到的不是全部，所以搜索时不能拖动排序。
+- **边打字边筛选**：网页的输入框由 `pages.js` 的 `findBox` 画，打字时 `keepFinding` 只重画歌曲，输入框不能重建，否则光标和拼音会丢。Windows 在 `win32_app/find.rs`：只有一个真正的 `EDIT`，盖在正在输入的那个框上，其他时候框是画出来的。
+- **本地音乐**：`local:all` 是曲库里这台设备上的全部歌曲（`Store::of_this_computer`），不是歌单，每次打开都重新读。新的侧边栏项目会自动插到旧布局里它平常的位置。
+- **查看专辑**：命令 `load-album`，各平台在 `lx-runtime/src/catalog/album.rs`，插件用接口 `album` 接管。歌曲里没有专辑编号时先按歌名和歌手搜索补上。
+- **双击播放**：网页 `onlyAimed`，Windows `aimed`；只拦鼠标的第一下，手指和键盘不受影响。
+- 检查：`node verify_finding.mjs`，旧浏览器用 `LX_BROWSER` 指定。
+
 ### 插件能改一切
 
 原则：用户的插件能换掉任何一项，内置的只是默认做法。加功能时要让它自动落在下面的机制里，`verify_ui.mjs` 会检查。

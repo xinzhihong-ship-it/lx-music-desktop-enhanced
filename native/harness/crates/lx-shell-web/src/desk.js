@@ -297,38 +297,46 @@ const LYRICS_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none"
 const LIST_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h11M4 12h7M4 18h7M18.500 17.500V7l3 1.500"/><circle cx="16.500" cy="17.500" r="2"/></svg>'
 
 // What plays and what follows, in a panel beside the page.
-const queueBox = { open: false, key: '', first: null, count: 100, data: null, seen: '' }
+const queueBox = { open: false, key: '', first: null, count: 100, data: null, seen: '', find: '' }
 const queueCmd = (op, args = {}) => ({ cmd: 'queue', action: { op, ...args } })
 function showQueue(on) {
-  Object.assign(queueBox, { open: on, key: '', first: null, count: 100, seen: '' })
+  Object.assign(queueBox, { open: on, key: '', first: null, count: 100, seen: '', find: '' })
   const box = document.getElementById('queuePanel')
   box.hidden = !on
   if (on) { box.innerHTML = '<p class="p-note" style="padding:16px">正在加载…</p>'; drawQueue() } else render()
 }
+function findQueued(words) {
+  Object.assign(queueBox, { find: words.trim(), key: '', first: null, count: 100, seen: '' })
+  drawQueue()
+}
 async function drawQueue() {
   if (!queueBox.open || queueBox.drag) return
-  const p = snap.playback, key = JSON.stringify([p.list, p.queue_count, p.current_track?.id, p.playing, queueBox.first, queueBox.count])
+  const p = snap.playback, key = JSON.stringify([p.list, p.queue_count, p.current_track?.id, p.playing, queueBox.first, queueBox.count, queueBox.find])
   if (key === queueBox.key) return
   queueBox.key = key
   // Moves on with the music until somebody looks further.
-  const q = queueBox.data = await (await fetch(`/api/queue?count=${queueBox.count}${queueBox.first === null ? '' : '&first=' + queueBox.first}`)).json()
+  const q = queueBox.data = await (await fetch(`/api/queue?count=${queueBox.find ? 500 : queueBox.count}${queueBox.find ? '&find=' + encodeURIComponent(queueBox.find) : ''}${queueBox.first === null ? '' : '&first=' + queueBox.first}`)).json()
   if (!queueBox.open || queueBox.drag || key !== queueBox.key) return
   const box = document.getElementById('queuePanel'), list = box.querySelector('.q-list'), top = list?.scrollTop || 0
   const playing = p.current_track?.id
   const line = (t, i, cmd, away, now) => `<div class="q-row ${now ? 'cur' : ''}" data-id="${html(t.id)}" data-place="${cmd.action.place ?? i - 1}" ${cmd.action.op === 'play' ? '' : 'data-later'} data-cmd="${html(JSON.stringify(cmd))}"><span class="q-no">${GRIP_ICON}<b>${now ? (p.playing ? '▶' : '❚❚') : i}</b></span><div class="p-main"><strong data-raw>${html(t.title)}</strong><small data-raw>${html(t.artist)}</small></div>
     <span class="t-time">${t.duration_sec ? fmtSec(t.duration_sec) : ''}</span><button class="icon-mini" title="从播放列表移除" data-cmd="${html(JSON.stringify(away))}">${ICONS.remove}</button></div>`
-  const end = q.first + q.songs.length
-  box.innerHTML = `<div class="q-head"><div class="p-main"><strong>播放列表</strong><small>${q.total} 首 · ${html(snap.playback_modes[p.active_mode_idx] || '')}</small></div><button class="icon-mini" title="关闭" onclick="showQueue(false)">${ICONS.remove}</button></div>
-    <div class="q-list">
-    ${q.now === null && p.current_track ? `<div class="q-sec">正在播放</div><div class="q-row cur"><span class="q-no">${p.playing ? '▶' : '❚❚'}</span><div class="p-main"><strong data-raw>${html(p.current_track.title)}</strong><small data-raw>${html(p.current_track.artist)}</small></div></div>` : ''}
+  const end = q.first + q.songs.length, finds = queueBox.find, placeOf = i => q.places ? q.places[i] : q.first + i
+  const head = `<div class="q-head"><div class="p-main"><strong>播放列表</strong><small>${q.total} 首 · ${html(snap.playback_modes[p.active_mode_idx] || '')}</small></div><button class="icon-mini" title="关闭" onclick="showQueue(false)">${ICONS.remove}</button></div>${q.total > 1 ? `<div class="q-find">${findBox('queue', finds, '搜索播放列表')}</div>` : ''}`
+  const body = `<div class="q-list ${finds ? 'finds' : ''}">
+    ${!finds && q.now === null && p.current_track ? `<div class="q-sec">正在播放</div><div class="q-row cur"><span class="q-no">${p.playing ? '▶' : '❚❚'}</span><div class="p-main"><strong data-raw>${html(p.current_track.title)}</strong><small data-raw>${html(p.current_track.artist)}</small></div></div>` : ''}
     ${q.later.length ? `<div class="q-sec"><span>下一首播放</span><button class="link-btn" onclick="clearList('native:queue',${q.later.length})">清空</button></div>${q.later.map((t, i) => line(t, i + 1, queueCmd('play-later', { track_id: t.id }), queueCmd('remove-later', { track_id: t.id }), false)).join('')}` : ''}
-    ${q.title && q.total ? `<div class="q-sec"><span data-raw>${html(q.title)}</span></div>` : ''}
-    ${q.first ? `<button class="q-more" onclick="moreQueue(-100)">前面还有 ${q.first} 首</button>` : ''}
-    ${q.songs.map((t, i) => line(t, q.first + i + 1, queueCmd('play', { place: q.first + i, track_id: t.id }), queueCmd('remove', { place: q.first + i, track_id: t.id }), q.first + i === q.now)).join('') || (q.later.length ? '' : '<p class="p-note" style="padding:12px 16px">播放一首歌或一个歌单后，这里显示接下来的歌曲</p>')}
-    ${end < q.total ? `<button class="q-more" onclick="moreQueue(100)">后面还有 ${q.total - end} 首</button>` : ''}</div>`
+    ${q.title && q.total && (!finds || q.songs.length) ? `<div class="q-sec"><span data-raw>${html(q.title)}</span></div>` : ''}
+    ${q.first && !finds ? `<button class="q-more" onclick="moreQueue(-100)">前面还有 ${q.first} 首</button>` : ''}
+    ${q.songs.map((t, i) => [t, placeOf(i)]).map(([t, at]) => line(t, at + 1, queueCmd('play', { place: at, track_id: t.id }), queueCmd('remove', { place: at, track_id: t.id }), at === q.now)).join('') || (q.later.length ? '' : finds ? '<p class="p-note" style="padding:12px 16px">播放列表里没有找到</p>' : '<p class="p-note" style="padding:12px 16px">播放一首歌或一个歌单后，这里显示接下来的歌曲</p>')}
+    ${finds ? q.found > q.songs.length ? `<p class="p-note" style="padding:12px 16px">只显示前 ${q.songs.length} 首，多写几个字可以找得更准</p>` : '' : end < q.total ? `<button class="q-more" onclick="moreQueue(100)">后面还有 ${q.total - end} 首</button>` : ''}</div>`
+  // The field stays while somebody types there.
+  if (box.contains(document.activeElement) && document.activeElement.matches('.find-box input')) box.querySelector('.q-list').outerHTML = body
+  else box.innerHTML = head + body
   const now = box.querySelector('.q-row.cur'), fresh = box.querySelector('.q-list')
   // Another song comes into view, otherwise the list stays where it was.
-  if (now && queueBox.seen !== playing && queueBox.first === null) fresh.scrollTop = Math.max(0, now.offsetTop - fresh.clientHeight / 3)
+  if (finds) fresh.scrollTop = queueBox.seen === playing ? top : 0
+  else if (now && queueBox.seen !== playing && queueBox.first === null) fresh.scrollTop = Math.max(0, now.offsetTop - fresh.clientHeight / 3)
   else fresh.scrollTop = queueBox.lift ? top + (fresh.scrollHeight - queueBox.lift) : top
   queueBox.seen = playing; queueBox.lift = 0
 }
@@ -338,7 +346,8 @@ const GRIP_ICON = '<svg class="q-grip" width="14" height="14" viewBox="0 0 24 24
 const queuePanel = document.getElementById('queuePanel')
 queuePanel.addEventListener('pointerdown', e => {
   const row = e.target.closest('.q-row[data-place]')
-  if (!row || e.button || queueBox.drag || e.target.closest('button') || e.pointerType !== 'mouse' && !e.target.closest('.q-no')) return
+  // What was found is not all there is, so it has no order to change.
+  if (!row || e.button || queueBox.drag || queueBox.find || e.target.closest('button') || e.pointerType !== 'mouse' && !e.target.closest('.q-no')) return
   const list = row.parentElement, rows = [...list.querySelectorAll('.q-row[data-place]')].filter(r => ('later' in r.dataset) === ('later' in row.dataset))
   queueBox.drag = { row, list, rows, at: rows.indexOf(row), to: rows.indexOf(row), pointer: e.pointerId, from: e.clientY + list.scrollTop, y: e.clientY, start: e.clientY, tops: rows.map(r => r.offsetTop) }
 })
@@ -396,10 +405,10 @@ queuePanel.addEventListener('contextmenu', e => {
   e.preventDefault()
   const { id } = row.dataset, place = +row.dataset.place, q = queueBox.data, later = 'later' in row.dataset
   const to = n => () => sendCmd(later ? queueCmd('move-later', { track_id: id, to: n }) : queueCmd('move', { place, track_id: id, to: n }))
-  const last = (later ? q.later.length : q.total) - 1, now = q.now, song = (later ? q.later : q.songs)[place - (later ? 0 : q.first)]
+  const last = (later ? q.later.length : q.total) - 1, now = q.now, song = later ? q.later[place] : q.songs[q.places ? q.places.indexOf(place) : place - q.first], fixed = later && queueBox.find
   menu('', [['播放', () => sendCmd(later ? queueCmd('play-later', { track_id: id }) : queueCmd('play', { place, track_id: id }))],
     ...(!later && now !== null && place !== now && place !== now + 1 ? [['移到下一首', to(place < now ? now : now + 1)]] : []),
-    ...(place > 0 ? [['移到最前', to(0)]] : []), ...(place < last ? [['移到最后', to(last)]] : []), null,
+    ...(place > 0 && !fixed ? [['移到最前', to(0)]] : []), ...(place < last && !fixed ? [['移到最后', to(last)]] : []), null,
     ['从播放列表移除', () => sendCmd(later ? queueCmd('remove-later', { track_id: id }) : queueCmd('remove', { place, track_id: id }))]],
   { head: song && { cover: song.cover, i: place, title: song.title, note: song.artist } })
 })

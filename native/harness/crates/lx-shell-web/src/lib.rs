@@ -464,7 +464,10 @@ fn handle_client(
         }
         ("GET", "/api/queue") => {
             let ask = |key: &str| extract_query_param(query, key).and_then(|n| n.parse().ok());
-            let queue = kernel.lock().unwrap().queue(ask("first"), ask("count").unwrap_or(100));
+            let find = extract_query_param(query, "find").unwrap_or_default();
+            let kernel = kernel.lock().unwrap();
+            let queue = if find.trim().is_empty() { kernel.queue(ask("first"), ask("count").unwrap_or(100)) } else { kernel.find_in_queue(&find, ask("count").unwrap_or(100)) };
+            drop(kernel);
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &serde_json::to_vec(&queue).unwrap_or_default())
         }
         ("GET", "/api/folders") => {

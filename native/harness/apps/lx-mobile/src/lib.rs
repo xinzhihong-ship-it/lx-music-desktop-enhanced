@@ -219,7 +219,7 @@ fn said(snap: &KernelSnapshot) -> (Value, Option<u64>) {
                 l.words.iter().map(|w| (l.time_ms + w.start, w.duration, place(w.from), place(w.to))).collect::<Vec<_>>()
             }),
             "shift": p.lyric_offset_ms,
-            "shadow": d.shadow, "opacity": d.opacity, "align": d.align, "locked": d.locked, "single": d.mode == "single", "fade": d.pause_fade,
+            "shadow": d.shadow, "opacity": d.opacity, "align": d.align, "locked": d.locked, "single": d.mode == "single", "fade": d.pause_fade, "hide": d.pause_hide,
         })),
         "dark": snap.theme.dark,
         "color": snap.theme.bg_canvas,

@@ -360,7 +360,7 @@ pub(super) unsafe fn tips(mut p: Pane, snap: &KernelSnapshot, below: RECT) {
 }
 
 /// Written into the empty box.
-pub(super) unsafe fn hint(edit: HWND) {
+pub(super) unsafe fn hint(edit: HWND, words: &str) {
     if GetWindowTextLengthW(edit) > 0 {
         return;
     }
@@ -376,7 +376,7 @@ pub(super) unsafe fn hint(edit: HWND) {
         let mut r = RECT::default();
         GetClientRect(edit, &mut r);
         r.left += s(2, st.dpi);
-        DrawTextW(dc, wide(&language::say("歌曲、歌手、链接")).as_ptr(), -1, &mut r, LEFT | DT_END_ELLIPSIS);
+        DrawTextW(dc, wide(&language::say(words)).as_ptr(), -1, &mut r, LEFT | DT_END_ELLIPSIS);
         SelectObject(dc, old);
         ReleaseDC(edit, dc);
     });

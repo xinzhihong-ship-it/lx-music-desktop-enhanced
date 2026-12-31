@@ -543,7 +543,9 @@ impl Desk {
         let mut mouse = POINT::default();
         GetCursorPos(&mut mouse);
         let inside = self.moving || pt_in(&r, mouse.x, mouse.y);
-        let bar = match (inside, self.set.locked) {
+        // It waits for the mouse to leave, and once gone it is not in the way.
+        let away = self.set.pause_hide && !self.live() && !self.playing && !(inside && self.fade > 0.01);
+        let bar = match (inside && !away, self.set.locked) {
             (false, _) => Bar::Hidden,
             (_, true) => Bar::Unlock,
             _ => Bar::Full,
@@ -552,13 +554,13 @@ impl Desk {
         let over = self.spots.iter().find(|(b, _)| pt_in(b, mouse.x - r.left, mouse.y - r.top)).map(|(_, b)| *b);
         self.hint(over.filter(|_| !self.moving), (r.left, r.top));
         // Locked, the mouse only finds the button that unlocks.
-        let through = self.set.locked && over.is_none();
+        let through = away || self.set.locked && over.is_none();
         if through != self.through {
             self.through = through;
             self.style();
         }
 
-        let to = if (self.set.locked && self.set.hover_fade && inside) || (self.set.pause_fade && !self.live() && !self.playing && !inside) { 0.12 } else { 1. };
+        let to = if away { 0. } else if (self.set.locked && self.set.hover_fade && inside) || (self.set.pause_fade && !self.live() && !self.playing && !inside) { 0.12 } else { 1. };
         let fading = (self.fade - to).abs() > 0.01;
         self.fade = if fading { self.fade + (to - self.fade) * 0.3 } else { to };
 

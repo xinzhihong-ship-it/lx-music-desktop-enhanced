@@ -6,6 +6,7 @@ pub(super) const EVENT: u32 = WM_APP + 5;
 thread_local! {static ENABLED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 thread_local! {static RESTART:std::cell::Cell<u32>=const{std::cell::Cell::new(0)};}
 // Which icon the tray shows, if any.
+thread_local! {static SONG:std::cell::RefCell<String>=const{std::cell::RefCell::new(String::new())};}
 thread_local! {static SHOWN:std::cell::Cell<&'static str>=const{std::cell::Cell::new("")};}
 pub(super) unsafe fn icon(size: i32) -> HICON {
     drawn(include_bytes!("../../../../assets/icons/app.ico"), size)
@@ -59,19 +60,57 @@ unsafe fn small(name: &str) -> HICON {
     let size = GetSystemMetrics(SM_CXSMICON);
     tray_file(name, size).map_or_else(|| icon(size), |file| drawn(file, size))
 }
-/// Another icon was chosen, or the taskbar changed between light and dark.
+/// What plays, for the window, the taskbar and the tray.
+fn song(snap: &KernelSnapshot) -> String {
+    let words = snap.playback.current_track.as_ref().filter(|t| !t.title.is_empty()).map(|t| {
+        let artist = if t.artist == "未知歌手" { "" } else { &t.artist };
+        [&t.title, artist].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" - ")
+    });
+    words.unwrap_or_else(|| "LX Music".into())
+}
+/// The icon also stays while the window is open.
+fn always() -> bool {
+    ENABLED.get() && picked::state().is_some_and(|s| s.options.tray_always)
+}
+/// Another icon was chosen, the taskbar changed between light and dark, or another song plays.
 pub(super) unsafe fn look(h: HWND) {
+    let Some(snap) = picked::state() else { return };
+    let song = song(&snap);
+    let new = SONG.with_borrow(|old| *old != song);
+    if new {
+        SetWindowTextW(h, wide(&song).as_ptr());
+        SONG.set(song);
+    }
+    if IsWindowVisible(h) != 0 && always() != (RESTART.get() != 0) {
+        // A taskbar that is not there yet is asked again.
+        if always() { _ = add(h) } else { remove(h) }
+        return;
+    }
     let name = wanted();
-    if RESTART.get() == 0 || SHOWN.get() == name {
+    if RESTART.get() == 0 || SHOWN.get() == name && !new {
         return;
     }
     let mut data = descriptor(h);
-    data.uFlags = NIF_ICON;
+    data.uFlags = NIF_ICON | NIF_TIP;
     data.hIcon = small(name);
+    data.szTip = tip();
     if Shell_NotifyIconW(NIM_MODIFY, &data) != 0 {
         SHOWN.set(name);
     }
     DestroyIcon(data.hIcon);
+}
+fn tip() -> [u16; 128] {
+    let mut out = [0; 128];
+    SONG.with_borrow(|song| {
+        let song = if song.is_empty() { "LX Music" } else { song };
+        // Never half a letter.
+        let mut at = 0;
+        for c in song.chars().take_while(|c| { at += c.len_utf16(); at < 128 }) {
+            let from = out.iter().position(|c| *c == 0).unwrap_or(0);
+            c.encode_utf16(&mut out[from..]);
+        }
+    });
+    out
 }
 fn descriptor(h: HWND) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW {
@@ -81,27 +120,30 @@ fn descriptor(h: HWND) -> NOTIFYICONDATAW {
         ..Default::default()
     }
 }
+/// The window goes, the icon stays.
 pub(super) unsafe fn hide(h: HWND) -> Result<(), String> {
+    if RESTART.get() == 0 {
+        add(h)?;
+    }
+    ShowWindow(h, SW_HIDE);
+    Result::Ok(())
+}
+unsafe fn add(h: HWND) -> Result<(), String> {
     let mut data = descriptor(h);
     data.uFlags = NIF_MESSAGE | NIF_TIP | NIF_ICON;
     data.uCallbackMessage = EVENT;
     let name = wanted();
     data.hIcon = small(name);
-    let text = "LX Music";
-    let mut buf = [0; 128];
-    for (to, c) in buf.iter_mut().take(127).zip(text.encode_utf16()) {
-        *to = c
-    }
-    data.szTip = buf;
+    data.szTip = tip();
     RESTART.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
-    let shown = RESTART.get() != 0 && Shell_NotifyIconW(NIM_ADD, &data) != 0;
+    // Windows also says that the taskbar is new when it kept the icon, then there is nothing to add.
+    let shown = RESTART.get() != 0 && (Shell_NotifyIconW(NIM_ADD, &data) != 0 || Shell_NotifyIconW(NIM_MODIFY, &data) != 0);
     DestroyIcon(data.hIcon);
     if !shown {
         RESTART.set(0);
         return Err("系统托盘不可用".into());
     }
     SHOWN.set(name);
-    ShowWindow(h, SW_HIDE);
     Result::Ok(())
 }
 pub(super) fn restart(msg: u32) -> bool {
@@ -111,8 +153,18 @@ pub(super) unsafe fn remove(h: HWND) {
     Shell_NotifyIconW(NIM_DELETE, &descriptor(h));
     RESTART.set(0);
 }
+/// The taskbar began anew and lost the icon.
+pub(super) unsafe fn again(h: HWND) {
+    RESTART.set(0);
+    if IsWindowVisible(h) == 0 && add(h).is_err() {
+        show(h);
+    }
+    look(h);
+}
 pub(super) unsafe fn show(h: HWND) {
-    remove(h);
+    if !always() {
+        remove(h);
+    }
     ShowWindow(h, if IsIconic(h) != 0 { SW_RESTORE } else { SW_SHOW });
     SetForegroundWindow(h);
 }
@@ -198,7 +250,7 @@ pub(super) unsafe fn sync(h: HWND, on: bool) {
         return;
     }
     if !on && RESTART.get() != 0 {
-        show(h);
+        if IsWindowVisible(h) != 0 { remove(h) } else { show(h) }
     }
 }
 /// Shows a menu of plain entries; an empty one is a rule. The number of the chosen one, 0 for none.

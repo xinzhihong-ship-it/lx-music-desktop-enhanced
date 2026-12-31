@@ -59,7 +59,8 @@ static RECORDER: [Field; 8] = [
     field("music", Number(0, 300), Own, "音乐音量，百分比"),
     field("ahead", Number(0, 500), Own, "人声比听到的提前多少毫秒，人声总是慢半拍时调大"),
 ];
-static PLAYING: [Field; 6] = [
+static PLAYING: [Field; 7] = [
+    field("double_click", Switch, O, "列表里的歌曲用鼠标双击才播放。手指点按不受影响"),
     field("keep_position", Switch, O, "重新打开后从上次的位置继续"),
     field("prepare_next", Switch, O, "一首快放完时提前缓冲下一首"),
     field("retries", Number(0, 5), O, "播放失败时重试几次"),
@@ -130,7 +131,7 @@ static LYRICS: [Field; 12] = [
     field("sing_band", Number(40, 200), O, "K 歌和直播歌词音高区的高度（%）"),
     field("lyric_align", One(SIDES), O, "歌词页的对齐方式"),
 ];
-static OVERLAY: [Field; 21] = [
+static OVERLAY: [Field; 22] = [
     field("mode", One(LYRIC_MODES), D, "单行、双行、翻译、流动、阶梯、倾诉、直播"),
     field("words", Switch, D, "逐字点亮"),
     field("vertical", Switch, D, "竖排"),
@@ -150,6 +151,7 @@ static OVERLAY: [Field; 21] = [
     field("taskbar", Switch, D, "在任务栏显示"),
     field("fullscreen_hide", Switch, D, "其他程序全屏时隐藏"),
     field("pause_fade", Switch, D, "暂停时变淡"),
+    field("pause_hide", Switch, D, "暂停时隐藏，继续播放时再出现"),
     field("hover_fade", Switch, D, "锁定后鼠标经过时变淡"),
     field("inside", Switch, D, "不超出屏幕"),
 ];
@@ -206,8 +208,9 @@ static CAR: [Field; 3] = [
     field("title_lyric", Switch, O, "在系统显示歌名的地方显示正在唱的歌词，例如车载屏幕"),
     field("boot", Switch, O, "车机或手机开机后自动启动（安卓）"),
 ];
-static TRAY: [Field; 6] = [
+static TRAY: [Field; 7] = [
     field("close_to_tray", Switch, O, "关闭窗口时收到系统托盘"),
+    field("tray_always", Switch, O, "窗口打开时也显示托盘图标（Windows）"),
     field("tray_icon", One(&["app", "origin", "white", "black", "auto"]), O, "托盘图标"),
     field("taskbar_progress", Switch, O, "在任务栏图标上显示播放进度（Windows）"),
     field("media_card", Switch, O, "在系统的媒体控制里显示歌曲（Windows）"),

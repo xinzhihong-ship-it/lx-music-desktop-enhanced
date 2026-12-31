@@ -1,10 +1,13 @@
 //! What plays and what follows, beside the page.
 use super::*;
 use kit::{Pane, BODY, CAPTION, CENTER, HEADING, LEFT, RIGHT};
-use lx_contract::{QueueAction, Track};
+use lx_contract::{PlayQueueDto, QueueAction, Track};
+use std::time::Instant;
 
 const ROW: i32 = 46;
 const HEAD: i32 = 56;
+/// The field that finds, below the head.
+const FIND: i32 = 40;
 const SECTION: i32 = 32;
 const WIDE: i32 = 344;
 
@@ -21,6 +24,10 @@ pub(super) struct Queue {
     /// The songs of the last picture, where they were.
     rows: Vec<(RECT, Spot)>,
     held: Option<Held>,
+    /// The words that are looked for. Only what has them is shown.
+    pub find: String,
+    /// What was found last, for which list and when.
+    found: Option<(String, Instant, PlayQueueDto)>,
 }
 /// One song: in the list, or among those that go first.
 #[derive(Clone)]
@@ -43,6 +50,13 @@ pub(super) const TIMER: usize = 9;
 impl Queue {
     pub fn toggle(&mut self, open: bool) {
         *self = Queue { open, ..Default::default() };
+    }
+    pub fn look_for(&mut self, words: String) {
+        if self.find != words {
+            (self.find, self.found, self.scroll) = (words, None, 0);
+            // Afterwards the song that plays comes into view again.
+            self.seen.clear();
+        }
     }
     pub fn cancel(&mut self) -> bool {
         self.held.take().is_some()
@@ -80,7 +94,8 @@ fn run(action: QueueAction) -> HitAction {
 /// The button went down. A song is held from here on, it moves with the mouse.
 pub(super) unsafe fn press(h: HWND, st: &mut UiState, x: i32, y: i32) -> bool {
     use QueueAction::{Play, PlayLater};
-    if !st.queue.open || st.popover != ActivePopover::None {
+    // What was found is not all there is, so it has no order to change.
+    if !st.queue.open || st.popover != ActivePopover::None || !st.queue.find.is_empty() {
         return false;
     }
     let on_song = matches!(st.hits.iter().rev().find(|b| pt_in(&b.rect, x, y)).map(|b| &b.action), Some(HitAction::Run(KernelCommand::Queue { action: Play { .. } | PlayLater { .. } })));
@@ -115,9 +130,9 @@ pub(super) unsafe fn menu(h: HWND, x: i32, y: i32) -> bool {
         let cell = c.try_borrow().ok()?;
         let st = cell.as_ref().filter(|st| st.queue.open && pt_in(&st.queue.area, x, y))?;
         let q = st.kernel.lock().unwrap().queue(None, 1);
-        Some((st.queue.rows.iter().find(|(r, _)| pt_in(r, x, y)).map(|r| r.1.clone()), q))
+        Some((st.queue.rows.iter().find(|(r, _)| pt_in(r, x, y)).map(|r| r.1.clone()), q, !st.queue.find.is_empty()))
     });
-    let Some((spot, q)) = found else { return false };
+    let Some((spot, q, finds)) = found else { return false };
     let Some(spot) = spot else { return true };
     let (t, place) = (&spot.track, spot.place);
     let id = || t.id.clone();
@@ -127,10 +142,12 @@ pub(super) unsafe fn menu(h: HWND, x: i32, y: i32) -> bool {
         items.push(Do("移到下一首".into(), run(spot.send(if place < now { now } else { now + 1 }))));
     }
     let last = if spot.later { q.later.len() } else { q.total }.saturating_sub(1);
-    if place > 0 {
+    // The place among those found that go first is not their place among all.
+    let fixed = finds && spot.later;
+    if place > 0 && !fixed {
         items.push(Do("移到最前".into(), run(spot.send(0))));
     }
-    if place < last {
+    if place < last && !fixed {
         items.push(Do("移到最后".into(), run(spot.send(last))));
     }
     items.extend([Line, Do("从播放列表移除".into(), run(if spot.later { QueueAction::RemoveLater { track_id: id() } } else { QueueAction::Remove { place, track_id: id() } }))]);
@@ -192,6 +209,62 @@ pub(super) unsafe fn grip(p: &mut Pane, r: RECT, color: &str) {
     popup::draw_svg(p.g, "<path d=\"M4 8h16M4 12h16M4 16h16\"/>", (r.left + (p.px(38) - side) / 2) as f32, ((r.top + r.bottom - side) / 2) as f32, side as f32, argb(color, 255));
 }
 
+/// The songs that were found, instead of the whole list.
+unsafe fn finds(mut p: Pane, snap: &KernelSnapshot, body: RECT, words: &str) {
+    let th = p.th;
+    let pb = &snap.playback;
+    let q = p.st.kernel.lock().unwrap().queue(Some(0), 1);
+    let key = format!("{words}\n{}\n{}\n{:?}\n{}", q.title, q.total, q.now, q.later.len());
+    let fresh = p.st.queue.found.as_ref().is_some_and(|(k, at, _)| *k == key && at.elapsed().as_millis() < 1000);
+    if !fresh {
+        let found = p.st.kernel.lock().unwrap().find_in_queue(words, 500);
+        p.st.queue.found = Some((key, Instant::now(), found));
+    }
+    let Some((_, _, q)) = p.st.queue.found.clone() else { return };
+    let (row, section) = (p.px(ROW), p.px(SECTION));
+    let part = |n: usize| if n > 0 { section + n as i32 * row } else { 0 };
+    let more = q.found.unwrap_or(0) > q.songs.len();
+    let whole = part(q.later.len()) + part(q.songs.len()) + p.px(if more { 54 } else { 10 });
+    p.area = body;
+    p.st.queue.rows.clear();
+    let page = std::mem::replace(&mut p.st.scroll_y, p.st.queue.scroll);
+    let mut y = p.scroll(whole);
+    p.st.queue.scroll = std::mem::replace(&mut p.st.scroll_y, page);
+    let wide = body.right - body.left;
+    let mark = if pb.playing { "▶" } else { "❚❚" };
+    let places = |i: usize| q.places.get(i).copied().unwrap_or(i);
+    for (later, songs) in [(true, &q.later), (false, &q.songs)] {
+        if songs.is_empty() {
+            continue;
+        }
+        let r = rc(body.left + p.px(8), y + p.px(6), wide - p.px(16), p.px(22));
+        if later { p.text(CAPTION, r, "下一首播放", &th.text_muted, LEFT) } else { p.plain(CAPTION, r, &q.title, &th.text_muted, LEFT) }
+        y += section;
+        for (i, t) in songs.iter().enumerate() {
+            let r = rc(body.left, y, wide, row);
+            y += row;
+            if !p.visible(&r) {
+                continue;
+            }
+            let (place, id) = (if later { i } else { places(i) }, t.id.clone());
+            let now = !later && q.now == Some(place);
+            let (play, away) = match later {
+                true => (QueueAction::PlayLater { track_id: id.clone() }, QueueAction::RemoveLater { track_id: id }),
+                false => (QueueAction::Play { place, track_id: id.clone() }, QueueAction::Remove { place, track_id: id }),
+            };
+            p.st.queue.rows.push((r, Spot { later, place, track: t.clone() }));
+            line(&mut p, r, t, &if now { mark.to_string() } else { (place + 1).to_string() }, now, Some(run(play)), Some(run(away)));
+        }
+    }
+    let r = rc(body.left + p.px(8), y + p.px(8), wide - p.px(16), p.px(36));
+    if q.later.is_empty() && q.songs.is_empty() {
+        p.text(CAPTION, r, "播放列表里没有找到", &th.text_muted, DT_LEFT | DT_WORDBREAK);
+    } else if more {
+        p.text(CAPTION, r, &format!("只显示前 {} 首，多写几个字可以找得更准", q.songs.len()), &th.text_muted, DT_LEFT | DT_WORDBREAK);
+    }
+    p.end_scroll();
+}
+
 /// `r` is the part of the window below or above the player bar.
 pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
     let th = p.th;
@@ -209,7 +282,9 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
 
     let pb = &snap.playback;
     let row = p.px(ROW);
-    let body = RECT { top: r.top + p.px(HEAD), left: r.left + p.px(8), right: r.right - p.px(8), bottom: r.bottom - p.px(8) };
+    let total = p.st.kernel.lock().unwrap().queue(Some(0), 1).total;
+    let finder = total > 1 || !p.st.queue.find.is_empty();
+    let body = RECT { top: r.top + p.px(HEAD + if finder { FIND } else { 0 }), left: r.left + p.px(8), right: r.right - p.px(8), bottom: r.bottom - p.px(8) };
     p.st.queue.area = body;
     let room = body.bottom - body.top;
     let playing = pb.current_track.as_ref().map(|t| t.id.clone()).unwrap_or_default();
@@ -242,6 +317,15 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
     let note = format!("{} · {}", language::say(&format!("{} 首", q.total)), language::say(mode));
     p.plain(CAPTION, rc(r.left + p.px(16), r.top + p.px(31), w - p.px(70), p.px(18)), &note, &th.text_muted, LEFT);
     p.icon(rc(r.right - p.px(42), r.top + p.px(12), p.px(30), p.px(30)), AppleIcon::Remove, false, HitAction::QueuePanel(false));
+
+    if finder {
+        let words = p.st.queue.find.clone();
+        let at = rc(r.left + p.px(14), r.top + p.px(HEAD), w - p.px(28), p.px(32));
+        find::field(&mut p, at, find::Where::Queue, &words);
+        if !words.is_empty() {
+            return finds(p, snap, body, &words);
+        }
+    }
 
     p.area = body;
     let page = std::mem::replace(&mut p.st.scroll_y, p.st.queue.scroll);
