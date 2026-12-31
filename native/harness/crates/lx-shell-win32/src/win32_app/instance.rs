@@ -1,5 +1,5 @@
 //! One window per library: a second start hands its links to the first one. Also the registration of
-//! `lxmusic://` links with Windows.
+//! `lxmusic://` links and of song files with Windows.
 use super::*;
 use windows_sys::Win32::System::{DataExchange::COPYDATASTRUCT, Registry::*};
 
@@ -88,7 +88,30 @@ pub(super) unsafe fn arrived(h: HWND) {
         if links.is_empty() || !links.iter().all(|l| lx_contract::quiet_link(l)) {
             tray::come(h);
         }
-        open(h, links);
+        start(h, links);
+    }
+}
+pub(super) const TIMER: usize = 11;
+thread_local! {static SONGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };}
+/// What a start of the program was for. Songs play at once, folders are only added.
+pub(super) unsafe fn start(h: HWND, links: Vec<String>) {
+    let song = |l: &String| std::path::Path::new(l).extension().is_some_and(|e| lx_contract::SONG_FILES.iter().any(|s| e.eq_ignore_ascii_case(s)));
+    let (songs, rest): (Vec<_>, Vec<_>) = links.into_iter().partition(song);
+    if !rest.is_empty() {
+        open(h, rest);
+    }
+    if !songs.is_empty() {
+        // Explorer starts the program once for each chosen song, one after the other.
+        SONGS.with_borrow_mut(|all| all.extend(songs));
+        SetTimer(h, TIMER, 300, None);
+    }
+}
+pub(super) unsafe fn gathered(h: HWND) {
+    KillTimer(h, TIMER);
+    let paths = SONGS.take();
+    if !paths.is_empty() {
+        tray::run(h, KernelCommand::ImportLocalPaths { paths, play: true });
+        show(h, "library");
     }
 }
 /// Links, commands, songs, custom sources and folders, from the command line or dropped on the window.
@@ -112,19 +135,22 @@ pub(super) unsafe fn open(h: HWND, links: Vec<String>) {
         }
     }
     if !songs.is_empty() {
-        tray::run(h, KernelCommand::ImportLocalPaths { paths: songs });
+        tray::run(h, KernelCommand::ImportLocalPaths { paths: songs, play: false });
         page = Some("library");
     }
     if let Some(page) = page {
-        STATE.with(|c| {
-            if let Some(st) = c.borrow_mut().as_mut() {
-                st.page = page.into();
-                st.prev_page = page.into();
-                st.scroll_y = 0;
-                st.popover = ActivePopover::None;
-            }
-        });
+        show(h, page);
     }
+}
+unsafe fn show(h: HWND, page: &str) {
+    STATE.with(|c| {
+        if let Some(st) = c.borrow_mut().as_mut() {
+            st.page = page.into();
+            st.prev_page = page.into();
+            st.scroll_y = 0;
+            st.popover = ActivePopover::None;
+        }
+    });
     InvalidateRect(h, null(), 0);
 }
 
@@ -160,19 +186,58 @@ unsafe fn register(scheme: &str, on: bool) -> bool {
         (false, true) => RegDeleteTreeW(HKEY_CURRENT_USER, wide(&root).as_ptr()) == 0,
     }
 }
-thread_local! {static KNOWN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };}
-/// Keeps the registration in step with the setting. Whoever never asked for links is left alone.
-pub(super) unsafe fn follow(h: HWND, wanted: bool) {
-    let before = KNOWN.replace(Some(wanted));
-    if before == Some(wanted) || before.is_none() && !wanted {
-        return;
+const NAME: &str = "LXMusicNative";
+/// Where the user makes this program the usual one for songs. Windows lets nobody else do it. Windows 11 goes to
+/// the entry of this program, Windows 10 to the list.
+pub(super) const DEFAULTS: &str = "ms-settings:defaultapps?registeredAppUser=LXMusicNative";
+/// The same for files: this program is offered in 打开方式 and in the settings of Windows.
+unsafe fn register_files(name: &str, endings: &[&str], on: bool) -> bool {
+    let (class, home) = (format!("{name}.Song"), format!("Software\\{name}"));
+    let (root, place) = (format!("Software\\Classes\\{class}"), format!("Software\\Classes\\{class}\\shell\\open\\command"));
+    let ours = read(&place) == command();
+    if on == ours {
+        return true;
     }
-    if !register("lxmusic", wanted) {
-        if let Some(k) = tray::kernel() {
-            k.lock().unwrap().set_notice("无法登记 lxmusic:// 链接");
+    let abilities = format!("{home}\\Capabilities");
+    let with = |ending: &str| format!("Software\\Classes\\.{ending}\\OpenWithProgids");
+    let done = if on {
+        let icon = format!("\"{}\",0", std::env::current_exe().unwrap_or_default().display());
+        write(&root, None, "LX Music 歌曲")
+            && write(&format!("{root}\\DefaultIcon"), None, &icon)
+            && write(&format!("{root}\\shell\\open"), Some("MultiSelectModel"), "Player")
+            && write(&place, None, &command())
+            && write(&abilities, Some("ApplicationName"), "LX Music")
+            && write(&abilities, Some("ApplicationDescription"), "LX Music 原生版")
+            && write(&abilities, Some("ApplicationIcon"), &icon)
+            && endings.iter().all(|e| write(&format!("{abilities}\\FileAssociations"), Some(&format!(".{e}")), &class) && write(&with(e), Some(&class), ""))
+            && write("Software\\RegisteredApplications", Some(name), &abilities)
+    } else {
+        for e in endings {
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(&with(e)).as_ptr(), wide(&class).as_ptr());
         }
-        InvalidateRect(h, null(), 0);
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, wide("Software\\RegisteredApplications").as_ptr(), wide(name).as_ptr());
+        RegDeleteTreeW(HKEY_CURRENT_USER, wide(&home).as_ptr());
+        RegDeleteTreeW(HKEY_CURRENT_USER, wide(&root).as_ptr()) == 0
+    };
+    windows_sys::Win32::UI::Shell::SHChangeNotify(0x0800_0000, 0, null(), null());
+    done
+}
+thread_local! {static KNOWN: std::cell::Cell<[Option<bool>; 2]> = const { std::cell::Cell::new([None; 2]) };}
+/// Keeps the registrations in step with the settings. Whoever never asked for them is left alone.
+pub(super) unsafe fn follow(h: HWND, links: bool, files: bool) {
+    let before = KNOWN.replace([Some(links), Some(files)]);
+    let new = |i: usize, wanted: bool| before[i] != Some(wanted) && (wanted || before[i].is_some());
+    let link_trouble = new(0, links) && !register("lxmusic", links);
+    let file_trouble = new(1, files) && !register_files(NAME, &lx_contract::SONG_FILES, files);
+    let trouble = match (link_trouble, file_trouble) {
+        (true, _) => "无法登记 lxmusic:// 链接",
+        (_, true) => "无法登记歌曲文件的打开方式",
+        _ => return,
+    };
+    if let Some(k) = tray::kernel() {
+        k.lock().unwrap().set_notice(trouble);
     }
+    InvalidateRect(h, null(), 0);
 }
 
 #[test]
@@ -186,5 +251,22 @@ fn links_are_registered_and_taken_back() {
         assert_eq!(read(place), "other");
         assert!(register("lxmusic-check", true) && register("lxmusic-check", false));
         assert_eq!(read(place), "");
+    }
+}
+#[test]
+fn files_are_registered_and_taken_back() {
+    unsafe {
+        let (name, endings) = ("LXMusicCheck", ["lxcheck"]);
+        let class = "Software\\Classes\\LXMusicCheck.Song";
+        assert!(register_files(name, &endings, true));
+        assert_eq!(read(&format!("{class}\\shell\\open\\command")), command());
+        // Another program took it over, so it stays.
+        assert!(write(&format!("{class}\\shell\\open\\command"), None, "other") && register_files(name, &endings, false));
+        assert_eq!(read(&format!("{class}\\shell\\open\\command")), "other");
+        assert!(register_files(name, &endings, true) && register_files(name, &endings, false));
+        assert_eq!(read(class), "");
+        let mut open = null_mut();
+        assert_ne!(RegOpenKeyExW(HKEY_CURRENT_USER, wide("Software\\LXMusicCheck").as_ptr(), 0, KEY_READ, &mut open), 0);
+        RegDeleteTreeW(HKEY_CURRENT_USER, wide("Software\\Classes\\.lxcheck").as_ptr());
     }
 }

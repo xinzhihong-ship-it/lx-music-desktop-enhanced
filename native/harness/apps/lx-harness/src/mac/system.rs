@@ -14,6 +14,8 @@ struct System {
     dock: Option<u8>,
     keys: Vec<Key>,
     links: bool,
+    /// Unknown until the first look: the choice of the user in the Finder is left alone.
+    files: Option<bool>,
 }
 thread_local!(static ALL: RefCell<System> = RefCell::default());
 static PLAYING: AtomicBool = AtomicBool::new(false);
@@ -78,6 +80,10 @@ pub unsafe fn follow(snap: &KernelSnapshot, when: Instant) {
             links_are_ours();
         }
         all.links = links;
+        let files = snap.options.files && on("integration.links");
+        if all.files.replace(files).is_some_and(|before| before != files) {
+            files_are_ours(files);
+        }
     });
 }
 
@@ -426,9 +432,55 @@ unsafe fn links_are_ours() {
         set(text("lxmusic"), own);
     }
 }
+/// Makes this app the one that opens songs, or gives them back to the app that did before.
+unsafe fn files_are_ours(on: bool) {
+    let find = |name: &CStr| libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
+    let (kind, get, set) = (find(c"UTTypeCreatePreferredIdentifierForTag"), find(c"LSCopyDefaultRoleHandlerForContentType"), find(c"LSSetDefaultRoleHandlerForContentType"));
+    let own = read(send!(send!(class("NSBundle"), "mainBundle"), "bundleIdentifier"));
+    if kind.is_null() || get.is_null() || set.is_null() || own.is_empty() {
+        return;
+    }
+    let kind: unsafe extern "C" fn(Id, Id, Id) -> Id = std::mem::transmute(kind);
+    let get: unsafe extern "C" fn(Id, u32) -> Id = std::mem::transmute(get);
+    let set: unsafe extern "C" fn(Id, u32, Id) -> i32 = std::mem::transmute(set);
+    const ALL: u32 = u32::MAX;
+    let kept = send!(class("NSUserDefaults"), "standardUserDefaults");
+    let mut failed = Vec::new();
+    // Checks use an ending that nobody has, so that the choices of the user stay as they are.
+    let check = std::env::var("LX_SONG_FILES").ok();
+    let endings = check.as_deref().map_or(lx_contract::SONG_FILES.to_vec(), |c| vec![c]);
+    for ending in endings {
+        let kind = kind(text("public.filename-extension"), text(ending), text("public.audio"));
+        if kind.is_null() {
+            continue;
+        }
+        let (now, key) = (read(get(kind, ALL)), text(&format!("opened.{ending}")));
+        let ours = now.eq_ignore_ascii_case(&own);
+        if on && !ours {
+            if !now.is_empty() {
+                send!(kept, "setObject:forKey:", Id => text(&now), Id => key; ());
+            }
+            if set(kind, ALL, text(&own)) != 0 {
+                failed.push(ending);
+            }
+        } else if !on && ours {
+            let before = read(send!(kept, "stringForKey:", Id => key));
+            set(kind, ALL, text(if before.is_empty() { "com.apple.Music" } else { &before }));
+        }
+    }
+    if !failed.is_empty() {
+        journal::note(&format!("macOS 没有让本程序默认打开 {}", failed.join("、")));
+    }
+}
 pub unsafe extern "C" fn open_urls(_: Id, _: Sel, _: Id, urls: Id) {
+    let mut songs = Vec::new();
     for i in 0..send!(urls, "count"; usize) {
-        let address = read(send!(send!(urls, "objectAtIndex:", usize => i), "absoluteString"));
+        let url = send!(urls, "objectAtIndex:", usize => i);
+        if send!(url, "isFileURL"; bool) {
+            songs.push(read(send!(url, "path")));
+            continue;
+        }
+        let address = read(send!(url, "absoluteString"));
         if !address.starts_with("lxmusic:") {
             continue;
         }
@@ -436,6 +488,14 @@ pub unsafe extern "C" fn open_urls(_: Id, _: Sel, _: Id, urls: Id) {
             act(serde_json::json!({ "cmd": "open-link", "link": address }));
         } else {
             in_page(&format!("openLink({{value:{}}})", serde_json::json!(address)));
+        }
+    }
+    if !songs.is_empty() {
+        act(serde_json::json!({ "cmd": "import-local-paths", "paths": songs, "play": true }));
+        if BROWSER {
+            show();
+        } else {
+            in_page("setPage('library')");
         }
     }
 }

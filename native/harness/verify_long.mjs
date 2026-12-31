@@ -49,6 +49,15 @@ try {
   await choose('loadList()', 'many.json')
   await until('the list is there', `snap.playlists.some(l => l.name === '很多' && l.count === ${MANY})`)
 
+  // ---- Another width: the bar fits itself, no observer complains, and the page knows its height ----
+  await js(`window.told = []; addEventListener('error', e => told.push(e.message))`)
+  for (const width of [1440, 1080, 800, 1280, 960, 1024]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 780, deviceScaleFactor: 1, mobile: false }); await sleep(250)
+    const [known, high, over] = await js(`const b = document.querySelector('.topbar'); return [parseInt(document.documentElement.style.getPropertyValue('--bar-h')), Math.ceil(b.getBoundingClientRect().height), b.scrollWidth - b.clientWidth]`)
+    assert.equal(known, high, `the bar at ${width}`); assert.ok(over <= 0, `the bar is ${over} too wide at ${width}`)
+  }
+  assert.deepEqual(await js('return told'), [])
+
   // ---- The rows ----
   const see = () => js(`const st = document.getElementById('stage'), r = st.getBoundingClientRect(), rows = [...document.querySelectorAll('.track-row')]
     const seen = rows.filter(e => { const q = e.getBoundingClientRect(); return q.bottom > r.top + 1 && q.top < r.bottom - 1 }).map(e => +e.querySelector('.t-name span').textContent.slice(1))

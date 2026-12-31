@@ -1147,6 +1147,13 @@ document.addEventListener('scroll', e => {
 let tipTimer = 0, tipPick = -1, tipText = ''
 const searchBox = () => document.getElementById('globalSearch')
 const closeTips = () => { clearTimeout(tipTimer); tipText = ''; tipPick = -1; document.getElementById('searchTips').hidden = true }
+/** Empties the box. The search page shows the words to begin with again. */
+function clearSearch() {
+  searchBox().value = ''
+  if (page === 'search') triggerOnlineSearch('')
+  else closeTips()
+  searchBox().focus()
+}
 const takeTip = word => { searchBox().value = word; triggerOnlineSearch(word) }
 function drawTips() {
   const pop = document.getElementById('searchTips'), at = searchBox().getBoundingClientRect()
@@ -1178,7 +1185,7 @@ function searchKey(event) {
   const list = document.getElementById('searchTips').hidden ? [] : snap.search.tips
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
   if (event.key === 'Enter') triggerOnlineSearch(list[tipPick] ?? searchBox().value)
-  else if (event.key === 'Escape') closeTips()
+  else if (event.key === 'Escape') list.length || !searchBox().value ? closeTips() : clearSearch()
   else if (step && list.length) {
     event.preventDefault()
     tipPick = tipPick < 0 ? (step > 0 ? 0 : list.length - 1) : (tipPick + step + list.length) % list.length
@@ -1579,6 +1586,11 @@ const switchSide = async () => {
   toast(done.ok ? '已打开应用窗口' : '没有打开应用窗口')
 }
 fetch('/api/window').then(r => r.json()).then(r => { windowThere = r.ok; showSwitch() }).catch(showSwitch)
+// Windows lets only the user choose the usual program, so it gets a way to that page.
+const songFiles = s => !hasDesk() || !pluginOn('integration.links') ? [] : [
+  optionFlag(s)('用 LX Music 打开歌曲文件', 'files', hasWindow() ? '在资源管理器里双击歌曲就能播放，右键的「打开方式」里也有' : '在访达里双击歌曲就能播放，关掉后还给原来的程序。右键的「打开方式」里一直都有'),
+  hasWindow() && s.options.files && ['127.0.0.1', 'localhost'].includes(location.hostname) && row('默认播放器', '<a class="btn" href="ms-settings:defaultapps?registeredAppUser=LXMusicNative">打开系统设置</a>', 'Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲选成 LX Music'),
+]
 const startIn = s => row('启动方式', choose(s.options.start_in, [['', '每次询问'], ['window', '应用窗口'], ['browser', '网页']], options(), 'action.settings.start_in'), s.system === 'macos' ? '打开 LX Music 应用时' : '网页在浏览器里打开，程序留在托盘')
 const findMpv = async () => { const p = await choosePath('选择 mpv 程序', snap.options.mpv_path || (snap.system === 'macos' ? '/Applications' : ''), 'mpv', '使用这个程序'); if (p) sendCmd(options({ mpv_path: p[0] })) }
 // How downloaded files are called. The words stand for what they say.
@@ -1817,8 +1829,8 @@ const SETTINGS = {
   general(s) {
     const flag = optionFlag(s), o = s.options
     const number = (key, items) => choose(o[key], items, options(), 'action.settings.' + key).replace('data-send', 'data-number data-send')
-    const window = hasWindow() ? [startIn(s), flag('关闭窗口时收到托盘', 'close_to_tray', '继续在后台播放，从托盘图标打开或退出'), row('托盘图标', choose(o.tray_icon, [['app', '软件图标'], ['origin', '原版绿色'], ['white', '白色'], ['black', '黑色'], ['auto', '跟随系统深浅']], options(), 'action.settings.tray_icon')), flag('在任务栏图标上显示进度', 'taskbar_progress'), flag('在系统媒体面板中显示', 'media_card')]
-      : s.system !== 'macos' ? [] : !hasDesk() ? [startIn(s)] : [startIn(s), flag('在菜单栏显示图标', 'menu_bar', '不用打开窗口就能切歌、开关歌词'), flag('在控制中心显示', 'media_card', '键盘和耳机上的播放键也要靠它'), flag('在程序坞图标上显示进度', 'taskbar_progress')]
+    const window = hasWindow() ? [startIn(s), ...songFiles(s), flag('关闭窗口时收到托盘', 'close_to_tray', '继续在后台播放，从托盘图标打开或退出'), row('托盘图标', choose(o.tray_icon, [['app', '软件图标'], ['origin', '原版绿色'], ['white', '白色'], ['black', '黑色'], ['auto', '跟随系统深浅']], options(), 'action.settings.tray_icon')), flag('在任务栏图标上显示进度', 'taskbar_progress'), flag('在系统媒体面板中显示', 'media_card')]
+      : s.system !== 'macos' ? [] : !hasDesk() ? [startIn(s)] : [startIn(s), ...songFiles(s), flag('在菜单栏显示图标', 'menu_bar', '不用打开窗口就能切歌、开关歌词'), flag('在控制中心显示', 'media_card', '键盘和耳机上的播放键也要靠它'), flag('在程序坞图标上显示进度', 'taskbar_progress')]
     return (window.length ? group('启动与窗口', window) : '') + phoneSettings(s) + group('歌单', [
       row('新添加的歌曲', button('放在顶部', listsCmd('add-first', { on: true }), { cls: s.lists.add_first ? 'btn-accent' : '' }) + button('放在底部', listsCmd('add-first', { on: false }), { cls: s.lists.add_first ? '' : 'btn-accent' })),
       flag('试听的歌自动加入「试听列表」', 'keep_tried', '在搜索、排行榜和歌单广场里点歌播放时'),
@@ -2273,13 +2285,14 @@ const TAB_ICONS = {
   search: '<circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/>',
   more: '<path d="M4 7h16M4 12h16M4 17h16"/>',
 }
-/** The player is dark under every theme, so the clock and the signs of the phone have to be light there. */
-let barsDark
+/** The player has its own ground under every theme, dark or in the colour of the user: the clock and the signs of
+    the phone have to stand out from that one. */
+let barsNow
 function phoneBars() {
-  const dark = page === 'lyrics'
-  if (!inApp || !onPhone() || dark === barsDark) return
-  barsDark = dark
-  fetch('/api/window?do=bars-' + (dark ? 'dark' : 'theme'), { method: 'POST' }).catch(() => {})
+  const own = snap.layout.lyric_back, bars = page !== 'lyrics' ? 'theme' : own && isLight(own) ? 'light' : 'dark'
+  if (!inApp || !onPhone() || bars === barsNow) return
+  barsNow = bars
+  fetch('/api/window?do=bars-' + bars, { method: 'POST' }).catch(() => {})
 }
 /** Tabs, and whether the player fills the screen. */
 function phoneParts() {

@@ -101,6 +101,8 @@ pub use sources::*;
 pub use sync::*;
 
 /// The pictures of menu entries: how they begin, then the inside of an SVG of 24 by 24.
+/// Endings of files with a song.
+pub const SONG_FILES: [&str; 8] = ["mp3", "flac", "wav", "m4a", "ogg", "aac", "alac", "opus"];
 pub const MENU_ICONS: &str = include_str!("../assets/menu-icons.tsv");
 
 /// How to write plugins, for the plugin centre. A copy lies beside the plugins of the user.
@@ -1098,7 +1100,12 @@ pub enum KernelCommand {
     ClearDislikes,
     SetDislikeRules { rules: String },
     ToggleLike { track_id: String },
-    ImportLocalPaths { paths: Vec<String> },
+    /// With `play` the first of them starts, as when songs are opened from the file manager.
+    ImportLocalPaths {
+        paths: Vec<String>,
+        #[serde(default)]
+        play: bool,
+    },
     /// From a page that plays the sound.
     Heard { report: HeardDto },
     ImportLxSourceScript { path: String },

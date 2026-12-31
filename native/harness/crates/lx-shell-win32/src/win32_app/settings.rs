@@ -1002,14 +1002,26 @@ fn general(snap: &KernelSnapshot) -> Vec<Group> {
         line(concat!("LX Music 原生版 ", env!("CARGO_PKG_VERSION")), Control::Buttons(sites)).note(format!("预览版 · Apache License 2.0 · 内存占用 {:.0} MB", process_memory_mib())),
         line("声明", Control::Nothing).note("非官方的个人分支，与 LX Music 原作者无关。播放器本身不提供音频、歌词和封面，代码由 AI 编程助手完成。"),
     ];
+    let mut files = Vec::new();
+    if plugin(snap, instance::ID) {
+        files.push(flag("用 LX Music 打开歌曲文件", "files", snap.options.files).note("在资源管理器里双击歌曲就能播放，右键的「打开方式」里也有"));
+        if snap.options.files {
+            files.push(line("默认播放器", button("打开系统设置", HitAction::OpenWebUrl(instance::DEFAULTS.into()))).note("Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲选成 LX Music"));
+        }
+    }
     vec![
         Group { title: "启动与窗口", lines: vec![
             line("启动方式", choose("start_in", &snap.options.start_in, &[("", "每次询问"), ("window", "应用窗口"), ("browser", "网页")])).note("网页在浏览器里打开，程序留在托盘"),
+        ]
+        .into_iter()
+        .chain(files)
+        .chain([
             flag("关闭窗口时收到托盘", "close_to_tray", snap.options.close_to_tray).note("继续在后台播放，从托盘图标打开或退出"),
             line("托盘图标", choose("tray_icon", &snap.options.tray_icon, &[("app", "软件图标"), ("origin", "原版绿色"), ("white", "白色"), ("black", "黑色"), ("auto", "跟随系统深浅")])),
             flag("在任务栏图标上显示进度", "taskbar_progress", snap.options.taskbar_progress),
             flag("在系统媒体面板中显示", "media_card", snap.options.media_card),
-        ] },
+        ])
+        .collect() },
         Group { title: "歌单", lines: lists },
         Group { title: "搜索", lines: vec![
             line("搜索记录", number("history", o.history, &[(0, "不保存"), (12, "12 条"), (30, "30 条"), (50, "50 条")])),

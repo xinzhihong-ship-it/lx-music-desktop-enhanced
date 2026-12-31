@@ -17,8 +17,8 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
     private var ready = false, waiting: [String] = []
     private var saved: [ObjectIdentifier: URL] = [:]
     private var light = false, hideBar = false
-    /// The theme is dark; the page shows something dark under a light one.
-    private var dark = true, darkPage = false
+    /// The theme is dark; what the page shows is dark or light whatever the theme is, or follows it.
+    private var dark = true, darkPage: Bool?
 
     static func quote(_ text: String) -> String {
         String(decoding: (try? JSONSerialization.data(withJSONObject: text, options: .fragmentsAllowed)) ?? Data("\"\"".utf8), as: UTF8.self)
@@ -104,7 +104,7 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
     }
     /// Light signs on what is dark, and the other way round.
     private func tone() {
-        if light == (dark || darkPage) {
+        if light == (darkPage ?? dark) {
             light = !light
             setNeedsStatusBarAppearanceUpdate()
         }
@@ -112,7 +112,7 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
     /// What the page asks for, see `phoneNeeds` and `phoneBars`.
     private func wish(_ what: String) {
         if what.hasPrefix("bars-") {
-            darkPage = what == "bars-dark"
+            darkPage = what == "bars-theme" ? nil : what == "bars-dark"
             return tone()
         }
         guard what.hasPrefix("need-") else { return }

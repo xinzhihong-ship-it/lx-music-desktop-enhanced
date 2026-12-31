@@ -2140,7 +2140,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 现在整首歌用同一个调，请先切换到分段设置	The whole song has one key now, switch to sections first
 用 Cookie 登录{}	Sign in to {} by cookie
 用 LX Music 播放时能逐字点亮	Lights up word by word when LX Music plays it
-用 lxmusic:// 链接或启动参数 -search、-play 搜索、打开歌单和控制播放，格式与原版相同。	lxmusic:// links and the start options -search and -play, as in the original.
+用 lxmusic:// 链接或启动参数 -search、-play 搜索、打开歌单和控制播放，格式与原版相同。也可以把播放器设成歌曲文件的打开方式。	lxmusic:// links and the start options -search and -play, as in the original. It can also open song files from the file manager.
 用{}扫码登录	Sign in by scanning with {}
 用云端歌单覆盖本机…	Replace this computer with the cloud…
 用哪个麦克风	Which microphone
@@ -3739,3 +3739,12 @@ Apple Music 顶部播控布局	Playback bar at the top
 歌单顶部只能是 plain 或 cover	The top of a playlist can only be plain or cover
 图标颜色只能留空、写 quiet 或写成 #RRGGBB	The icon colour can only be empty, quiet or #RRGGBB
 歌词页的颜色只能留空或写成 #RRGGBB	Colours of the lyrics page can only be empty or #RRGGBB
+用 LX Music 打开歌曲文件	Open song files with LX Music
+在资源管理器里双击歌曲就能播放，右键的「打开方式」里也有	Double-click a song in File Explorer to play it. Also listed under Open with
+在访达里双击歌曲就能播放，关掉后还给原来的程序。右键的「打开方式」里一直都有	Double-click a song in the Finder to play it. Turning this off gives songs back to the previous app. LX Music is always listed under Open With
+默认播放器	Default player
+打开系统设置	Open system settings
+Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲选成 LX Music	Windows lets only you choose default apps: pick LX Music for songs on the page that opens
+清空搜索框	Clear the search box
+无法登记歌曲文件的打开方式	Could not register LX Music for song files
+链接和文件打开	Links and files

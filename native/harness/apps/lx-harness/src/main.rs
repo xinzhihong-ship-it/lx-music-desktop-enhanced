@@ -271,7 +271,7 @@ fn main() {
                 println!("  lx-harness --bind 0.0.0.0:19520  指定监听地址");
                 println!("  lx-harness --plugins-dir <DIR>   指定插件目录");
                 println!("  lx-harness --run <JSON>          启动后执行一条命令，可重复，例如 {{\"cmd\":\"toggle-play\"}}");
-                println!("  lx-harness <文件或文件夹>…        导入音乐或自定义源 (.js)");
+                println!("  lx-harness <文件或文件夹>…        播放歌曲，导入文件夹或自定义源 (.js)");
                 println!("  lx-harness lxmusic://…           打开链接，已在运行时交给原来的窗口");
                 println!("  lx-harness -search=<关键词>       启动后搜索");
                 println!("  lx-harness -play=\"type=songList&source=myList&name=<歌单>&index=1\"");
@@ -358,7 +358,7 @@ fn main() {
     if headless {
         for link in open.drain(..) {
             let is_link = !std::path::Path::new(&link).is_absolute();
-            let command = if is_link { KernelCommand::OpenLink { link } } else { KernelCommand::ImportLocalPaths { paths: vec![link] } };
+            let command = if is_link { KernelCommand::OpenLink { link } } else { KernelCommand::ImportLocalPaths { paths: vec![link], play: false } };
             if let Err(e) = kernel.execute(command) {
                 eprintln!("[lx-harness] 未打开: {e}");
             }

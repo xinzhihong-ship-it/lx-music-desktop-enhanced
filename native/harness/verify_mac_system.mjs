@@ -31,7 +31,7 @@ let app, ended, base
 const start = async () => {
   base = `http://127.0.0.1:${await free()}`
   ended = null
-  app = spawn(process.env.LX_TEST_EXE, ['--app', '--bind', base.slice(7), '--plugins-dir', join(root, 'plugins')], { env: { ...process.env, LX_NATIVE_DATA_DIR: root, LX_NULL_AUDIO: '1', LX_OVERLAY_SHOTS: shots }, stdio: ['ignore', 'inherit', 'inherit'] })
+  app = spawn(process.env.LX_TEST_EXE, ['--app', '--bind', base.slice(7), '--plugins-dir', join(root, 'plugins')], { env: { ...process.env, LX_NATIVE_DATA_DIR: root, LX_NULL_AUDIO: '1', LX_OVERLAY_SHOTS: shots, LX_SONG_FILES: 'lxcheck' }, stdio: ['ignore', 'inherit', 'inherit'] })
   app.on('exit', (code, signal) => { ended = [code, signal] })
   for (let i = 0; ; i++) {
     try { await fetch(base + '/health'); break } catch (e) { if (i > 100 || ended) throw e; await sleep(100) }
@@ -184,6 +184,27 @@ try {
     await system('size 900 640')
     const small = (await system()).top
     assert.deepEqual([small.size, small.lights], [[900, 640], top.lights])
+  })
+  await part('songs from the Finder', async () => {
+    const bundle = process.env.LX_TEST_EXE.match(/^(.*\.app)\/Contents\/MacOS\//)?.[1]
+    if (!bundle) { console.log('NOT CHECKED songs from the Finder: the program lies in no app'); return SKIP }
+    await cmd('play-track', { track_id: 'path:' + songs[1] }).catch(() => {})
+    await run('open', ['-g', '-a', bundle, songs[1], songs[0]])
+    await until('both songs, the first plays', s => s.playback.playing && s.playback.current_track?.id === 'path:' + songs[0] && s.tracks.length === 2)
+    // 打开方式 in the Finder names this app for every kind of song, also while the switch is off.
+    const kinds = ['mp3', 'flac', 'wav', 'm4a', 'ogg', 'aac', 'opus']
+    for (const k of kinds) await writeFile(join(root, 'kind.' + k), 'x')
+    const offered = JSON.parse((await run('osascript', ['-l', 'JavaScript', '-e', `ObjC.import('AppKit'); const all = {}; for (const k of ${JSON.stringify(kinds)}) { const l = $.NSWorkspace.sharedWorkspace.URLsForApplicationsToOpenURL($.NSURL.fileURLWithPath(${JSON.stringify(root)} + '/kind.' + k)); all[k] = false; for (let i = 0; i < l.count; i++) if (ObjC.unwrap($.NSBundle.bundleWithURL(l.objectAtIndex(i)).bundleIdentifier) === 'lx.music.native') all[k] = true } JSON.stringify(all)`])).stdout)
+    assert.deepEqual(offered, Object.fromEntries(kinds.map(k => [k, true])))
+    // Who opens them: asked with an ending of nobody, so the choices of the user stay as they are.
+    const odd = join(root, 'a.lxcheck')
+    await writeFile(odd, 'x')
+    const opener = async () => (await run('osascript', ['-l', 'JavaScript', '-e', `ObjC.import('AppKit'); const u = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.fileURLWithPath(${JSON.stringify(odd)})); u.isNil() ? '' : ObjC.unwrap($.NSBundle.bundleWithURL(u).bundleIdentifier) || ''`])).stdout.trim()
+    const before = await opener()
+    await options({ files: true }); await sleep(1500)
+    assert.equal(await opener(), 'lx.music.native')
+    await options({ files: false }); await sleep(1500)
+    assert.notEqual(await opener(), 'lx.music.native', `was ${before}`)
   })
   await part('full screen', async () => {
     // macOS gives no program the whole screen while the screen is locked.

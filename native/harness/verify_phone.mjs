@@ -132,7 +132,7 @@ try {
     assert.deepEqual(await run(`return [snap.playback.preferred_quality,!!document.querySelector('.menu')]`), ['flac', false])
     await touch([await middle('.lyr-icon:last-of-type')]); await sleep(300)
     const menuText = await run(`return document.querySelector('.menu').innerText`)
-    for (const word of ['音质', '播放速度', '显示方式', '译文', '罗马音', '歌词时间', '音效']) assert.ok(menuText.includes(word), word)
+    for (const word of ['音质', '播放速度', '定时停止', '显示方式', '译文', '罗马音', '歌词时间', '音效']) assert.ok(menuText.includes(word), word)
     assert.equal(await run('return phoneBack()'), true)
     await touch([await middle('.lyr-icon')]); await sleep(200); assert.notEqual(await run('return page'), 'lyrics')
     // A finger that moves over a chooser is scrolling.
@@ -153,6 +153,13 @@ try {
 
     // Going back: what is open first, then the pages, and at the beginning the app may leave.
     const back = () => run('return phoneBack()')
+    // The sleep timer in the menu of the player, and the cross of the search box.
+    assert.deepEqual(await run(`return sleepItems().map(i=>i[0])`), ['15 分钟后暂停', '30 分钟后暂停', '60 分钟后暂停', '90 分钟后暂停', '其他时间…'])
+    await run(`await sleepItems()[1][1]()`); await sleep(400); assert.match(await run(`await load(); return sleepItems()[0][0]`), /^剩余 (29|30) 分，选此关闭$/)
+    await run(`await sleepItems()[0][1]()`); await sleep(400); assert.equal(await run(`await load(); return sleepItems().length`), 5)
+    const box = `const b=document.getElementById('globalSearch'), x=document.querySelector('.search-x'), seen=()=>getComputedStyle(x).display!=='none'`
+    assert.deepEqual(await run(`setPage('search'); ${box}; b.value=''; const none=seen(); b.value='abc'; lastQuery='abc'; const some=seen(), r=x.getBoundingClientRect(), i=b.getBoundingClientRect(); const inside=r.right<=i.right&&r.left>i.left&&r.height>=i.height-1&&r.width>=32; x.click(); return [none,some,inside,b.value,lastQuery,seen(),document.activeElement===b,page]`), [false, true, true, '', '', false, true, 'search'])
+    assert.deepEqual(await run(`${box}; b.value='abc'; b.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); return [b.value,seen()]`), ['', false])
     await run(`visited.length=0; setPage('home'); setPage('shelf'); setPage('settings'); setPage('lyrics'); showQueue(true); menu('x',[['a',()=>{}]])`)
     assert.equal(await back(), true); assert.equal(await run(`return !!document.querySelector('dialog[open]')`), false)
     assert.equal(await back(), true); assert.equal(await run('return queueBox.open'), false)
@@ -169,6 +176,8 @@ try {
     await run(`window.sent=null; sendCmd({cmd:'record',action:{op:'toggle'}}).then(r=>{sent=r.ok})`); await sleep(150)
     // The player is dark under a light theme too: the signs of the system follow it, there and back.
     assert.deepEqual(await run(`return asked.filter(a=>a.startsWith('bars-'))`), ['bars-theme', 'bars-dark', 'bars-theme'])
+    // A light ground of the user's own turns them dark, also while the player is open.
+    assert.deepEqual(await run(`const at=asked.length, old=page, set=async c=>{snap.layout.lyric_back=c; phoneBars()}; page='lyrics'; await set('#FFF4D9'); await set('#26304A'); await set('#FFFFFF'); await set(''); page=old; phoneBars(); return asked.splice(at)`), ['bars-light', 'bars-dark', 'bars-light', 'bars-dark', 'bars-theme'])
     assert.deepEqual(await run(`return [asked.filter(a=>!a.startsWith('bars-')),sent,snap.record.on]`), [['need-microphone'], null, false])
     await run(`phoneSays('microphone',false)`); await sleep(100)
     assert.deepEqual(await run('return [sent,snap.record.on]'), [false, false])

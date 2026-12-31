@@ -72,6 +72,7 @@
     color: var(--text-primary); font-family: inherit; font-size: 13px; outline: none; transition: background .15s, box-shadow .15s; }
   .search-input:focus { box-shadow: 0 0 0 2px var(--accent-soft), 0 0 0 1px var(--accent); }
   .search-go { position: absolute; left: 3px; top: 0; width: 32px; height: 100%; display: grid; place-items: center; border: 0; background: none; color: var(--text-muted); cursor: pointer; } .search-go:hover { color: var(--accent); }
+  #globalSearch { padding-right: 38px; } .search-x { position: absolute; right: 2px; top: 0; width: 34px; height: 100%; display: grid; place-items: center; border: 0; background: none; color: var(--text-muted); cursor: pointer; } .search-x:hover { color: var(--text-primary); } #globalSearch:placeholder-shown ~ .search-x { display: none; }
   .plat-chips { display: flex; gap: 3px; margin-bottom: 10px; flex-wrap: wrap; }
   .plat-chip {
     flex: 1; min-width: 28px; text-align: center; font-size: 11px; font-weight: var(--semi);
@@ -820,6 +821,7 @@
     <div class="search-wrap" style="margin-bottom:12px">
       <input class="search-input" id="globalSearch" placeholder="歌曲、歌手、链接" autocomplete="off" oninput="searchTyped()" onkeydown="searchKey(event)" onblur="setTimeout(closeTips,160)" />
       <button class="search-go" title="搜索" aria-label="搜索" onclick="triggerOnlineSearch(document.getElementById('globalSearch').value)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/></svg></button>
+      <button class="search-x" title="清空搜索框" aria-label="清空搜索框" onmousedown="event.preventDefault()" onclick="clearSearch()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
 
     <div class="nav-scroll">

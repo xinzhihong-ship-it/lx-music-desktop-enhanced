@@ -61,6 +61,8 @@ pub struct OptionsDto {
     pub menu_lyric: bool,
     /// `lxmusic://` links open this program.
     pub links: bool,
+    /// Windows and macOS: songs in the file manager open this program.
+    pub files: bool,
     /// Requests to platforms go through `proxy`, an HTTP proxy such as `127.0.0.1:7890`.
     pub proxy_on: bool,
     pub proxy: String,
@@ -149,6 +151,7 @@ impl Default for OptionsDto {
             menu_bar: true,
             menu_lyric: false,
             links: false,
+            files: false,
             proxy_on: false,
             proxy: String::new(),
             song_index: String::new(),

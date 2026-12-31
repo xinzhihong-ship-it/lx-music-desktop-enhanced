@@ -242,6 +242,7 @@ enum HitAction {
     QueuePanel(bool),
     ImportPlaylistFromSearch,
     TriggerSearch,
+    ClearSearch,
     ApplyPreset(String),
     ActivatePlugin(String),
     TogglePlugin(String),
@@ -298,6 +299,8 @@ enum HitAction {
 
 #[derive(Clone)]
 enum PostAction {
+    /// The cursor goes into the search box.
+    TypeSearch,
     /// Something of a plugin of the user.
     Own(Box<own::Do>),
     LayoutPresets,
@@ -1132,7 +1135,8 @@ unsafe fn position_search_edit(st: &UiState, side_x: i32, sidebar_w: i32, top: i
     let x = side_x + s(25, dpi);
     let _in = own::inside(&["侧栏", "侧边栏"]);
     let y = if own::hidden(SEARCH_BOX) { -s(100, dpi) } else { top + s(19, dpi) };
-    let w = (sidebar_w - s(72, dpi)).max(s(60, dpi));
+    let cross = if GetWindowTextLengthW(st.search_hwnd) > 0 { s(22, dpi) } else { 0 };
+    let w = (sidebar_w - s(72, dpi) - cross).max(s(60, dpi));
     let h = s(20, dpi);
     MoveWindow(st.search_hwnd, x, y, w, h, 1);
 }
@@ -1296,6 +1300,15 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
             draw_apple_icon(g, (go_btn.left + s(15, dpi)) as f32, (go_btn.top + s(16, dpi)) as f32, s(12, dpi) as f32, AppleIcon::Search, argb(if over { &th.accent } else { &th.text_secondary }, 255));
         }
         st.hits.push(HitBox { rect: go_btn, action: HitAction::TriggerSearch });
+        if !st.search_hwnd.is_null() && GetWindowTextLengthW(st.search_hwnd) > 0 {
+            let cross = rc(go_btn.left - s(22, dpi), go_btn.top, s(24, dpi), s(32, dpi));
+            if own::drawn(&cross, "清空搜索框") && !g.is_null() {
+                let over = st.hover_pt.is_some_and(|(x, y)| pt_in(&cross, x, y));
+                draw_apple_icon(g, (cross.left + s(12, dpi)) as f32, (cross.top + s(16, dpi)) as f32, s(11, dpi) as f32, AppleIcon::Remove, argb(if over { &th.text_primary } else { &th.text_muted }, 255));
+            }
+            st.hits.push(HitBox { rect: cross, action: HitAction::ClearSearch });
+            st.hints.push((cross, "清空搜索框".into()));
+        }
     }
     drop(search_place);
 
@@ -2458,6 +2471,10 @@ unsafe fn save_window_bmp(hwnd: HWND, path: &Path) -> Result<(), String> {
 /// Spawn an external editor or shell dialog OUTSIDE any `STATE` RefCell borrow.
 fn run_post_action(hwnd: HWND, action: PostAction) {
     match action {
+        PostAction::TypeSearch => unsafe {
+            let edit = STATE.with(|c| c.try_borrow().ok()?.as_ref().map(|st| st.search_hwnd));
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(edit.unwrap_or(hwnd));
+        },
         PostAction::Own(what) => unsafe { own::run(hwnd, *what) },
         PostAction::RecordKey(scope, action) => unsafe { hotkeys::record(hwnd, scope, action) },
         PostAction::SleepTime => unsafe { settings::sleep_time(hwnd) },
@@ -2505,6 +2522,8 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
             // Not through `cmd`, which would run what follows an `&` in the address.
             if url.starts_with("https://") || url.starts_with("http://") {
                 let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &url]).spawn();
+            } else if url == instance::DEFAULTS {
+                let _ = std::process::Command::new("explorer.exe").arg(&url).spawn();
             }
         }
         PostAction::ImportLxOnline(url) => unsafe {
@@ -2630,7 +2649,7 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::PickLocalAudio => {
             let paths=unsafe{lists::files(hwnd, "导入本地音乐，可多选")};
             if !paths.is_empty(){
-                unsafe{tray::run(hwnd,KernelCommand::ImportLocalPaths{paths});}
+                unsafe{tray::run(hwnd,KernelCommand::ImportLocalPaths{paths,play:false});}
                 STATE.with(|cell|if let Some(st)=cell.borrow_mut().as_mut(){st.page="library".into();st.scroll_y=0;});
             }
         }
@@ -2796,6 +2815,9 @@ unsafe extern "system" fn url_edit_subclass_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if search::usual_key(hwnd, msg, wparam) {
+        return 0;
+    }
     if msg == WM_KEYDOWN {
         if wparam == VK_RETURN as usize {
             let parent = GetParent(hwnd);
@@ -2837,7 +2859,7 @@ unsafe extern "system" fn edit_subclass_proc(
         windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(parent);
         return 0;
     }
-    if msg == WM_KEYDOWN && search::key(GetParent(hwnd), wparam as u16) {
+    if search::usual_key(hwnd, msg, wparam) || msg == WM_KEYDOWN && search::key(GetParent(hwnd), wparam as u16) {
         return 0;
     }
     // A box of one line beeps at these.
@@ -2910,6 +2932,10 @@ unsafe extern "system" fn wndproc(
             }
             0
         }
+        WM_TIMER if wparam == instance::TIMER => {
+            instance::gathered(hwnd);
+            0
+        }
         WM_TIMER if wparam == search::TIMER => {
             search::suggest(hwnd);
             0
@@ -2935,7 +2961,8 @@ unsafe extern "system" fn wndproc(
             let snap = STATE.with(|cell| canvas::tick(hwnd, cell.try_borrow_mut().ok()?.as_mut()?));
             if let Some(snap) = snap {
                 system::follow(hwnd, &snap);
-                instance::follow(hwnd, snap.options.links && tray::enabled(&snap, instance::ID));
+                let reach = tray::enabled(&snap, instance::ID);
+                instance::follow(hwnd, snap.options.links && reach, snap.options.files && reach);
                 tray::look(hwnd);
             }
             video::settle(hwnd);
@@ -3347,6 +3374,10 @@ unsafe extern "system" fn wndproc(
                                     st.scroll_y = 0;
                                 }
                                 HitAction::ClearHistory=>{let _=st.kernel.lock().unwrap().execute(KernelCommand::ClearSearchHistory);}
+                                HitAction::ClearSearch => {
+                                    search::clear(st);
+                                    post = Some(PostAction::TypeSearch);
+                                }
                                 HitAction::TriggerSearch => {
                                     let query = get_search_text(st.search_hwnd);
                                     let trimmed = query.trim().to_string();
@@ -4004,7 +4035,7 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
         if opts.browser {
             tray::in_browser(hwnd);
         }
-        instance::open(hwnd, opts.open);
+        instance::start(hwnd, opts.open);
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {

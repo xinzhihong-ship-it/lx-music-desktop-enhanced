@@ -554,4 +554,6 @@ function fitBar() {
   // More parts than any width has room for: two lines after all.
   cut(-1)
 }
-new ResizeObserver(([e]) => { fitBar(); document.documentElement.style.setProperty('--bar-h', Math.ceil(e.target.getBoundingClientRect().height) + 'px') }).observe(document.querySelector('.topbar'))
+// With the next picture: a new size from within would make the observer complain that it never ends.
+let fitDue = 0
+new ResizeObserver(([e]) => { fitDue = fitDue || requestAnimationFrame(() => { fitDue = 0; fitBar(); document.documentElement.style.setProperty('--bar-h', Math.ceil(e.target.getBoundingClientRect().height) + 'px') }) }).observe(document.querySelector('.topbar'))
