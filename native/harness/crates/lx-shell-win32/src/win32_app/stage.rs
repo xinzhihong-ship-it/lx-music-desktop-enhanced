@@ -220,8 +220,13 @@ unsafe fn gradient(g: *mut GpGraphics, r: RECT, top: u32, bottom: u32) {
     }
 }
 
+/// A pure red or blue would glare over the whole page. As bright as before, and calmer colours stay as they are.
+fn calm(c: Rgb, level: f32) -> Rgb {
+    let spread = c.iter().copied().fold(0., f32::max) - c.iter().copied().fold(255., f32::min);
+    mix([bright(c); 3], c, (level * 1.1 / spread.max(1.)).min(1.))
+}
 fn ground(base: Rgb) -> (Rgb, Rgb) {
-    (dark(base, 74.), dark(base, 34.))
+    (calm(dark(base, 74.), 74.), calm(dark(base, 34.), 34.))
 }
 /// The list of what plays, a download or a part of the player lies over the lines: those alone would cover it.
 pub(super) fn below(st: &UiState) -> bool {
@@ -829,5 +834,24 @@ mod tests {
         assert!(c[2] > 150. && c[0] < 60., "{c:?}");
         assert!(bright(dark(WHITE, 74.)) < 75.);
         assert_eq!(dark([10., 10., 10.], 74.), [10.; 3]);
+    }
+
+    #[test]
+    fn no_cover_makes_a_glaring_page() {
+        let spread = |c: Rgb| c.iter().copied().fold(0., f32::max) - c.iter().copied().fold(255., f32::min);
+        for base in [[230., 10., 20.], [20., 20., 250.], [10., 200., 40.], [230., 20., 200.], [250., 120., 10.]] {
+            let (upper, lower) = ground(base);
+            for (c, level) in [(upper, 74.), (lower, 34.)] {
+                assert!(spread(c) <= level * 1.1 + 0.1, "{base:?} {c:?}");
+                assert!((bright(c) - bright(dark(base, level))).abs() < 0.1, "{base:?} {c:?}");
+            }
+            // Still the same colour.
+            let most = |c: Rgb| (0..3).max_by(|&a, &b| c[a].total_cmp(&c[b]));
+            assert_eq!(most(upper), most(base));
+        }
+        for base in [[60., 110., 120.], [120., 90., 70.], [90., 90., 95.], [0.; 3], WHITE] {
+            let (now, before) = (ground(base).0, dark(base, 74.));
+            assert!((0..3).all(|i| (now[i] - before[i]).abs() < 0.01), "{base:?} {now:?}");
+        }
     }
 }
