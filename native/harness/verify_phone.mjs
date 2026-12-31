@@ -170,8 +170,8 @@ try {
     await run('openNav(true)'); assert.equal(await back(), true); assert.equal(await back(), false)
     // A question that is closed this way counts as no.
     await run(`window.said='open'; ask('名字','').then(v=>{said=v})`); await sleep(100)
-    assert.equal(await back(), true); await sleep(100)
-    assert.ok(await run('return said==null||said===false'))
+    assert.equal(await back(), true)
+    assert.ok(await run(`for(let i=0;i<50&&said==='open';i++) await new Promise(r=>setTimeout(r,100)); return said==null||said===false`))
     console.log('going back ok')
 
     // The app is asked once, before the command goes out, and a no is told.
