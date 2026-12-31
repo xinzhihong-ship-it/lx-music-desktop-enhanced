@@ -47,7 +47,6 @@ ACRCloud 设置	ACRCloud…
 ACRCloud 设置已保存	ACRCloud settings saved
 ACRCloud 识别失败（{}）{}	ACRCloud failed ({}){}
 Access Secret（留空则保持不变）	Access secret (empty keeps the old one)
-Apple Music 顶部播控布局（默认）	Playback bar at the top (default)
 Apple 明亮	Apple Light
 Apple 暗黑	Apple Dark
 B 站	Bilibili
@@ -107,7 +106,6 @@ MPV 没有输出	MPV returned nothing
 MPV 程序的位置只能在这台电脑的窗口里选择	The path of MPV can only be chosen in the window on this computer
 MPV 设备查询超时	MPV took too long to list devices
 MPV 进程已退出	MPV has quit
-Mac 应用	Mac app
 OBS 浏览器源	OBS browser source
 QQ 音乐	QQ Music
 QQ 音乐扫码服务拒绝连接（{}）	The QQ Music scan service refused ({})
@@ -155,7 +153,6 @@ WebDAV 远程音乐列表	WebDAV music
 Windows 与浏览器使用的语言	The language of Windows, or of the browser for the web page
 Windows 切换深浅色时，自动更换主题	Changes the theme when Windows changes between light and dark
 Windows 放不了这个视频，请换成 H.264 编码的 MP4	Windows cannot play this video. Use an MP4 with H.264
-Windows 窗口	Windows
 [地址已隐藏]	[address hidden]
 config 要写成 {} 的形式	config has to be written as {}
 ffmpeg 没有输出	ffmpeg returned nothing
@@ -1384,7 +1381,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 插入	Insert
 搜	Go
 搜索	Search
-搜索、播放和下载自己服务器或代码仓库里的歌曲。需要一个 JSON 列表，格式与原版的 GitCode 音乐索引相同，地址在设置的「连接与备份」里填写。	Searches, plays and downloads songs on your own server or in a repository. Needs a JSON list like the GitCode music index of the original. Enter its address in Settings under Connections & backup.
+搜索、播放和下载自己服务器或代码仓库里的歌曲。需要一个 JSON 列表，格式与原版的 GitCode 音乐索引相同，地址在设置的「播放」里填写。	Searches, plays and downloads songs on your own server or in a repository. Needs a JSON list like the GitCode music index of the original. Enter its address in Settings under Playback.
 搜索其他歌词…	Find other lyrics…
 搜索历史	Search history
 搜索历史已清空	Search history cleared
@@ -1765,7 +1762,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 歌单 ID 无效	Invalid playlist id
 歌单…	Playlists…
 歌单不是从平台收藏的	The playlist was not saved from a platform
-歌单与搜索	Playlists & search
 歌单中找不到「{}」	"{}" is not in the playlist
 歌单为空或曲目未公开	The playlist is empty or not public
 歌单为空或超过 4096 个	No playlists, or more than 4096
@@ -1807,7 +1803,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 歌曲、歌手、歌单链接	Songs, artists, links
 歌曲、歌手、链接	Songs, artists, links
 歌曲从多到少	Most songs
-歌曲列表（JSON）的网址。访问令牌在设置的「连接与备份」里填写，不会写进这个文件	Address of the song list (JSON). The access token belongs in the settings and is not written to this file
+歌曲列表（JSON）的网址。访问令牌在设置的「播放」里填写，不会写进这个文件	Address of the song list (JSON). The access token belongs in the settings and is not written to this file
 歌曲屏蔽	Dislikes
 歌曲屏蔽插件已停用	The dislikes plugin is off
 歌曲已失效，请刷新	The song is out of date. Refresh the list
@@ -2112,7 +2108,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 清除已完成	Clear finished
 清除已完成的记录	Clear finished
 滚动	Scroll
-滚动显示整首歌词，其余三种每次演一句	Scroll shows the whole song, the others one line at a time
 滚动显示整首歌词，流动、阶梯、倾诉每次演一句，K 歌显示音高和下一句的开始时间	Scroll shows the whole song. Flow, Steps and Tilt play one line at a time. Karaoke shows the pitch and when the next line starts
 火花	Sparks
 灰常美丽	Gray
@@ -2145,7 +2140,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 现在整首歌用同一个调，请先切换到分段设置	The whole song has one key now, switch to sections first
 用 Cookie 登录{}	Sign in to {} by cookie
 用 LX Music 播放时能逐字点亮	Lights up word by word when LX Music plays it
-用 lxmusic:// 链接或启动参数 -search、-play 搜索、打开歌单和控制播放，格式与原版相同。	lxmusic:// links and the start options -search and -play, as in the original.
+用 lxmusic:// 链接或启动参数 -search、-play 搜索、打开歌单和控制播放，格式与原版相同。也可以把播放器设成歌曲文件的打开方式。	lxmusic:// links and the start options -search and -play, as in the original. It can also open song files from the file manager.
 用{}扫码登录	Sign in by scanning with {}
 用云端歌单覆盖本机…	Replace this computer with the cloud…
 用哪个麦克风	Which microphone
@@ -2160,7 +2155,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 用来播放 U 盘里的歌曲、把歌曲下载到任意文件夹。只听手机里的歌曲时不用打开	To play songs from USB drives and download to any folder. Not needed for songs on the phone
 用真实空间的录音做卷积混响：教堂、大厅、电影院、电话等 13 种环境，可调原声与环境音量并另存。	Convolution reverb from recordings of 13 real rooms such as churches, halls and cinemas.
 用空格分开，只接受声音输出和缓冲相关的参数	Separated by spaces. Only arguments for sound output and buffering
-由系统媒体面板处理，可在「外观」中关闭面板后单独设置	Handled by the system media panel. Turn the panel off under Appearance to set them yourself
+由系统媒体面板处理，可在「常规」中关闭面板后单独设置	Handled by the system media panel. Turn the panel off under General to set them yourself
 电子乐	Electronic
 电影院	Cinema
 电脑	Computer
@@ -2441,7 +2436,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 装好的 MPV 无法在这个系统上运行（{}）	The installed MPV does not run on this system ({})
 装好的 MPV 没有反应	The installed MPV does not answer
 西文和其他字体	Latin and other fonts
-要先在「外观」里打开「在控制中心显示」	Turn on "Show in Control Center" under Appearance first
+要先在「常规」里打开「在控制中心显示」	Turn on "Show in Control Center" under General first
 要运行 {}，还没有允许	Wants to run {}, not allowed yet
 要运行程序: {}	Wants to run: {}
 覆盖云端	Replace the cloud
@@ -2721,7 +2716,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 连接已断开	Disconnected
 连接已断开，正在重新连接…	Disconnected. Connecting again…
 连接成功	Connected
-连接方式	Connections
 连接码	Code
 连接码已更换	New code
 连接码，每台设备只需输入一次	Code, entered once on each device
@@ -3453,7 +3447,6 @@ K 歌和直播歌词音高区的高度（%）	Height of the pitch bars in karaok
 K 歌下方的字	Words under the karaoke bars
 音高条下面那排字，直播歌词也用这个大小	The row of words under the bars. Live lyrics use this size too
 K 歌和直播歌词里音高条占的高度	How tall the bars are in karaoke and live lyrics
-音高条下面那排字	The row of words under the bars
 单击填写秒数，双击复原，滚轮调整，右键选择每次移动多少	Click to type seconds, double-click to reset, scroll to change, right-click to choose the step
 其他	Other
 消音要用「VST3 效果器机架」，请在插件中心启用	Taking the voice out needs "VST3 effects". Turn it on in Plugins
@@ -3705,3 +3698,56 @@ position、before 和 after 要填一个，也只能填一个	Give exactly one o
 字体没有这一档时，用最接近的	If the font has no such weight, the nearest is used
 这台设备的浏览器太旧，只能显示这个字体的默认粗细。字太细时，请导入单一字重的字体文件	The browser of this device is too old and shows this font only in its default weight. If it looks too thin, import a font file with a single weight
 哔哩哔哩没有给出这个文件，请稍后再试	Bilibili did not send this file. Try again later
+{} 分钟	{} min
+{} 小时 {} 分钟	{} h {} min
+界面样式	Look
+每套布局都记得自己的设置，随时可以换回来	Every layout keeps its own settings. You can change back at any time
+封面颜色	Cover colour
+主页和歌单的顶部带上封面的颜色。车机上不显示，避免滑动变慢	The top of the home page and of playlists takes the colour of a cover. Not shown in cars, to keep scrolling quick
+淡	Light
+浓	Strong
+灰色	Grey
+歌单顶部	Top of a playlist
+大封面	Large cover
+一行标题	One line
+图标颜色	Icon colour
+侧边栏显示歌单封面	Playlist covers in the sidebar
+歌曲行显示	Song rows show
+喜欢标记	Liked
+时长	Length
+颜色和封面…	Colours and covers…
+封面（默认）	Covers (default)
+Apple Music 顶部播控布局	Playback bar at the top
+主页和歌单带上封面的颜色，歌单顶部是大封面，侧边栏显示歌单封面，图标用灰色。每一项都能改。	The home page and playlists take the colour of a cover, playlists begin with a large one, the sidebar shows covers and icons are grey. Everything can be changed.
+界面换成了新外观。想换回去，在「设置 › 外观 › 界面样式 › 布局」里选	The player has a new look. To go back, choose another layout in Settings › Appearance › Look
+歌词页	Lyrics page
+跟随封面	From the cover
+统一颜色	One colour
+统一颜色 {}	One colour {}
+自定义 {}	Custom {}
+统一颜色用在所有歌曲上，动效歌词和 K 歌也一样	One colour for all songs, in animated lyrics and karaoke too
+自动会按背景选白字或黑字。其他句和译文比正在唱的一句淡	Automatic is white or black, whichever can be read. Other lines and translations are fainter than the one being sung
+歌词页的颜色	Colours of the lyrics page
+歌词页的颜色只能留空或写成 #RRGGBB	Colours of the lyrics page can only be empty or #RRGGBB
+常规	General
+歌词内容	Lyric text
+其他位置	Other places
+启动与窗口	Startup and window
+更新与插件	Updates and plugins
+开放 API	Open API
+正在唱的一句跟在图标右边。图标在「常规」里打开	The line being sung, to the right of the icon. Turn on the icon under General
+歌单顶部只能是 plain 或 cover	The top of a playlist can only be plain or cover
+图标颜色只能留空、写 quiet 或写成 #RRGGBB	The icon colour can only be empty, quiet or #RRGGBB
+歌词页的颜色只能留空或写成 #RRGGBB	Colours of the lyrics page can only be empty or #RRGGBB
+用 LX Music 打开歌曲文件	Open song files with LX Music
+在资源管理器里双击歌曲就能播放，右键的「打开方式」里也有	Double-click a song in File Explorer to play it. Also listed under Open with
+在访达里双击歌曲就能播放。macOS 会每种格式问一次。右键的「打开方式」里一直都有	Double-click a song in the Finder to play it. macOS asks once for each format. LX Music is always listed under Open With
+设为默认…	Set as default…
+请在系统弹出的窗口里选择 LX Music	Choose LX Music in the windows macOS shows
+已经是默认播放器	Already the default player
+默认播放器	Default player
+打开系统设置	Open system settings
+Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲选成 LX Music	Windows lets only you choose default apps: pick LX Music for songs on the page that opens
+清空搜索框	Clear the search box
+无法登记歌曲文件的打开方式	Could not register LX Music for song files
+链接和文件打开	Links and files

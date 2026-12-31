@@ -12,10 +12,11 @@ pub(super) struct Bars {
     place: Option<RECT>,
     ground: Canvas,
     strip: Canvas,
+    ink: [u8; 3],
     pub alive: bool,
 }
 
-unsafe fn draw(dc: HDC, r: RECT, dpi: i32) -> bool {
+unsafe fn draw(dc: HDC, r: RECT, dpi: i32, ink: [u8; 3]) -> bool {
     let levels = bars();
     let mut g: *mut GpGraphics = null_mut();
     if GdipCreateFromHDC(dc, &mut g) != 0 || g.is_null() {
@@ -31,24 +32,24 @@ unsafe fn draw(dc: HDC, r: RECT, dpi: i32) -> bool {
         let level = levels[from..to].iter().copied().fold(0., f32::max);
         let tall = ((height as f32 * level) as i32).max(wide);
         let x = r.left + i * (width - wide) / (count - 1);
-        gp_round_rect(g, rc(x, r.bottom - tall, wide, tall), wide as f32 / 2., Some(argb_rgb(255, 255, 255, 60 + (level * 130.) as u8)), None);
+        gp_round_rect(g, rc(x, r.bottom - tall, wide, tall), wide as f32 / 2., Some(argb_rgb(ink[0], ink[1], ink[2], 60 + (level * 130.) as u8)), None);
     }
     GdipDeleteGraphics(g);
     levels.iter().any(|l| *l > 0.)
 }
 
 /// Part of a picture of the whole window. `r` is where the bars stand.
-pub(super) unsafe fn place(st: &mut UiState, dc: HDC, r: RECT) {
+pub(super) unsafe fn place(st: &mut UiState, dc: HDC, ink: [u8; 3], r: RECT) {
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     let b = &mut st.bars;
-    b.place = Some(r);
+    (b.place, b.ink) = (Some(r), ink);
     let mut part = RECT::default();
     GetClipBox(dc, &mut part);
     // Elsewhere in the window something changed, the old picture still holds the last bars.
     if part.left <= r.left && part.top <= r.top && part.right >= r.right && part.bottom >= r.bottom {
         let ground = b.ground.get(dc, w, h);
         BitBlt(ground, 0, 0, w, h, dc, r.left, r.top, SRCCOPY);
-        b.alive = draw(dc, r, st.dpi);
+        b.alive = draw(dc, r, st.dpi, ink);
     }
 }
 /// Around a picture of the window: whoever still wants the bars places them again.
@@ -71,7 +72,7 @@ pub(super) unsafe fn step(hwnd: HWND, st: &mut UiState) {
     let b = &mut st.bars;
     let strip = b.strip.get(dc, w, h);
     BitBlt(strip, 0, 0, w, h, b.ground.get(dc, w, h), 0, 0, SRCCOPY);
-    b.alive = draw(strip, rc(0, 0, w, h), st.dpi);
+    b.alive = draw(strip, rc(0, 0, w, h), st.dpi, b.ink);
     GdiFlush();
     BitBlt(dc, r.left, r.top, w, h, strip, 0, 0, SRCCOPY);
     ReleaseDC(hwnd, dc);

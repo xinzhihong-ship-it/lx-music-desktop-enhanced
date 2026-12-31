@@ -7,7 +7,7 @@
  * 改坏了不要紧：在插件中心停用这个插件，界面就恢复原样。
  */
 lx.change('下载管理', { name: '下载', after: '主页' })
-lx.change('设置 › 外观 › 歌词页字号', { choice: [[80, '小'], [100, '中'], [140, '大']] })
+lx.change('设置 › 歌词 › 歌词页字号', { choice: [[80, '小'], [100, '中'], [140, '大']] })
 
 lx.add('歌曲菜单', { name: '搜这位歌手', do: (_, about) => ({ cmd: 'search-online', query: about.song.singer, source: 'all' }) })
 lx.add('播放栏', { name: '随机播放', icon: '随机', do: { cmd: 'play-all', shuffle: true } })

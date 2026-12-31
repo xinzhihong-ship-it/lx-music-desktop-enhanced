@@ -98,8 +98,51 @@ fn readable(color: &str, on: &str, least: f32) -> String {
     let end = if light(on) > 0.4 { "#000000" } else { "#FFFFFF" };
     (0..20).map(|i| mix(color, end, i as f32 * 0.05)).find(|c| contrast(c, on) >= least).unwrap_or_else(|| end.into())
 }
+pub(crate) fn is_hex(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
 fn is_color(v: &Value) -> bool {
-    v.as_str().is_some_and(|s| s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit()))
+    v.as_str().is_some_and(is_hex)
+}
+/// The colour that stands out in a picture. Greys count little, near black and near white less.
+pub fn dominant(art: &crate::Artwork) -> [f32; 3] {
+    let mut bins = [(0f32, [0f32; 3]); 64];
+    let step = (art.bgra.len() / 4 / 4096).max(1);
+    for p in art.bgra.chunks_exact(4).step_by(step) {
+        let c = [p[2] as f32, p[1] as f32, p[0] as f32];
+        let (hi, lo) = (c.iter().copied().fold(0., f32::max), c.iter().copied().fold(255., f32::min));
+        let weight = 0.04 + (hi - lo) / 255. * (hi / 255.);
+        let bin = &mut bins[(p[2] >> 6) as usize * 16 + (p[1] >> 6) as usize * 4 + (p[0] >> 6) as usize];
+        bin.0 += weight;
+        for i in 0..3 {
+            bin.1[i] += c[i] * weight;
+        }
+    }
+    let (weight, sum) = bins.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or_default();
+    sum.map(|v| v / weight.max(0.001))
+}
+/// White or nearly black: the one that stands out more on this colour. `lyricInk` in `pages.js` does the same.
+pub fn ink_on(color: &str) -> &'static str {
+    if contrast(color, "#FFFFFF") > contrast(color, "#1B1B1F") { "#FFFFFF" } else { "#1B1B1F" }
+}
+/// The colour a cover gives the top of a page, first for dark themes and then for light ones: never so bright,
+/// or so dark, that the text on it is hard to read.
+pub fn tones(art: &crate::Artwork) -> [String; 2] {
+    let c = dominant(art);
+    let bright = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+    let one = |f: &dyn Fn(f32) -> f32| {
+        let v = c.map(|v| f(v).round().clamp(0., 255.) as u8);
+        hex((v[0], v[1], v[2]))
+    };
+    let part = ((214. - bright) / (255. - bright).max(1.)).clamp(0., 1.);
+    // Green and yellow are brighter than they are counted here, so the weaker words are tried on it.
+    let calm = |base: &str, tone: String, end: &str, words: &str, least: f32| {
+        (0..20).map(|i| mix(&tone, end, i as f32 * 0.05)).find(|t| contrast(&mix(base, t, 0.6), words) >= least).unwrap_or_else(|| end.into())
+    };
+    [
+        calm("#1C1C1E", one(&|v| v * 88. / bright.max(88.)), "#000000", "#BEBEC6", 4.5),
+        calm("#FFFFFF", one(&|v| v + (255. - v) * part), "#FFFFFF", "#6E6E73", 3.5),
+    ]
 }
 const COLORS: [&str; 12] = [
     "bg_canvas", "bg_sidebar", "bg_surface", "bg_surface_hover", "bg_footer", "border", "text_primary", "text_secondary", "text_muted", "accent", "accent_soft", "accent_text",
@@ -202,6 +245,29 @@ pub fn simple(theme: &ThemeTokens, config: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_can_be_read_on_every_colour() {
+        for r in (0..=255).step_by(17) {
+            for g in (0..=255).step_by(17) {
+                for b in (0..=255).step_by(17) {
+                    let color = format!("#{r:02X}{g:02X}{b:02X}");
+                    assert!(contrast(&color, ink_on(&color)) >= 4., "{color}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn covers_give_a_colour_text_can_be_read_on() {
+        let steps = || (0..=255u8).step_by(51);
+        for c in steps().flat_map(|r| steps().flat_map(move |g| steps().map(move |b| [r, g, b]))).chain([[250, 240, 40], [10, 10, 60], [200, 30, 40], [90, 160, 220]]) {
+            let bgra = [c[2], c[1], c[0], 255].repeat(64);
+            let [dark, light] = tones(&crate::Artwork { width: 8, height: 8, bgra });
+            // As strong as the look with covers draws it.
+            assert!(contrast(&mix("#1C1C1E", &dark, 0.6), "#BEBEC6") >= 4.5, "{c:?} {dark}");
+            assert!(contrast(&mix("#FFFFFF", &light, 0.6), "#6E6E73") >= 3.5, "{c:?} {light}");
+        }
+    }
     use serde_json::json;
 
     #[test]

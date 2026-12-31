@@ -305,7 +305,7 @@ const Stage = (() => {
     c.lineCap = 'round'
     for (const v of s.guides) {
       const [x, y] = v.corner
-      c.globalAlpha = v.alpha; c.strokeStyle = v.lit ? o.accent : '#fff'; c.lineWidth = 1.3
+      c.globalAlpha = v.alpha; c.strokeStyle = v.lit ? o.accent : (o.ink || '#fff'); c.lineWidth = 1.3
       c.beginPath(); c.moveTo(x, y - v.reach[1]); c.lineTo(x, y); c.lineTo(x + v.reach[0] * (v.left ? 1 : -1), y); c.stroke()
     }
     c.textAlign = 'center'; c.textBaseline = 'middle'
@@ -314,7 +314,7 @@ const Stage = (() => {
       c.save()
       c.translate(v.x, v.y); c.rotate(v.turn * Math.PI / 180); c.scale(v.scale, v.scale)
       c.font = `${FONTS[v.kind][0]}${FONTS[v.kind][1]} ${v.size}px ${family}`
-      c.globalAlpha = v.alpha; c.fillStyle = v.kind === 'lean' ? o.accent : '#fff'
+      c.globalAlpha = v.alpha; c.fillStyle = v.kind === 'lean' ? o.accent : (o.ink || '#fff')
       if (v.glow > 0.05) { c.shadowColor = o.accent; c.shadowBlur = v.size * 0.5 * v.glow * zoom }
       c.fillText(v.text, 0, 0)
       c.restore()
@@ -336,7 +336,7 @@ const Stage = (() => {
     }
     if (s.dots) {
       const u = Math.min(11, Math.max(5, w / 120)), breath = 1 + 0.12 * Math.sin(o.at / 420)
-      c.fillStyle = '#fff'
+      c.fillStyle = (o.ink || '#fff')
       s.dots.forEach((alpha, i) => { c.globalAlpha = alpha; c.beginPath(); c.arc(w / 2 + (i - 1) * u * 4.2, h / 2, u * breath, 0, 7); c.fill() })
     }
     c.globalAlpha = 1

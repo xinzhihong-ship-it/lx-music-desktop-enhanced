@@ -428,15 +428,17 @@ public final class MainActivity extends Activity implements Core.Listener {
         for (int i = 0; all != null && i < all.length(); i++) wish(all.optString(i));
     }
 
-    /** The theme is dark; the page shows something dark under a light one. */
-    private boolean dark, darkPage;
+    /** The theme is dark. */
+    private boolean dark;
+    /** What the page shows is dark or light whatever the theme is. Null follows the theme. */
+    private Boolean darkPage;
 
     /** Light signs on what is dark, and the other way round. */
     @SuppressWarnings("deprecation")
     private void tone() {
         View d = getWindow().getDecorView();
         int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        d.setSystemUiVisibility(dark || darkPage ? d.getSystemUiVisibility() & ~light : d.getSystemUiVisibility() | light);
+        d.setSystemUiVisibility((darkPage == null ? dark : darkPage) ? d.getSystemUiVisibility() & ~light : d.getSystemUiVisibility() | light);
     }
 
     private Boolean car;
@@ -451,7 +453,7 @@ public final class MainActivity extends Activity implements Core.Listener {
     private void wish(String what) {
         if (what.startsWith("need-")) ask(what.substring(5));
         else if (what.startsWith("bars-")) {
-            darkPage = what.equals("bars-dark");
+            darkPage = what.equals("bars-theme") ? null : (Boolean) what.equals("bars-dark");
             tone();
         } else if (what.equals("install-update")) install();
         else if (what.equals("open-update")) openPackage();

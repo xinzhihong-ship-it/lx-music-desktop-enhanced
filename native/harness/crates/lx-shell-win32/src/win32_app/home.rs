@@ -19,13 +19,45 @@ unsafe fn heading(p: &mut Pane, y: i32, name: &str, more: Option<(String, HitAct
     }
 }
 
+/// How high the card of a chart is. In the colour of a cover they are quieter.
+fn tall_card(snap: &KernelSnapshot) -> i32 {
+    if snap.layout.cover_tint > 0 { 84 } else { CARD }
+}
+/// The lists of the first page. The songs to play next and those played last are at hand elsewhere.
+fn at_hand(snap: &KernelSnapshot) -> Vec<&lx_contract::PlaylistSummary> {
+    snap.playlists.iter().filter(|l| l.count > 0 && !["native:queue", "native:history"].contains(&l.id.as_str())).take(8).collect()
+}
+const TILE: i32 = 64;
+const TILES: i32 = 10;
+unsafe fn list_tile(p: &mut Pane, r: RECT, l: &lx_contract::PlaylistSummary, seed: usize) {
+    if !p.visible(&r) || own::hidden(&l.name) {
+        return;
+    }
+    let th = p.th;
+    let over = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y) && pt_in(&p.area, x, y));
+    let fill = p.tint(over);
+    p.fill(r, 12, Some(fill), None);
+    let side = r.bottom - r.top;
+    let face = rc(r.left, r.top, side, side);
+    tone::face(p, face, l, seed, 12);
+    let (left, w) = (face.right + p.px(12), r.right - face.right - p.px(if over { 62 } else { 22 }));
+    let at = rc(left, r.top + p.px(12), w, p.px(21));
+    lists::name(p, at, l);
+    p.text(CAPTION, rc(left, r.top + p.px(33), w, p.px(18)), &format!("{} 首", l.count), &th.text_muted, LEFT);
+    p.hit(r, HitAction::OpenPlaylist(l.id.clone()));
+    p.play_over(r, (r.right, r.bottom - p.px(4)), KernelCommand::Lists { action: ListsAction::Play { list_id: l.id.clone(), track_id: String::new() } });
+}
+
 /// A coloured card.
-unsafe fn card(p: &mut Pane, r: RECT, seed: usize, c: &ChartItem) {
+unsafe fn card(p: &mut Pane, r: RECT, seed: usize, c: &ChartItem, quiet: bool) {
     if p.g.is_null() || !p.visible(&r) || own::hidden(&c.name) {
         return;
     }
     let radius = p.px(14);
     draw_apple_art(p.g, p.dc, p.st.fonts[HEADING], r, seed, "", radius as f32);
+    if quiet {
+        p.fill(r, 14, Some(argb_rgb(28, 28, 30, 87)), None);
+    }
     if p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y) && pt_in(&p.area, x, y)) {
         p.fill(r, 14, Some(argb_rgb(0, 0, 0, 30)), None);
     }
@@ -64,10 +96,15 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     let (n, wide) = columns(&p);
     let order = snap.layout.zone("home");
     let charts = featured(&snap.charts, n as usize);
-    let shelf = if charts.is_empty() { 0 } else { p.px(HEAD + CARD + 26) };
+    let (high, quiet) = (tall_card(snap), snap.layout.cover_tint > 0);
+    let shelf = if charts.is_empty() { 0 } else { p.px(HEAD + high + 26) };
+    let lists = at_hand(snap);
+    let side_by_side = ((p.width() + p.px(TILES)) / p.px(250 + TILES)).max(1);
+    let mine = if lists.is_empty() { 0 } else { p.px(HEAD + 16) + (lists.len() as i32 + side_by_side - 1) / side_by_side * p.px(TILE + TILES) };
     let tall = |id: &str| match id {
         "recent" => last,
         "charts" => shelf,
+        "lists" => mine,
         _ => 0,
     };
     let (before, after) = match order.iter().position(|id| id == "songs") {
@@ -87,7 +124,15 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
         } else if id == "charts" && shelf > 0 {
             heading(p, y, "排行榜", Some((format!("全部 {} 个 ›", snap.charts.len()), HitAction::SwitchPage("charts".into()))));
             for (i, c) in charts.iter().enumerate() {
-                card(p, rc(p.area.left + i as i32 * (wide + p.px(GAP)), y + p.px(HEAD), wide, p.px(CARD)), i, c);
+                card(p, rc(p.area.left + i as i32 * (wide + p.px(GAP)), y + p.px(HEAD), wide, p.px(high)), i, c, quiet);
+            }
+        } else if id == "lists" && mine > 0 {
+            heading(p, y, "我的歌单", Some((format!("全部 {} 个 ›", snap.playlists.len()), HitAction::SwitchPage("shelf".into()))));
+            let wide = (p.width() - p.px(TILES) * (side_by_side - 1)) / side_by_side;
+            for (i, l) in lists.iter().enumerate() {
+                let at = i as i32;
+                let r = rc(p.area.left + at % side_by_side * (wide + p.px(TILES)), y + p.px(HEAD) + at / side_by_side * p.px(TILE + TILES), wide, p.px(TILE));
+                list_tile(p, r, l, i + 1);
             }
         } else {
             return;
@@ -161,15 +206,16 @@ pub(super) unsafe fn charts(mut p: Pane, snap: &KernelSnapshot) {
     let tab = p.st.chart_tab.clone();
     let list = snap.charts.iter().filter(|c| tab == "all" || c.source == tab).collect::<Vec<_>>();
     let (n, wide) = columns(&p);
-    let step = p.px(CARD + GAP);
+    let high = tall_card(snap);
+    let step = p.px(high + GAP);
     let top = p.scroll((list.len() as i32 + n - 1) / n * step);
     if list.is_empty() {
         p.text(SMALL, rc(p.area.left, top, p.width(), p.px(28)), "这个平台的插件已停用", &th.text_secondary, LEFT);
     }
     for (i, c) in list.iter().enumerate() {
         let at = i as i32;
-        let r = rc(p.area.left + at % n * (wide + p.px(GAP)), top + at / n * step, wide, p.px(CARD));
-        card(&mut p, r, i, c);
+        let r = rc(p.area.left + at % n * (wide + p.px(GAP)), top + at / n * step, wide, p.px(high));
+        card(&mut p, r, i, c, snap.layout.cover_tint > 0);
     }
     p.end_scroll();
 }

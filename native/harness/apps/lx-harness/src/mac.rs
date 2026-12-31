@@ -175,6 +175,9 @@ pub fn run(args: &[String]) {
         });
         send!(ns, "setDelegate:", Id => HELPER);
         lx_shell_web::window_does(|what| {
+            if what == "default-player" {
+                return system::open_songs();
+            }
             ASKED.lock().unwrap_or_else(|e| e.into_inner()).push(what.into());
             send!(HELPER, "performSelectorOnMainThread:withObject:waitUntilDone:", Sel => sel("lxAsked:"), Id => NIL, bool => false; ());
             true

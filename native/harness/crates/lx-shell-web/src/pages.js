@@ -89,9 +89,11 @@ const coverStyle = (from, i, small) => {
 
 // The first page: what was played last, one chart of every platform, and the list on screen.
 const DISCS = ['#ef6578', '#6cbcff', '#ffa955', '#b599ff']
+/** The look with covers has darker cards. Mixed into the colours, as one more layer on each card would slow down sliding. */
+const quieter = g => !snap.layout.cover_tint ? g : g.replace(/#[0-9a-f]{6}\b/gi, c => '#' + [28, 28, 30].map((to, i) => { const v = parseInt(c.slice(i * 2 + 1, i * 2 + 3), 16); return Math.round(v + (to - v) * 0.34).toString(16).padStart(2, '0') }).join(''))
 const chartCard = (c, i) => {
   const cmd = { cmd: 'open-chart', source: c.source, name: c.name, chart_id: c.id }
-  return `<div class="chart-card" style="background:${GRADS[i % GRADS.length]};--disc:${DISCS[i % 4]}" data-cmd="${html(JSON.stringify(cmd))}" data-page-after="library"><small>${html(PLATFORM_NAMES[c.source] || '')}</small><strong>${html(c.name)}</strong>${playOver(cmd)}</div>`
+  return `<div class="chart-card" style="background:${quieter(GRADS[i % GRADS.length])};--disc:${DISCS[i % 4]}" data-cmd="${html(JSON.stringify(cmd))}" data-page-after="library"><small>${html(PLATFORM_NAMES[c.source] || '')}</small><strong>${html(c.name)}</strong>${playOver(cmd)}</div>`
 }
 const section = (name, more = '') => `<div class="sec-row"><div class="sec-h2">${html(name)}</div>${more}</div>`
 // The library: the lists every player has, then kept ones and own ones.
@@ -106,6 +108,8 @@ const listIcon = (l, size) => LIST_ICONS[l.id] && `<svg width="${size}" height="
 const NOTE = '<svg class="blank" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17.500V6l10-2v11.500"/><circle cx="6.500" cy="17.500" r="2.500"/><circle cx="16.500" cy="15.500" r="2.500"/></svg>'
 const openList = l => ({ cmd: 'open-playlist', playlist_id: l.id })
 const playList = l => l.count ? `<button class="play-over" title="播放全部" aria-label="播放全部" data-cmd="${html(JSON.stringify(listsCmd('play', { list_id: l.id })))}"><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>` : ''
+/** The face of a list: its cover, or its sign and its own colours. */
+const listFace = (l, i, cls, size) => l.cover && !LIST_ICONS[l.id] ? `<span class="${cls}" style="${coverStyle(l.cover, i, true)}"></span>` : `<span class="${cls} face" style="background:${LIST_COLORS[l.id] || GRADS[i % GRADS.length]}">${listIcon(l, size) || (LIST_ICONS[l.id] ? '' : NOTE.replace(/"40"/g, `"${size}"`).replace(' class="blank"', ''))}</span>`
 /** The sidebar leaves out these two while nothing is in them. The library shows them all the same. */
 const sideLists = () => snap.playlists.filter(l => l.count || !['native:queue', 'native:default'].includes(l.id))
 const listMenuAt = l => l.id.startsWith('native:') ? ` oncontextmenu="event.preventDefault();listMenu(${html(JSON.stringify(l.id))})"` : ''
@@ -126,12 +130,17 @@ const shelfHtml = s => {
 const goTo = id => setPage(id === 'library' ? 'shelf' : id)
 const homeHtml = s => {
   const bare = !s.sources.scripts.length && s.charts.length
-  return `<div class="page-h1"><span>主页</span><button class="btn" style="font-weight:400" onclick="addMusic()">添加音乐</button></div>`
+  return `<div class="page-h1 home-h"><span>主页</span><button class="btn" style="font-weight:400" onclick="addMusic()">添加音乐</button></div>`
     + (bare ? `<div class="set-card" style="margin-bottom:20px"><div class="set-row"><span>还没有音源<small class="p-note" style="display:block">导入自定义音源（.js）后，就能播放各平台的歌曲</small></span><button class="btn btn-accent" onclick="openOnlineModal()">导入音源</button></div></div>` : '')
     + `<div class="zone home-zone" data-zone="home">${s.layout.slots.home.map(id => [id, HOME[id](s) || (desk.on ? section(PART_NAMES[id]) + '<p class="p-note">有内容时显示在这里</p>' : '')])
       .filter(x => x[1]).map(([id, body]) => `<section class="part home-part" data-part="${id}">${body}</section>`).join('')}</div>`
 }
 const HOME = {
+  // The songs to play next and those played last are at hand elsewhere.
+  lists: s => {
+    const all = s.playlists.filter(l => l.count && !['native:queue', 'native:history'].includes(l.id))
+    return all.length ? section('我的歌单', `<button class="link-btn" onclick="setPage('shelf')">全部 ${s.playlists.length} 个 ›</button>`) + `<div class="list-tiles">${all.slice(0, 8).map((l, i) => `<div class="list-tile" data-cmd="${html(JSON.stringify(openList(l)))}" data-page-after="library"${listMenuAt(l)}>${listFace(l, i + 1, 'pic', 24)}<span class="shelf-text">${l.id === 'native:favorites' ? '<strong>我喜欢的歌曲</strong>' : `<strong data-raw>${html(l.name)}</strong>`}<small>${l.count} 首</small></span>${playList(l)}</div>`).join('')}</div>` : ''
+  },
   recent: s => s.recent.length ? section('最近播放', `<button class="link-btn" data-cmd="${html(JSON.stringify({ cmd: 'open-playlist', playlist_id: 'native:history' }))}" data-page-after="library">查看全部 ›</button>`)
     + `<div class="p-tiles one-row">${s.recent.map((t, i) => tile(t.cover, i + 1, t.title, t.artist, listsCmd('play', { list_id: 'native:history', track_id: t.id }), '')).join('')}</div>` : '',
   charts: s => {
@@ -852,8 +861,16 @@ function findBacking() {
   sendCmd({ cmd: 'search-online', query: name, source: searchSrc, search_lists: false })
   setPage('search')
 }
+const rgbOf = c => c.match(/[0-9a-f]{2}/gi).map(v => parseInt(v, 16)), brightness = ([r, g, b]) => r * 0.3 + g * 0.59 + b * 0.11
+/** How much light a colour gives, 0 to 1, as the eye sees it (WCAG). */
+const glow = c => rgbOf(c).reduce((n, v, i) => n + [0.2126, 0.7152, 0.0722][i] * (v < 11 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4), 0)
+/** Whether nearly black stands out more on this colour than white. */
+const isLight = c => (glow(c) + 0.05) ** 2 > 1.05 * (glow('#1B1B1F') + 0.05)
+/** The colour of the words on the lyrics page: the chosen one, or the one that can be read there, as `ink_on` does it. */
+const lyricInk = l => l.lyric_ink || (l.lyric_back && isLight(l.lyric_back) ? '#1B1B1F' : '#FFFFFF')
 const lightAccent = () => {
-  const [r, g, b] = snap.theme.accent.match(/[0-9a-f]{2}/gi).map(v => parseInt(v, 16)), level = 170 / Math.max(12, r * 0.3 + g * 0.59 + b * 0.11)
+  const [r, g, b] = rgbOf(snap.theme.accent), own = snap.layout.lyric_back, level = 170 / Math.max(12, brightness([r, g, b]))
+  if (own && isLight(own)) return `rgb(${[r, g, b].map(v => Math.round(v * 90 / Math.max(90, brightness([r, g, b]))))})`
   return `rgb(${[r, g, b].map(v => Math.round(Math.min(255, v * level) * 0.75 + 64))})`
 }
 // The stage draws as often as something on it moves.
@@ -865,11 +882,11 @@ function playFrame() {
   const o = snap.options, at = lyricTime(), lines = snap.lyrics_lines, p = snap.playback
   if (viewNow() === 'sing') {
     const score = Voice.score()
-    const { wait } = Sing.draw(canvas, snap.sing.lines, lines, { at, scale: Math.min(1.4, o.lyric_size / 100), accent: lightAccent(), still: !o.animations, words: o.sing_words / 100, tall: o.sing_band / 100, voice: Voice.on() ? Voice.trace : null, note: score === null ? '' : say(`音准 ${score}%`) })
+    const { wait } = Sing.draw(canvas, snap.sing.lines, lines, { at, scale: Math.min(1.4, o.lyric_size / 100), accent: lightAccent(), ink: lyricInk(snap.layout), mark: lyricInk(snap.layout), shade: snap.layout.lyric_back && 'transparent', still: !o.animations, words: o.sing_words / 100, tall: o.sing_band / 100, voice: Voice.on() ? Voice.trace : null, note: score === null ? '' : say(`音准 ${score}%`) })
     if (p.playing) playTimer = wait ? setTimeout(playFrame, wait) : requestAnimationFrame(playFrame)
     return
   }
-  const s = Stage.draw(canvas, lines, { style: o.lyric_view, at, scale: o.lyric_size / 100, accent: lightAccent(), sparks: o.lyric_sparks })
+  const s = Stage.draw(canvas, lines, { style: o.lyric_view, at, scale: o.lyric_size / 100, accent: lightAccent(), ink: lyricInk(snap.layout), sparks: o.lyric_sparks })
   const next = lines.findIndex(l => l.time_ms > at), now = lines[(next < 0 ? lines.length : next) - 1]
   const notes = (o.swap_lyrics ? ['roman', 'translation'] : ['translation', 'roman']).map(k => p['show_' + k] && now?.[k]).filter(Boolean)
   const foot = [...notes, lines[next]?.text ?? ''].map(t => `<p>${html(t)}</p>`).join('')
@@ -912,9 +929,10 @@ function spectrumFrame() {
   const c = el.getContext('2d')
   c.clearRect(0, 0, w, h)
   const wide = Math.max(2, Math.min(4 * scale, w / count * 0.62))
+  const ink = rgbOf(lyricInk(snap.layout)).join()
   spectrum.now.forEach((v, i) => {
     const tall = Math.max(wide, v * h)
-    c.fillStyle = `rgba(255,255,255,${0.22 + v * 0.55})`
+    c.fillStyle = `rgba(${ink},${0.22 + v * 0.55})`
     c.beginPath()
     c.roundRect(i * (w - wide) / (count - 1), h - tall, wide, tall, wide / 2)
     c.fill()
@@ -1129,6 +1147,13 @@ document.addEventListener('scroll', e => {
 let tipTimer = 0, tipPick = -1, tipText = ''
 const searchBox = () => document.getElementById('globalSearch')
 const closeTips = () => { clearTimeout(tipTimer); tipText = ''; tipPick = -1; document.getElementById('searchTips').hidden = true }
+/** Empties the box. The search page shows the words to begin with again. */
+function clearSearch() {
+  searchBox().value = ''
+  if (page === 'search') triggerOnlineSearch('')
+  else closeTips()
+  searchBox().focus()
+}
 const takeTip = word => { searchBox().value = word; triggerOnlineSearch(word) }
 function drawTips() {
   const pop = document.getElementById('searchTips'), at = searchBox().getBoundingClientRect()
@@ -1160,7 +1185,7 @@ function searchKey(event) {
   const list = document.getElementById('searchTips').hidden ? [] : snap.search.tips
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
   if (event.key === 'Enter') triggerOnlineSearch(list[tipPick] ?? searchBox().value)
-  else if (event.key === 'Escape') closeTips()
+  else if (event.key === 'Escape') list.length || !searchBox().value ? closeTips() : clearSearch()
   else if (step && list.length) {
     event.preventDefault()
     tipPick = tipPick < 0 ? (step > 0 ? 0 : list.length - 1) : (tipPick + step + list.length) % list.length
@@ -1397,7 +1422,39 @@ function libraryMenu() {
   menu(snap.active_playlist_title || '歌单', items, { kind: 'list', about: { list: snap.active_playlist_id } })
 }
 const since = at => { const s = Date.now() / 1000 - at; return s < 120 ? '刚刚更新' : s < 3600 ? `${s / 60 | 0} 分钟前更新` : s < 86400 ? `${s / 3600 | 0} 小时前更新` : `${s / 86400 | 0} 天前更新` }
-const listNote = () => { const l = snap.playlists.find(p => p.id === snap.active_playlist_id); return [`${snap.tracks.length} 首`, ...(l?.platform ? [PLATFORM_NAMES[l.platform], l.updating ? '正在更新…' : l.updated ? since(l.updated) : ''] : [])].filter(Boolean).join(' · ') }
+/** The picture of the list on screen: its own, or that of its first song that has one. */
+const listCover = () => snap.playlists.find(p => p.id === snap.active_playlist_id)?.cover || snap.tracks.find(t => t.cover)?.cover || ''
+const listArt = () => {
+  const cover = listCover(), l = { id: snap.active_playlist_id, cover }
+  return cover ? `<div class="art list-art" style="${coverStyle(cover, 1)}"></div>` : listFace(l, 1, 'art list-art', 64)
+}
+const listTime = () => {
+  const m = Math.round(snap.tracks.reduce((all, t) => all + (t.duration_sec || 0), 0) / 60)
+  return !m ? '' : m < 60 ? `${m} 分钟` : `${m / 60 | 0} 小时 ${m % 60} 分钟`
+}
+// The colour behind the top of the first page and of lists comes from a cover. The player reads it, as a page may
+// not look into pictures of other servers. What is known stays until the next one is.
+const tones = new Map()
+function drawTone() {
+  const l = snap.layout, home = page === 'home', on = l.cover_tint && !carView() && (home || page === 'library')
+  const now = snap.playback.current_track, cover = !on ? '' : home ? (now ? now.cover : snap.recent[0]?.cover) || '' : listCover()
+  const key = !on ? '' : /^(https?|find):/.test(cover) ? 'cover=' + encodeURIComponent(cover) : home && now ? 'song=' + encodeURIComponent(now.id) : ''
+  const known = tones.get(key), style = document.documentElement.style
+  if (key && known === undefined) {
+    if (tones.size > 200) tones.clear()
+    tones.set(key, 0)
+    fetch('/api/tone?' + key).then(r => r.json()).catch(() => null).then(pair => {
+      tones.set(key, pair)
+      if (!pair) setTimeout(() => { tones.delete(key); if (!drawTone.again) { drawTone.again = true; drawTone() } }, drawTone.again ? 15000 : 3000)
+      else drawTone.again = false
+      drawTone()
+    })
+  }
+  if (known === 0) return
+  const c = known ? known[snap.theme.dark ? 0 : 1] : '', tone = c ? `rgba(${[1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)).join()},${l.cover_tint / 100})` : 'transparent'
+  if (drawTone.now !== tone) style.setProperty('--tone', drawTone.now = tone)
+}
+const listNote = long => { const l = snap.playlists.find(p => p.id === snap.active_playlist_id); return [`${snap.tracks.length} 首`, long && listTime(), ...(l?.platform ? [PLATFORM_NAMES[l.platform], l.updating ? '正在更新…' : l.updated ? since(l.updated) : ''] : [])].filter(Boolean).join(' · ') }
 
 const listTrouble = () => { const l = snap.playlists.find(p => p.id === snap.active_playlist_id); return l?.failed && !l.updating ? `<small style="font-size:12.5px;font-weight:400;color:var(--text-muted)">${html(`上次同步失败：${l.failed}`)}</small>` : '' }
 
@@ -1433,6 +1490,23 @@ function themeTile(t, a) {
   return `<button class="theme ${on ? 'on' : ''}" ${on ? 'aria-pressed="true"' : ''} data-cmd="${html(JSON.stringify(appearance('use', { id: t.id })))}" title="${html(t.name)}"><i style="display:block;background:${t.canvas}"><svg viewBox="0 0 112 66" preserveAspectRatio="none">
     <rect width="32" height="66" fill="${t.sidebar}"/>${bar(8, 12, 17, t.accent)}${bar(8, 24, 13, ink, .2)}${bar(8, 36, 15, ink, .2)}${bar(42, 12, 44, ink, .45)}${bar(42, 24, 58, ink, .18)}${bar(42, 36, 50, ink, .18)}
     <rect x="42" y="47" width="24" height="9" rx="4.5" fill="${t.accent}"/></svg></i><span>${half}${html(t.name)}</span></button>`
+}
+/** What the layout says about covers and colours, and which one is in use. */
+function lookSettings(s) {
+  const l = s.layout, set = key => [arrangeCmd('set', { layout: {} }), 'action.layout.' + key], ready = ['', 'quiet'].includes(l.icons)
+  const parts = [['album', '专辑'], ['like', '喜欢标记'], ['quality', '音质'], ['time', '时长']]
+  const flip = id => arrangeCmd('set', { layout: { row_parts: l.row_parts.includes(id) ? l.row_parts.filter(p => p !== id) : [...l.row_parts, id] } })
+  return group('界面样式', [
+    row('布局', `<select class="tb-select" onchange="usePlugin(this.value)">${s.plugins.filter(p => p.manifest.group === 'layout').map(p => `<option value="${html(p.manifest.id)}" ${p.active ? 'selected' : ''}>${html(p.manifest.name)}</option>`).join('')}</select>`, '每套布局都记得自己的设置，随时可以换回来'),
+    !onPhone() && row('调整布局', '<button class="btn" onclick="toggleArrange()">开始</button>', '拖动界面上的部件，松开就保存。可以存成多套预设'),
+    row('封面颜色', choose(l.cover_tint, [[0, '关'], [30, '淡'], [60, '标准'], [90, '浓'], ...([0, 30, 60, 90].includes(l.cover_tint) ? [] : [[l.cover_tint, l.cover_tint + '%']])], ...set('cover_tint')).replace('data-send', 'data-number data-send'), '主页和歌单的顶部带上封面的颜色。车机上不显示，避免滑动变慢'),
+    row('歌单顶部', choose(l.list_header, [['cover', '大封面'], ['plain', '一行标题']], ...set('list_header'))),
+    row('图标颜色', choose(ready ? l.icons : 'own', [['', '跟随主题'], ['quiet', '灰色'], [ready ? s.theme.accent : 'own', '自定义']], ...set('icons')) + (ready ? '' : `<input type="color" value="${html(l.icons)}" ${send(...set('icons'))}>`)),
+    row('侧边栏显示歌单封面', toggle(l.list_covers, ...set('list_covers'))),
+    row('歌曲行显示', parts.map(([id, name]) => button(name, flip(id), { cls: l.row_parts.includes(id) ? 'btn-accent' : '' })).join('')),
+    optionFlag(s)('显示歌曲的平台', 'show_platform', '在歌曲列表里标出来自哪个平台'),
+    optionFlag(s)('动画', 'animations', '关闭后页面直接到位，也更省电'),
+  ])
 }
 function themeSettings(s) {
   const a = s.appearance, now = a.themes.find(t => t.id === a.active && t.own), e = a.edited || {}
@@ -1512,6 +1586,13 @@ const switchSide = async () => {
   toast(done.ok ? '已打开应用窗口' : '没有打开应用窗口')
 }
 fetch('/api/window').then(r => r.json()).then(r => { windowThere = r.ok; showSwitch() }).catch(showSwitch)
+// Windows lets only the user choose the usual program, so it gets a way to that page.
+const nearby = () => ['127.0.0.1', 'localhost'].includes(location.hostname)
+const songFiles = s => !hasDesk() || !pluginOn('integration.links') ? [] : hasWindow() ? [
+  optionFlag(s)('用 LX Music 打开歌曲文件', 'files', '在资源管理器里双击歌曲就能播放，右键的「打开方式」里也有'),
+  s.options.files && nearby() && row('默认播放器', '<a class="btn" href="ms-settings:defaultapps?registeredAppUser=LXMusicNative">打开系统设置</a>', 'Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲选成 LX Music'),
+] : [nearby() && row('默认播放器', '<button class="btn" onclick="beDefault()">设为默认…</button>', '在访达里双击歌曲就能播放。macOS 会每种格式问一次。右键的「打开方式」里一直都有')]
+const beDefault = async () => toast((await (await phoneDoes('default-player')).json()).ok ? '请在系统弹出的窗口里选择 LX Music' : '已经是默认播放器')
 const startIn = s => row('启动方式', choose(s.options.start_in, [['', '每次询问'], ['window', '应用窗口'], ['browser', '网页']], options(), 'action.settings.start_in'), s.system === 'macos' ? '打开 LX Music 应用时' : '网页在浏览器里打开，程序留在托盘')
 const findMpv = async () => { const p = await choosePath('选择 mpv 程序', snap.options.mpv_path || (snap.system === 'macos' ? '/Applications' : ''), 'mpv', '使用这个程序'); if (p) sendCmd(options({ mpv_path: p[0] })) }
 // How downloaded files are called. The words stand for what they say.
@@ -1601,8 +1682,6 @@ const SETTINGS = {
       !onPhone() && mpvRow(s.mpv),
       engines.find(x => x.active)?.manifest.id !== 'audio.web-stream' && row('输出设备', choose(p.active_device, (s.audio_devices.length ? s.audio_devices : ['默认输出设备']).map(d => [d, d]), { cmd: 'set-audio-device' }, 'device'), !inApp && !onPhone() && s.audio_devices.length > 1 ? '这是播放器那台电脑的设备。网页里的视频从这个浏览器自己的设备出声' : ''),
       row('优先音质', choose(p.preferred_quality || '320k', LEVELS, { cmd: 'set-preferred-quality' }, 'quality'), '歌曲没有这个音质时，按下面「无法播放时」的顺序处理'),
-      row('音源', choose(p.active_lx_source || 'auto', [['auto', `按顺序使用全部音源（${scripts.filter(x => x.enabled).length} 个）`], ...scripts.map(x => [x.id, `优先「${x.name}」`]), ['public', '只用公开的免费歌曲']], { cmd: 'set-active-lx-source' }, 'source_id')
-        + '<button class="btn" onclick="setPage(\'sources\')">管理</button>', '音源负责提供歌曲的播放地址'),
       row('音效', '<button class="btn" onclick="setPage(\'effects\')">打开</button>'),
     ]) + (engines.find(x => x.active)?.manifest.id === 'audio.mpv-adapter' ? group('MPV', [
       flag('原样输出', 'mpv_pure', '不使用音效和音量均衡'), flag('独占输出设备', 'mpv_exclusive', '播放时其他程序没有声音'),
@@ -1610,54 +1689,72 @@ const SETTINGS = {
       row('启动参数', entry(o.mpv_args.join(' '), '--audio-buffer=0.5', options(), 'action.settings.mpv_args').replace('data-send', 'data-words data-send'), '用空格分开，只接受声音输出和缓冲相关的参数'),
       inApp ? row('程序位置', (o.mpv_path ? button('自动查找', options({ mpv_path: '' })) : '') + '<button class="btn" onclick="findMpv()">选择…</button>', o.mpv_path || p.engine_note || '自动找到的 MPV')
         : row('程序位置', `<span class="p-note">${html(o.mpv_path || '自动查找')}</span>`, '为了安全，只能在运行 LX Music 的电脑的应用窗口里选择'),
-    ]) : '') + (videos.length + players.length > 2 ? group('视频', [
+    ]) : '') + group('音源', [
+      row('音源', choose(p.active_lx_source || 'auto', [['auto', `按顺序使用全部音源（${scripts.filter(x => x.enabled).length} 个）`], ...scripts.map(x => [x.id, `优先「${x.name}」`]), ['public', '只用公开的免费歌曲']], { cmd: 'set-active-lx-source' }, 'source_id')
+        + '<button class="btn" onclick="setPage(\'sources\')">管理</button>', '音源负责提供歌曲的播放地址'),
+      pluginOn('source.song-index') && row('歌曲索引', entry(s.options.song_index, 'https://…/audio_database.json', { cmd: 'options', action: { op: 'index' } }, 'action.url'), '搜索和播放自己服务器或代码仓库里的歌曲。JSON 列表，格式与原版的 GitCode 音乐索引相同'),
+      pluginOn('source.song-index') && s.options.song_index && row('索引的访问令牌', entry('', s.options.song_index_token ? '已保存' : '公开的地址不用填', { cmd: 'options', action: { op: 'index', url: s.options.song_index } }, 'action.token').replace('<input', '<input type="password" autocomplete="new-password"')),
+    ]) + (videos.length + players.length > 2 ? group('视频', [
       videos.length > 1 && row('视频引擎', pick(videos, 'useVideo'), '由谁解码插件里的视频。画面都在播放器的窗口里'),
       players.length > 1 && row('视频播放器', pick(players, 'usePlugin'), '视频下方的控制条'),
     ]) : '') + group('播放', [
       row('播放模式', choose(p.active_mode_idx, s.playback_modes.map((m, i) => [i, m]), { cmd: 'set-playback-mode' }, 'index').replace('data-send', 'data-number data-send')),
       row('播放速度', `<select class="tb-select" onchange="setSpeedWebAware(+this.value)">${[...new Set([50, 75, 100, 110, 125, 150, 175, 200, p.speed_percent])].sort((a, b) => a - b).map(v => `<option value="${v}" ${v === p.speed_percent ? 'selected' : ''}>${(v / 100).toFixed(2)}x</option>`).join('')}</select>`),
       row('启动后自动播放', toggle(p.startup_auto_play, { cmd: 'set-startup-auto-play' }, 'enabled')),
-      flag('记住播放进度', 'keep_position', '下次启动时从上次的位置继续'), flag('提前加载下一首', 'prepare_next', '切到下一首时不用等待'), !['linux', 'android', 'ios'].includes(s.system) && flag('播放时阻止电脑睡眠', 'keep_awake', '屏幕仍然可以关闭'),
-      flag('输出设备断开时暂停', 'stop_on_unplug', '关闭时改用系统默认设备继续播放'), flag('定时停止前播完当前歌曲', 'finish_song', '时间到了也先把这首歌放完'),
-      flag('手动选歌后重新随机', 'fresh_shuffle', '随机播放会放完整个歌单再重复，开启后每次选歌都重新开始'),
+      flag('记住播放进度', 'keep_position', '下次启动时从上次的位置继续'), flag('提前加载下一首', 'prepare_next', '切到下一首时不用等待'),
+      flag('手动选歌后重新随机', 'fresh_shuffle', '随机播放会放完整个歌单再重复，开启后每次选歌都重新开始'), flag('定时停止前播完当前歌曲', 'finish_song', '时间到了也先把这首歌放完'),
+      flag('输出设备断开时暂停', 'stop_on_unplug', '关闭时改用系统默认设备继续播放'), !['linux', 'android', 'ios'].includes(s.system) && flag('播放时阻止电脑睡眠', 'keep_awake', '屏幕仍然可以关闭'),
     ]) + group('无法播放时', [
       row('重试次数', number('retries', [[0, '不重试'], [1, '1 次'], [2, '2 次'], [3, '3 次'], [5, '5 次']]), '播放失败时，同一首歌再试几次'),
       row('每首歌询问的音源', number('scripts', [[1, '1 个'], [2, '2 个'], [3, '3 个'], [0, '全部']]), '一个音源没有找到时，最多问几个'),
       ...['先尝试', '然后', '最后'].slice(0, Math.min(3, o.steps.length + 1)).map((name, i) => row(name, `<select class="tb-select" onchange="setStep(${i},this.value)">${[...STEPS, ['', '无']].map(([id, label]) => `<option value="${id}" ${id === (o.steps[i] || '') ? 'selected' : ''}>${label}</option>`).join('')}</select>`, i ? '' : '换平台：播放其他平台上的同一首歌')),
       o.steps.length > 0 && flag('严格音质', 'strict_quality', '实际音质低于音源所说的音质时，按上面的顺序继续尝试'),
       row('仍然失败时自动切歌', toggle(p.auto_skip_on_error, { cmd: 'set-auto-skip-on-error' }, 'enabled')),
-    ]) + group('歌单与搜索', [
-      flag('显示歌曲的平台', 'show_platform', '在歌曲列表里标出来自哪个平台'), flag('试听的歌自动加入「试听列表」', 'keep_tried', '在搜索、排行榜和歌单广场里点歌播放时'), row('搜索记录', number('history', [[0, '不保存'], [12, '12 条'], [30, '30 条'], [50, '50 条']])), flag('显示热门搜索', 'hot_search'), flag('打开搜索页时定位到搜索框', 'focus_search'), flag('离开搜索页时清空搜索框', 'clear_search'),
-      pluginOn('library.dislike-list') && row('不喜欢的歌曲', '<button class="btn" onclick="editDislikes()">编辑…</button>', s.disliked_count ? `${s.disliked_count} 条规则` : '没有规则'),
-      row('新添加的歌曲', button('放在顶部', listsCmd('add-first', { on: true }), { cls: s.lists.add_first ? 'btn-accent' : '' }) + button('放在底部', listsCmd('add-first', { on: false }), { cls: s.lists.add_first ? '' : 'btn-accent' })),
-    ]) + (hasDesk() ? '' : recordGroup(s))
+    ]) + recordGroup(s)
+  },
+  lyrics(s) {
+    const flag = optionFlag(s), l = s.layout, set = key => [arrangeCmd('set', { layout: {} }), 'action.layout.' + key]
+    const pick = (key, usual, own, start) => choose(l[key] ? 'own' : '', [['', usual], [l[key] ? 'own' : start, own]], ...set(key)) + (l[key] ? `<input type="color" value="${html(l[key])}" ${send(...set(key))}>` : '')
+    const elsewhere = [s.system === 'macos' && hasDesk() && flag('在菜单栏显示歌词', 'menu_lyric', '正在唱的一句跟在图标右边。图标在「常规」里打开'),
+      onPhone() && inApp && flag('在车载屏幕上显示歌词', 'title_lyric', '把正在唱的一句放在系统显示歌名的地方，用蓝牙连接的汽车和手表也能看到')]
+    return group('歌词页', [
+      row('显示方式', choose(s.options.lyric_view, views(), options(), 'action.settings.lyric_view'), '滚动显示整首歌词，流动、阶梯、倾诉每次演一句，K 歌显示音高和下一句的开始时间'),
+      row('背景', pick('lyric_back', '跟随封面', '统一颜色', '#26304A'), '统一颜色用在所有歌曲上，动效歌词和 K 歌也一样'),
+      row('文字颜色', pick('lyric_ink', '自动', '自定义', lyricInk(l)), '自动会按背景选白字或黑字。其他句和译文比正在唱的一句淡'),
+      (l.lyric_back || l.lyric_ink) && row('歌词页的颜色', button('恢复默认', arrangeCmd('set', { layout: { lyric_back: '', lyric_ink: '' } }))),
+      row('歌词页字号', range(s.options.lyric_size, 70, 200, '%', options(), 'action.settings.lyric_size')),
+      row('对齐', choose(s.options.lyric_align, [['left', '靠左'], ['center', '居中'], ['right', '靠右']], options(), 'action.settings.lyric_align')),
+      flag('逐字点亮', 'lyric_words', '关闭后整行一起点亮'),
+      flag('火花', 'lyric_sparks', '每个字唱出时向四周散开，滚动时不显示'),
+      row('频谱', toggle(pluginOn('lyrics.visualizer'), { cmd: 'toggle-plugin', plugin_id: 'lyrics.visualizer' }, 'on'), '在歌词页随音乐起伏'),
+      hasDesk() && flag('启动时全屏显示歌词', 'start_full', '用应用窗口启动时'),
+    ]) + group('歌词内容', [
+      flag('显示繁体字', 'traditional'), flag('罗马音放在译文上方', 'swap_lyrics'),
+      row('歌词时间每次移动', `<button class="btn" onclick="menu('每次移动多少', lyricSteps(), { plain: true })">${secs(s.options.lyric_step)} 秒</button>`, '歌词页调整时间的按钮每按一次，歌词提前或延后多少'),
+    ]) + group('K 歌', [
+      row('K 歌下方的字', range(s.options.sing_words, 60, 250, '%', options(), 'action.settings.sing_words'), '音高条下面那排字，直播歌词也用这个大小'),
+      row('音高区高度', range(s.options.sing_band, 40, 200, '%', options(), 'action.settings.sing_band'), 'K 歌和直播歌词里音高条占的高度'),
+    ]) + (elsewhere.some(Boolean) ? group('其他位置', elsewhere) : '')
   },
   look(s) {
-    const flag = optionFlag(s)
     const spoken = s.plugins.filter(p => p.manifest.group === 'language')
-    return themeSettings(s) + phoneSettings(s) + (onPhone() ? '' : group('布局', [row('调整布局', '<button class="btn" onclick="toggleArrange()">开始</button>', '拖动界面上的部件，松开就保存。可以存成多套预设')])) + group('文字', [row('字体', fontButton(s.theme.font), '可以选已安装的任意字体，也可以导入字体文件，导入的字体是插件'), ...[['字号', 'font_size', [[15, '小'], [16, '标准'], [18, '大']]], ['字重', 'font_weight', [[300, '细'], [400, '标准'], [500, '中'], [600, '粗']],
+    return themeSettings(s) + lookSettings(s) + group('文字', [row('字体', fontButton(s.theme.font), '可以选已安装的任意字体，也可以导入字体文件，导入的字体是插件'), ...[['字号', 'font_size', [[15, '小'], [16, '标准'], [18, '大']]], ['字重', 'font_weight', [[300, '细'], [400, '标准'], [500, '中'], [600, '粗']],
       // Browsers before Chrome 62 know one weight only of a file that holds several, the one it starts with.
-      s.appearance.fonts.some(f => f.variable && f.family === s.theme.font) && !CSS.supports('font-variation-settings', 'normal') ? '这台设备的浏览器太旧，只能显示这个字体的默认粗细。字太细时，请导入单一字重的字体文件' : '字体没有这一档时，用最接近的']].map(([name, key, all, note]) => row(name, `<div class="seg">${all.map(([n, label]) => `<button class="${s.layout[key] === n ? 'on' : ''}" onclick="sendCmd({cmd:'layout',action:{op:'set',layout:{${key}:${n}}}})">${label}</button>`).join('')}</div>`, note)), row('界面语言', choose(spoken.find(p => p.active)?.manifest.id, spoken.map(p => [p.manifest.id, p.manifest.name]), { cmd: 'activate-plugin' }, 'plugin_id')), flag('动画', 'animations', '关闭后页面直接到位，也更省电')]) + group('歌词', [row('歌词页字号', range(s.options.lyric_size, 70, 200, '%', options(), 'action.settings.lyric_size')), row('显示方式', choose(s.options.lyric_view, VIEWS, options(), 'action.settings.lyric_view'), '滚动显示整首歌词，其余三种每次演一句'), flag('火花', 'lyric_sparks', '每个字唱出时向四周散开，滚动时不显示'), row('K 歌下方的字', range(s.options.sing_words, 60, 250, '%', options(), 'action.settings.sing_words'), '音高条下面那排字，直播歌词也用这个大小'), row('音高区高度', range(s.options.sing_band, 40, 200, '%', options(), 'action.settings.sing_band'), 'K 歌和直播歌词里音高条占的高度'), row('对齐', choose(s.options.lyric_align, [['left', '靠左'], ['center', '居中'], ['right', '靠右']], options(), 'action.settings.lyric_align')), flag('逐字点亮', 'lyric_words', '关闭后整行一起点亮'), row('歌词时间每次移动', `<button class="btn" onclick="menu('每次移动多少', lyricSteps(), { plain: true })">${secs(s.options.lyric_step)} 秒</button>`, '歌词页调整时间的按钮每按一次，歌词提前或延后多少'), flag('显示繁体字', 'traditional'), flag('罗马音放在译文上方', 'swap_lyrics'),
-      row('频谱', toggle(pluginOn('lyrics.visualizer'), { cmd: 'toggle-plugin', plugin_id: 'lyrics.visualizer' }, 'on'), '在歌词页随音乐起伏')])
-      + (!hasWindow() ? '' : group('Windows 窗口', [startIn(s), flag('启动时全屏显示歌词', 'start_full'), flag('关闭窗口时收到托盘', 'close_to_tray', '继续在后台播放，从托盘图标打开或退出'), row('托盘图标', choose(s.options.tray_icon, [['app', '软件图标'], ['origin', '原版绿色'], ['white', '白色'], ['black', '黑色'], ['auto', '跟随系统深浅']], options(), 'action.settings.tray_icon')), flag('在任务栏图标上显示进度', 'taskbar_progress'), flag('在系统媒体面板中显示', 'media_card')]))
-      + (s.system !== 'macos' ? '' : !hasDesk() ? group('启动', [startIn(s)]) : group('Mac 应用', [startIn(s), flag('启动时全屏显示歌词', 'start_full', '用应用窗口启动时'),
-        flag('在菜单栏显示图标', 'menu_bar', '不用打开窗口就能切歌、开关歌词'), flag('在菜单栏显示歌词', 'menu_lyric', '正在唱的一句跟在图标右边'),
-        flag('在控制中心显示', 'media_card', '键盘和耳机上的播放键也要靠它'), flag('在程序坞图标上显示进度', 'taskbar_progress')]))
+      s.appearance.fonts.some(f => f.variable && f.family === s.theme.font) && !CSS.supports('font-variation-settings', 'normal') ? '这台设备的浏览器太旧，只能显示这个字体的默认粗细。字太细时，请导入单一字重的字体文件' : '字体没有这一档时，用最接近的']].map(([name, key, all, note]) => row(name, `<div class="seg">${all.map(([n, label]) => `<button class="${s.layout[key] === n ? 'on' : ''}" onclick="sendCmd({cmd:'layout',action:{op:'set',layout:{${key}:${n}}}})">${label}</button>`).join('')}</div>`, note)), row('界面语言', choose(spoken.find(p => p.active)?.manifest.id, spoken.map(p => [p.manifest.id, p.manifest.name]), { cmd: 'activate-plugin' }, 'plugin_id'))])
       + group('预设', s.presets.map(x => row(x.name, (x.id === s.active_preset ? '<span class="p-note">使用中</span>' : '') + button(x.id === s.active_preset ? '恢复' : '应用', { cmd: 'apply-preset', preset_id: x.id }), x.description)))
-      + group('插件', [row('插件中心', '<button class="btn" onclick="setPage(\'plugins\')">打开</button>', s.plugins_dir)])
   },
   desktop(s) {
     if (!hasDesk()) return floatSettings(s)
     const id = 'lyrics.desktop-overlay', d = s.desktop_lyric, isle = pluginOn('lyrics.island')
     const island = group('歌词岛', [row('显示歌词岛', toggle(isle, { cmd: 'toggle-plugin', plugin_id: 'lyrics.island' }, 'on'), '屏幕顶部的黑色胶囊，鼠标停留时展开成迷你播放器'),
       isle && optionFlag(s)('保持展开', 'island_open'), isle && s.options.island_place && row('位置', button('放回屏幕顶部', options({ island_place: null })))])
-    if (!pluginOn(id)) return island + disabled('桌面歌词插件', id)
+    if (!pluginOn(id)) return disabled('桌面歌词插件', id) + island
     const act = (op, args = {}) => ({ cmd: 'desktop-lyric', action: { op, ...args } })
     const set = key => [act('set'), 'action.settings.' + key]
     const back = d.backdrop.toUpperCase(), ready = BACKDROPS.some(b => b[0] === back)
     const flag = (name, key, note) => row(name, toggle(d[key], ...set(key)), note)
     const color = (name, key) => row(name, `<input type="color" value="${d[key] || s.theme.accent}" ${send(...set(key))}>` + (key === 'played' && d.played ? button('跟随主题', act('set', { settings: { played: '' } })) : ''))
-    return `<p class="p-note">${hasWindow() ? '歌词窗口显示在运行 LX Music 的 Windows 电脑上。' : '歌词窗口显示在运行 LX Music 的 Mac 上。'}</p>` + island + group('桌面歌词', [
+    return `<p class="p-note">${hasWindow() ? '歌词窗口显示在运行 LX Music 的 Windows 电脑上。' : '歌词窗口显示在运行 LX Music 的 Mac 上。'}</p>` + group('桌面歌词', [
       row('显示桌面歌词', toggle(s.playback.desktop_lyrics_open, act('show'), 'action.on')),
       row('显示方式', choose(d.mode, [['single', '单行'], ['double', '双行'], ['translation', '翻译'], ...VIEWS.slice(1), ['live', '直播']], ...set('mode')), d.mode === 'live' && '和歌词页的 K 歌一样：开唱前倒数，下方滚动显示每个字的时间和音高'),
       row('对齐', choose(d.align, [['left', '靠左'], ['center', d.mode === 'single' ? '居中' : '左右错开'], ['right', '靠右']], ...set('align'))),
@@ -1666,15 +1763,14 @@ const SETTINGS = {
       row('字体', fontButton(d.font, true)),
       row('字号', range(d.size, 12, 96, '', ...set('size'))), row('行距', range(d.gap, 0, 80, '', ...set('gap'))), row('不透明度', range(d.opacity, 10, 100, '%', ...set('opacity'))),
       color('已唱颜色', 'played'), color('未唱颜色', 'color'), color('阴影颜色', 'shadow'),
-    ]) + group('直播', [
-      row('下方的字', range(s.options.sing_words, 60, 250, '%', options(), 'action.settings.sing_words'), '音高条下面那排字'), row('音高区高度', range(s.options.sing_band, 40, 200, '%', options(), 'action.settings.sing_band')),
-      row('背景', choose(back, [...BACKDROPS, [ready ? '#202020' : back, '自定义']], ...set('backdrop')) + (ready ? '' : `<input type="color" value="${back}" ${send(...set('backdrop'))}>`), '录屏软件抠像时选一种纯色。显示方式选「直播」时，窗口可以被录屏软件找到'),
-      row('OBS 浏览器源', `<button class="btn" onclick="copyLive()">复制地址</button>`, '在 OBS 里添加「浏览器」来源并填入地址，背景透明，不用显示歌词窗口。字体、字号和颜色跟随上面的设置'),
-    ]) + recordGroup(s) + group('窗口', [
+    ]) + group('窗口', [
       flag('锁定歌词', 'locked', '鼠标穿透'), flag('总在其他窗口之上', 'on_top'), flag('自动刷新置顶', 'raise', '置顶后仍被某些程序遮挡时开启'), flag('不能拖出屏幕', 'inside'),
       flag('有程序全屏时隐藏', 'fullscreen_hide'), flag('暂停时变淡', 'pause_fade'), flag('锁定后鼠标移入时变淡', 'hover_fade'), hasWindow() && flag('在任务栏显示', 'taskbar', '录屏软件找不到歌词窗口时开启'),
       row('恢复默认', button('窗口位置', act('reset-window')) + button('全部设置', act('reset'), { ask: '恢复桌面歌词的全部默认设置？' })),
-    ])
+    ]) + group('直播', [
+      row('背景', choose(back, [...BACKDROPS, [ready ? '#202020' : back, '自定义']], ...set('backdrop')) + (ready ? '' : `<input type="color" value="${back}" ${send(...set('backdrop'))}>`), '录屏软件抠像时选一种纯色。显示方式选「直播」时，窗口可以被录屏软件找到'),
+      row('OBS 浏览器源', `<button class="btn" onclick="copyLive()">复制地址</button>`, '在 OBS 里添加「浏览器」来源并填入地址，背景透明，不用显示歌词窗口。字体、字号和颜色跟随上面的设置'),
+    ]) + island
   },
   download(s) {
     const on = id => s.plugins.find(x => x.manifest.id === id)?.enabled
@@ -1705,35 +1801,49 @@ const SETTINGS = {
     return '<p class="p-note">点按按键框，再按下新的按键。Delete 清除，Esc 取消。</p>' + group('开关', [
       row('窗口内快捷键', toggle(k.local_on, act('enable', { scope: 'local' }), 'action.on'), '网页中同样有效，浏览器保留的按键除外'),
       hasDesk() && row('全局快捷键', toggle(k.global_on, act('enable', { scope: 'global' }), 'action.on'), '在运行 LX Music 的电脑上，其他程序里也能使用'),
-      hasDesk() && row('键盘上的播放键', toggle(k.media, act('media'), 'action.on'), !hasWindow() && !s.options.media_card && '要先在「外观」里打开「在控制中心显示」'),
+      hasDesk() && row('键盘上的播放键', toggle(k.media, act('media'), 'action.on'), !hasWindow() && !s.options.media_card && '要先在「常规」里打开「在控制中心显示」'),
     ]) + [...new Set(k.list.map(h => h.group))].map(name =>
       `<div class="s-head key-head"><span>${html(name)}</span><small>窗口内</small>${hasDesk() ? '<small>所有程序</small>' : ''}</div><div class="s-card">${k.list.filter(h => h.group === name).map(h => row(h.name, box(h, 'local', k.local_on) + (hasDesk() ? box(h, 'global', k.global_on) : ''), h.taken ? '全局快捷键已被其他程序占用' : '')).join('')}</div>`).join('')
       + group('修改', [row('恢复默认快捷键', button('恢复默认', act('reset'), { ask: '恢复全部默认快捷键？' }))])
   },
   link(s) {
     const mcp = location.origin + '/mcp', flag = optionFlag(s)
-    return group('连接方式', [
+    return group('连接', [
       onPhone() ? '' : inApp ? row('网页版', '<button class="btn" onclick="switchSide()">打开网页</button>', location.origin) : windowThere && row('应用窗口', '<button class="btn" onclick="switchSide()">打开应用</button>'),
       !onPhone() && row('MCP', button(s.mcp_enabled ? '停用' : '开启', { cmd: 'toggle-plugin', plugin_id: 'integration.mcp-server' }, { cls: s.mcp_enabled ? '' : 'btn-accent' }), '让 AI 助手搜歌、播放和修改设置'),
       !onPhone() && s.mcp_enabled && row('HTTP 端点', `<code>${html(mcp)}</code>`, '填进 AI 助手的 MCP 设置里'), !onPhone() && s.mcp_enabled && row('Stdio 命令', '<code>lx-harness --mcp</code>'),
       hasDesk() && pluginOn('integration.links') && flag('打开 lxmusic:// 链接', 'links', '在运行 LX Music 的电脑上，点击网页里的链接时搜索、打开歌单或播放'),
       pluginOn('integration.links') && row('打开链接', '<input class="p-input" placeholder="lxmusic://…" onchange="openLink(this)">'),
-    ]) + group('网络', [
-      pluginOn('integration.open-api') && flag('开放 API 端口', 'api_on', s.open_api.error || s.open_api.addresses.join('　') || '供直播歌词等第三方程序读取播放状态和控制播放。开启后任何网页都能使用'),
-      s.options.api_on && pluginOn('integration.open-api') && flag('局域网内的设备也能使用', 'api_lan'),
-      s.options.api_on && pluginOn('integration.open-api') && row('端口', entry(s.options.api_port, '23330', options(), 'action.settings.api_port').replace('data-send', 'data-number data-send')),
+    ]) + (pluginOn('integration.open-api') ? group('开放 API', [
+      flag('开放 API 端口', 'api_on', s.open_api.error || s.open_api.addresses.join('　') || '供直播歌词等第三方程序读取播放状态和控制播放。开启后任何网页都能使用'),
+      s.options.api_on && flag('局域网内的设备也能使用', 'api_lan'),
+      s.options.api_on && row('端口', entry(s.options.api_port, '23330', options(), 'action.settings.api_port').replace('data-send', 'data-number data-send')),
+    ]) : '') + group('网络', [
       flag('使用代理', 'proxy_on', '关闭时按系统设置连接。局域网内的地址不经过代理'),
       row('代理地址', entry(s.options.proxy, '127.0.0.1:7890', options(), 'action.settings.proxy'), 'HTTP 代理，格式为「主机:端口」'),
-      pluginOn('source.song-index') && row('歌曲索引', entry(s.options.song_index, 'https://…/audio_database.json', { cmd: 'options', action: { op: 'index' } }, 'action.url'), '搜索和播放自己服务器或代码仓库里的歌曲。JSON 列表，格式与原版的 GitCode 音乐索引相同'),
-      pluginOn('source.song-index') && s.options.song_index && row('索引的访问令牌', entry('', s.options.song_index_token ? '已保存' : '公开的地址不用填', { cmd: 'options', action: { op: 'index', url: s.options.song_index } }, 'action.token').replace('<input', '<input type="password" autocomplete="new-password"')),
     ]) + group('数据', [
       pluginOn('integration.webdav-sync') && row('导入备份', '<button class="btn" onclick="loadList()">选择文件…</button>', '歌单或设置，也可以是原版导出的文件'),
       pluginOn('integration.webdav-sync') && row('导出', '<button class="btn" onclick="saveAll()">歌单…</button><button class="btn" onclick="saveFile(\'what=settings&kind=json\')">设置</button>', '歌单可以存成 LXMC、JSON、文本或表格'),
       !onPhone() && pluginOn('library.legacy-lxdb-ro') && row('从原版 LX Music 导入', '<button class="btn" onclick="moveIn()">导入…</button>', s.original_dir || '没有在运行 LX Music 的电脑上找到，可以填写它的文件夹'),
-      row('导入本地音乐', `<span class="path-field">${entry('', '输入文件夹，回车导入', { cmd: 'import-local-paths' }, 'paths.0')}<button class="btn" onclick="addLocal()">选择…</button></span>`, '选择运行 LX Music 的设备上的文件夹或歌曲'),
       row('设备同步与备份', '<button class="btn" onclick="setPage(\'sync\')">打开</button>'),
-    ]) + foliaSettings(s) + group('关于', [
+    ]) + foliaSettings(s)
+  },
+  general(s) {
+    const flag = optionFlag(s), o = s.options
+    const number = (key, items) => choose(o[key], items, options(), 'action.settings.' + key).replace('data-send', 'data-number data-send')
+    const window = hasWindow() ? [startIn(s), ...songFiles(s), flag('关闭窗口时收到托盘', 'close_to_tray', '继续在后台播放，从托盘图标打开或退出'), row('托盘图标', choose(o.tray_icon, [['app', '软件图标'], ['origin', '原版绿色'], ['white', '白色'], ['black', '黑色'], ['auto', '跟随系统深浅']], options(), 'action.settings.tray_icon')), flag('在任务栏图标上显示进度', 'taskbar_progress'), flag('在系统媒体面板中显示', 'media_card')]
+      : s.system !== 'macos' ? [] : !hasDesk() ? [startIn(s)] : [startIn(s), ...songFiles(s), flag('在菜单栏显示图标', 'menu_bar', '不用打开窗口就能切歌、开关歌词'), flag('在控制中心显示', 'media_card', '键盘和耳机上的播放键也要靠它'), flag('在程序坞图标上显示进度', 'taskbar_progress')]
+    return (window.length ? group('启动与窗口', window) : '') + phoneSettings(s) + group('歌单', [
+      row('新添加的歌曲', button('放在顶部', listsCmd('add-first', { on: true }), { cls: s.lists.add_first ? 'btn-accent' : '' }) + button('放在底部', listsCmd('add-first', { on: false }), { cls: s.lists.add_first ? '' : 'btn-accent' })),
+      flag('试听的歌自动加入「试听列表」', 'keep_tried', '在搜索、排行榜和歌单广场里点歌播放时'),
+      pluginOn('library.dislike-list') && row('不喜欢的歌曲', '<button class="btn" onclick="editDislikes()">编辑…</button>', s.disliked_count ? `${s.disliked_count} 条规则` : '没有规则'),
+      row('导入本地音乐', `<span class="path-field">${entry('', '输入文件夹，回车导入', { cmd: 'import-local-paths' }, 'paths.0')}<button class="btn" onclick="addLocal()">选择…</button></span>`, '选择运行 LX Music 的设备上的文件夹或歌曲'),
+    ]) + group('搜索', [
+      row('搜索记录', number('history', [[0, '不保存'], [12, '12 条'], [30, '30 条'], [50, '50 条']])), flag('显示热门搜索', 'hot_search'), flag('打开搜索页时定位到搜索框', 'focus_search'), flag('离开搜索页时清空搜索框', 'clear_search'),
+    ]) + group('更新与插件', [
       ...updateRows(s),
+      row('插件中心', '<button class="btn" onclick="setPage(\'plugins\')">打开</button>', s.plugins_dir),
+    ]) + group('关于', [
       row(`LX Music 原生版 ${s.version}`, `<a class="btn" href="${SITE}" target="_blank" rel="noopener">项目主页</a>${s.update?.enabled ? '' : `<a class="btn" href="${SITE}/releases" target="_blank" rel="noopener">下载新版本</a>`}<a class="btn" href="${SITE}/issues" target="_blank" rel="noopener">反馈问题</a>`, '预览版 · Apache License 2.0'),
       row('声明', '', '非官方的个人分支，与 LX Music 原作者无关。播放器本身不提供音频、歌词和封面，代码由 AI 编程助手完成。'),
     ])
@@ -1788,7 +1898,9 @@ async function acrSettings() {
 const atHome = () => ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
 const PAGES = {
   settings(s) {
-    return heading('设置', '') + `<div class="plaza-bar">${seg([['play', '播放'], ['look', '外观'], ...(hasOverlay() ? [['desktop', '桌面歌词']] : []), ['download', '下载'], ...(onPhone() ? [] : [['keys', '快捷键']]), ['link', '连接与备份']], settingsTab, 'settingsTab', '分类')}</div>` + tryDraw(() => SETTINGS[settingsTab](s), wrongPage)
+    // The order and the names are those of `lx_contract::settings::TABS`.
+    const tabs = [['play', '播放'], ['lyrics', '歌词'], hasOverlay() && ['desktop', '桌面歌词'], ['look', '外观'], ['download', '下载'], !onPhone() && ['keys', '快捷键'], ['link', '连接与备份'], ['general', '常规']].filter(Boolean)
+    return heading('设置', '') + `<div class="plaza-bar">${seg(tabs, settingsTab, 'settingsTab', '分类')}</div>` + tryDraw(() => SETTINGS[settingsTab](s), wrongPage)
   },
   downloads(s) {
     const on = id => s.plugins.find(x => x.manifest.id === id)?.enabled
@@ -2175,13 +2287,14 @@ const TAB_ICONS = {
   search: '<circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/>',
   more: '<path d="M4 7h16M4 12h16M4 17h16"/>',
 }
-/** The player is dark under every theme, so the clock and the signs of the phone have to be light there. */
-let barsDark
+/** The player has its own ground under every theme, dark or in the colour of the user: the clock and the signs of
+    the phone have to stand out from that one. */
+let barsNow
 function phoneBars() {
-  const dark = page === 'lyrics'
-  if (!inApp || !onPhone() || dark === barsDark) return
-  barsDark = dark
-  fetch('/api/window?do=bars-' + (dark ? 'dark' : 'theme'), { method: 'POST' }).catch(() => {})
+  const own = snap.layout.lyric_back, bars = page !== 'lyrics' ? 'theme' : own && isLight(own) ? 'light' : 'dark'
+  if (!inApp || !onPhone() || bars === barsNow) return
+  barsNow = bars
+  fetch('/api/window?do=bars-' + bars, { method: 'POST' }).catch(() => {})
 }
 /** Tabs, and whether the player fills the screen. */
 function phoneParts() {

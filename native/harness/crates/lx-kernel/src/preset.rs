@@ -9,14 +9,14 @@ const VIDEO: &str = if cfg!(any(windows, target_os = "linux")) { lx_contract::MP
 pub fn default_presets() -> Vec<PresetConfig> {
     let mut apple_dark_slots = BTreeMap::new();
     apple_dark_slots.insert("theme".into(), "theme.apple-dark".into());
-    apple_dark_slots.insert("layout".into(), "layout.apple-music".into());
+    apple_dark_slots.insert("layout".into(), "layout.cover".into());
     apple_dark_slots.insert("audio-engine".into(), "audio.rust-native".into());
     apple_dark_slots.insert("video-engine".into(), VIDEO.into());
     apple_dark_slots.insert("video-player".into(), "video.player".into());
 
     let mut apple_light_slots = BTreeMap::new();
     apple_light_slots.insert("theme".into(), "theme.apple-light".into());
-    apple_light_slots.insert("layout".into(), "layout.apple-music".into());
+    apple_light_slots.insert("layout".into(), "layout.cover".into());
     apple_light_slots.insert("audio-engine".into(), "audio.rust-native".into());
     apple_light_slots.insert("video-engine".into(), VIDEO.into());
     apple_light_slots.insert("video-player".into(), "video.player".into());

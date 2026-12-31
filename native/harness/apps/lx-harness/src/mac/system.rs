@@ -426,9 +426,45 @@ unsafe fn links_are_ours() {
         set(text("lxmusic"), own);
     }
 }
+/// Asks to be the app that opens songs. macOS lets the user decide, in a window of its own for every kind,
+/// so this is only for a click, asks for the common kinds and for none that is ours already.
+/// Whether there was anything to ask.
+pub unsafe fn open_songs() -> bool {
+    let find = |name: &CStr| libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
+    let (kind, get, set) = (find(c"UTTypeCreatePreferredIdentifierForTag"), find(c"LSCopyDefaultRoleHandlerForContentType"), find(c"LSSetDefaultRoleHandlerForContentType"));
+    let own = read(send!(send!(class("NSBundle"), "mainBundle"), "bundleIdentifier"));
+    if kind.is_null() || get.is_null() || set.is_null() || own.is_empty() {
+        return false;
+    }
+    let kind: unsafe extern "C" fn(Id, Id, Id) -> Id = std::mem::transmute(kind);
+    let get: unsafe extern "C" fn(Id, u32) -> Id = std::mem::transmute(get);
+    let set: unsafe extern "C" fn(Id, u32, Id) -> i32 = std::mem::transmute(set);
+    const ALL: u32 = u32::MAX;
+    // Checks name no kind: nobody is asked and the choices of the user stay as they are.
+    let kinds = std::env::var("LX_SONG_FILES").unwrap_or_else(|_| "mp3 flac m4a wav".into());
+    let mut asked = false;
+    for ending in kinds.split_whitespace() {
+        let kind = kind(text("public.filename-extension"), text(ending), text("public.data"));
+        if kind.is_null() || read(get(kind, ALL)).eq_ignore_ascii_case(&own) {
+            continue;
+        }
+        asked = true;
+        let code = set(kind, ALL, text(&own));
+        if code != 0 {
+            journal::note(&format!("macOS 没有更改默认打开 {ending} 的程序（{code}）"));
+        }
+    }
+    asked
+}
 pub unsafe extern "C" fn open_urls(_: Id, _: Sel, _: Id, urls: Id) {
+    let mut songs = Vec::new();
     for i in 0..send!(urls, "count"; usize) {
-        let address = read(send!(send!(urls, "objectAtIndex:", usize => i), "absoluteString"));
+        let url = send!(urls, "objectAtIndex:", usize => i);
+        if send!(url, "isFileURL"; bool) {
+            songs.push(read(send!(url, "path")));
+            continue;
+        }
+        let address = read(send!(url, "absoluteString"));
         if !address.starts_with("lxmusic:") {
             continue;
         }
@@ -436,6 +472,14 @@ pub unsafe extern "C" fn open_urls(_: Id, _: Sel, _: Id, urls: Id) {
             act(serde_json::json!({ "cmd": "open-link", "link": address }));
         } else {
             in_page(&format!("openLink({{value:{}}})", serde_json::json!(address)));
+        }
+    }
+    if !songs.is_empty() {
+        act(serde_json::json!({ "cmd": "import-local-paths", "paths": songs, "play": true }));
+        if BROWSER {
+            show();
+        } else {
+            in_page("setPage('library')");
         }
     }
 }

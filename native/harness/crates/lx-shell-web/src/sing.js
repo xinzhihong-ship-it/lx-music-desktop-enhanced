@@ -123,7 +123,7 @@ const Sing = (() => {
     const Y = p => floor - Math.min(1, Math.max(0, (p - low) / (high - low))) * (field - thick) - thick / 2
     c.globalAlpha = 1; c.fillStyle = `rgba(0,0,0,${o.ground || .2})`; c.beginPath(); c.roundRect(0, top, w, band, 14); c.fill()
     c.save(); c.beginPath(); c.roundRect(0, top, w, band, 14); c.clip()
-    c.fillStyle = '#fff'; c.globalAlpha = 0.07
+    c.fillStyle = (o.mark || '#fff'); c.globalAlpha = 0.07
     for (let i = 0; i < 5; i++) c.fillRect(0, Math.round(top + head + field * i / 4), w, 1)
     c.textBaseline = 'middle'
     let free = -1e9
@@ -134,14 +134,14 @@ const Sing = (() => {
       if (X(line.at) > w + 60) break
       const x = X(line.at)
       // The place where a line begins, with the time until then.
-      c.globalAlpha = line.at > o.at ? 0.5 : 0.16; c.fillStyle = '#fff'; c.fillRect(x - 0.5, top + 6, 1, floor - top - 2)
+      c.globalAlpha = line.at > o.at ? 0.5 : 0.16; c.fillStyle = (o.mark || '#fff'); c.fillRect(x - 0.5, top + 6, 1, floor - top - 2)
       if (line.at > o.at && x < noted - 56) { font(12, 600); c.globalAlpha = 0.92; c.fillText(say(`${((line.at - o.at) / 1000).toFixed(1)} 秒`), x + 6, top + 13) }
       // As long as the notes are not known, thin lines only show how long the words are.
       const [bold, seen] = line.notes.length ? [thick, 1] : [2, 0.55]
       const bars = line.notes.length ? line.notes : line.words.map(q => ({ at: q.at, len: q.len, pitch: (low + high) / 2 }))
       for (const n of bars) {
         const a = X(n.at), wide = Math.max(bold, n.len * scale - 2), y = Y(n.pitch) - bold / 2, part = unit((o.at - n.at) / n.len)
-        c.globalAlpha = (part >= 1 ? 0.34 : 0.62) * seen; c.fillStyle = part >= 1 ? o.accent : '#fff'
+        c.globalAlpha = (part >= 1 ? 0.34 : 0.62) * seen; c.fillStyle = part >= 1 ? o.accent : (o.mark || '#fff')
         c.beginPath(); c.roundRect(a, y, wide, bold, bold / 2); c.fill()
         if (part > 0 && part < 1) {
           c.save(); c.beginPath(); c.roundRect(a, y, wide, bold, bold / 2); c.clip()
@@ -158,7 +158,7 @@ const Sing = (() => {
         free = a + wide[i] * size + 3
         if (free < 0 || a > w) continue
         const sung = o.at >= q.at && o.at < q.at + q.len
-        c.globalAlpha = sung ? 1 : o.at >= q.at ? 0.35 : 0.72; c.fillStyle = sung ? o.accent : '#fff'
+        c.globalAlpha = sung ? 1 : o.at >= q.at ? 0.35 : 0.72; c.fillStyle = sung ? o.accent : (o.mark || '#fff')
         font(size, sung ? 700 : 500); c.fillText(text, a, h - foot / 2 - 1)
       }
     }
@@ -168,8 +168,8 @@ const Sing = (() => {
     for (const v of own) { const x = X(v.at); if (x > -5) { c.beginPath(); c.arc(x, Y(v.pitch), 2.4, 0, 7); c.fill() } }
     c.globalAlpha = 1; c.fillStyle = o.accent; c.fillRect(start - 1, top, 2, floor - top + 4)
     const live = own.at(-1)
-    if (live && o.at - live.at < 200) { c.fillStyle = '#fff'; c.beginPath(); c.arc(start, Y(live.pitch), 6, 0, 7); c.fill() }
-    if (o.note) { font(12, 500); c.globalAlpha = 0.8; c.fillStyle = '#fff'; c.textAlign = 'right'; c.fillText(o.note, w - 12, top + 13); c.textAlign = 'left' }
+    if (live && o.at - live.at < 200) { c.fillStyle = (o.mark || '#fff'); c.beginPath(); c.arc(start, Y(live.pitch), 6, 0, 7); c.fill() }
+    if (o.note) { font(12, 500); c.globalAlpha = 0.8; c.fillStyle = (o.mark || '#fff'); c.textAlign = 'right'; c.fillText(o.note, w - 12, top + 13); c.textAlign = 'left' }
     c.restore(); c.globalAlpha = 1
     return { wait: 0 }
   }

@@ -33,6 +33,7 @@ pub use update::*;
 mod market;
 mod song_key;
 mod record;
+pub mod settings;
 mod search;
 mod sound;
 mod video;
@@ -100,6 +101,8 @@ pub use sources::*;
 pub use sync::*;
 
 /// The pictures of menu entries: how they begin, then the inside of an SVG of 24 by 24.
+/// Endings of files with a song.
+pub const SONG_FILES: [&str; 8] = ["mp3", "flac", "wav", "m4a", "ogg", "aac", "alac", "opus"];
 pub const MENU_ICONS: &str = include_str!("../assets/menu-icons.tsv");
 
 /// How to write plugins, for the plugin centre. A copy lies beside the plugins of the user.
@@ -491,6 +494,27 @@ pub struct LayoutTokens {
     /// How far the lists in the sidebar are below (or above, less than 0) their usual place.
     #[serde(default)]
     pub lists_shift: i32,
+    /// How strongly the first page and lists take the colour of a cover, 0 for not at all, up to 100.
+    #[serde(default)]
+    pub cover_tint: u32,
+    /// The colour of icons: empty for the accent of the theme, `quiet` for grey ones, or one of its own.
+    #[serde(default)]
+    pub icons: String,
+    /// The top of a list: `plain` is one line, `cover` has a large picture.
+    #[serde(default = "default_list_header")]
+    pub list_header: String,
+    /// The lists in the sidebar show their covers instead of colours.
+    #[serde(default)]
+    pub list_covers: bool,
+    /// What a row says about a song besides its name and artist, see `ROW_PARTS`.
+    #[serde(default = "default_row_parts")]
+    pub row_parts: Vec<String>,
+    /// What lies behind the lyrics page: empty for the cover, or one colour for all songs.
+    #[serde(default)]
+    pub lyric_back: String,
+    /// The colour of the words there: empty for one that can be read, or one of its own.
+    #[serde(default)]
+    pub lyric_ink: String,
     #[serde(default = "default_transport_pos")]
     pub transport_position: String, // "top" (Apple) | "bottom" (Classic LX)
     pub density: String,
@@ -504,6 +528,14 @@ pub struct LayoutTokens {
     pub free: BTreeMap<String, [f32; 2]>,
 }
 
+/// What a row of a list can say besides the name and the artist, in their order.
+pub const ROW_PARTS: [(&str, &str); 4] = [("album", "专辑"), ("like", "喜欢标记"), ("quality", "音质"), ("time", "时长")];
+fn default_row_parts() -> Vec<String> {
+    ROW_PARTS.iter().map(|p| p.0.into()).collect()
+}
+fn default_list_header() -> String {
+    "plain".into()
+}
 fn default_font_size()->u32{16}
 fn default_font_weight()->u32{400}
 
@@ -524,6 +556,13 @@ impl Default for LayoutTokens {
             show_platform_tabs: true,
             show_sidebar_playlists: true,
             lists_shift: 0,
+            cover_tint: 0,
+            icons: String::new(),
+            list_header: default_list_header(),
+            list_covers: false,
+            row_parts: default_row_parts(),
+            lyric_back: String::new(),
+            lyric_ink: String::new(),
             transport_position: "top".into(),
             density: "apple".into(),
             sidebar_items: default_sidebar_items(),
@@ -1061,7 +1100,12 @@ pub enum KernelCommand {
     ClearDislikes,
     SetDislikeRules { rules: String },
     ToggleLike { track_id: String },
-    ImportLocalPaths { paths: Vec<String> },
+    /// With `play` the first of them starts, as when songs are opened from the file manager.
+    ImportLocalPaths {
+        paths: Vec<String>,
+        #[serde(default)]
+        play: bool,
+    },
     /// From a page that plays the sound.
     Heard { report: HeardDto },
     ImportLxSourceScript { path: String },
@@ -1310,6 +1354,10 @@ pub trait CapabilityRuntime: Send {
     }
     /// Finds the covers behind `find:` addresses, in order and empty where there is none. Blocks.
     fn find_covers(&self) -> Option<fn(&[String]) -> Vec<String>> {
+        None
+    }
+    /// The colours of the cover at this address for the top of a page, see `tones`. Blocks.
+    fn tones(&self) -> Option<fn(&str) -> Option<[String; 2]>> {
         None
     }
     /// A font file the windows of this program may use, or let go.

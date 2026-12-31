@@ -41,7 +41,7 @@ struct Form<'a> {
     check: Check<'a>,
     accepted: bool,
     theme: lx_contract::ThemeTokens,
-    fonts: [HFONT; 7],
+    fonts: [HFONT; 8],
     canvas: HBRUSH,
     surface: HBRUSH,
 }
@@ -166,6 +166,7 @@ unsafe fn create(h: HWND, form: &mut Form<'_>) {
             null(),
         );
         SendMessageW(edit, WM_SETFONT, form.fonts[1] as usize, 1);
+        search::usual_keys(edit);
         SendMessageW(edit, EM_SETLIMITTEXT, if lines { 32768 } else { 4096 }, 0);
         if first.is_null() {
             first = edit;

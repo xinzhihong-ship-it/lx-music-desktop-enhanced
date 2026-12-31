@@ -699,7 +699,8 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
                 .and_then(|v| v.as_array())
                 .map(|arr| arr.iter().filter_map(|x| x.as_str().map(String::from)).collect())
                 .unwrap_or_default();
-            let msg = k.execute(KernelCommand::ImportLocalPaths { paths })?;
+            let play = args.get("play").and_then(|v| v.as_bool()).unwrap_or(false);
+            let msg = k.execute(KernelCommand::ImportLocalPaths { paths, play })?;
             Ok(json!({ "message": msg }))
         }
         "lx_import_lx_source" => {
@@ -992,7 +993,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_options",
-            "description": "Choices about playing and the window. op=status shows them, op=set changes any: keep_position (go on where the last song was after a restart), keep_awake, stop_on_unplug, finish_song (the sleep timer lets the song end), fresh_shuffle, prepare_next, retries (0-5), source_update (new versions of custom sources: auto, tell, off), scripts (custom sources asked per song, 0 for all), steps (what changes first when a song has no address: script, quality, platform), lyric_step (milliseconds the buttons move the lyrics), sing_words and sing_band (size of the words and height of the bars in karaoke, per cent), strict_quality (a file below the quality it was asked for counts as failed, so the next step is taken), swap_lyrics, traditional, show_platform, history (remembered searches), clear_search, close_to_tray, start_in (how the program opens: window, browser, or empty to ask), tray_icon (app, origin, white, black, auto), taskbar_progress, media_card, links (lxmusic:// links open this program), proxy (HTTP proxy as host:port) and proxy_on. start_full (lyrics fill the screen after the start), hot_search, focus_search, island_open (the island above the desktop stays open; turn it on with plugin lyrics.island). api_on, api_port and api_lan open the interface of the original player on a port of its own, which any web page can use. For the MPV engine: mpv_pure (no effects, no replay gain), mpv_exclusive (the output device for itself), mpv_rate (Hz, 0 for that of the file), mpv_args (list of sound and cache arguments such as --audio-buffer=0.5). animations. lyric_view (how the lyrics page plays: scroll, flow, steps, tilt, or sing, which shows the pitch of every word and when the next line starts; needs plugin lyrics.sing). op=index sets song_index, the address of a JSON list of the user's own songs (title, artist, album, relative_path or download_url, duration, quality, img, lyrics), which is then searched and played as source git; token is for a private server and never shown again.",
+            "description": "Choices about playing and the window. op=status shows them, op=set changes any: keep_position (go on where the last song was after a restart), keep_awake, stop_on_unplug, finish_song (the sleep timer lets the song end), fresh_shuffle, prepare_next, retries (0-5), source_update (new versions of custom sources: auto, tell, off), scripts (custom sources asked per song, 0 for all), steps (what changes first when a song has no address: script, quality, platform), lyric_step (milliseconds the buttons move the lyrics), sing_words and sing_band (size of the words and height of the bars in karaoke, per cent), strict_quality (a file below the quality it was asked for counts as failed, so the next step is taken), swap_lyrics, traditional, show_platform, history (remembered searches), clear_search, close_to_tray, start_in (how the program opens: window, browser, or empty to ask), tray_icon (app, origin, white, black, auto), taskbar_progress, media_card, links (lxmusic:// links open this program), files (Windows: song files open this program, once the user has chosen it in the settings of the system; on macOS the user presses a button in the settings of the player), proxy (HTTP proxy as host:port) and proxy_on. start_full (lyrics fill the screen after the start), hot_search, focus_search, island_open (the island above the desktop stays open; turn it on with plugin lyrics.island). api_on, api_port and api_lan open the interface of the original player on a port of its own, which any web page can use. For the MPV engine: mpv_pure (no effects, no replay gain), mpv_exclusive (the output device for itself), mpv_rate (Hz, 0 for that of the file), mpv_args (list of sound and cache arguments such as --audio-buffer=0.5). animations. lyric_view (how the lyrics page plays: scroll, flow, steps, tilt, or sing, which shows the pitch of every word and when the next line starts; needs plugin lyrics.sing). op=index sets song_index, the address of a JSON list of the user's own songs (title, artist, album, relative_path or download_url, duration, quality, img, lyrics), which is then searched and played as source git; token is for a private server and never shown again.",
             "inputSchema": {
                 "type": "object",
                 "required": ["op"],
@@ -1349,7 +1350,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_layout",
-            "description": "Move the parts of the player window. move puts a part into a zone (left, center, right of the playback bar, quick-left, quick-right, side, home, hidden) at a place counted from 0, or anywhere with zone free and x, y from 0 (left, top) to 1 (right, bottom). set changes fields of layout (font_weight is how heavy all text is, 300 to 600 and usually 400; lists_shift moves the lists in the sidebar down, or up when below 0, in pixels), save keeps the layout as a new preset plugin, reset restores the one in use. Switch presets with lx_switch_plugin.",
+            "description": "Move the parts of the player window. move puts a part into a zone (left, center, right of the playback bar, quick-left, quick-right, side, home, hidden) at a place counted from 0, or anywhere with zone free and x, y from 0 (left, top) to 1 (right, bottom). set changes fields of layout (font_weight is how heavy all text is, 300 to 600 and usually 400; lists_shift moves the lists in the sidebar down, or up when below 0, in pixels; cover_tint 0 to 100 is how strongly the first page and lists take the colour of a cover, 0 for not at all; icons is the colour of icons: empty for the accent of the theme, quiet for grey, or #RRGGBB; list_header plain or cover is the top of a list; list_covers shows covers in the sidebar; row_parts lists what song rows say, of album, like, quality, time; lyric_back is the colour behind the lyrics page for all songs, #RRGGBB, or empty for that of the cover; lyric_ink is the colour of the words there, #RRGGBB, or empty for white or black by the background), save keeps the layout as a new preset plugin, reset restores the one in use. Switch presets with lx_switch_plugin.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1393,11 +1394,11 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_import_local_paths",
-            "description": "Scan and import local audio files or folders into the library.",
+            "description": "Scan and import local audio files or folders into the library. With play the first song starts.",
             "inputSchema": {
                 "type": "object",
                 "required": ["paths"],
-                "properties": { "paths": { "type": "array", "items": { "type": "string" } } }
+                "properties": { "paths": { "type": "array", "items": { "type": "string" } }, "play": { "type": "boolean" } }
             }
         },
         {

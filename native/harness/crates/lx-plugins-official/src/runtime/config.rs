@@ -106,7 +106,7 @@ static HOT: [Field; 2] = [
     field("hot_search", Switch, O, "在搜索页显示热门搜索"),
     limit(&limits::HOT_MINUTES, "隔几分钟更新一次"),
 ];
-static INDEX: [Field; 1] = [field("song_index", Text, Own, "歌曲列表（JSON）的网址。访问令牌在设置的「连接与备份」里填写，不会写进这个文件")];
+static INDEX: [Field; 1] = [field("song_index", Text, Own, "歌曲列表（JSON）的网址。访问令牌在设置的「播放」里填写，不会写进这个文件")];
 static SCRIPTS: [Field; 7] = [
     limit(&limits::SCRIPT_MB, "每个音源最多用多少内存（MB），音源下次启动时生效"),
     limit(&limits::SCRIPT_ANSWER, "等音源回应最多几秒"),
@@ -197,7 +197,10 @@ static MARKET: [Field; 5] = [
     field("plugin_update", One(&["auto", "tell", "off"]), O, "插件有新版本时：auto 自动更新，要更多权限的仍会先问；tell 先问用户；off 不检查"),
 ];
 static UPDATE: [Field; 1] = [field("update", One(&["auto", "tell", "off"]), O, "有新版本时：auto 自动下载，退出时装好；tell 先问用户；off 不检查")];
-static LINKS: [Field; 1] = [field("links", Switch, O, "用这个播放器打开 lxmusic:// 链接")];
+static LINKS: [Field; 2] = [
+    field("links", Switch, O, "用这个播放器打开 lxmusic:// 链接"),
+    field("files", Switch, O, "双击歌曲文件时用这个播放器打开（Windows）"),
+];
 static CAR: [Field; 3] = [
     field("car", One(&["auto", "on", "off"]), O, "开车时用的大字界面。auto 由系统判断是不是车机"),
     field("title_lyric", Switch, O, "在系统显示歌名的地方显示正在唱的歌词，例如车载屏幕"),

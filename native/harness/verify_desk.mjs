@@ -51,7 +51,11 @@ try {
     // Every part has exactly one place, whatever is asked.
     let s = await state()
     const parts = everywhere(s.layout)
-    assert.equal(parts.length, 16)
+    assert.equal(parts.length, 17)
+    assert.deepEqual([active(s).id, s.layout.slots.home, s.layout.slots.hidden], ['layout.cover', ['charts', 'lists', 'recent', 'songs'], ['sound', 'mcp']])
+    // The older layout is as it was: nothing of what came later shows by itself.
+    s = await ok('activate-plugin', { plugin_id: 'layout.apple-music' })
+    assert.deepEqual([s.layout.cover_tint, s.layout.icons, s.layout.list_header, s.layout.list_covers, s.layout.slots.hidden], [0, '', 'plain', false, ['lists']])
     assert.deepEqual(s.layout.slots.right, ['quality', 'lyrics', 'volume', 'queue', 'layout'])
     s = await layout('move', { part: 'volume', zone: 'quick-right', place: 1 })
     assert.deepEqual(s.layout.slots['quick-right'], ['sleep', 'volume', 'output', 'mcp'])
@@ -78,7 +82,7 @@ try {
     assert.deepEqual([s.layout.font_weight, s.layout.lists_shift], [500, 2000])
     // Everything the page can change it can take back.
     const undone = (await readFile(new URL('./crates/lx-shell-web/src/desk.js', import.meta.url), 'utf8')).match(/const before = \{([^}]+)\}/)[1].split(',').map(n => n.trim())
-    for (const n of ['font_weight', 'font_size', 'lists_shift']) assert.ok(undone.includes(n), n)
+    for (const n of ['font_weight', 'font_size', 'lists_shift', 'cover_tint', 'icons', 'list_header', 'list_covers', 'row_parts']) assert.ok(undone.includes(n), n)
     s = await layout('set', { layout: { font_weight: 9000 } })
     assert.equal(s.layout.font_weight, 600)
     // Kept in a file of the plugin, and as a preset of its own.
@@ -165,7 +169,7 @@ try {
     // The assistant can do the same.
     let r = await tool('lx_layout', { op: 'move', part: 'mcp', zone: 'left', place: 0 })
     assert.equal(r.layout.slots.left[0], 'mcp')
-    assert.ok(r.presets.some(p => p.name === '我的布局' && p.active) && r.parts.length === 16)
+    assert.ok(r.presets.some(p => p.name === '我的布局' && p.active) && r.parts.length === 17)
     r = await tool('lx_play_queue', { op: 'play', place: 1, track_id: ids[1] })
     assert.equal(r.queue.total, 5)
     assert.ok((await tool('lx_play_queue', { op: 'play', place: 99, track_id: 'x' })).error)
@@ -198,7 +202,7 @@ try {
     // Taking away the layout in use leaves one that works.
     s = await ok('activate-plugin', { plugin_id: own.id })
     s = await ok('remove-user-plugin', { plugin_id: own.id })
-    assert.ok(active(s).id.length && everywhere(s.layout).length === 16)
+    assert.ok(active(s).id.length && everywhere(s.layout).length === 17)
     await ok('activate-plugin', { plugin_id: 'user.layout.mini' })
   })
   await run(async ({ state }) => {
