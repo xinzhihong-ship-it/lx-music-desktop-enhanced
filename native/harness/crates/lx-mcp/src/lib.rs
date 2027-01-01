@@ -1020,7 +1020,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_appearance",
-            "description": "Themes. op=status lists them with the one in use and its colours. use picks one; while following the system (op=follow) it becomes the light or the dark one. new copies the theme in use into one of the user's own, which edit then changes live: accent, dark, tint (0-100, how much accent the greys take on), bg_canvas, bg_sidebar, text_primary and other colours of the status as #RRGGBB, null to let a colour follow from the others, dim (0-100, how much of the picture is covered), font_family. picture puts an image file behind the window. Colours that would be hard to read are adjusted.",
+            "description": "Themes. op=status lists them with the one in use and its colours. use picks one; while following the system (op=follow) it becomes the light or the dark one. new copies the theme in use into one of the user's own, which edit then changes live: accent, dark, tint (0-100, how much accent the greys take on), bg_canvas, bg_sidebar, text_primary and other colours of the status as #RRGGBB, null to let a colour follow from the others, dim (0-100, how much of the picture is covered), font_family, lyric (true keeps the colours of the lyrics page in this theme, so that they change along with it: lyric_back, lyric_ink, lyric_clear and lyric_blur of the layout, which can also be given here as an object; false leaves them to the layout again). picture puts an image file behind the window. Colours that would be hard to read are adjusted.",
             "inputSchema": {
                 "type": "object",
                 "required": ["op"],

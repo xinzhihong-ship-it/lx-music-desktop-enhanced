@@ -363,6 +363,9 @@ pub struct ThemeTokens {
     /// How much of it the background colour covers, in percent.
     #[serde(default)]
     pub dim: u8,
+    /// How the lyrics page looks with this theme. Without it the layout says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lyric: Option<LyricLook>,
 }
 
 impl Default for ThemeTokens {
@@ -388,6 +391,7 @@ impl Default for ThemeTokens {
             font: String::new(),
             picture: String::new(),
             dim: 0,
+            lyric: None,
         }
     }
 }

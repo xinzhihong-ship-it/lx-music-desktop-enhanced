@@ -166,6 +166,7 @@
 
 - `picture` 是背景：`plugins` 目录里的文件路径，例如 `themes/forest.jpg`。图片可以是 JPG、PNG、WebP、GIF，视频可以是 MP4、MOV、WebM，最好用 H.264 编码的 MP4，每个系统都能放。视频没有声音。
 - `dim` 是背景色盖住图片的程度，0 到 100。
+- `lyric` 是这个主题自带的歌词页颜色，可以不写，不写就用布局里的。例如 `"lyric": { "lyric_back": "#26304A", "lyric_ink": "", "lyric_clear": 30, "lyric_blur": 40 }`，四个字段和下面布局里的同名字段意思一样。在「编辑主题」里打开「自带歌词页颜色」会自动写好。
 
 ## 布局
 

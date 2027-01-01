@@ -3790,3 +3790,7 @@ Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲
 上一页	Back
 搜索结果	Results
 提供这个歌单的插件已停用，请在插件中心启用	The plugin this playlist comes from is off. Turn it on in the plugin centre
+自带歌词页颜色	Its own lyrics page colors
+打开后，「设置 › 歌词」里的背景、文字颜色、透明度和模糊存进这个主题，换主题时一起换	Keeps the background, text color, transparency and blur from Settings › Lyrics in this theme, so they change along with it
+颜色存在主题里	Kept in the theme
+下面的颜色只属于正在使用的主题，换主题时一起换	The colors below belong to the theme in use and change along with it

@@ -356,21 +356,30 @@ impl<'a> Pane<'a> {
         let a = self.area;
         let visible = (a.bottom - a.top).max(1);
         self.st.scroll_y = self.st.scroll_y.clamp(0, (content - visible).max(0));
+        if content > visible {
+            self.scroll_bar(content - visible, visible);
+        }
         self.saved = SaveDC(self.dc);
         let pad = self.px(6);
         IntersectClipRect(self.dc, a.left - pad, a.top, a.right + pad, a.bottom);
         if !self.g.is_null() {
             GdipSetClipRectI(self.g, a.left - pad, a.top, a.right - a.left + pad * 2, visible, CombineModeReplace);
-            if content > visible {
-                let track = visible - self.px(4);
-                let size = (track * visible / content).max(self.px(28));
-                let y = a.top + (track - size) * self.st.scroll_y / (content - visible);
-                let shade = if self.th.dark { 255 } else { 0 };
-                let bar = rc(a.right + self.px(2), y, self.px(3), size);
-                self.fill(bar, 2, Some(argb_rgb(shade, shade, shade, 60)), None);
-            }
         }
         a.top - self.st.scroll_y
+    }
+    /// Beside the area. It grows under the mouse, and can be taken a little beside itself too.
+    unsafe fn scroll_bar(&mut self, range: i32, visible: i32) {
+        let (a, over) = (self.area, self.st.scrolls);
+        let track = rc(a.right, a.top, self.px(if over == slide::Scrolled::Page { 16 } else { 8 }), visible - self.px(4));
+        let high = track.bottom - track.top;
+        let size = (high as i64 * visible as i64 / (range + visible) as i64).max(self.px(28) as i64) as i32;
+        let y = track.top + ((high - size) as i64 * self.st.scroll_y as i64 / range as i64) as i32;
+        let held = self.st.drag.is_some_and(|d| matches!(d.kind, slide::Slide::Bar(o, ..) if o == over));
+        let wide = held || self.st.drag.is_none() && self.st.hover_pt.is_some_and(|(x, y)| pt_in(&track, x, y));
+        let shade = if self.th.dark { 255 } else { 0 };
+        let bar = rc(a.right + self.px(if wide { 1 } else { 2 }), y, self.px(if wide { 7 } else { 4 }), size);
+        self.fill(bar, if wide { 4 } else { 2 }, Some(argb_rgb(shade, shade, shade, if held { 140 } else if wide { 110 } else { 60 })), None);
+        self.hit(track, HitAction::Slide(track, slide::Slide::Bar(over, range, size)));
     }
     /// Draws and answers only in `r` until `end_scroll`. Gives its top.
     pub unsafe fn clip_to(&mut self, r: RECT) -> i32 {

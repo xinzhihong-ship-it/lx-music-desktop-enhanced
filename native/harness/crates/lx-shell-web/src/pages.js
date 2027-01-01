@@ -37,7 +37,8 @@ const button = (label, cmd, { cls = '', off = false, page = '', ask = '' } = {})
   `<button class="btn ${cls}" ${off ? 'disabled' : ''} data-cmd="${html(JSON.stringify(cmd))}" data-page-after="${page}" data-ask="${html(ask)}">${html(label)}</button>`
 /** The day a playlist was changed, or else made. */
 const listDay = l => { const t = Math.max(l.updated || 0, l.created || 0); return t ? `${new Date(t * 1000).toLocaleDateString('sv')} ${l.updated >= l.created ? '更新' : '创建'}` : '' }
-const tile = (cover, i, name, note, cmd, after = 'library', third = '') => `<div class="p-tile" data-cmd="${html(JSON.stringify(cmd))}" data-page-after="${after}">
+/** `song` is the id when a click plays one song, see `onlyAimed`. */
+const tile = (cover, i, name, note, cmd, after = 'library', third = '', song = '') => `<div class="p-tile"${song && ` data-id="${html(song)}"`} data-cmd="${html(JSON.stringify(cmd))}" data-page-after="${after}">
   <div class="p-cover" style="${coverStyle(cover, i)}">${cmd.cmd === 'open-songlist' ? playOver(cmd) : ''}</div><strong>${html(name)}</strong><small>${html(note)}</small>${third ? `<small>${html(third)}</small>` : ''}</div>`
 const heading = (title, note, right = '') =>
   `<div class="page-h1"><span>${html(title)} <span class="p-note">${html(note)}</span></span><span class="p-actions">${right}</span></div>`
@@ -145,7 +146,7 @@ const HOME = {
     return all.length ? section('我的歌单', `<button class="link-btn" onclick="setPage('shelf')">全部 ${s.playlists.length} 个 ›</button>`) + `<div class="list-tiles">${all.slice(0, 8).map((l, i) => `<div class="list-tile" data-cmd="${html(JSON.stringify(openList(l)))}" data-page-after="library"${listMenuAt(l)}>${listFace(l, i + 1, 'pic', 24)}<span class="shelf-text">${l.id === 'native:favorites' ? '<strong>我喜欢的歌曲</strong>' : `<strong data-raw>${html(l.name)}</strong>`}<small>${l.count} 首</small></span>${playList(l)}</div>`).join('')}</div>` : ''
   },
   recent: s => s.recent.length ? section('最近播放', `<button class="link-btn" data-cmd="${html(JSON.stringify({ cmd: 'open-playlist', playlist_id: 'native:history' }))}" data-page-after="library">查看全部 ›</button>`)
-    + `<div class="p-tiles one-row">${s.recent.map((t, i) => tile(t.cover, i + 1, t.title, t.artist, listsCmd('play', { list_id: 'native:history', track_id: t.id }), '')).join('')}</div>` : '',
+    + `<div class="p-tiles one-row">${s.recent.map((t, i) => tile(t.cover, i + 1, t.title, t.artist, listsCmd('play', { list_id: 'native:history', track_id: t.id }), '', '', t.id)).join('')}</div>` : '',
   charts: s => {
     const first = s.charts.filter((c, i) => s.charts.findIndex(o => o.source === c.source) === i)
     return first.length ? section('排行榜', `<button class="link-btn" onclick="setPage('charts')">全部 ${s.charts.length} 个 ›</button>`) + `<div class="chart-grid one-row">${first.map(chartCard).join('')}</div>` : ''
@@ -1719,6 +1720,7 @@ function themeSettings(s) {
     color('主题色', 'accent', e.accent || th.accent, false),
     row('界面染色', range(e.tint ?? 0, 0, 100, '%', ...set('tint')), '背景带多少主题色'),
     color('背景颜色', 'bg_canvas', th.bg_canvas), color('侧栏颜色', 'bg_sidebar', th.bg_sidebar), color('文字颜色', 'text_primary', th.text_primary),
+    row('自带歌词页颜色', toggle(!!e.lyric, ...set('lyric')), '打开后，「设置 › 歌词」里的背景、文字颜色、透明度和模糊存进这个主题，换主题时一起换'),
     row('背景', pathField(entry('', '输入图片或视频的路径，回车使用', appearance('picture'), 'action.path'), '选择背景', 'picture') + (now.picture ? button('移除', appearance('picture', { path: '' })) : ''), '可以用图片、GIF 动图和视频。视频没有声音，看不见时自动暂停；关闭「动画」后停住不动'),
     now.picture && row('背景遮盖', range(th.dim, 0, 100, '%', ...set('dim')), '越高文字越清楚'),
     row('删除这个主题', button('删除', appearance('remove', { id: now.id }), { ask: `删除「${now.name}」？文件会保留在插件目录的 .removed 文件夹。` })),
@@ -1925,6 +1927,7 @@ const SETTINGS = {
       onPhone() && inApp && flag('在车载屏幕上显示歌词', 'title_lyric', '把正在唱的一句放在系统显示歌名的地方，用蓝牙连接的汽车和手表也能看到')]
     return group('歌词页', [
       row('显示方式', choose(s.options.lyric_view, views(), options(), 'action.settings.lyric_view'), '滚动显示整首歌词，流动、阶梯、倾诉每次演一句，K 歌显示音高和下一句的开始时间'),
+      s.appearance.edited?.lyric && row('颜色存在主题里', '', '下面的颜色只属于正在使用的主题，换主题时一起换'),
       (l.lyric_back || l.lyric_ink) && '<div class="s-row lyr-sample"><strong>正在唱的一句</strong><span>其他句和译文</span></div>',
       row('背景', pick('lyric_back', '跟随封面', '统一颜色', '#26304A'), '统一颜色用在所有歌曲上，动效歌词和 K 歌也一样'),
       ...toneRows('lyric_back', l.lyric_back),
@@ -2361,7 +2364,7 @@ const PAGES = {
 
 document.addEventListener('click', async event => {
   const target = event.target.closest('[data-cmd]')
-  if (!target || target.disabled || target.matches('.q-row') && onlyAimed(event, target.dataset.id)) return
+  if (!target || target.disabled || target.dataset.id && onlyAimed(event, target.dataset.id)) return
   if (target.dataset.ask && !await sure(target.dataset.ask)) return
   const result = await sendCmd(JSON.parse(target.dataset.cmd))
   if (result.ok && target.dataset.pageAfter) {

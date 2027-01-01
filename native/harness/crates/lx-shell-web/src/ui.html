@@ -1165,9 +1165,11 @@ document.addEventListener('visibilitychange', restMotion);
 let themeNow = '';
 const wearAgain = () => { themeNow = ''; if(snap) applyTheme(); };
 function applyTheme(){
-  const l={...snap.layout, ...tuning}, r=document.documentElement.style, a=snap.appearance;
+  const r=document.documentElement.style, a=snap.appearance;
   // While following the system a browser goes by its own.
   const half=systemDark.matches?'dark':'light', id=a?.follow?a[half]:a?.active, t=snap.theme=a?.follow?a[half+'_theme']:snap.theme;
+  if(a?.follow) Object.assign(snap.layout, t.lyric);
+  const l={...snap.layout, ...tuning};
   showMotion(t.picture, id, t.dim);
   const worn = JSON.stringify([t, id, l.sidebar_width, l.row_height, l.sidebar_position, l.transport_position, l.icons, l.cover_tint, l.list_covers, l.row_parts, l.lyric_back, l.lyric_ink, l.lyric_clear, l.lyric_blur, a?.fonts]);
   if(worn === themeNow) return;

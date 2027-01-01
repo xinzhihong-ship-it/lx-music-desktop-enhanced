@@ -107,6 +107,7 @@
 - 网页是封面本身模糊后压暗（`ui.html` 的 `.lyr-bg`），`brightness(.42)` 已经限制了最艳的颜色：纯红的封面显示成 `(107, 0, 0)`，而 Windows 没有 `calm` 时是 `(247, 0, 0)`。所以网页不用再收一次。
 - 用户或布局可以指定颜色：布局字段 `lyric_back`（背景，留空跟随封面）和 `lyric_ink`（文字，留空自动）。指定的背景不经过 `dark` 和 `calm`，选什么就是什么。自动的文字颜色由 `lx_contract::ink_on` 决定，取对比度高的一个，任何背景上都不低于 4（有测试）；网页的 `lyricInk` 用同一个界线（相对亮度 0.203），改一边要改另一边。
 - `lyric_clear` 和 `lyric_blur` 让外观的背景图片透出来，只在 `lyric_back` 有颜色、外观有图片时起作用（`LayoutTokens::lyric_through`）。画的顺序是图片、外观的压暗、歌词页颜色。自动的文字颜色看的是混合后的颜色（`lyric_seen`，网页是 `lyricSeen`），两边算法要一样。
+- 主题可以自带这四个颜色（`config.lyric`，类型 `LyricLook`）。内核的 `active_layout()` 给界面看，已经把主题的颜色盖在布局上；`kept_layout()` 是布局文件里的原样，**写回布局只能用它**，否则主题的颜色会混进布局。主题自带颜色时，`layout set` 里的这四个字段写进主题，其余的照旧写进布局。浏览器跟随自己的系统深浅色时，用 `light_theme`、`dark_theme` 里的 `lyric`，这两个总是填好的。
 - 模糊由播放器先算好（`lx_runtime::media::soften_points`），网页向 `/api/theme-picture?id=…&blur=1..100` 要一张小图，不用 `backdrop-filter`，旧手机和车机才不卡。会动的背景不模糊。
 - 设置里的滑块按着时只改预览，松开才发命令；色相存不进灰色，所以网页的 `toneOf` 和窗口的 `tones` 会记住上次的色相。检查用 `verify_lyric_colours.mjs`，用 `LX_BROWSER` 指定 Chromium 61 可以查旧网页。
 - 歌词页上不要直接写白色：Windows 用 `Paint` 里的 `ink`，网页用 `rgb(var(--on))`，画布用 `lyricInk()`。例外是全屏视频和全屏时的底栏，它们压在画面或黑色渐变上，一直是白字。
@@ -286,6 +287,7 @@ iPhone 上快点两下只来一个 `click` 和一个 `dblclick`，别的浏览�
 - `ui.html` 和 `*.js` 用 `include_str!` 编进程序，改完要重新编译。
 - `win32_app` 里有名为 `Ok` 的常量遮住标准库的，写 `Result::Ok(..)`。改变焦点的调用要放在 `STATE` 借用之外。
 - 界面样式：控件不画边框，靠很浅的底色区分。网页用变量 `--fill`（文字颜色的 8 %）、`--fill-more`、`--card`、`--glass`、`--round`；Windows 用 `kit.rs` 的 `tint`、`card`、`button`、`chip`、`select`、`segments`。选中用 `accent_soft` 底加主题色文字，只有页面里最主要的一个按钮用实心主题色。Windows 的图标在 `win32_app.rs` 的 `svg_of`，和网页同一套形状；只有图标的按钮要用 `Pane::hint` 登记作用。
+- Windows 的滚动条由 `Pane::scroll` 统一画，也是一种滑块（`Slide::Bar`）。同一个 `scroll_y` 借给播放列表或调性面板时，要先把 `st.scrolls` 设成对应的 `Scrolled`，画完改回 `Page`，不然拖的是后面的页面。
 - Mac 换窗口标题时，AppKit 会把红黄绿按钮放回原位，`mac/frame.rs` 的 `keep_lights` 每次都放回来。
 - 窗口没有标题栏。Windows 在 `frame.rs`：`WM_NCCALCSIZE` 去掉顶部、留下另外三边，三个按钮自己画在最上面那一条的右端（播放栏、快捷栏或页面顶部），空白处和按住拖动都能移动窗口；对话框和启动选择窗口也用它。Mac 在 `mac/frame.rs`：网页铺满窗口，系统的三个按钮移到侧边栏顶部，网页（`.framed`）给它们留位置，按到空白处时用 `lxWindow` 消息让窗口跟着鼠标走，全屏时加 `.whole`。
 - 界面文字直接写中文，显示时查 `assets/lang/*.tsv`（`中文<Tab>译文`，变化的部分写 `{}`，顺序不同时写 `{0}`、`{1}`）。加了新文字就在两张表里各加一行，`lx-contract` 的测试会检查空格数。歌名、歌词、评论用 `draw_plain`／`Pane::plain`，网页用 `data-raw`，它们不翻译。

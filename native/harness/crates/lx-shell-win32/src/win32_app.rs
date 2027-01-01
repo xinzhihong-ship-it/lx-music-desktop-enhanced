@@ -490,6 +490,8 @@ struct UiState {
     effects_vst: bool,
     /// The slider held with the mouse.
     drag: Option<slide::Drag>,
+    /// What the bars drawn at the moment belong to.
+    scrolls: slide::Scrolled,
     /// Listen to the microphone instead of the computer.
     recognize_mic: bool,
     /// Milliseconds between two looks at the state.
@@ -3188,6 +3190,7 @@ unsafe extern "system" fn wndproc(
                         if let Some(st) = guard.as_ref() {
                             if let Some((hx, hy)) = st.hover_pt {
                                 return match st.hits.iter().rev().find(|hb| pt_in(&hb.rect, hx, hy)) {
+                                    Some(HitBox { action: HitAction::Slide(_, slide::Slide::Bar(..)), .. }) => Some(false),
                                     Some(HitBox { action: HitAction::Picture, .. }) => if st.screen.controls() { Some(false) } else { None },
                                     hit => Some(hit.is_some()),
                                 };
@@ -3312,6 +3315,7 @@ unsafe extern "system" fn wndproc(
                             repaint = true;
                             match act {
                                 HitAction::Run(KernelCommand::Queue { action: lx_contract::QueueAction::Play { ref track_id, .. } | lx_contract::QueueAction::PlayLater { ref track_id } }) if !aimed(st, track_id, x, y) => {}
+                                HitAction::Run(KernelCommand::Lists { action: lx_contract::ListsAction::Play { ref track_id, .. } }) if !track_id.is_empty() && !aimed(st, track_id, x, y) => {}
                                 HitAction::Run(cmd) => {
                                     let _ = st.kernel.lock().unwrap().execute(cmd);
                                 }
@@ -4018,6 +4022,7 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
                 effect_typing: false,
                 effects_vst: false,
                 drag: None,
+                scrolls: Default::default(),
                 recognize_mic: false,
                 pace: 0,
                 focus_search: false,
