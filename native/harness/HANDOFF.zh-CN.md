@@ -209,9 +209,9 @@ iPhone 上快点两下只来一个 `click` 和一个 `dblclick`，别的浏览�
 ### 返回、定位和收起侧边栏
 
 - **返回**：走过的页面和歌单由各个界面自己记，网页是 `phone.js` 的 `visited`，Windows 是 `win32_app/way.rs`。画页面时记一笔，所以从哪里打开都算。歌词页不算；搜索只留最后一次，因为搜索框只有一个。
-- 曲库里没有的列表（专辑、排行榜、搜索结果）离开时由 `runtime.rs` 的 `leave` 记进 `been`，最多 8 个、3000 首，`open-playlist` 凭编号重新显示（`back_to`），不联网。正在播放的列表随时能打开。
+- 曲库里没有的列表（专辑、排行榜、搜索结果）离开时由 `runtime.rs` 的 `leave` 记进 `been`，最多 8 个、3000 首，`open-playlist` 凭编号重新显示（`back_to`），不联网。正在播放的列表随时能打开。搜索结果再次显示时，`search.rs` 的 `resume` 接回它搜到第几页，「加载更多」继续可用。
 - **定位**：网页 `locate`，Windows `way::locate` 只做标记，画歌曲行时（`tracks::around`）才知道要滚到哪里。
-- **收起侧边栏**是布局的 `sidebar_hidden`，和别的布局设置一样所有界面共用，手机和车机不理会。调整布局时总是显示。网页收起后带 `side-right`，让 Mac 窗口按钮旁边的留白照常起作用。
+- **收起侧边栏**是布局的 `sidebar_hidden`，和别的布局设置一样所有界面共用，窄屏和车机界面（`compact()`）不理会，平板和电脑一样。调整布局时总是显示。网页收起后带 `side-right`，让 Mac 窗口按钮旁边的留白照常起作用。
 - **侧边栏底部的部件**：Windows 在 `parts.rs` 的 `rows` 换行，网页是 `.side-zone` 的 `flex-wrap`。
 - 检查：`node verify_back.mjs`。
 

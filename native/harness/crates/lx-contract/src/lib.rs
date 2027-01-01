@@ -496,7 +496,7 @@ pub struct LayoutTokens {
     pub show_platform_tabs: bool,
     #[serde(default = "default_true")]
     pub show_sidebar_playlists: bool,
-    /// The sidebar is folded away, which leaves its room to the page. Not on phones and in cars, where it is no part of the page.
+    /// The sidebar is folded away, which leaves its room to the page. Not on narrow screens and in cars, where it is no part of the page.
     #[serde(default)]
     pub sidebar_hidden: bool,
     /// How far the lists in the sidebar are below (or above, less than 0) their usual place.

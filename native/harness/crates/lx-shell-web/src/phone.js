@@ -148,7 +148,7 @@ function playingMenu() {
 // The key or gesture that goes back closes what is open, then goes through the pages. `false` at the beginning.
 // Lists count as places of their own. A new search takes the place of the one before.
 const visited = []
-let leaving = 0
+let leaving = 0, trip = 0
 const placeHere = () => {
   if (page === 'lyrics') return null
   if (page !== 'library' && page !== 'search') return { page, list: '' }
@@ -184,10 +184,13 @@ function goBack() {
   return true
 }
 async function backTo(to) {
+  const mine = ++trip, from = page
   if (to.list && to.list !== snap.active_playlist_id) {
     leaving++
     const r = await sendCmd({ cmd: 'open-playlist', playlist_id: to.list })
     leaving--
+    // Whoever went elsewhere meanwhile stays there.
+    if (trip !== mine || page !== from) return phoneVisit()
     // It cannot be shown any more: on to the one before it.
     if (!r.ok) return goBack()
   }

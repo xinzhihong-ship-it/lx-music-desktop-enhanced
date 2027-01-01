@@ -87,6 +87,8 @@ pub(super) struct Search {
     pub shelf: Shelf,
     /// Pages and playlists that are fetched one after another, to be put in order together.
     goal: (u64, usize),
+    /// Searches for songs before this one and whether they have more, for when their songs are shown again.
+    past: Vec<(Quest, bool)>,
 }
 pub(super) const ORDER: &str = "search_order";
 
@@ -116,7 +118,30 @@ impl Words {
 }
 
 impl Search {
+    /// Keeps what is needed to go on with the search that another one takes the place of.
+    fn put_by(&mut self) {
+        if self.quest.lists || self.quest.page == 0 {
+            return;
+        }
+        let id = self.quest.list_id();
+        self.past.retain(|p| p.0.list_id() != id);
+        self.past.push((self.quest.clone(), self.more));
+        if self.past.len() > super::BEEN.0 {
+            self.past.remove(0);
+        }
+    }
+    /// The songs of a search are on screen again: `More` goes on with that one. Playlists that were found since stay.
+    pub fn resume(&mut self, id: &str) {
+        if self.quest.lists || self.quest.page > 0 && self.quest.list_id() == id {
+            return;
+        }
+        let Some(at) = self.past.iter().position(|p| p.0.list_id() == id) else { return };
+        let (quest, more) = self.past.remove(at);
+        self.begin(quest);
+        self.more = more;
+    }
     pub fn begin(&mut self, quest: Quest) {
+        self.put_by();
         self.request = Default::default();
         self.quest = quest;
         self.more = false;
@@ -248,5 +273,37 @@ impl Search {
             orders: shelf::orders(),
             order: self.shelf.order().into(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quest(text: &str, lists: bool, page: u64) -> Quest {
+        Quest { source: "wy".into(), sources: vec!["wy".into()], text: text.into(), lists, page }
+    }
+    #[test]
+    fn a_search_goes_on_where_it_was() {
+        let mut search = Search::default();
+        search.begin(quest("a", false, 3));
+        search.more = true;
+        search.begin(quest("b", false, 1));
+        assert!(!search.more);
+        search.resume("search:wy:a");
+        assert_eq!((search.quest.text.as_str(), search.quest.page, search.more), ("a", 3, true));
+        search.resume("search:wy:b");
+        assert_eq!((search.quest.text.as_str(), search.quest.page, search.more), ("b", 1, false));
+        // Nothing is known of this one, so nothing changes.
+        search.resume("search:wy:c");
+        assert_eq!(search.quest.text, "b");
+        // The playlists that were found are still shown.
+        search.begin(quest("a", true, 2));
+        search.resume("search:wy:b");
+        assert!(search.quest.lists);
+        for n in 0..20 {
+            search.begin(quest(&n.to_string(), false, 1));
+        }
+        assert_eq!(search.past.len(), super::super::BEEN.0);
     }
 }

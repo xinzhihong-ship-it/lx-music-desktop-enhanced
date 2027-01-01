@@ -49,6 +49,24 @@ try {
   assert.match((await ask('open-playlist', { playlist_id: 'chart:nobody' })).error, /歌单不存在/)
   assert.equal((await state()).active_playlist_id, odd.active_playlist_id, 'what is on screen stays')
 
+  // What was found can still be continued after the songs of one of its artists were looked up, which is a search as well.
+  await ok('create-user-plugin', { group_id: 'integration', slug: 'mine', name: '我的平台' })
+  await ok('save-user-plugin', { relative_path: 'scripts/mine.js', content: `lx.platform({ id: 'mine', name: '我的平台', async search({ text, page }) {
+    return { songs: Array.from({ length: 30 }, (_, i) => ({ id: text + page + '-' + i, name: text + ' ' + page + '-' + i, singer: '乙', duration: 200 })), total: 90 } } })` })
+  await soon('the platform', s => s.platforms.some(p => p.id === 'mine'))
+  await ok('search-online', { query: '歌', source: 'mine', search_lists: false })
+  s = await soon('the songs', s => s.active_playlist_id === 'search:mine:歌' && s.tracks.length === 30 && s.search.more)
+  await ok('load-related', { track_id: s.tracks[0].id, artist_only: true }); await soon('those of the artist', s => s.active_playlist_id === 'search:mine:乙' && s.tracks.length)
+  await ok('open-playlist', { playlist_id: 'search:mine:歌' })
+  assert.deepEqual(await state().then(s => [s.tracks.length, s.search.more]), [30, true], 'there is more of the first search')
+  await ok('search', { action: { op: 'more' } }); s = await soon('the next page', s => s.tracks.length === 60)
+  assert.equal(s.tracks[59].title, '歌 2-29'); assert.equal(new Set(s.tracks.map(t => t.id)).size, 60)
+  // The other way round too, each from the page it had come to.
+  await ok('open-playlist', { playlist_id: 'search:mine:乙' }); await ok('search', { action: { op: 'more' } })
+  s = await soon('its next page', s => s.tracks.length === 60); assert.equal(s.tracks[59].title, '乙 2-29')
+  await ok('open-playlist', { playlist_id: 'search:mine:歌' }); await ok('search', { action: { op: 'more' } })
+  s = await soon('the last page', s => s.tracks.length === 90); assert.equal(s.search.more, false)
+
   const chrome = [process.env.LX_BROWSER, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(p => p && existsSync(p))
   assert.ok(chrome, 'this check needs a browser')
   browser = spawn(chrome, ['--headless', '--disable-gpu', '--no-sandbox', '--use-mock-keychain', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'browser')}`, '--window-size=1200,900', '--no-first-run', 'about:blank'], { windowsHide: true })
@@ -115,6 +133,16 @@ try {
   await run(`return openPlaylist('local:all')`); await until('back to it', BACK, '不久')
   await ok('delete-playlist', { playlist_id: gone }); await until('back to the one before', BACK, '主页')
 
+  // Whoever goes elsewhere while a list is on its way stays there.
+  await run(`setPage('home'); return openPlaylist('native:favorites')`); await until('the favourites', PLACE, ['library', '我喜欢']); await album(1)
+  await run(`window.quick = fetch; window.fetch = async (url, o) => { if (String(o && o.body).includes('open-playlist')) await new Promise(r => setTimeout(r, 400)); return quick(url, o) }`)
+  await run(`goBack(); setPage('shelf')`); await sleep(900)
+  assert.equal(await run('return page'), 'shelf', 'the answer comes too late')
+  // Twice in a row leads two places back.
+  await run(`visited.length = 0; setPage('home'); return openPlaylist('native:favorites')`); await album(1)
+  await run(`goBack(); goBack()`); await sleep(1200); assert.equal(await run('return page'), 'home')
+  await run('window.fetch = quick')
+
   // To the song that plays: in this list, below a filter that hides it, and from another list.
   await ok('open-playlist', { playlist_id: 'local:all' })
   s = await soon('all songs', s => s.active_playlist_id === 'local:all' && s.tracks.length === COUNT)
@@ -173,6 +201,18 @@ try {
   assert.ok(await run('return document.documentElement.scrollWidth <= innerWidth'))
   assert.equal(await run('return phoneBack()'), true); await until('back', PLACE, ['library', '我喜欢'])
   assert.equal(await run('return phoneBack()'), true); await until('the library', 'return page', 'shelf')
+  // Songs that were there twice and are not any more: no list to go back to, so it is passed over.
+  const twice = join(root, 'twice'); await mkdir(twice)
+  for (const n of ['a', 'b']) await writeFile(join(twice, n + '.wav'), wav('两次', '丙', '重复'))
+  await ok('import-local-paths', { paths: [twice] }); await ok('open-playlist', { playlist_id: 'local:all' })
+  s = await soon('two more', s => s.tracks.length === COUNT + 2)
+  const same = s.tracks.filter(t => t.title === '两次').map(t => t.id); for (const id of same) await ok('toggle-like', { track_id: id })
+  await run(`setPage('home'); return openPlaylist('native:favorites')`); await until('the favourites', PLACE, ['library', '我喜欢'])
+  await run(`return sendCmd({ cmd: 'lists', action: { op: 'doubles', list_id: 'native:favorites' } })`); await until('the doubles', `return snap.active_playlist_id`, 'doubles:favorites')
+  await run(`return openPlaylist('local:all')`); await ok('toggle-like', { track_id: same[1] })
+  const none = await ask('open-playlist', { playlist_id: 'doubles:favorites' })
+  assert.equal(none.ok, false, 'nothing was opened'); assert.match(none.error, /没有重复的歌曲/); assert.equal((await state()).active_playlist_id, 'local:all')
+  await run('goBack()'); await until('past the doubles', PLACE, ['library', '我喜欢'])
   assert.deepEqual(errors, [])
   console.log('back ok')
 } finally {

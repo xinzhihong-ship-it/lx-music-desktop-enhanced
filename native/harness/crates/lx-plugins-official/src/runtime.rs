@@ -818,6 +818,7 @@ impl OfficialRuntime {
         self.catalog_request.0 = None;
         self.play_after = None;
         self.active_playlist_id = id.into();
+        self.search.resume(id);
         (self.active_playlist_title, self.active_source_plugin, self.current_view) = (title, plugin, Some(view));
         self.status_message = None;
         *self.current_songs = songs;
@@ -2824,7 +2825,12 @@ impl CapabilityRuntime for OfficialRuntime {
                     }
                     self.show_local().map(|_| None)
                 } else if let Some(id) = playlist_id.strip_prefix(DOUBLES) {
-                    self.handle(&KernelCommand::Lists { action: lx_contract::ListsAction::Doubles { list_id: format!("native:{id}") } }, gate).map(|_| None)
+                    let said = self.handle(&KernelCommand::Lists { action: lx_contract::ListsAction::Doubles { list_id: format!("native:{id}") } }, gate)?;
+                    // There are none any more, so this list is not on screen.
+                    if self.active_playlist_id != *playlist_id {
+                        return Err(said.unwrap_or_else(|| "歌单不存在".into()));
+                    }
+                    Ok(None)
                 } else {
                     self.back_to(playlist_id, gate).map(|()| None)
                 }
