@@ -424,6 +424,11 @@ pub fn default_sidebar_items() -> Vec<SidebarNavItem> {
             visible: true,
         },
         SidebarNavItem {
+            id: "local".into(),
+            label: "本地音乐".into(),
+            visible: true,
+        },
+        SidebarNavItem {
             id: "accounts".into(),
             label: "平台音乐".into(),
             visible: true,
@@ -614,6 +619,14 @@ pub struct Track {
     /// The page of the song on its platform.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub page: String,
+}
+impl Track {
+    /// Whether "查看专辑" is offered. A platform may know the album without a name, a file does not, and videos and lists of
+    /// the user's own have none.
+    pub fn has_album(&self) -> bool {
+        let from = self.platform.as_str();
+        !["bili", "git"].contains(&from) && (!self.album.is_empty() || !["", "local", "https"].contains(&from))
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -890,6 +903,9 @@ pub struct KernelSnapshot {
     pub last_search_source: String,
     pub search_history:Vec<String>,
     pub disliked_count:usize,
+    /// What the songs once played take on this device.
+    #[serde(default)]
+    pub kept_songs: KeptSongs,
     /// One rule per line: `歌名@歌手`, `歌名` or `@歌手`.
     #[serde(default)]
     pub dislike_rules: String,
@@ -1061,6 +1077,8 @@ pub enum KernelCommand {
     Layout { action: LayoutAction },
     ImportOnlinePlaylist { input: String },
     LoadRelated { track_id: String, artist_only: bool },
+    /// The songs of the album this song is on, from its platform or from this computer.
+    LoadAlbum { track_id: String },
     PlayTrack { track_id: String },
     AddToPlayQueue { track_id: String },
     AddTrackToPlaylist { track_id: String, playlist_id: String },
@@ -1170,6 +1188,7 @@ pub struct RuntimeProjection {
     pub last_search_source: String,
     pub search_history:Vec<String>,
     pub disliked_count:usize,
+    pub kept_songs: KeptSongs,
     /// One rule per line: `歌名@歌手`, `歌名` or `@歌手`.
     pub dislike_rules: String,
     pub artwork:Option<std::sync::Arc<Artwork>>,
@@ -1338,6 +1357,10 @@ pub trait CapabilityRuntime: Send {
     }
     /// The list that plays, `count` songs of it from `first` on, or around the playing one.
     fn queue(&self, _first: Option<usize>, _count: usize, _gate: &dyn PluginGate) -> PlayQueueDto {
+        Default::default()
+    }
+    /// The songs in that list with these words, and where each is.
+    fn find_in_queue(&self, _words: &str, _count: usize, _gate: &dyn PluginGate) -> PlayQueueDto {
         Default::default()
     }
     /// A picture that comes with the official plugins.

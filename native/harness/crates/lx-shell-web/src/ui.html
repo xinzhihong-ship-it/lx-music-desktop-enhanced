@@ -191,6 +191,8 @@
   #queuePanel { position: fixed; z-index: 46; top: calc(var(--bar-h, 56px) + 10px); bottom: 10px; right: 10px; border-radius: 22px; overflow: hidden; width: min(348px, 100vw); display: flex; flex-direction: column; background: var(--glass); -webkit-backdrop-filter: blur(36px) saturate(1.8); backdrop-filter: blur(36px) saturate(1.8); box-shadow: 0 0 0 .5px var(--hairline), 0 18px 60px rgba(0,0,0,.32); } #queuePanel[hidden], #deskBar[hidden] { display: none; }
   .shell.bar-bottom ~ #queuePanel { top: 10px; bottom: calc(var(--bar-h, 62px) + 10px); }
   .q-head { display: flex; align-items: center; gap: 8px; padding: 16px 12px 8px 18px; } .q-head strong { font-size: 16px; } .q-head .icon-mini, .q-row .icon-mini { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; flex: none; } .q-head .icon-mini:hover, .q-row .icon-mini:hover { background: var(--bg-surface-hover); }
+  .find-box { position: relative; display: inline-flex; min-width: 0; } .find-box .p-input { width: 170px; padding-right: 32px; } .find-x { position: absolute; right: 2px; top: 50%; width: 28px; height: 28px; margin-top: -14px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-muted); display: none; place-items: center; cursor: pointer; } .find-x svg { width: 14px; height: 14px; } .find-box.has .find-x { display: grid; } .find-x:hover { color: var(--text-primary); }
+  .q-find { padding: 0 14px 6px; } .q-find .find-box { display: flex; } .q-find .p-input { width: 100%; max-width: none; }
   .q-list { flex: 1; overflow-y: auto; padding: 6px 8px 20px; position: relative; }
   .q-sec { display: flex; justify-content: space-between; padding: 12px 8px 6px; font-size: 12.5px; color: var(--text-muted); }
   .q-row { display: flex; align-items: center; gap: 10px; padding: 6px 4px 6px 8px; border-radius: 12px; cursor: pointer; } .q-row:hover { background: var(--sidebar-sel); } .q-row.cur { background: var(--fill); } .q-row.cur strong, .q-row.cur .q-no { color: var(--accent); }
@@ -696,7 +698,7 @@
     .track-row { grid-template-columns: 46px minmax(0, 1fr) auto; min-height: 58px; padding: 5px 2px 5px 4px; } .t-thumb { width: 46px; height: 46px; }
     .strip .track-row { padding-right: 44px; background-position: right 14px center; } .t-grips { width: 44px; }
     .t-alb, .t-time, .t-tools .icon-mini:not(:last-child) { display: none; } .t-state, .t-tools { grid-column: 3; } .t-tools .icon-mini { width: 40px; height: 44px; font-size: 15px; } .picking .t-state { padding-right: 8px; }
-    .page-h1 { font-size: 32px; margin-bottom: 14px; } .page-h1 > .list-tools { width: 100%; } .list-tools .play-all, .list-tools .shuffle-all { flex: 1 1 calc(50% - 4px); justify-content: center; padding: 12px 0; font-size: 15px; } .list-tools .p-input { flex: 1 1 40%; max-width: none; } .cover-h { grid-template-columns: 112px minmax(0, 1fr); column-gap: 16px; padding-top: 20px; } .list-art { width: 112px; height: 112px; border-radius: 12px; } .cover-h .list-name { grid-row: 2 / 4; align-self: center; margin: 0; } .list-name strong { font-size: 25px; } .cover-h .list-tools { grid-column: 1 / 3; grid-row: 4; margin-top: 16px; } .list-tools .list-more { width: 40px; height: 40px; padding: 0; } .page-h1 > .p-actions:has(.p-input) { width: 100%; } .p-actions > .p-input { flex: 1; max-width: none; } .pill-btn { white-space: nowrap; flex: none; }
+    .page-h1 { font-size: 32px; margin-bottom: 14px; } .page-h1 > .list-tools { width: 100%; } .list-tools .play-all, .list-tools .shuffle-all { flex: 1 1 calc(50% - 4px); justify-content: center; padding: 12px 0; font-size: 15px; } .list-tools .find-box { flex: 1 1 40%; } .list-tools .p-input { width: 100%; max-width: none; } .find-x { width: 40px; height: 40px; margin-top: -20px; right: 0; } .cover-h { grid-template-columns: 112px minmax(0, 1fr); column-gap: 16px; padding-top: 20px; } .list-art { width: 112px; height: 112px; border-radius: 12px; } .cover-h .list-name { grid-row: 2 / 4; align-self: center; margin: 0; } .list-name strong { font-size: 25px; } .cover-h .list-tools { grid-column: 1 / 3; grid-row: 4; margin-top: 16px; } .list-tools .list-more { width: 40px; height: 40px; padding: 0; } .page-h1 > .p-actions:has(.p-input) { width: 100%; } .p-actions > .p-input { flex: 1; max-width: none; } .pill-btn { white-space: nowrap; flex: none; }
     .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; } .seg button { white-space: nowrap; flex: none; padding: 8px 15px; font-size: 14px; }
     .list-tiles { grid-template-columns: 1fr 1fr; gap: 8px; } .list-tile { height: 54px; gap: 10px; } .list-tile > .pic { width: 54px; height: 54px; }
     .chart-grid { grid-template-columns: 1fr 1fr; } .p-tiles { grid-template-columns: 1fr 1fr; gap: 18px 14px; } .p-grid { grid-template-columns: 100%; }
@@ -1259,7 +1261,7 @@ async function saveEditor(){
 }
 
 function trackRowsHtml(tracks){
-  if(!tracks.length) return `<p style="color:var(--text-muted)">${page!=='home'&&snap.catalog_loading?'正在加载曲目…':html(page==='home'?'这里还没有歌曲':!snap.active_playlist_id?snap.status_message||snap.active_playlist_title:snap.active_playlist_id==='native:favorites'&&!snap.playlist_filter?'还没有喜欢的歌曲，点歌曲旁的爱心就会出现在这里':snap.playlist_filter?'没有符合筛选的歌曲':'这里还没有歌曲')}</p>`;
+  if(!tracks.length) return `<p style="color:var(--text-muted)">${page!=='home'&&snap.catalog_loading?'正在加载曲目…':html(page==='home'?'这里还没有歌曲':!snap.active_playlist_id?snap.status_message||snap.active_playlist_title:snap.active_playlist_id==='local:all'&&!snap.playlist_filter?'还没有本地歌曲。点「添加…」，选择这台设备上的文件夹或歌曲':snap.active_playlist_id==='native:favorites'&&!snap.playlist_filter?'还没有喜欢的歌曲，点歌曲旁的爱心就会出现在这里':snap.playlist_filter?'没有符合筛选的歌曲':'这里还没有歌曲')}</p>`;
   const bar = pickBar(), rows = tracks.length>LONG ? '<div class="rows-long"></div>' : `<div class="rows">${rowsHtml(tracks, 0, tracks.length)}</div>`;
   return `<div class="${bar?'picking':''} ${sortable()?'sortable':''} ${stripped()?'strip':''}">${stripped()?`<div class="sort-rows">${rows}<div class="t-grips"></div></div>`:rows}${bar}</div>`;
 }
@@ -1434,8 +1436,8 @@ function drawSide(){
 
   // Custom sidebar navigation items
   const listed = snap.layout.show_sidebar_playlists && sideLists().some(l=>l.id===snap.active_playlist_id);
-  setHtml(document.getElementById('customSidebarNav'), (snap.layout.sidebar_items||[]).filter(i=>i.visible||desk.on).map(it=>`
-    <div class="nav-item ${page===it.id&&(it.id!=='library'||!listed)||page==='shelf'&&it.id==='library'?'active':''} ${it.visible?'':'away'}" data-nav="${it.id}" onclick="goTo('${it.id}')">
+  setHtml(document.getElementById('customSidebarNav'), (snap.layout.sidebar_items||[]).filter(i=>(i.visible||desk.on)&&(i.id!=='local'||pluginOn('library.local-folder'))).map(it=>`
+    <div class="nav-item ${page===it.id&&(it.id!=='library'||!listed&&!atLocal())||page==='shelf'&&it.id==='library'||it.id==='local'&&atLocal()?'active':''} ${it.visible?'':'away'}" data-nav="${it.id}" onclick="goTo('${it.id}')">
       <span class="nav-left"><span style="display:grid">${NAV_ICONS[it.id]||NAV_ICONS.library}</span><span>${html(it.label)}</span></span>
     </div>`).join(''));
   document.querySelectorAll('.nav-item[data-page]').forEach(el=>el.classList.toggle('active', el.dataset.page===page));
@@ -1507,7 +1509,7 @@ function drawPage(){
 
   setClass(stage, 'stage');
   // Drawn again only when something changed: old web views go back to the top each time.
-  const put = body => { if(stage.lastPage!==body || !stage.querySelector(':scope > .page-h1')){ stage.innerHTML=body; stage.lastPage=body; } };
+  const put = body => { if(keepFinding(stage, body)) return; if(stage.lastPage!==body || !stage.querySelector(':scope > .page-h1')){ stage.innerHTML=body; stage.lastPage=body; } };
   if(page==='home'){
     put(homeHtml(snap));
   } else if(page==='shelf'){
@@ -1530,8 +1532,9 @@ function drawPage(){
         ${large?listArt():''}<span class="list-name">${large?`<strong data-raw>${html(snap.active_playlist_title)}</strong>`:html(snap.active_playlist_title)}<small>${html(listNote(large))}</small>${listTrouble()}</span>
         <div class="list-tools" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           ${playAll(snap.tracks.length)}
-          <input class="p-input" placeholder="歌单内检索..." value="${html(snap.playlist_filter||'')}" onchange="sendCmd({cmd:'filter-current-playlist',keyword:this.value})" style="width:150px" />
-          ${snap.tracks.length&&!snap.active_playlist_id.startsWith('native:')?`<button class="btn" onclick="sendCmd(listsCmd('keep'))">收藏为歌单</button>`:''}
+          ${findBox('list', snap.playlist_filter||'', '筛选歌曲')}
+          ${atLocal()&&pluginOn('library.local-folder')?`<button class="btn" onclick="addLocal()">添加…</button>`:''}
+          ${snap.tracks.length&&!/^(native|local):/.test(snap.active_playlist_id)?`<button class="btn" onclick="sendCmd(listsCmd('keep'))">收藏为歌单</button>`:''}
           ${!large&&snap.tracks.length&&ownList()?`<button class="btn" onclick="pickSongs([])">选择</button>`:''}
           <button class="btn list-more" title="更多" aria-label="更多" onclick="libraryMenu()">${ICONS.more}</button>
         </div>

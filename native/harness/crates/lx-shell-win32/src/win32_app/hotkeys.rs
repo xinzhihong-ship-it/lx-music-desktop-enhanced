@@ -185,7 +185,7 @@ unsafe fn act(h: HWND, action: &str) {
         "add-files" => run_post_action(h, PostAction::PickLocalAudio),
         "new-list" => {
             tray::show(h);
-            lists::edit(h, false);
+            lists::edit(h);
         }
         _ => tray::run(h, KernelCommand::Hotkeys { action: HotkeyAction::Press { action: action.into() } }),
     }

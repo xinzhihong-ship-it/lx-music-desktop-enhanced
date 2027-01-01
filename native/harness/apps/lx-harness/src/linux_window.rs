@@ -5,6 +5,19 @@ type Quit = unsafe extern "C" fn();
 unsafe extern "C" fn destroy(_: Ptr, quit: *const Quit) {
     (*quit)();
 }
+/// The window is called what the page is called.
+struct Name {
+    window: Ptr,
+    read: unsafe extern "C" fn(Ptr) -> *const libc::c_char,
+    write: unsafe extern "C" fn(Ptr, *const libc::c_char),
+}
+unsafe extern "C" fn named(web: Ptr, _: Ptr, name: *const Name) {
+    let name = &*name;
+    let words = (name.read)(web);
+    if !words.is_null() && *words != 0 {
+        (name.write)(name.window, words);
+    }
+}
 struct Policy {
     origin: String,
     request: unsafe extern "C" fn(Ptr) -> Ptr,
@@ -204,6 +217,9 @@ pub fn run(url: &str) -> Result<(), String> {
             return Err("无法创建内置播放组件".into());
         }
         title(window, c"LX Music".as_ptr());
+        // The page names what plays.
+        let name = Name { window, read: api!(webkit_web_view_get_title, unsafe extern "C" fn(Ptr) -> *const libc::c_char), write: title };
+        connect(web, c"notify::title".as_ptr(), named as _, std::ptr::from_ref(&name).cast(), std::ptr::null_mut(), 0);
         size(window, 1120, 760);
         fullscreen(settings(web), 1);
         // Before the page is loaded: it asks at once whether there is a picture.

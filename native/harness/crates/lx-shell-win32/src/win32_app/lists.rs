@@ -45,27 +45,21 @@ fn lists(action: ListsAction) -> HitAction {
     HitAction::Run(KernelCommand::Lists { action })
 }
 
-/// A new list, or the words that filter the one on screen.
-pub(super) unsafe fn edit(h: HWND, filter: bool) {
-    let Some(snap) = picked::state() else { return };
-    let cmd = if filter {
-        let Some(keyword) = ask(h, "筛选当前列表，留空恢复全部", &snap.playlist_filter) else { return };
-        KernelCommand::FilterCurrentPlaylist { keyword }
-    } else {
-        let Some(name) = ask(h, "新建歌单", "") else { return };
-        KernelCommand::CreatePlaylist { name }
-    };
-    let creating = matches!(cmd, KernelCommand::CreatePlaylist { .. });
-    tray::run(h, cmd);
+/// A new list.
+pub(super) unsafe fn edit(h: HWND) {
+    let Some(name) = ask(h, "新建歌单", "") else { return };
+    tray::run(h, KernelCommand::CreatePlaylist { name });
     STATE.with(|c| {
         if let Some(st) = c.borrow_mut().as_mut() {
-            st.scroll_y = 0;
-            if creating {
-                st.page = "library".into();
-                st.list_offset = usize::MAX;
-            }
+            (st.page, st.scroll_y, st.list_offset) = ("library".into(), 0, usize::MAX);
         }
     });
+}
+/// Reads the folders with songs on this computer.
+pub(super) const LOCAL_PLUGIN: &str = "library.local-folder";
+/// Whether the songs on this computer are open.
+pub(super) fn local(snap: &KernelSnapshot) -> bool {
+    snap.active_playlist_id.starts_with("local:")
 }
 
 /// The sidebar leaves out the songs to play next and those tried while there are none. The library shows them all the same.
@@ -353,17 +347,18 @@ unsafe fn with_cover(p: kit::Pane, snap: &KernelSnapshot) {
         let size = p.px(15) as f32;
         round(p, r, "更多", false, HitAction::Later(PostAction::LibraryMenu), |g, x, y, c| draw_apple_icon(g, x, y, size, AppleIcon::More, c));
         x = r.right + p.px(10);
-        if !snap.active_playlist_id.is_empty() && !snap.active_playlist_id.starts_with("native:") && !snap.tracks.is_empty() {
+        if !snap.active_playlist_id.is_empty() && !snap.active_playlist_id.starts_with("native:") && !local(snap) && !snap.tracks.is_empty() {
             let w = p.chip_width("收藏为歌单");
             p.button(rc(x, line + p.px(10), w, p.px(28)), "收藏为歌单", Tone::Plain, Some(lists(ListsAction::Keep { name: String::new() })));
             x += w + p.px(10);
         }
-        let filter = if snap.playlist_filter.is_empty() { "筛选".to_string() } else { format!("筛选：{}", snap.playlist_filter) };
-        // Where little room is left the words of the filter are cut, but it can always be changed.
-        let least = p.chip_width("筛选");
-        let w = p.chip_width(&filter).min(p.px(200)).min((p.area.right - x).max(least));
-        let tone = if snap.playlist_filter.is_empty() { Tone::Plain } else { Tone::Soft };
-        p.button(rc(p.area.right - w, line + p.px(10), w, p.px(28)), &filter, tone, Some(HitAction::FilterList));
+        if local(snap) && tray::enabled(snap, LOCAL_PLUGIN) {
+            let w = p.chip_width("添加…");
+            p.button(rc(x, line + p.px(10), w, p.px(28)), "添加…", Tone::Plain, Some(HitAction::Later(PostAction::PickLocalAudio)));
+            x += w + p.px(10);
+        }
+        let w = (p.area.right - x).clamp(p.px(96), p.px(200));
+        find::field(p, rc(p.area.right - w, line + p.px(9), w, p.px(30)), find::Where::List, &snap.playlist_filter);
     });
 }
 
@@ -396,11 +391,15 @@ pub(super) unsafe fn render(mut p: kit::Pane, snap: &KernelSnapshot) {
     let top = head.top + p.px(3);
     let more = rc(head.right - p.px(32), top - p.px(1), p.px(32), p.px(30));
     p.icon(more, AppleIcon::More, false, HitAction::Later(PostAction::LibraryMenu));
-    let filter = if snap.playlist_filter.is_empty() { "筛选".to_string() } else { format!("筛选：{}", snap.playlist_filter) };
-    let w = p.chip_width(&filter).min(p.px(200));
-    let r = rc(more.left - p.px(8) - w, top, w, p.px(28));
-    p.button(r, &filter, if snap.playlist_filter.is_empty() { Tone::Plain } else { Tone::Soft }, Some(HitAction::FilterList));
+    let w = (p.width() / 4).clamp(p.px(112), p.px(200));
+    let r = rc(more.left - p.px(8) - w, top - p.px(1), w, p.px(30));
+    find::field(&mut p, r, find::Where::List, &snap.playlist_filter);
     let mut end = r.left;
+    if local(snap) && tray::enabled(snap, LOCAL_PLUGIN) {
+        let w = p.chip_width("添加…");
+        end -= w + p.px(8);
+        p.button(rc(end, top, w, p.px(28)), "添加…", Tone::Plain, Some(HitAction::Later(PostAction::PickLocalAudio)));
+    }
     let own = snap.active_playlist_id.starts_with("native:") || snap.active_playlist_id.starts_with("doubles:");
     if own && !snap.tracks.is_empty() {
         let w = p.chip_width("选择");

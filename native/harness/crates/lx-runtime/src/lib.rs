@@ -32,6 +32,7 @@ pub mod dislike;
 pub mod sound;
 pub mod download;
 pub mod folia;
+pub mod kept;
 pub mod key;
 pub mod library;
 pub mod limits;

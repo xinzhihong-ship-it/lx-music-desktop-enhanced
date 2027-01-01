@@ -1,6 +1,15 @@
 //! Choices about playing and the window that belong to no page of their own.
 use serde::{Deserialize, Serialize};
 
+/// The plugin that keeps songs once played.
+pub const SONG_CACHE: &str = "library.song-cache";
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptSongs {
+    pub bytes: u64,
+    pub songs: usize,
+}
+/// MB that can be chosen, and how the settings call them.
+pub const SONG_ROOM: [(u32, &str); 5] = [(0, "不保存"), (500, "500 MB"), (2000, "2 GB"), (5000, "5 GB"), (20_000, "20 GB")];
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OptionsDto {
@@ -15,6 +24,8 @@ pub struct OptionsDto {
     pub fresh_shuffle: bool,
     /// Fetch the next song shortly before this one ends.
     pub prepare_next: bool,
+    /// Megabytes that songs once played may take on this device, 0 for none. Plugin `library.song-cache`.
+    pub song_cache: u32,
     /// How often a song that failed is tried again as a whole.
     pub retries: u8,
     /// How many custom sources are asked for a song, 0 for all.
@@ -40,6 +51,8 @@ pub struct OptionsDto {
     /// Singing along: the words below the notes and the room of the notes, per cent of the usual.
     pub sing_words: u16,
     pub sing_band: u16,
+    /// The mouse starts a song in a list with two clicks. A finger still needs one tap.
+    pub double_click: bool,
     /// Which platform a song in a list is from.
     pub show_platform: bool,
     /// A song that is played from a search, a chart or a playlist of a platform goes into 试听列表.
@@ -51,6 +64,8 @@ pub struct OptionsDto {
     /// What a start shows: `window`, `browser`, or empty to ask.
     pub start_in: String,
     pub close_to_tray: bool,
+    /// Windows: the icon is there while the window is open as well.
+    pub tray_always: bool,
     /// The icon there: `app`, `origin`, `white`, `black`, or `auto` to stand out from the taskbar.
     pub tray_icon: String,
     pub taskbar_progress: bool,
@@ -125,6 +140,7 @@ impl Default for OptionsDto {
             finish_song: true,
             fresh_shuffle: false,
             prepare_next: true,
+            song_cache: 0,
             retries: 1,
             scripts: 0,
             steps: STEPS.map(|(id, _)| id.into()).into(),
@@ -139,12 +155,14 @@ impl Default for OptionsDto {
             lyric_words: true,
             sing_words: 100,
             sing_band: 100,
+            double_click: false,
             show_platform: true,
             keep_tried: false,
             history: 12,
             clear_search: false,
             start_in: String::new(),
             close_to_tray: false,
+            tray_always: false,
             tray_icon: "app".into(),
             taskbar_progress: true,
             media_card: true,
@@ -242,6 +260,8 @@ pub enum OptionsAction {
         #[serde(default)]
         token: Option<String>,
     },
+    /// Takes away the songs that were kept, see `song_cache`.
+    EmptySongs,
     /// Everything but the place of the window and the song index.
     Reset,
 }

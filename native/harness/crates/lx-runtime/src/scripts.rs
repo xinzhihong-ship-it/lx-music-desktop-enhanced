@@ -85,9 +85,9 @@ pub fn is_secret(cmd: &Value) -> bool {
     }
 }
 /// Playing, lists and lyrics. Nothing here reads or writes files the user did not name.
-const USUAL: [&str; 41] = [
+const USUAL: [&str; 42] = [
     "toggle-play", "play-all", "next-track", "prev-track", "seek", "seek-ms", "set-volume", "set-muted", "set-playback-mode", "set-speed", "set-sleep-timer",
-    "play-track", "search-online", "open-playlist", "open-chart", "open-songlist", "load-related", "toggle-like", "add-to-play-queue", "add-track-to-playlist",
+    "play-track", "search-online", "open-playlist", "open-chart", "open-songlist", "load-related", "load-album", "toggle-like", "add-to-play-queue", "add-track-to-playlist",
     "create-playlist", "toggle-lyric-translation", "toggle-lyric-roman", "toggle-desktop-lyrics", "adjust-lyric-offset", "set-eq-preset", "lists", "sound",
     "queue", "plaza", "comments", "lyric-finder", "song-key", "desktop-lyric", "search", "video", "filter-current-playlist", "set-preferred-quality", "open-link", "recognize", "sing",
 ];

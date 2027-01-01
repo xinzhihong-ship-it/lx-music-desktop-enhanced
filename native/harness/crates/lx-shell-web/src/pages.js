@@ -6,6 +6,7 @@ const NAV_ICONS = {
   songlist: svg('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>'),
   charts: svg('<path d="M5 20v-7M12 20V4M19 20v-11"/>'),
   library: svg('<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>'),
+  local: svg('<path d="M3.500 18V7a1.500 1.500 0 0 1 1.500-1.500h4l2 2.500h8A1.500 1.500 0 0 1 20.500 9.500V18a1.500 1.500 0 0 1-1.500 1.500H5A1.500 1.500 0 0 1 3.500 18Z"/><path d="M10.700 16v-4.200l3.800-.8v4"/><circle cx="9.700" cy="16" r="1"/><circle cx="13.500" cy="15" r="1"/>'),
   downloads: svg('<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>'),
   effects: svg('<path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2.2" fill="var(--bg-sidebar)"/><circle cx="15" cy="16" r="2.2" fill="var(--bg-sidebar)"/>'),
   recognize: svg('<path d="M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4"/>'),
@@ -128,7 +129,8 @@ const shelfHtml = s => {
     + section('自建歌单') + (own.length ? wall(own) : none('还没有自己建的歌单'))
 }
 /** Entries of the sidebar and the bar of phones. The library starts with all of its lists. */
-const goTo = id => setPage(id === 'library' ? 'shelf' : id)
+const goTo = id => id === 'local' ? openPlaylist('local:all') : setPage(id === 'library' ? 'shelf' : id)
+const atLocal = () => page === 'library' && /^local:/.test(snap.active_playlist_id)
 const homeHtml = s => {
   const bare = !s.sources.scripts.length && s.charts.length
   return `<div class="page-h1 home-h"><span>主页</span><button class="btn" style="font-weight:400" onclick="addMusic()">添加音乐</button></div>`
@@ -1372,6 +1374,58 @@ document.addEventListener('pointerdown', () => { if (recording) { recording = nu
 // Lists as a whole and several songs at once.
 const listsCmd = (op, args = {}) => ({ cmd: 'lists', action: { op, ...args } })
 const pluginOn = id => !!snap.plugins.find(x => x.manifest.id === id)?.enabled
+// Fields that find while one types, with a cross that empties them.
+const findBox = (to, words, label) => `<span class="find-box ${words ? 'has' : ''}" data-find="${to}"><input class="p-input" type="text" enterkeyhint="search" autocomplete="off" placeholder="${label}" aria-label="${label}" value="${html(words)}"><button class="find-x" type="button" title="清空" aria-label="清空">${ICONS.remove}</button></span>`
+const FINDERS = { list: keyword => sendCmd({ cmd: 'filter-current-playlist', keyword }), queue: words => findQueued(words) }
+let findSoon
+function finding(field, wait) {
+  const box = field.closest('.find-box')
+  box.classList.toggle('has', !!field.value)
+  clearTimeout(findSoon)
+  // Another list may be open by then.
+  const to = box.dataset.find, list = snap.active_playlist_id
+  findSoon = setTimeout(() => (to !== 'list' || snap.active_playlist_id === list) && FINDERS[to](field.value), wait)
+}
+const findField = e => e.target.matches?.('.find-box input') ? e.target : null
+// Letters on their way to a Chinese word are not looked for.
+document.addEventListener('input', e => { if (findField(e) && !e.isComposing) finding(e.target, 160) })
+document.addEventListener('compositionend', e => { if (findField(e)) finding(e.target, 0) })
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && findField(e)?.value && !e.isComposing) { e.stopPropagation(); e.target.value = ''; finding(e.target, 0) } }, true)
+document.addEventListener('click', e => {
+  const field = e.target.closest?.('.find-x')?.parentElement.querySelector('input')
+  if (field) { field.value = ''; field.focus(); finding(field, 0) }
+})
+/** While somebody types there, the field stays and only what it found is drawn again. */
+function keepFinding(stage, body) {
+  const field = document.activeElement
+  if (page !== 'library' || !field?.matches('#stage .find-box input') || !stage.lastPage || stage.finds !== snap.active_playlist_id) { stage.finds = page === 'library' ? snap.active_playlist_id : ''; return false }
+  if (stage.lastPage === body) return true
+  const fresh = document.createElement('div')
+  fresh.innerHTML = body
+  const [was, now] = [stage.querySelector('.list-name'), fresh.querySelector('.list-name')]
+  if (was && now) was.replaceWith(now)
+  // Buttons come and go with the songs, around the field.
+  const box = field.closest('.find-box'), next = fresh.querySelector('.list-tools .find-box')
+  if (next) {
+    const tools = box.parentNode, all = [...next.parentNode.childNodes], at = all.indexOf(next)
+    for (const old of [...tools.childNodes]) if (old !== box) old.remove()
+    all.slice(0, at).forEach(n => tools.insertBefore(n, box))
+    all.slice(at + 1).forEach(n => tools.appendChild(n))
+  }
+  stage.lastElementChild.replaceWith(fresh.lastElementChild)
+  stage.lastPage = body
+  return true
+}
+
+/** Two clicks of the mouse start a song when the user wants that. A finger and the keyboard need one. */
+let aimedAt = ''
+function onlyAimed(event, id) {
+  if (!snap.options.double_click || !event.detail || pressed.touch) return false
+  // Two clicks on two songs beside each other are not a double click.
+  const first = event.detail === 1 || aimedAt !== id
+  aimedAt = id
+  return first
+}
 // The first page has songs of its own, whatever list was opened last.
 const onScreen = () => page === 'home' ? snap.home.tracks : snap.tracks
 const listId = () => page === 'home' ? 'home:' : snap.active_playlist_id
@@ -1382,7 +1436,7 @@ const picking = () => picked.on || picked.ids.size > 0
 const unpick = () => { picked = { list: '', ids: new Set(), anchor: '', on: false }; render() }
 function pickSongs(ids) { picked = { list: listId(), ids: new Set(ids), anchor: ids[0] || '', on: true }; render() }
 function trackClick(event, id) {
-  if (!picking() && !event.ctrlKey && !event.metaKey && !event.shiftKey) return playTrackWebAware(id)
+  if (!picking() && !event.ctrlKey && !event.metaKey && !event.shiftKey) return onlyAimed(event, id) || playTrackWebAware(id)
   if (picked.list !== listId()) picked = { list: listId(), ids: new Set(), anchor: '', on: picked.on }
   const at = x => onScreen().findIndex(t => t.id === x)
   if (event.shiftKey && at(picked.anchor) >= 0) {
@@ -1440,11 +1494,13 @@ function songMenu(ids) {
   if (!local && pluginOn('integration.downloader')) items.push(['下载…', () => downloadTracks(ids)])
   if (one) {
     if (t.page) items.push(['在网页中打开', () => open(t.page, '_blank', 'noopener')])
-    items.push(['搜索这首歌', () => triggerOnlineSearch(`${t.title} ${t.artist}`)], ['同歌手作品', () => related(t.id, true)], ['相似歌曲', () => related(t.id, false)], null, ['选择多首', () => pickSongs([t.id])])
+    items.push(['搜索这首歌', () => triggerOnlineSearch(`${t.title} ${t.artist}`)], ['同歌手作品', () => related(t.id, true)], ...(hasAlbum(t) ? [['查看专辑', () => sendCmd({ cmd: 'load-album', track_id: t.id }).then(r => r.ok && setPage('library'))]] : []), ['相似歌曲', () => related(t.id, false)], null, ['选择多首', () => pickSongs([t.id])])
   }
   if (pluginOn('library.dislike-list')) items.push(['不喜欢，以后跳过', one ? () => sendCmd({ cmd: 'toggle-dislike', track_id: t.id }) : many('dislike')])
   menu(`${songs.length} 首歌曲`, items, { kind: 'song', about: { tracks: ids }, ...(one ? { head: { cover: t.cover, i: onScreen().indexOf(t), title: t.title, note: t.artist } } : {}) })
 }
+/** These name no album, or it leads nowhere. */
+const hasAlbum = t => !['bili', 'git'].includes(t.platform) && (!!t.album || !['', 'local', 'https'].includes(t.platform))
 const related = (id, artist) => sendCmd({ cmd: 'load-related', track_id: id, artist_only: artist }).then(r => r.ok && setPage('library'))
 const saveFile = query => { const a = document.createElement('a'); a.href = '/api/export-list?' + query; a.download = ''; a.click() }
 const FILE_KINDS = [['洛雪歌单（.lxmc）', 'lxmc'], ['JSON（.json）', 'json'], ['文本（.txt）', 'txt'], ['表格（.csv）', 'csv']]
@@ -1586,6 +1642,8 @@ const convertTrack = id => pick('转换为', snap.transfers.formats.filter(f => 
 let settingsTab = 'play', downloadTab = 'all'
 const seg = (items, now, name, label) => `<div class="seg" aria-label="${label}">${items.map(([id, label]) => `<button class="${id === now ? 'on' : ''}" onclick="${name}='${id}';render()">${html(label)}</button>`).join('')}</div>`
 
+/** Bytes the way people read them, like `amount` of the contract. */
+const amount = n => n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e3)} KB`
 const options = settings => ({ cmd: 'options', action: { op: 'set', settings: settings || {} } })
 const appearance = (op, args = {}) => ({ cmd: 'appearance', action: { op, ...args } })
 function themeTile(t, a) {
@@ -1643,6 +1701,8 @@ async function openLink(input) {
   if ((await sendCmd({ cmd: 'open-link', link })).ok && goes) setPage(goes)
 }
 const optionFlag = s => (name, key, note) => row(name, toggle(s.options[key], options(), 'action.settings.' + key), note)
+/** MB for songs that were played, as in the contract. */
+const SONG_ROOM = [[0, '不保存'], [500, '500 MB'], [2000, '2 GB'], [5000, '5 GB'], [20000, '20 GB']]
 const STEPS = [['script', '换音源'], ['quality', '降低音质'], ['platform', '换平台']]
 function setStep(place, id) {
   const all = [...snap.options.steps], old = all.indexOf(id)
@@ -1814,8 +1874,11 @@ const SETTINGS = {
       row('播放速度', `<select class="tb-select" onchange="setSpeedWebAware(+this.value)">${[...new Set([50, 75, 100, 110, 125, 150, 175, 200, p.speed_percent])].sort((a, b) => a - b).map(v => `<option value="${v}" ${v === p.speed_percent ? 'selected' : ''}>${(v / 100).toFixed(2)}x</option>`).join('')}</select>`),
       row('启动后自动播放', toggle(p.startup_auto_play, { cmd: 'set-startup-auto-play' }, 'enabled')),
       flag('记住播放进度', 'keep_position', '下次启动时从上次的位置继续'), flag('提前加载下一首', 'prepare_next', '切到下一首时不用等待'),
+      !onPhone() && flag('双击歌曲才播放', 'double_click', '避免误点。只影响鼠标，手指点按仍是一下就播放'),
       flag('手动选歌后重新随机', 'fresh_shuffle', '随机播放会放完整个歌单再重复，开启后每次选歌都重新开始'), flag('定时停止前播完当前歌曲', 'finish_song', '时间到了也先把这首歌放完'),
       flag('输出设备断开时暂停', 'stop_on_unplug', '关闭时改用系统默认设备继续播放'), !['linux', 'android', 'ios'].includes(s.system) && flag('播放时阻止电脑睡眠', 'keep_awake', '屏幕仍然可以关闭'),
+      pluginOn('library.song-cache') && row('歌曲缓存', number('song_cache', SONG_ROOM.some(r => r[0] === o.song_cache) ? SONG_ROOM : [...SONG_ROOM, [o.song_cache, o.song_cache + ' MB']].sort((a, b) => a[0] - b[0])), '听过的平台歌曲再听时马上开始。满了先删最久没听的'),
+      pluginOn('library.song-cache') && s.kept_songs.songs > 0 && row('已缓存的歌曲', button('清空', { cmd: 'options', action: { op: 'empty-songs' } }), `${s.kept_songs.songs} 首 · ${amount(s.kept_songs.bytes)}`),
     ]) + group('无法播放时', [
       row('重试次数', number('retries', [[0, '不重试'], [1, '1 次'], [2, '2 次'], [3, '3 次'], [5, '5 次']]), '播放失败时，同一首歌再试几次'),
       row('每首歌询问的音源', number('scripts', [[1, '1 个'], [2, '2 个'], [3, '3 个'], [0, '全部']]), '一个音源没有找到时，最多问几个'),
@@ -1882,7 +1945,7 @@ const SETTINGS = {
       color('已唱颜色', 'played'), color('未唱颜色', 'color'), color('阴影颜色', 'shadow'),
     ]) + group('窗口', [
       flag('锁定歌词', 'locked', '鼠标穿透'), flag('总在其他窗口之上', 'on_top'), flag('自动刷新置顶', 'raise', '置顶后仍被某些程序遮挡时开启'), flag('不能拖出屏幕', 'inside'),
-      flag('有程序全屏时隐藏', 'fullscreen_hide'), flag('暂停时变淡', 'pause_fade'), flag('锁定后鼠标移入时变淡', 'hover_fade'), hasWindow() && flag('在任务栏显示', 'taskbar', '录屏软件找不到歌词窗口时开启'),
+      flag('有程序全屏时隐藏', 'fullscreen_hide'), flag('暂停时变淡', 'pause_fade'), flag('暂停时隐藏', 'pause_hide', '继续播放时再出现'), flag('锁定后鼠标移入时变淡', 'hover_fade'), hasWindow() && flag('在任务栏显示', 'taskbar', '录屏软件找不到歌词窗口时开启'),
       row('恢复默认', button('窗口位置', act('reset-window')) + button('全部设置', act('reset'), { ask: '恢复桌面歌词的全部默认设置？' })),
     ]) + group('直播', [
       row('背景', choose(back, [...BACKDROPS, [ready ? '#202020' : back, '自定义']], ...set('backdrop')) + (ready ? '' : `<input type="color" value="${back}" ${send(...set('backdrop'))}>`), '录屏软件抠像时选一种纯色。显示方式选「直播」时，窗口可以被录屏软件找到'),
@@ -1948,7 +2011,7 @@ const SETTINGS = {
   general(s) {
     const flag = optionFlag(s), o = s.options
     const number = (key, items) => choose(o[key], items, options(), 'action.settings.' + key).replace('data-send', 'data-number data-send')
-    const window = hasWindow() ? [startIn(s), ...songFiles(s), flag('关闭窗口时收到托盘', 'close_to_tray', '继续在后台播放，从托盘图标打开或退出'), row('托盘图标', choose(o.tray_icon, [['app', '软件图标'], ['origin', '原版绿色'], ['white', '白色'], ['black', '黑色'], ['auto', '跟随系统深浅']], options(), 'action.settings.tray_icon')), flag('在任务栏图标上显示进度', 'taskbar_progress'), flag('在系统媒体面板中显示', 'media_card')]
+    const window = hasWindow() ? [startIn(s), ...songFiles(s), flag('关闭窗口时收到托盘', 'close_to_tray', '继续在后台播放，从托盘图标打开或退出'), flag('窗口打开时也显示托盘图标', 'tray_always'), row('托盘图标', choose(o.tray_icon, [['app', '软件图标'], ['origin', '原版绿色'], ['white', '白色'], ['black', '黑色'], ['auto', '跟随系统深浅']], options(), 'action.settings.tray_icon')), flag('在任务栏图标上显示进度', 'taskbar_progress'), flag('在系统媒体面板中显示', 'media_card')]
       : s.system !== 'macos' ? [] : !hasDesk() ? [startIn(s)] : [startIn(s), ...songFiles(s), flag('在菜单栏显示图标', 'menu_bar', '不用打开窗口就能切歌、开关歌词'), flag('在控制中心显示', 'media_card', '键盘和耳机上的播放键也要靠它'), flag('在程序坞图标上显示进度', 'taskbar_progress')]
     return (window.length ? group('启动与窗口', window) : '') + phoneSettings(s) + group('歌单', [
       row('新添加的歌曲', button('放在顶部', listsCmd('add-first', { on: true }), { cls: s.lists.add_first ? 'btn-accent' : '' }) + button('放在底部', listsCmd('add-first', { on: false }), { cls: s.lists.add_first ? '' : 'btn-accent' })),
@@ -2267,7 +2330,7 @@ const PAGES = {
 
 document.addEventListener('click', async event => {
   const target = event.target.closest('[data-cmd]')
-  if (!target || target.disabled) return
+  if (!target || target.disabled || target.matches('.q-row') && onlyAimed(event, target.dataset.id)) return
   if (target.dataset.ask && !await sure(target.dataset.ask)) return
   const result = await sendCmd(JSON.parse(target.dataset.cmd))
   if (result.ok && target.dataset.pageAfter) {

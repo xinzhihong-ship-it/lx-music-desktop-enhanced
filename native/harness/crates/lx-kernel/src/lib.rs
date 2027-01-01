@@ -475,6 +475,10 @@ impl Kernel {
         let gate = GateView { records: &self.records, plugins_dir: &self.plugins_dir, allowed: &self.allowed };
         self.runtime.as_ref().map(|r| r.queue(first, count, &gate)).unwrap_or_default()
     }
+    pub fn find_in_queue(&self, words: &str, count: usize) -> lx_contract::PlayQueueDto {
+        let gate = GateView { records: &self.records, plugins_dir: &self.plugins_dir, allowed: &self.allowed };
+        self.runtime.as_ref().map(|r| r.find_in_queue(words, count, &gate)).unwrap_or_default()
+    }
 
     pub fn open_api(&self) -> Option<(u16, bool)> {
         self.records.get("integration.open-api").filter(|r| r.enabled)?;
@@ -1323,9 +1327,12 @@ impl Kernel {
         let used = self.records.values().filter(|r| r.manifest.group == PluginGroup::Layout && r.active);
         let mut tokens = used.filter_map(|r| serde_json::from_value::<LayoutTokens>(r.manifest.config.clone()).ok()).next().unwrap_or_default();
         // Pages added by an update also appear in layouts saved before it.
-        for item in default_sidebar_items() {
+        let known = default_sidebar_items();
+        for (at, item) in known.iter().enumerate() {
             if !tokens.sidebar_items.iter().any(|i| i.id == item.id) {
-                tokens.sidebar_items.push(item);
+                // Below the one it usually follows, wherever the user has put that.
+                let after = known[..at].iter().rev().find_map(|k| tokens.sidebar_items.iter().position(|i| i.id == k.id));
+                tokens.sidebar_items.insert(after.map_or(0, |n| n + 1), item.clone());
             }
         }
         tokens.settle();
@@ -1558,6 +1565,7 @@ impl Kernel {
             last_search_source: proj.last_search_source,
             search_history:proj.search_history,
             disliked_count:proj.disliked_count,
+            kept_songs: proj.kept_songs,
             dislike_rules: proj.dislike_rules,
             artwork:proj.artwork,
             search_lists_mode: proj.search_lists_mode,

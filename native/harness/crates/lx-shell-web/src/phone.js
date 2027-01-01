@@ -178,7 +178,7 @@ function floatSettings(s) {
     row('显示桌面歌词', toggle(s.playback.desktop_lyrics_open, act('show'), 'action.on'), '显示在其他应用上方，可以拖动。第一次打开时系统会询问悬浮窗权限'),
     row('显示方式', choose(d.mode === 'single' ? 'single' : 'double', [['single', '单行'], ['double', '双行']], ...set('mode'))),
     row('对齐', choose(d.align, [['left', '靠左'], ['center', '居中'], ['right', '靠右']], ...set('align'))),
-    flag('逐字点亮', 'words', '关闭后整行一起点亮'), flag('锁定歌词', 'locked', '锁定后点按会穿过歌词，在通知栏或这里解锁'), flag('暂停时变淡', 'pause_fade'),
+    flag('逐字点亮', 'words', '关闭后整行一起点亮'), flag('锁定歌词', 'locked', '锁定后点按会穿过歌词，在通知栏或这里解锁'), flag('暂停时变淡', 'pause_fade'), flag('暂停时隐藏', 'pause_hide', '继续播放时再出现'),
   ]) + group('样式', [
     row('字号', range(d.size, 12, 96, '', ...set('size'))), row('不透明度', range(d.opacity, 10, 100, '%', ...set('opacity'))),
     color('已唱颜色', 'played'), color('未唱颜色', 'color'), color('阴影颜色', 'shadow'),

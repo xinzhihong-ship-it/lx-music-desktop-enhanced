@@ -516,6 +516,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 关闭歌词岛	Close Lyric Island
 关闭窗口	Close Window
 关闭窗口时收到托盘	Close to the tray
+窗口打开时也显示托盘图标	Tray icon also while the window is open
 关闭自动同步	Turn off automatic sync
 其他…	Other…
 其他候选	Other results
@@ -1623,6 +1624,8 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 显示繁体字	Traditional characters
 暂停	Pause
 暂停时变淡	Fade when paused
+暂停时隐藏	Hide when paused
+继续播放时再出现	Comes back when playback goes on
 暂无同步歌词	No synced lyrics
 曲库	Library
 曲库不可用	The library is not available
@@ -1704,6 +1707,9 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 本地歌曲没有歌手页面	Local songs have no artist page
 本地歌曲没有评论	Local songs have no comments
 本地音乐扫描与标签读取	Local music
+本地音乐	Local music
+还没有本地歌曲。点「添加…」选择歌曲，也可以把文件夹拖进窗口	No local songs yet. Press "Add…" to choose songs, or drag a folder into the window
+还没有本地歌曲。点「添加…」，选择这台设备上的文件夹或歌曲	No local songs yet. Press "Add…" and choose a folder or songs on this device
 本机 OpenAPI	OpenAPI
 本机完全改成和对方一样	Make this computer the same as the other device
 本机的全部歌单会换成云端的歌单。当前歌单会先备份，可在本页恢复。	All playlists here become those of the cloud. The current ones are backed up first and can be restored on this page.
@@ -1766,7 +1772,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 歌单中找不到「{}」	"{}" is not in the playlist
 歌单为空或曲目未公开	The playlist is empty or not public
 歌单为空或超过 4096 个	No playlists, or more than 4096
-歌单内检索...	Filter this list...
 歌单分类无效	Invalid category
 歌单变化后自动同步	Sync when playlists change
 歌单可以存成 LXMC、JSON、文本或表格	Playlists can be LXMC, JSON, text or a table
@@ -2086,6 +2091,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 混响 {}	Reverb {}
 混响环境的名称，留空为关闭	Name of the room, empty for none
 添加	Add
+添加…	Add…
 添加到	added to
 添加到…	Add to…
 添加到歌单	Add to playlist
@@ -2196,6 +2202,14 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 直播歌词和 K 歌里的录音按钮：录下麦克风的人声和电脑播放的音乐，可以存成无损的 FLAC、WAV 或 MP3 等格式，也可以分成两个文件。	The record button of the live lyrics and karaoke: records your voice and the music this computer plays, as lossless FLAC or WAV, as MP3 and other formats, or as two files.
 直链	Link
 相似歌曲	Similar songs
+查看专辑	View album
+正在加载专辑「{}」…	Loading album "{}"…
+专辑加载失败: {}	Can't load the album: {}
+这首歌的文件里没有写专辑	The file of this song names no album
+专辑里没有可以显示的歌曲	The album has no songs to show
+没有找到这首歌的专辑	The album of this song was not found
+{}没有专辑页面	{} has no album pages
+专辑编号无效	Invalid album number
 相似歌曲 · {}	Similar to {}
 相同	the same
 看这首歌的视频，声音不会断	Watch the video of this song, the sound goes on
@@ -2249,8 +2263,17 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 等待转换	Waiting
 等音源回应最多几秒	Seconds to wait for a source
 筛选	Filter
-筛选当前列表，留空恢复全部	Filter this list, empty shows all
-筛选：{}	Filter: {}
+筛选歌曲	Filter songs
+搜索播放列表	Search the queue
+播放列表里没有找到	Not found in the queue
+只显示前 {} 首，多写几个字可以找得更准	Only the first {} are shown. More letters find it better
+歌曲缓存	Song cache
+把听过的平台歌曲留在这台设备上，再听时马上开始。在「设置 › 播放」里选最多占多少空间，默认不保存。	Keeps the platform songs you played on this device, so they start at once next time. Choose how much space they may take in Settings › Playback. Off by default.
+听过的平台歌曲再听时马上开始。满了先删最久没听的	Songs you played start at once next time. Oldest go first when full
+已缓存的歌曲	Songs kept
+已清空歌曲缓存	Cache emptied
+双击歌曲才播放	Double-click to play a song
+避免误点。只影响鼠标，手指点按仍是一下就播放	Avoids clicks by mistake. Only for the mouse, a tap still plays at once
 简体中文	简体中文
 简体中文界面。	Simplified Chinese.
 管理	Manage

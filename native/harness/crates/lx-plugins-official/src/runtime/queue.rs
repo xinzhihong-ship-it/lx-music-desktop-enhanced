@@ -70,7 +70,25 @@ impl OfficialRuntime {
         let count = count.clamp(1, 500);
         let first = first.unwrap_or_else(|| self.current_idx.unwrap_or(0).saturating_sub(count / 5)).min(view.len().saturating_sub(count));
         let songs = view.part(first, count).unwrap_or_default().iter().map(|s| self.song_to_track(s)).collect();
-        PlayQueueDto { title, total: view.len(), first, songs, now: self.playing_list().at, later }
+        PlayQueueDto { title, total: view.len(), first, songs, now: self.playing_list().at, later, ..Default::default() }
+    }
+    pub(super) fn find_queued(&self, words: &str, count: usize, gate: &dyn PluginGate) -> PlayQueueDto {
+        let mut out = self.show_queue(Some(0), 1, gate);
+        out.songs.clear();
+        let words = words.trim().to_lowercase();
+        out.later.retain(|t| [&t.title, &t.artist, &t.album].iter().any(|s| s.to_lowercase().contains(&words)));
+        let mut found = 0;
+        if let Some(songs) = self.playback_view.as_ref().and_then(|v| v.all_songs().ok()) {
+            for (place, song) in songs.iter().enumerate().filter(|(_, s)| has(s, &words)) {
+                found += 1;
+                if out.songs.len() < count.clamp(1, 500) {
+                    out.places.push(place);
+                    out.songs.push(self.song_to_track(song));
+                }
+            }
+        }
+        out.found = Some(found);
+        out
     }
     pub(super) fn change_queue(&mut self, action: &QueueAction, gate: &dyn PluginGate) -> Result<Option<String>, String> {
         const GONE: &str = "播放列表已经变了，请再试一次";

@@ -27,6 +27,8 @@ pub(super) unsafe fn around(mut p: Pane, snap: &KernelSnapshot, head: i32, foot:
             snap.status_message.as_ref().unwrap_or(&snap.active_playlist_title)
         } else if !snap.playlist_filter.is_empty() {
             "没有符合筛选的歌曲"
+        } else if snap.active_playlist_id == "local:all" {
+            "还没有本地歌曲。点「添加…」选择歌曲，也可以把文件夹拖进窗口"
         } else if snap.active_playlist_id == "native:favorites" {
             "还没有喜欢的歌曲，点歌曲旁的爱心就会出现在这里"
         } else {

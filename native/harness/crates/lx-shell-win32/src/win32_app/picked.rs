@@ -310,6 +310,10 @@ pub(super) fn menu(snap: &KernelSnapshot, ids: Vec<String>) -> Vec<Item> {
         let query = format!("{} {}", first.title, first.artist);
         items.push(Do("搜索这首歌".into(), HitAction::RunOn(KernelCommand::SearchOnline { query, source: "all".into(), search_lists: false }, "search")));
         items.push(Do("同歌手作品".into(), HitAction::RunOn(KernelCommand::LoadRelated { track_id: id(), artist_only: true }, "library")));
+        // These name no album, or it leads nowhere.
+        if first.has_album() {
+            items.push(Do("查看专辑".into(), HitAction::RunOn(KernelCommand::LoadAlbum { track_id: id() }, "library")));
+        }
         items.push(Do("相似歌曲".into(), HitAction::RunOn(KernelCommand::LoadRelated { track_id: id(), artist_only: false }, "library")));
         items.push(Line);
         items.push(Do("选择多首".into(), later(PostAction::PickSongs(ids.clone()))));

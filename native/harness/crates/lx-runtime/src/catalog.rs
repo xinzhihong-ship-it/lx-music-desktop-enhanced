@@ -11,12 +11,14 @@ use crate::{
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use serde_json::{json, Value};
 
+mod album;
 mod boards;
 pub mod plaza;
 mod same;
 mod songlists;
 mod share;
 pub mod words;
+pub use album::album;
 pub use boards::{board_songs, ALL_BOARDS};
 pub(crate) use same::{plain, seconds, singers};
 pub use same::{same_songs, surely_same};

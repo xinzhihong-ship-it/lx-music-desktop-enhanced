@@ -51,14 +51,15 @@ final class FloatLyric {
         lines.take(s, look);
         play.setImageResource(s.optBoolean("playing") ? R.drawable.pause : R.drawable.play);
         boolean locked = look.optBoolean("locked");
+        boolean gone = look.optBoolean("hide") && !s.optBoolean("playing");
         // Android lets touches through only when the window is not quite opaque.
-        float cover = look.optInt("opacity", 95) / 100f * (look.optBoolean("fade") && !s.optBoolean("playing") ? .35f : 1f);
+        float cover = look.optInt("opacity", 95) / 100f * (look.optBoolean("fade") && !s.optBoolean("playing") ? .35f : 1f) * (gone ? 0 : 1);
         cover = locked ? Math.min(cover, .8f) : cover;
-        int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | (locked ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0);
+        int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | (locked || gone ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0);
         if (flags != place.flags || cover != place.alpha) {
             place.flags = flags;
             place.alpha = cover;
-            if (locked) keys(false);
+            if (locked || gone) keys(false);
             move();
         }
     }

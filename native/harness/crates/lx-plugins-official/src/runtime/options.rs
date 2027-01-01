@@ -79,6 +79,7 @@ pub(super) fn change(all: &mut OptionsDto, action: &OptionsAction) -> Result<Opt
             song_index::configure(&url, &token);
             OptionsDto { song_index: url, song_index_token: !token.is_empty(), ..all.clone() }
         }
+        OptionsAction::EmptySongs => return Ok(None),
         OptionsAction::Reset => OptionsDto { window: all.window, song_index: all.song_index.clone(), song_index_token: all.song_index_token, ..Default::default() },
     };
     tidy(&mut new);
@@ -111,6 +112,7 @@ fn tidy(all: &mut OptionsDto) {
     all.mpv_args = lx_runtime::mpv::check_args(&all.mpv_args).unwrap_or_default();
     all.mpv_rate = if all.mpv_rate == 0 { 0 } else { all.mpv_rate.clamp(8000, 768_000) };
     all.retries = all.retries.min(5);
+    all.song_cache = all.song_cache.min(1024 * 1024);
     all.lyric_step = all.lyric_step.clamp(10, 10_000);
     all.lyric_size = all.lyric_size.clamp(70, 200);
     all.sing_words = all.sing_words.clamp(60, 250);

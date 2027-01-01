@@ -40,6 +40,11 @@ pub unsafe extern "C" fn line(_: Id, _: Sel, _: Id) {
     act_now(options(serde_json::json!({ "menu_lyric": !LINE.load(Ordering::Relaxed) })));
 }
 
+/// What plays, in one line.
+fn song(snap: &KernelSnapshot) -> String {
+    let artist = |t: &lx_contract::Track| if t.artist == "未知歌手" { String::new() } else { t.artist.clone() };
+    snap.playback.current_track.as_ref().map_or_else(|| "LX Music".to_owned(), |t| [t.title.clone(), artist(t)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" - "))
+}
 pub unsafe fn follow(snap: &KernelSnapshot, when: Instant) {
     let now = &snap.playback;
     let on = |id: &str| snap.plugins.iter().any(|p| p.enabled && p.manifest.id == id);
@@ -49,6 +54,16 @@ pub unsafe fn follow(snap: &KernelSnapshot, when: Instant) {
     LINE.store(snap.options.menu_lyric, Ordering::Relaxed);
     let since = if now.playing && !now.loading { when.elapsed().as_millis() as u64 * u64::from(now.speed_percent) / 100 } else { 0 };
     let at = now.position_ms + since;
+    if !WINDOW.is_null() {
+        thread_local! {static SHOWN: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };}
+        let name = song(snap);
+        if SHOWN.with_borrow(|old| *old != name) {
+            send!(WINDOW, "setTitle:", Id => text(&name); ());
+            send!(WINDOW, "layoutIfNeeded"; ());
+            SHOWN.set(name);
+        }
+        super::frame::keep_lights();
+    }
     ALL.with_borrow_mut(|all| {
         // Sound from a browser has a card of the browser.
         all.card.follow(snap, at, snap.options.media_card && now.browser.is_none(), on("integration.tray-hotkeys") && snap.hotkeys.media);
@@ -258,7 +273,7 @@ impl Bar {
     }
     unsafe fn follow(&mut self, snap: &KernelSnapshot, at: u64) {
         let track = snap.playback.current_track.as_ref();
-        let name = track.map_or_else(|| "LX Music".to_owned(), |t| [&t.title, &t.artist].into_iter().filter(|s| !s.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" - "));
+        let name = song(snap);
         let line = match track {
             Some(t) if snap.options.menu_lyric => {
                 let at = at.saturating_add_signed(snap.playback.lyric_offset_ms.into());
