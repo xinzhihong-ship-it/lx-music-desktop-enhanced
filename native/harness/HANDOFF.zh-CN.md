@@ -206,6 +206,15 @@ iPhone 上快点两下只来一个 `click` 和一个 `dblclick`，别的浏览�
 - **双击播放**：网页 `onlyAimed`，Windows `aimed`；两下要点在同一首歌上，只拦鼠标的第一下，手指和键盘不受影响。
 - 检查：`node verify_finding.mjs`，旧浏览器用 `LX_BROWSER` 指定。
 
+### 返回、定位和收起侧边栏
+
+- **返回**：走过的页面和歌单由各个界面自己记，网页是 `phone.js` 的 `visited`，Windows 是 `win32_app/way.rs`。画页面时记一笔，所以从哪里打开都算。歌词页不算；搜索只留最后一次，因为搜索框只有一个。
+- 曲库里没有的列表（专辑、排行榜、搜索结果）离开时由 `runtime.rs` 的 `leave` 记进 `been`，最多 8 个、3000 首，`open-playlist` 凭编号重新显示（`back_to`），不联网。正在播放的列表随时能打开。
+- **定位**：网页 `locate`，Windows `way::locate` 只做标记，画歌曲行时（`tracks::around`）才知道要滚到哪里。
+- **收起侧边栏**是布局的 `sidebar_hidden`，和别的布局设置一样所有界面共用，手机和车机不理会。调整布局时总是显示。网页收起后带 `side-right`，让 Mac 窗口按钮旁边的留白照常起作用。
+- **侧边栏底部的部件**：Windows 在 `parts.rs` 的 `rows` 换行，网页是 `.side-zone` 的 `flex-wrap`。
+- 检查：`node verify_back.mjs`。
+
 ### 歌曲缓存
 
 插件 `library.song-cache`，做法在 `lx-runtime/src/kept.rs`，文件在数据文件夹的 `song-cache` 里。选项 `song_cache` 是 MB，默认 0（不保存），改成 0 时清空；它只属于这台设备，不随设置同步。

@@ -513,6 +513,7 @@ fn covered(snap: &KernelSnapshot) -> Group {
         line("封面颜色", Control::Choice(tints.iter().map(|(n, name)| (name.to_string(), *n == l.cover_tint, set("cover_tint", json!(n)))).collect())).note("主页和歌单的顶部带上封面的颜色。车机上不显示，避免滑动变慢"),
         line("歌单顶部", Control::Choice([("cover", "大封面"), ("plain", "一行标题")].map(|(id, name)| (name.to_string(), l.list_header == id, set("list_header", json!(id)))).into())),
         line("图标颜色", Control::Choice(inks)),
+        line("收起侧边栏", Control::Switch(l.sidebar_hidden, set("sidebar_hidden", json!(!l.sidebar_hidden)))).note("点页面边上的小箭头也可以收起和展开"),
         line("侧边栏显示歌单封面", Control::Switch(l.list_covers, set("list_covers", json!(!l.list_covers)))),
         line("歌曲行显示", Control::Choice(parts.collect())),
         flag("显示歌曲的平台", "show_platform", snap.options.show_platform).note("在歌曲列表里标出来自哪个平台"),

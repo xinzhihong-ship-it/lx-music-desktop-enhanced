@@ -57,6 +57,10 @@
   }
   .shell.side-right { grid-template-columns: 1fr var(--sidebar-w); }
   .shell.bar-bottom { grid-template-rows: auto 1fr auto; }
+  /* Folded away, the sidebar leaves its room to the page. It counts as being at the right then, so that the rest keeps clear of the buttons of a window. */
+  .shell.side-off { grid-template-columns: 1fr 0; } .shell.side-off .sidebar { display: none; }
+  #sideFold { position: fixed; z-index: 45; top: calc(50% - 26px); left: var(--sidebar-w); width: 14px; height: 52px; padding: 0; border: 0; border-radius: 0 9px 9px 0; display: grid; place-items: center; background: rgba(128,128,128,.16); color: #8c8c8c; cursor: pointer; } #sideFold[hidden] { display: none; } #sideFold:hover { background: rgba(128,128,128,.38); } #sideFold svg { width: 10px; height: 16px; } #sideFold.back svg { transform: scaleX(-1); }
+  #sideFold.right { left: auto; right: var(--sidebar-w); border-radius: 9px 0 0 9px; } #sideFold.off { left: 0; } #sideFold.off.right { left: auto; right: 0; } @media (hover: none) { #sideFold { width: 20px; height: 64px; top: calc(50% - 32px); } }
 
   .sidebar {
     grid-row: 1 / 4; grid-column: 1;
@@ -179,7 +183,7 @@
   .list-btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; } .list-btn.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
   .list-btn b { min-width: 17px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--accent-text); font-size: 11px; line-height: 17px; text-align: center; }
   .topbar .btn { background: none; color: var(--text-secondary); padding: 0 9px; min-width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; } .topbar .btn:hover { background: var(--fill); color: var(--text-primary); } .topbar .btn svg { width: 19px; height: 19px; } .topbar .btn.on { background: var(--accent-soft); color: var(--accent); }
-  .side-zone { display: flex; flex-direction: column; gap: 8px; } .side-zone:not(:empty) { padding-top: 10px; } .side-zone .part { flex: none; max-width: none; } .side-zone .part > * { flex: 1; min-width: 0; } .side-zone .ctl-btn { flex: 1; } .side-zone .part[data-part=sound] { flex-direction: column; align-items: stretch; } .side-zone label.p-note { display: flex; align-items: center; gap: 8px; } .side-zone label select { flex: 1; min-width: 0; }
+  .side-zone { display: flex; flex-flow: row wrap; align-items: center; gap: 6px 4px; } .side-zone:not(:empty) { padding-top: 10px; } .side-zone .part { flex: none; max-width: 100%; } .side-zone .part[data-part=now] { flex-basis: 100%; } .side-zone .part > * { flex: 1; min-width: 0; } .side-zone .ctl-btn { flex: 1; } .side-zone .part[data-part=sound] { flex-wrap: wrap; } .side-zone label.p-note { display: flex; align-items: center; gap: 8px; } .side-zone label select { flex: 1; min-width: 0; }
   #freeParts { position: fixed; inset: 0; z-index: 44; pointer-events: none; }
   #freeParts .part { position: absolute; pointer-events: auto; padding: 7px 9px; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--hairline); box-shadow: 0 8px 26px rgba(0,0,0,.26); } #freeParts .part[data-part=now] { width: 340px; }
   .play-all { display: inline-flex; align-items: center; gap: 6px; }
@@ -282,7 +286,8 @@
   .sec-h2 { font-size: 18px; font-weight: var(--w700, 700); letter-spacing: -0.01em; }
   .link-btn { background: none; border: none; color: var(--accent); font-size: 13px; font-weight: var(--w500, 500); cursor: pointer; font-family: inherit; }
 
-  .back-btn { flex-basis: 100%; justify-self: start; text-align: left; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 14px; font-weight: var(--w500, 500); letter-spacing: 0; cursor: pointer; }
+  .back-btn { flex-basis: 100%; justify-self: start; text-align: left; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 14px; font-weight: var(--w500, 500); letter-spacing: 0; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .track-row.found { background: var(--accent-soft); } .list-now svg { width: 19px; height: 19px; }
   .art { position: relative; overflow: hidden; display: grid; place-items: center; color: #fff; font-weight: var(--w700, 700); }
   /* A gradient and no `filter`: every row of a list has one. */
   .art::after { content: ""; position: absolute; inset: 0; background: radial-gradient(85% 85% at 85% 15%, rgba(255,255,255,.13), rgba(255,255,255,.075) 40%, rgba(255,255,255,.02) 75%, transparent); pointer-events: none; }
@@ -918,6 +923,7 @@
     <div class="part" data-part="mcp"></div>
 </div>
 <div id="freeParts"></div>
+<button id="sideFold" hidden onclick="sendCmd(arrangeCmd('set',{layout:{sidebar_hidden:!snap.layout.sidebar_hidden}}))"><svg viewBox="0 0 10 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3 3 8l4 5"/></svg></button>
 <aside id="queuePanel" aria-label="播放列表" hidden></aside>
 <div id="deskBar" hidden></div>
 <div id="fullBar" hidden></div>
@@ -1195,7 +1201,6 @@ function applyTheme(){
   r.setProperty('--row-h', (l.row_height||50)+'px');
 
   const sh = document.getElementById('shellRoot');
-  sh.classList.toggle('side-right', l.sidebar_position === 'right');
   sh.classList.toggle('bar-bottom', l.transport_position === 'bottom');
   const look = document.documentElement.classList;
   const ink = lyricInk(l);
@@ -1232,7 +1237,10 @@ function html(value){
 async function openPlaylist(id){
   openNav(false);
   page='library'; prevPage='library';
-  await sendCmd({cmd:'open-playlist', playlist_id:id});
+  // Until the answer is here the page still has the list before.
+  leaving++;
+  try { await sendCmd({cmd:'open-playlist', playlist_id:id}); } finally { leaving--; }
+  phoneVisit();
 }
 async function setSleep(minutes){
   if(minutes < 0) minutes = Math.round(+(await ask('多少分钟后停止播放（1 到 1440）', '45', 'type="number" min="1" max="1440"') || NaN));
@@ -1421,7 +1429,7 @@ function weigh(more){
 function draw(){
   weigh((snap.layout.font_weight||400)-400);
   document.body.style.fontSize=Math.min(18,Math.max(15,snap.layout.font_size||16))+'px';
-  for(const does of [placeParts, ()=>drawJobs(snap.jobs), drawSide, drawPlaying, drawChoices, drawParts, fitBar, drawQueue, phoneVisit, phoneParts, phoneSearch, drawTone]) tryDraw(does);
+  for(const does of [placeParts, ()=>drawJobs(snap.jobs), drawFold, drawSide, drawPlaying, drawChoices, drawParts, fitBar, drawQueue, phoneVisit, phoneParts, phoneSearch, drawTone]) tryDraw(does);
   tryDraw(drawPage, text=>{
     const stage=document.getElementById('stage'), body=wrongPage(text);
     if(stage.lastPage!==body){ stage.className='stage'; stage.innerHTML=body; stage.lastPage=body; }
@@ -1526,9 +1534,7 @@ function drawPage(){
     const large = snap.layout.list_header==='cover';
     put(`
       <div class="page-h1 ${large?'cover-h':''}">
-        ${searchLists && snap.search_songlists.some(s=>snap.active_playlist_id===`songlist:${s.source}:${s.id}`)?`<button class="back-btn" onclick="setPage('search')">‹ 搜索结果</button>`:''}
-        ${snap.active_playlist_id.startsWith('account:')?`<button class="back-btn" onclick="setPage('accounts')">‹ 平台音乐</button>`:''}
-        ${snap.playlists.some(l=>l.id===snap.active_playlist_id)?`<button class="back-btn" onclick="setPage('shelf')">‹ 我的曲库</button>`:''}
+        ${backButton()||(snap.playlists.some(l=>l.id===snap.active_playlist_id)?`<button class="back-btn" onclick="setPage('shelf')">‹ 我的曲库</button>`:'')}
         ${large?listArt():''}<span class="list-name">${large?`<strong data-raw>${html(snap.active_playlist_title)}</strong>`:html(snap.active_playlist_title)}<small>${html(listNote(large))}</small>${listTrouble()}</span>
         <div class="list-tools" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           ${playAll(snap.tracks.length)}
@@ -1536,6 +1542,7 @@ function drawPage(){
           ${atLocal()&&pluginOn('library.local-folder')?`<button class="btn" onclick="addLocal()">添加…</button>`:''}
           ${snap.tracks.length&&!/^(native|local):/.test(snap.active_playlist_id)?`<button class="btn" onclick="sendCmd(listsCmd('keep'))">收藏为歌单</button>`:''}
           ${!large&&snap.tracks.length&&ownList()?`<button class="btn" onclick="pickSongs([])">选择</button>`:''}
+          ${playsHere()?`<button class="btn list-more list-now" title="定位到正在播放的歌曲" aria-label="定位到正在播放的歌曲" onclick="locate()">${NOW_ICON}</button>`:''}
           <button class="btn list-more" title="更多" aria-label="更多" onclick="libraryMenu()">${ICONS.more}</button>
         </div>
       </div>

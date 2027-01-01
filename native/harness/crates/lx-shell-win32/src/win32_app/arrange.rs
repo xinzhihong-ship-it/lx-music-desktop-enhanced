@@ -148,9 +148,10 @@ fn aim(st: &UiState, grip: &Grip, from: (i32, i32), (x, y): (i32, i32)) -> Optio
     let go = |part: &str, zone: &str, place: Option<usize>, x: f32, y: f32| Some(LayoutAction::Move { part: part.into(), zone: zone.into(), place, x, y });
     // Before the first of the others whose middle was not passed.
     let place = |others: &[RECT], down: bool| others.iter().filter(|r| if down { y >= own(r).1 } else { x >= own(r).0 }).count();
-    let inside = |id: &str, down: bool| {
+    let inside = |id: &str| {
         let others: Vec<_> = a.layout.zone(id).iter().filter(|p| *grip != Grip::Part((*p).clone())).filter_map(|p| a.spots.iter().find(|s| s.0 == Grip::Part(p.clone())).map(|s| s.1)).collect();
-        Some(place(&others, down))
+        // Those in the sidebar may be in several rows.
+        Some(if id == "side" { others.iter().filter(|r| y >= r.bottom || y >= r.top && x >= own(r).0).count() } else { place(&others, false) })
     };
     match grip {
         Grip::Wall => None,
@@ -188,14 +189,14 @@ fn aim(st: &UiState, grip: &Grip, from: (i32, i32), (x, y): (i32, i32)) -> Optio
             let side = s((a.layout.sidebar_width as i32).clamp(186, 310), st.dpi);
             let in_bar = pt_in(&st.transport, x, y);
             if !in_bar && if a.layout.sidebar_position == "right" { x >= w - side } else { x < side } {
-                return go(id, "side", inside("side", true), 0., 0.);
+                return go(id, "side", inside("side"), 0., 0.);
             }
             let rows: [&[&str]; 2] = [&["left", "center", "right"], &["quick-left", "quick-right"]];
             for (i, names) in rows.into_iter().enumerate() {
                 let near = names.iter().filter_map(|n| Some((zone(n)?, *n))).min_by_key(|(r, _)| apart(r, x, y));
                 let Some((r, name)) = near else { continue };
                 if if i == 0 { in_bar } else { y >= r.top - s(6, st.dpi) && y < r.bottom + s(6, st.dpi) } {
-                    return go(id, name, inside(name, false), 0., 0.);
+                    return go(id, name, inside(name), 0., 0.);
                 }
             }
             // A card is moved by its middle.

@@ -251,15 +251,6 @@ pub(super) unsafe fn shelf(mut p: kit::Pane, snap: &KernelSnapshot) {
     p.end_scroll();
 }
 
-/// The page a list was opened from.
-fn back(st: &UiState, snap: &KernelSnapshot) -> Option<(&'static str, &'static str)> {
-    let from_search = st.search_lists && snap.search_songlists.iter().any(|item| snap.active_playlist_id == format!("songlist:{}:{}", item.source, item.id));
-    match snap.active_playlist_id.starts_with("account:") {
-        true => Some(("‹ 平台音乐", "accounts")),
-        false if from_search => Some(("‹ 搜索结果", "search")),
-        false => snap.playlists.iter().any(|l| l.id == snap.active_playlist_id).then_some(("‹ 我的曲库", "shelf")),
-    }
-}
 /// How many songs there are and where they come from, and what went wrong with them. `long` also says how long they take.
 fn about(snap: &KernelSnapshot, long: bool) -> (String, String) {
     let (mut count, mut trouble) = (format!("{} 首", snap.tracks.len()), String::new());
@@ -298,8 +289,7 @@ unsafe fn round(p: &mut kit::Pane, r: RECT, name: &str, accent: bool, action: Hi
 /// The list below a large picture, which scrolls away with the songs.
 unsafe fn with_cover(p: kit::Pane, snap: &KernelSnapshot) {
     use kit::*;
-    let back = back(p.st, snap);
-    let top = if back.is_some() { p.px(38) } else { p.px(6) };
+    let top = p.px(38);
     let side = p.px(if p.width() < p.px(560) { 120 } else { 176 });
     let (count, trouble) = about(snap, true);
     let note = if trouble.is_empty() { count } else { format!("{count} · {trouble}") };
@@ -311,10 +301,7 @@ unsafe fn with_cover(p: kit::Pane, snap: &KernelSnapshot) {
             return;
         }
         let th = p.th;
-        if let Some((label, page)) = back {
-            let w = p.chip_width(label);
-            p.button(rc(p.area.left - p.px(10), y, w, p.px(28)), label, Tone::Quiet, Some(HitAction::SwitchPage(page.into())));
-        }
+        way::button(p, snap, p.area.left - p.px(10), y);
         let art = rc(p.area.left, y + top, side, side);
         if !p.g.is_null() {
             gp_soft_shadow(p.g, art, p.px(14) as f32, th.dark);
@@ -347,6 +334,11 @@ unsafe fn with_cover(p: kit::Pane, snap: &KernelSnapshot) {
         let size = p.px(15) as f32;
         round(p, r, "更多", false, HitAction::Later(PostAction::LibraryMenu), |g, x, y, c| draw_apple_icon(g, x, y, size, AppleIcon::More, c));
         x = r.right + p.px(10);
+        if way::plays_here(snap) {
+            let r = rc(x, line + p.px(4), p.px(40), p.px(40));
+            round(p, r, "定位到正在播放的歌曲", false, HitAction::Later(PostAction::Locate), |g, x, y, c| draw_apple_icon(g, x, y, size, AppleIcon::Aim, c));
+            x = r.right + p.px(10);
+        }
         if !snap.active_playlist_id.is_empty() && !snap.active_playlist_id.starts_with("native:") && !local(snap) && !snap.tracks.is_empty() {
             let w = p.chip_width("收藏为歌单");
             p.button(rc(x, line + p.px(10), w, p.px(28)), "收藏为歌单", Tone::Plain, Some(lists(ListsAction::Keep { name: String::new() })));
@@ -385,14 +377,18 @@ pub(super) unsafe fn render(mut p: kit::Pane, snap: &KernelSnapshot) {
     if snap.layout.list_header == "cover" {
         return with_cover(p, snap);
     }
-    let back = back(p.st, snap);
     let head = p.header("", "");
     let th = p.th;
     let top = head.top + p.px(3);
     let more = rc(head.right - p.px(32), top - p.px(1), p.px(32), p.px(30));
     p.icon(more, AppleIcon::More, false, HitAction::Later(PostAction::LibraryMenu));
+    let mut tools = more.left;
+    if way::plays_here(snap) {
+        tools -= p.px(32);
+        p.icon(rc(tools, more.top, p.px(32), p.px(30)), AppleIcon::Aim, false, HitAction::Later(PostAction::Locate));
+    }
     let w = (p.width() / 4).clamp(p.px(112), p.px(200));
-    let r = rc(more.left - p.px(8) - w, top - p.px(1), w, p.px(30));
+    let r = rc(tools - p.px(8) - w, top - p.px(1), w, p.px(30));
     find::field(&mut p, r, find::Where::List, &snap.playlist_filter);
     let mut end = r.left;
     if local(snap) && tray::enabled(snap, LOCAL_PLUGIN) {
@@ -410,9 +406,9 @@ pub(super) unsafe fn render(mut p: kit::Pane, snap: &KernelSnapshot) {
         end = p.play_all(end - p.px(8), top, "") + p.px(8);
     }
     let mut left = head.left;
-    if let Some((label, page)) = back {
-        let w = p.chip_width(label);
-        p.button(rc(left - p.px(8), top, w, p.px(28)), label, Tone::Quiet, Some(HitAction::SwitchPage(page.into())));
+    let at = left - p.px(8);
+    let w = way::button(&mut p, snap, at, top);
+    if w > 0 {
         left += w - p.px(4);
     }
     let (count, trouble) = about(snap, false);
@@ -459,6 +455,9 @@ pub(super) unsafe fn library_menu(h: HWND) {
     items.push(Do("导入本地音乐…".into(), later(PostAction::PickLocalAudio)));
     if on("library.webdav-remote") {
         items.push(Do("打开 WebDAV 曲库…".into(), later(PostAction::DavFolder)));
+    }
+    if way::findable(&snap) {
+        items.push(Do("定位到正在播放的歌曲".into(), later(PostAction::Locate)));
     }
     if let Some(now) = &snap.playback.current_track {
         items.push(Do("与正在播放的相似".into(), HitAction::RunOn(KernelCommand::LoadRelated { track_id: now.id.clone(), artist_only: false }, "library")));

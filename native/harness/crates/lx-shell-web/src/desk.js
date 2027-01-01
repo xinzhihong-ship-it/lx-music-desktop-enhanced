@@ -44,6 +44,16 @@ function placeParts() {
 // Stays inside the window at any size: the part is moved back by the same share of its own size.
 const floatAt = (p, x, y) => { p.style.cssText = `left:${x * 100}%;top:${y * 100}%;transform:translate(${-x * 100}%,${-y * 100}%)` }
 
+/** The sidebar, or only the small button that brings it back. While parts are moved it is there, on small screens it slides in. */
+function drawFold() {
+  const shell = document.getElementById('shellRoot'), b = document.getElementById('sideFold'), right = snap.layout.sidebar_position === 'right'
+  const off = !!snap.layout.sidebar_hidden && !desk.on && !compact(), name = off ? '展开侧边栏' : '收起侧边栏'
+  shell.classList.toggle('side-off', off)
+  shell.classList.toggle('side-right', off || right)
+  setClass(b, [off && 'off', right && 'right', off !== right && 'back'].filter(Boolean).join(' '))
+  b.hidden = desk.on || compact() || full.on
+  if (b.dataset.name !== name) { b.dataset.name = name; b.title = say(name); b.setAttribute('aria-label', say(name)); b.setAttribute('aria-expanded', !off) }
+}
 function arrange(on) {
   if (desk.on === on) return
   if (on) { desk.from = page; desk.before = []; desk.more = false; if (page !== 'home') setPage('home') }
@@ -188,7 +198,7 @@ function aim(d, x, y) {
     return
   }
   if (d.kind === 'home') { const box = zoneOf('home'); if (box && within(document.getElementById('stage').getBoundingClientRect(), x, y)) into(box, 'home', true, true); return }
-  if (within(side, x, y)) return into(zoneOf('side'), 'side', true)
+  if (within(side, x, y)) return into(zoneOf('side'), 'side', false)
   for (const [bar, names] of [['.topbar', ['left', 'center', 'right']], ['.audio-bar:not(.hidden)', ['quick-left', 'quick-right']]]) {
     const box = document.querySelector(bar)
     if (!box || !within(box.getBoundingClientRect(), x, y)) continue

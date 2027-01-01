@@ -186,6 +186,7 @@ impl<'a> Pane<'a> {
             AppleIcon::Heart | AppleIcon::HeartFull => "喜欢",
             AppleIcon::Downloads => "下载",
             AppleIcon::Remove => "移除",
+            AppleIcon::Aim => "定位到正在播放的歌曲",
             _ => "",
         };
         if !own::drawn(&r, name) {

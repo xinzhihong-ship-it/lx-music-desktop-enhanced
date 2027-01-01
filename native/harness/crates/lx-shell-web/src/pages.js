@@ -1345,8 +1345,13 @@ function keyOf(e) {
 }
 const redraw = () => { document.getElementById('stage').lastPage = null; render() }
 function recordKey(scope, action) { recording = { scope, action }; redraw() }
+/** The cursor goes into the search box, for which a folded sidebar comes back. */
+async function focusSearch() {
+  if (snap.layout.sidebar_hidden && !compact()) { await sendCmd(arrangeCmd('set', { layout: { sidebar_hidden: false } })); render() }
+  document.getElementById('globalSearch').select()
+}
 // Those for the window of the program do nothing here.
-const HERE = { 'toggle-play': () => togglePlayWebAware(), 'focus-search': () => document.getElementById('globalSearch').select(), 'new-list': () => quickCreatePlaylist(), 'add-files': () => addLocal() }
+const HERE = { 'toggle-play': () => togglePlayWebAware(), 'focus-search': () => focusSearch(), 'new-list': () => quickCreatePlaylist(), 'add-files': () => addLocal() }
 const ELSEWHERE = ['toggle-hide', 'toggle-min', 'min', 'close']
 document.addEventListener('keydown', async e => {
   if (!snap) return
@@ -1565,6 +1570,30 @@ function listItems(l) {
   return items
 }
 const listMenu = id => { const l = snap.playlists.find(p => p.id === id); if (!l) return; const items = listItems(l); menu(l.name, items.some(Boolean) ? items : [['还没有歌曲']], { kind: 'list', about: { list: l.id } }) }
+const NOW_ICON = line('<circle cx="12" cy="12" r="6.500"/><circle cx="12" cy="12" r="1.500" fill="currentColor"/><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3"/>')
+/** Whether the song that plays is one of the list on screen, even if a filter hides it. */
+const playsHere = () => {
+  const t = snap.playback.current_track
+  return !!t && (!!snap.playlist_filter && snap.playback.list.id === snap.active_playlist_id || snap.tracks.some(x => x.id === t.id))
+}
+/** Opens the list that plays, unless the song is in the one on screen, and brings the song into view. */
+async function locate() {
+  const t = snap.playback.current_track, from = snap.playback.list.id
+  if (!t) return
+  if (page !== 'library' || !playsHere()) { if (from !== snap.active_playlist_id) await openPlaylist(from); else setPage('library') }
+  if (snap.playlist_filter && !snap.tracks.some(x => x.id === t.id)) await sendCmd({ cmd: 'filter-current-playlist', keyword: '' })
+  const at = snap.tracks.findIndex(x => x.id === t.id)
+  if (page !== 'library' || at < 0) return
+  render()
+  const stage = document.getElementById('stage'), long = stage.querySelector('.rows-long'), rows = long ? long.children : stage.querySelectorAll('.track-row')
+  const one = rows[long ? 0 : at]
+  if (!one) return
+  const high = one.getBoundingClientRect().height, top = long ? long.getBoundingClientRect().top + at * (rows[rows.length - 1].getBoundingClientRect().bottom - one.getBoundingClientRect().top) / rows.length : one.getBoundingClientRect().top
+  stage.scrollTop += top - stage.getBoundingClientRect().top - (stage.clientHeight - high) / 2
+  fillRows()
+  const row = long ? long.children[at - long.from] : one
+  if (row) { row.classList.add('found'); setTimeout(() => row.classList.remove('found'), 1600) }
+}
 function libraryMenu() {
   const items = [], l = snap.playlists.find(p => p.id === snap.active_playlist_id)
   if (snap.tracks.length) {
@@ -1576,6 +1605,7 @@ function libraryMenu() {
   if (l) items.push(...listItems(l), null)
   items.push(['导入歌单文件…', loadList])
   if (snap.playlists.some(p => p.platform)) items.push(['更新全部平台歌单', () => sendCmd(listsCmd('update'))])
+  if (snap.playback.current_track && snap.playback.list.id && !snap.playback.list.id.startsWith('downloads:')) items.push(['定位到正在播放的歌曲', locate])
   if (snap.playback.current_track) items.push(['与正在播放的相似', () => related(snap.playback.current_track.id, false)])
   menu(snap.active_playlist_title || '歌单', items, { kind: 'list', about: { list: snap.active_playlist_id } })
 }
@@ -1665,6 +1695,7 @@ function lookSettings(s) {
     row('封面颜色', choose(l.cover_tint, [[0, '关'], [30, '淡'], [60, '标准'], [90, '浓'], ...([0, 30, 60, 90].includes(l.cover_tint) ? [] : [[l.cover_tint, l.cover_tint + '%']])], ...set('cover_tint')).replace('data-send', 'data-number data-send'), '主页和歌单的顶部带上封面的颜色。车机上不显示，避免滑动变慢'),
     row('歌单顶部', choose(l.list_header, [['cover', '大封面'], ['plain', '一行标题']], ...set('list_header'))),
     row('图标颜色', choose(ready ? l.icons : 'own', [['', '跟随主题'], ['quiet', '灰色'], [ready ? s.theme.accent : 'own', '自定义']], ...set('icons')) + (ready ? '' : `<input type="color" value="${html(l.icons)}" ${send(...set('icons'))}>`)),
+    !compact() && row('收起侧边栏', toggle(l.sidebar_hidden, ...set('sidebar_hidden')), '点页面边上的小箭头也可以收起和展开'),
     row('侧边栏显示歌单封面', toggle(l.list_covers, ...set('list_covers'))),
     row('歌曲行显示', parts.map(([id, name]) => button(name, flip(id), { cls: l.row_parts.includes(id) ? 'btn-accent' : '' })).join('')),
     optionFlag(s)('显示歌曲的平台', 'show_platform', '在歌曲列表里标出来自哪个平台'),

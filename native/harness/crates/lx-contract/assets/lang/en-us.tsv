@@ -233,9 +233,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 · 待确认	· not certain
 · 无法凭文件确认	· can't be told from the file
 · 正在更新…	· updating…
-‹ 平台音乐	‹ Accounts
 ‹ 我的曲库	‹ My library
-‹ 搜索结果	‹ Results
 ● MCP 就绪	● MCP ready
 ✓ 保持展开	✓ Keep open
 ⠿ 拖动侧边栏	⠿ Drag the sidebar
@@ -1726,8 +1724,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 柔和	Soft
 查找字体	Find a font
 查找插件	Find plugins
-查找插件…	Find plugins…
-查找插件，留空显示全部	Find plugins, empty for all
 查找重复歌曲	Find doubles
 查看	Open
 查看全部 ›	See all ›
@@ -3786,3 +3782,11 @@ Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲
 透出「外观」里选的背景图片	Lets the background picture chosen in Appearance show through
 先在「外观」里选一张背景图片，这里才能透出来	Choose a background picture in Appearance first, then it can show through here
 动图和视频不模糊	Moving pictures and videos are not blurred
+定位到正在播放的歌曲	Go to the song that is playing
+收起侧边栏	Hide the sidebar
+展开侧边栏	Show the sidebar
+点页面边上的小箭头也可以收起和展开	The small arrow at the edge of the page does the same
+返回	Back
+上一页	Back
+搜索结果	Results
+提供这个歌单的插件已停用，请在插件中心启用	The plugin this playlist comes from is off. Turn it on in the plugin centre
