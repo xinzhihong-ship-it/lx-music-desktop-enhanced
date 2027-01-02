@@ -3924,3 +3924,10 @@ Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲
 已更换背景	Background changed
 歌词页屏幕常亮	Keep the screen on for lyrics
 打开歌词页并且正在播放时，屏幕不自动关闭。会多用一些电	While the lyrics page is open and music plays, the screen stays on. Uses a little more power
+更多 ▾	More ▾
+变调 {}	Key {}
+消音插件…	Vocal remover…
+录什么…	What to record…
+显示歌曲总时长	Show the length of the song
+显示剩余时间	Show the time left
+歌词页进度条右边显示歌曲一共多长，关闭时显示还剩多久。点那个时间也能切换	At the right of the bar on the lyrics page: how long the song is. When off, how much is left. Clicking that time switches too

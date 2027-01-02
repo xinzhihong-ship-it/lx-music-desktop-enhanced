@@ -171,6 +171,9 @@
 - 定位按钮浮在列表上：网页是歌曲行后面的 `.list-now`（`sticky`），直接放在 `#stage` 里，横屏手机上歌单头部占满一屏时也看得见；筛选时 `keepFinding` 会换掉头部以下的全部内容；Windows 是 `way::float`。
 - 托盘菜单用 `popup::show_outside`，只看鼠标在哪里；窗口里的菜单用 `popup::show`，会贴着刚按的按钮。
 - 歌词页常亮是 `options.lyric_awake`：网页 `keepBright`，应用里发 `/api/window?do=bright-on` 和 `bright-off`，浏览器用 `wakeLock`；Windows 是 `system::bright`。安卓和 iOS 各有一个 `bright()`，把行车、全屏视频和歌词页几种情况合在一起，不要在别处直接改常亮。
+- 进度条右边的时间是 `options.lyric_length`：关是剩余时间，开是总时长。网页 `nowFrame` 和 Windows 的 `deck.rs` 各画一份，点时间也能切换。
+- K 歌的按钮在手机和车机上（`compact()`）只占一行，其余的在「更多」里（`singMore`）。加按钮时先问唱歌时要不要按，不用的放进「更多」。手机横屏时按钮在右边一栏，样式在 `@media (max-height: 500px)` 里。
+- 网页的字号一律写成 `calc(13px * var(--fs, 1))`，`--fs` 是「字号」除以 16。直接写 `13px` 的话，用户改字号时它不会变。检查：`verify_lyric_page.mjs`。
 - 手机选背景图片走 `/api/upload-picture`（内容直接放在请求里，最多 40 MB）。安卓键盘弹出时网页会变矮，所以背景画在 `body::before` 上，高度是 `--ground`（这个宽度下见过的最大高度）。
 - 主题的 `picture` 按扩展名判断会不会动（`lx-contract` 的 `moving`）。`/api/theme-picture` 支持分段读取，`still=1` 给第一帧。
 - 网页放在单独的一层 `#motion`，`restMotion` 决定停不停。

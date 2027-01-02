@@ -21,7 +21,7 @@ pub(super) struct Deck {
 fn clock(sec: u32) -> String {
     format!("{}:{:02}", sec / 60, sec % 60)
 }
-unsafe fn line(dc: HDC, st: &UiState, r: RECT, pb: &lx_contract::PlaybackSnapshot, ink: [u8; 3], soft: &str) {
+unsafe fn line(dc: HDC, st: &UiState, r: RECT, pb: &lx_contract::PlaybackSnapshot, ink: [u8; 3], soft: &str, length: bool) {
     let mut g: *mut GpGraphics = null_mut();
     if GdipCreateFromHDC(dc, &mut g) != 0 || g.is_null() {
         return;
@@ -45,7 +45,7 @@ unsafe fn line(dc: HDC, st: &UiState, r: RECT, pb: &lx_contract::PlaybackSnapsho
     let words = RECT { top: bar.bottom + px(5), bottom: bar.bottom + px(21), ..bar };
     draw_plain(dc, st.fonts[CAPTION], words, &clock(at), colorref(soft), LEFT);
     if pb.duration_sec > 0 {
-        draw_plain(dc, st.fonts[CAPTION], words, &format!("-{}", clock(end - at.min(end))), colorref(soft), RIGHT);
+        draw_plain(dc, st.fonts[CAPTION], words, &if length { clock(end) } else { format!("-{}", clock(end - at.min(end))) }, colorref(soft), RIGHT);
     }
 }
 fn track(r: RECT, dpi: i32) -> RECT {
@@ -67,10 +67,13 @@ pub(super) unsafe fn place(p: &mut Pane, snap: &KernelSnapshot, r: RECT, ink: [u
         GdiFlush();
         BitBlt(d.ground.get(p.dc, w, h), 0, 0, w, h, p.dc, strip.left, strip.top, SRCCOPY);
     }
-    line(p.dc, p.st, strip, pb, ink, &soft);
+    line(p.dc, p.st, strip, pb, ink, &soft, snap.options.lyric_length);
     if pb.current_track.is_some() && pb.duration_sec > 0 {
         let bar = track(strip, p.st.dpi);
-        p.hit(RECT { top: strip.top, bottom: bar.bottom + p.px(8), ..bar }, HitAction::Slide(bar, Slide::Seek(pb.duration_sec)));
+        p.hit(RECT { top: strip.top, bottom: bar.bottom + p.px(4), ..bar }, HitAction::Slide(bar, Slide::Seek(pb.duration_sec)));
+        let time = RECT { left: bar.right - p.px(52), top: bar.bottom + p.px(4), right: bar.right, bottom: strip.bottom };
+        p.hint(time, if snap.options.lyric_length { "显示剩余时间" } else { "显示歌曲总时长" });
+        p.hit(time, HitAction::Run(tray::options(serde_json::json!({ "lyric_length": !snap.options.lyric_length }))));
     }
 
     // Like, the three keys, and what comes next.
@@ -130,7 +133,7 @@ pub(super) unsafe fn step(hwnd: HWND, st: &mut UiState, snap: &KernelSnapshot) {
     let mut deck = std::mem::take(&mut st.deck);
     let strip = deck.strip.get(dc, w, h);
     BitBlt(strip, 0, 0, w, h, deck.ground.get(dc, w, h), 0, 0, SRCCOPY);
-    line(strip, st, rc(0, 0, w, h), &snap.playback, deck.ink, &deck.soft);
+    line(strip, st, rc(0, 0, w, h), &snap.playback, deck.ink, &deck.soft, snap.options.lyric_length);
     GdiFlush();
     BitBlt(dc, r.left, r.top, w, h, strip, 0, 0, SRCCOPY);
     st.deck = deck;

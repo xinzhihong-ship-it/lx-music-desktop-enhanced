@@ -50,6 +50,8 @@ pub struct OptionsDto {
     pub lyric_words: bool,
     /// The screen stays on while the lyrics page is open and something plays.
     pub lyric_awake: bool,
+    /// At the end of the bar on the lyrics page: how long the song is, instead of what is left of it.
+    pub lyric_length: bool,
     /// Singing along: the words below the notes and the room of the notes, per cent of the usual.
     pub sing_words: u16,
     pub sing_band: u16,
@@ -156,6 +158,7 @@ impl Default for OptionsDto {
             lyric_align: "left".into(),
             lyric_words: true,
             lyric_awake: false,
+            lyric_length: false,
             sing_words: 100,
             sing_band: 100,
             double_click: false,

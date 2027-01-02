@@ -658,6 +658,7 @@ fn lyrics(snap: &KernelSnapshot) -> Vec<Group> {
         flag("火花", "lyric_sparks", snap.options.lyric_sparks).note("每个字唱出时向四周散开，滚动时不显示"),
         line("频谱", Control::Switch(plugin(snap, bars::ID), HitAction::TogglePlugin(bars::ID.into()))).note("在歌词页随音乐起伏"),
         flag("歌词页屏幕常亮", "lyric_awake", snap.options.lyric_awake).note("打开歌词页并且正在播放时，屏幕不自动关闭。会多用一些电"),
+        flag("显示歌曲总时长", "lyric_length", snap.options.lyric_length).note("歌词页进度条右边显示歌曲一共多长，关闭时显示还剩多久。点那个时间也能切换"),
         flag("启动时全屏显示歌词", "start_full", snap.options.start_full),
     ];
     page.splice(1..1, colours);
