@@ -194,7 +194,7 @@ pub(super) unsafe fn draw(hwnd: HWND, g: *mut GpGraphics, color: &str, dpi: i32)
         let over = OVER.get() == code;
         if over {
             let r = rc(cx - s(18, dpi), cy - s(15, dpi), s(36, dpi), s(30, dpi));
-            gp_round_rect(g, r, s(10, dpi) as f32, Some(if code == HTCLOSE { argb_rgb(232, 48, 58, 255) } else { argb(color, 28) }), None);
+            gp_round_rect(g, r, s(12, dpi) as f32, Some(if code == HTCLOSE { argb_rgb(232, 48, 58, 255) } else { argb(color, 28) }), None);
         }
         let ink = if over && code == HTCLOSE { argb_rgb(255, 255, 255, 255) } else { argb(color, if over { 255 } else { 190 }) };
         cross(g, code, cx as f32, cy as f32, dpi, ink, IsZoomed(hwnd) != 0);

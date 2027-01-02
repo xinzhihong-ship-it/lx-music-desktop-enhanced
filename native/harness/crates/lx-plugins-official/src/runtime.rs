@@ -1,6 +1,8 @@
 //! Real Official Runtime backing every default preset plugin using `lx-runtime`.
 
 mod accounts;
+mod cards;
+mod relocate;
 mod effects;
 mod hotkeys;
 mod links;
@@ -28,6 +30,7 @@ mod desktop;
 mod download;
 mod lists;
 mod next;
+mod screens;
 mod search;
 mod shelf;
 mod sound;
@@ -92,6 +95,7 @@ enum BgResult {
     /// A platform playlist accepted (or refused) a change.
     PlatformChanged { list: String, removed: Vec<String>, result: Result<String, String> },
     BackupDone(Result<String,String>),
+    Relocated(relocate::Found),
     /// The song that a link names.
     Linked { name: String, song: Option<Box<Song>>, later: bool },
     Error(String),
@@ -132,26 +136,7 @@ enum Start {
     All,
 }
 
-#[derive(Default)]
-struct CatalogRequest(Option<Receiver<BgResult>>);
-
-impl CatalogRequest {
-    fn begin(&mut self) -> Sender<BgResult> {
-        let (tx, rx) = mpsc::channel();
-        self.0 = Some(rx);
-        tx
-    }
-
-    fn poll(&mut self) -> Option<BgResult> {
-        let result = match self.0.as_ref()?.try_recv() {
-            Ok(value) => value,
-            Err(mpsc::TryRecvError::Empty) => return None,
-            Err(mpsc::TryRecvError::Disconnected) => BgResult::Error("目录加载中断".into()),
-        };
-        self.0 = None;
-        Some(result)
-    }
-}
+use screens::CatalogRequest;
 
 /// Everything the shown track list depends on.
 #[derive(PartialEq)]
@@ -161,6 +146,7 @@ struct TracksKey {
     hidden: Option<(u64, u64)>,
     filter: String,
     scripts: bool,
+    missing: u64,
     source: String,
     quality: String,
     plugin: String,
@@ -180,9 +166,37 @@ fn lyric_lines(m: media::Media) -> Vec<LyricLineDto> {
         .collect()
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum PlayOrigin { Selection, ManualStep, Continuous }
+
+/// An album, a chart, what was found: enough to show it again without asking the platform.
+struct Been {
+    id: String,
+    title: String,
+    plugin: String,
+    view: View,
+}
+/// So many of them are kept, and no more songs in them than this, save for the last list.
+const BEEN: (usize, usize) = (8, 3000);
+/// How many lists of these sizes, the last one first, are kept.
+fn kept(sizes: impl Iterator<Item = usize>) -> usize {
+    let (mut lists, mut songs) = (0, 0);
+    sizes.take_while(|n| {
+        (lists, songs) = (lists + 1, songs + n);
+        lists == 1 || lists <= BEEN.0 && songs <= BEEN.1
+    }).count()
+}
+#[test]
+fn few_lists_are_kept_to_go_back_to() {
+    assert_eq!(kept([30; 20].into_iter()), 8);
+    assert_eq!(kept([2000, 900, 200, 1].into_iter()), 2);
+    assert_eq!((kept([9000, 1].into_iter()), kept([].into_iter())), (1, 0), "the last one always");
+}
+
 pub struct OfficialRuntime {
     shown_tracks: Memo<TracksKey, Shared<Track>>,
     shown_lists: Memo<PlaylistsKey, Shared<PlaylistSummary>>,
+    shown_local: Memo<(u64, bool), usize>,
     shown_recent: Memo<(u64, bool, bool, String), Shared<Track>>,
     shown_home: Memo<(PlaylistsKey, TracksKey), lx_contract::HomeDto>,
     shown_charts: Memo<([bool; 6], u64), Shared<ChartItem>>,
@@ -218,9 +232,7 @@ pub struct OfficialRuntime {
     merging: Merging,
     /// Scripts from the original player on their way to the plugin host.
     moved_scripts: Vec<lx_contract::FetchedSource>,
-    player_tx: Sender<PlayerCmd>,
-    /// Songs asked for so far. What the player says about earlier ones is out of date.
-    turns: u64,
+    player_tx: player::Controller,
     player_rx: Receiver<Result<PlayerStatus, (u64, String)>>,
     dav_open:bool,
     backup_pending:bool,
@@ -233,6 +245,8 @@ pub struct OfficialRuntime {
     playlist_filter: String,
     current_songs: Watched<Vec<Song>>,
     current_view: Option<View>,
+    /// Lists that were on screen and that the library cannot give again, the last one at the end.
+    been: Vec<Been>,
     playback_view: Option<View>,
     /// Id of the list in `playback_view`.
     playback_list: String,
@@ -259,6 +273,7 @@ pub struct OfficialRuntime {
 
     plaza: plaza::Plaza,
     search: search::Search,
+    screens: screens::Screens,
 
     last_search_query: String,
     search_history:Vec<String>,
@@ -295,6 +310,10 @@ pub struct OfficialRuntime {
     failed: bool,
     /// The song that is shown could not be played, and nothing was done since.
     stuck: bool,
+    origin: PlayOrigin,
+    cards: cards::Cards,
+    relocating: bool,
+    relocation: Option<Receiver<Result<String, String>>>,
     startup_auto_play: bool,
     error_skip_streak: usize,
     sleep_deadline: Option<Instant>,
@@ -423,7 +442,7 @@ impl OfficialRuntime {
         lx_runtime::lx_source::set_preferred_quality(&init_quality);
         apply_lx_source_pref(&init_lx_source);
 
-        let (player_tx, player_rx) = player::spawn(lx_runtime::pulse::wake);
+        let (player_tx, player_rx) = player::spawn_with_priority(lx_runtime::pulse::wake, Some(shelf::playing));
         let _ = player_tx.send(PlayerCmd::Mode(init_mode));
         let (volume, muted) = loudness.unwrap_or((70, false));
         let _ = player_tx.send(PlayerCmd::Volume(if muted { 0 } else { volume }));
@@ -441,15 +460,17 @@ impl OfficialRuntime {
             let _ = player_tx.send(PlayerCmd::Device(active_device.clone()));
         }
 
+        let loads = screens::Loads::default();
         let mut rt = Self {
             shown_tracks: Default::default(),
             shown_lists: Default::default(),
+            shown_local: Default::default(),
             shown_recent: Default::default(),
             shown_home: Default::default(),
             shown_charts: Default::default(),
             shown_downloads: Default::default(),
             shown_conversions: Default::default(),
-            catalog_request: CatalogRequest::default(),
+            catalog_request: CatalogRequest::new(&loads),
             play_after: None,
             effects: effects::Effects::default(),
             recognition: recognize::Recognition::default(),
@@ -475,7 +496,6 @@ impl OfficialRuntime {
             moved_scripts: vec![],
             player_tx,
             player_rx,
-            turns: 0,
             dav_open:false,
             backup_pending:false,
             bg_tx,
@@ -486,6 +506,7 @@ impl OfficialRuntime {
             playlist_filter: String::new(),
             current_songs: Default::default(),
             current_view: None,
+            been: Vec::new(),
             playback_view: None,
             playback_list: String::new(),
             playback_title: String::new(),
@@ -501,8 +522,9 @@ impl OfficialRuntime {
             engine_config: None,
             favorites_keys: Default::default(),
             kept: Default::default(),
-            plaza: plaza::Plaza::restore(init_plaza.as_deref()),
-            search: search::Search::restore(init_order.as_deref()),
+            plaza: plaza::Plaza::restore(init_plaza.as_deref(), &loads),
+            screens: Default::default(),
+            search: search::Search::restore(init_order.as_deref(), &loads),
             last_search_query: String::new(),
             search_history,disliked:Watched::new(disliked),rules:Watched::new(rules),artwork:None,browser:None,media_flags:None,
             last_search_source: init_search_source,
@@ -527,6 +549,10 @@ impl OfficialRuntime {
             auto_skip_on_error: init_auto_skip,
             failed: false,
             stuck: false,
+            origin: PlayOrigin::Selection,
+            cards: Default::default(),
+            relocating: false,
+            relocation: None,
             startup_auto_play: init_startup_play,
             error_skip_streak: 0,
             sleep_deadline: None,
@@ -589,6 +615,7 @@ impl OfficialRuntime {
         };
         let shown = match name() {
             Some((id, name)) => self.load_native_list(&id, &name).is_ok(),
+            None if last.list == LOCAL => self.show_local().is_ok(),
             None => self.try_load_initial_real_list(),
         };
         if !shown {
@@ -635,7 +662,7 @@ impl OfficialRuntime {
     /// The song after this one, without playing it.
     fn upcoming(&mut self, gate: &dyn PluginGate) -> Option<Song> {
         if gate.is_plugin_enabled("library.native-sqlite") {
-            if let Some(song) = self.queued_song(gate, false) {
+            if let Some(song) = self.queued_song(gate) {
                 return Some(song);
             }
         }
@@ -682,8 +709,8 @@ impl OfficialRuntime {
         0
     }
 
-    /// The first song of `QUEUE` that may play. `take` removes it there.
-    fn queued_song(&self, gate: &dyn PluginGate, take: bool) -> Option<Song> {
+    /// Peek at the first eligible song without consuming it.
+    fn queued_song(&self, gate: &dyn PluginGate) -> Option<Song> {
         if self.queue_count() == 0 {
             return None;
         }
@@ -691,17 +718,10 @@ impl OfficialRuntime {
         let db = Store::open(p).ok()?;
         let keys = db.keys(QUEUE, "").ok()?;
         let songs = db.fetch(QUEUE, keys.iter()).ok()?;
-        let song = songs.into_iter().find(|s| !self.hides(s, gate))?;
-        if take {
-            let _ = db.remove(QUEUE, &song);
-        }
-        Some(song)
+        songs.into_iter().find(|s| !self.hides(s, gate))
     }
 
-    fn step(&mut self,next:bool,manual:bool,gate:&dyn PluginGate)->Result<Option<String>,String>{
-        if next && gate.is_plugin_enabled("library.native-sqlite"){
-            if let Some(song)=self.queued_song(gate, true){return self.play_direct_song(song,gate);}
-        }
+    fn step_in_list(&mut self, next: bool, manual: bool, gate: &dyn PluginGate) -> Result<Option<String>, String> {
         let Some(view)=self.playback_view.clone().or_else(||self.current_view.clone()) else{return Ok(None);};
         let len=view.len();
         if len==0{return Ok(None);}
@@ -709,7 +729,7 @@ impl OfficialRuntime {
         // Back from a queued song means the song of the list it interrupted.
         let mode = self.mode_now();
         let back = self.shuffle.back().filter(|i| *i < len && (mode == 2 || mode >= MODES.len()));
-        let mut index=if self.interlude && !next {cur} else if let (false, Some(back)) = (next, back) {back} else if next || mode==2 {
+        let mut index=if self.current_idx.is_none() && next && !self.interlude {0} else if self.interlude && !next {cur} else if let (false, Some(back)) = (next, back) {back} else if next || mode==2 {
             let usual=self.compute_next_index(cur,len,manual);
             let Some(i)=self.next_by_plugin(&view,cur,manual,usual).unwrap_or(usual) else{return Ok(None);};
             i
@@ -760,13 +780,58 @@ impl OfficialRuntime {
         *self.rules = Rules::load(&db);
         self.show_again();
     }
+    /// Another list comes on screen. The one that is there can be opened again by its id.
+    fn leave(&mut self) {
+        let id = self.active_playlist_id.clone();
+        if id.is_empty() || id == LOCAL || self.own_list().is_some() {
+            return;
+        }
+        self.been.retain(|b| b.id != id);
+        let Ok(view) = Library::Songs(Arc::new(self.current_songs.clone())).search("") else { return };
+        self.been.push(Been { id, title: self.active_playlist_title.clone(), plugin: self.active_source_plugin.clone(), view });
+        let keep = kept(self.been.iter().rev().map(|b| b.view.len()));
+        self.been.drain(..self.been.len() - keep);
+    }
+    /// Shows a list again that was left, or the one that plays.
+    fn back_to(&mut self, id: &str, gate: &dyn PluginGate) -> Result<(), String> {
+        if id == self.active_playlist_id {
+            return Ok(());
+        }
+        let (title, plugin, view) = match (self.been.iter().find(|b| b.id == id), &self.playback_view) {
+            (Some(b), _) => (b.title.clone(), b.plugin.clone(), b.view.clone()),
+            (None, Some(view)) if id == self.playback_list => (self.playback_title.clone(), String::new(), view.clone()),
+            _ => return Err("歌单不存在".into()),
+        };
+        if !plugin.is_empty() && !gate.is_plugin_enabled(&plugin) {
+            return Err("提供这个歌单的插件已停用，请在插件中心启用".into());
+        }
+        let songs = view.all_songs().map_err(|e| e.to_string())?;
+        self.leave();
+        self.playlist_filter.clear();
+        self.catalog_request.cancel();
+        self.play_after = None;
+        self.active_playlist_id = id.into();
+        self.search.resume(id);
+        (self.active_playlist_title, self.active_source_plugin, self.current_view) = (title, plugin, Some(view));
+        self.status_message = None;
+        *self.current_songs = songs;
+        Ok(())
+    }
     /// Id in the library of the list on screen, or of the list whose doubles are shown.
     fn own_list(&self) -> Option<&str> {
         self.active_playlist_id.strip_prefix("native:").or_else(|| self.active_playlist_id.strip_prefix(DOUBLES))
     }
+    fn visible_revision(&self) -> u64 {
+        let special = match self.own_list() {
+            Some(HISTORY) => store::history_revision(),
+            Some(QUEUE) => store::queue_revision(),
+            _ => 0,
+        };
+        store::revision() + special
+    }
     /// Reads the list on screen again after it changed.
     fn show_again(&mut self) {
-        self.shown_at = store::revision() + store::queue_revision();
+        self.shown_at = self.visible_revision();
         if self.active_playlist_id == LOCAL {
             let (filter, message) = (std::mem::take(&mut self.playlist_filter), self.status_message.clone());
             let _ = self.show_local();
@@ -789,25 +854,26 @@ impl OfficialRuntime {
         self.playlist_filter = filter;
         self.status_message = message;
     }
-    /// Every song of this computer that is in a list.
+    /// The songs of this computer.
     fn show_local(&mut self) -> Result<(), String> {
         let path = self.store_path.as_ref().ok_or("原生曲库不可用")?;
         let songs = Store::open(path).and_then(|db| db.of_this_computer()).map_err(|e| e.to_string())?;
+        self.leave();
         self.playlist_filter.clear();
-        self.catalog_request.0 = None;
-        self.play_after = None;
         self.active_playlist_id = LOCAL.into();
         self.active_playlist_title = "本地音乐".into();
         self.active_source_plugin = "library.local-folder".into();
         self.current_view = Library::Songs(Arc::new(songs.clone())).search("").ok();
         self.status_message = None;
+        lx_runtime::missing::look(&songs);
         *self.current_songs = songs;
         Ok(())
     }
     fn show_doubles(&mut self, id: &str, name: &str, songs: Vec<Song>) -> usize {
         let songs: Vec<Song> = lx_runtime::lists::doubles(&songs).into_iter().map(|i| songs[i].clone()).collect();
         let count = songs.len();
-        self.catalog_request.0 = None;
+        self.leave();
+        self.catalog_request.cancel();
         self.active_playlist_id = format!("{DOUBLES}{id}");
         self.active_playlist_title = format!("「{name}」中重复的歌曲");
         self.active_source_plugin = lists::LIBRARY.into();
@@ -839,8 +905,11 @@ impl OfficialRuntime {
         use lx_runtime::lists::{By, Order};
         let error = |e: Box<dyn std::error::Error>| e.to_string();
         let raw = |id: &str| id.strip_prefix("native:").unwrap_or(id).to_owned();
-        if let Remove { track_ids } = action {
-            if let Some(place) = self.accounts.editable(&self.active_playlist_id).filter(|_| !track_ids.is_empty()) {
+        if let Remove { track_ids, list_id, confirmation } = action {
+            if !confirmation.is_empty() && !self.is_local(list_id) {
+                return Err(lx_runtime::lists::REMOVAL_CHANGED.into());
+            }
+            if let Some(place) = self.accounts.editable(&self.active_playlist_id).filter(|_| !track_ids.is_empty() && list_id.is_empty()) {
                 let songs = self.shown_songs(track_ids)?;
                 return Ok(Some(self.change_platform(place, songs, false)));
             }
@@ -887,38 +956,61 @@ impl OfficialRuntime {
                 if *on {
                     db.add(&id, &songs).map_err(error)?;
                 } else {
-                    stopped = db.take_out(&id, Some(std::slice::from_ref(track_id))).map_err(error)?.1;
+                    let taken = db.take(&id, Some(std::slice::from_ref(track_id))).map_err(error)?;
+                    stopped = taken.stopped();
+                    self.cards.taken(&self.screens.now, &told(format!("已从「{name}」移除"), stopped), taken);
                 }
                 if id == LOVE {
                     self.refresh_favorites_cache();
                 }
                 if *on { format!("已收藏到「{name}」") } else { told(format!("已从「{name}」移除"), stopped) }
             }
-            Remove { track_ids } => {
-                let id = self.own_list().ok_or("当前不是本地歌单，无法移除曲目")?.to_owned();
+            Remove { track_ids, list_id, confirmation } => {
                 if track_ids.is_empty() {
                     return Err("请指定要移除的歌曲".into());
                 }
                 let songs = self.shown_songs(track_ids)?;
-                let stopped = db.take_out(&id, Some(track_ids)).map_err(error)?.1;
-                told(format!("已从歌单移除{}", what(&songs)), stopped)
+                let removed = |from: &str| match songs.as_slice() {
+                    [song] => format!("已从{from}移除「{}」", song.name),
+                    _ => format!("已从{from}移除 {} 首", songs.len()),
+                };
+                let (text, taken) = if self.is_local(list_id) {
+                    let plan = self.cards.approved(&self.screens.now, confirmation)?;
+                    (removed("本地音乐"), db.take_local(track_ids, &plan).map_err(error)?)
+                } else {
+                    let id = if list_id.is_empty() { self.own_list().ok_or("这里的歌曲不能移除")?.to_owned() } else { raw(list_id) };
+                    named(&id)?;
+                    (removed("歌单"), db.take(&id, Some(track_ids)).map_err(error)?)
+                };
+                let text = told(text, taken.stopped());
+                self.cards.taken(&self.screens.now, &text, taken);
+                text
             }
+            AskRemove { track_ids, list_id } => return self.before_removing(track_ids, list_id, &db),
+            Undo { operation_id } => self.undo(&db, operation_id, gate)?,
+            Dismiss => {
+                self.cards.plays();
+                return Ok(None);
+            }
+            Relocate { track_id, path } => return self.relocate(track_id, Path::new(path.trim())),
             // The two songs that come along are no list of the library.
-            Play { list_id, .. } if !list_id.starts_with("native:") => {
+            Play { list_id, .. } if !list_id.starts_with("native:") && list_id != LOCAL => {
                 self.handle(&KernelCommand::OpenPlaylist { playlist_id: list_id.clone() }, gate)?;
                 return self.handle(&KernelCommand::PlayAll { shuffle: false, list_id: String::new() }, gate);
             }
             Play { list_id, track_id } => {
-                let view = Library::Saved(self.store_path.clone().unwrap_or_default(), raw(list_id)).search("").map_err(error)?;
+                let local = list_id == LOCAL;
+                let songs = if local { Library::Songs(Arc::new(db.of_this_computer().map_err(error)?)) } else { Library::Saved(self.store_path.clone().unwrap_or_default(), raw(list_id)) };
+                let view = songs.search("").map_err(error)?;
                 if view.len() == 0 {
-                    return Err(format!("「{}」里没有歌曲", named(&raw(list_id))?));
+                    return Err(if local { "还没有本地音乐".into() } else { format!("「{}」里没有歌曲", named(&raw(list_id))?) });
                 }
                 let at = (0..view.len()).find(|i| track_id.is_empty() || view.key(*i).as_ref() == Some(track_id)).ok_or("歌单里没有这首歌")?;
-                self.error_skip_streak = 0;
+                self.chose(if track_id.is_empty() { PlayOrigin::Continuous } else { PlayOrigin::Selection });
                 if self.options.fresh_shuffle {
                     self.shuffle = Default::default();
                 }
-                return self.play_index(view, at, format!("native:{}", raw(list_id)), gate);
+                return self.play_index(view, at, if local { LOCAL.into() } else { format!("native:{}", raw(list_id)) }, gate);
             }
             Queue { track_ids } => {
                 let songs = self.shown_songs(track_ids)?;
@@ -984,13 +1076,15 @@ impl OfficialRuntime {
                     return Err("只能清空本地歌单".into());
                 }
                 let name = named(&id)?;
-                let stopped = db.take_out(&id, None).map_err(error)?.1;
+                let taken = db.take(&id, None).map_err(error)?;
+                let text = told(format!("已清空「{name}」"), taken.stopped());
+                self.cards.taken(&self.screens.now, &text, taken);
                 // These two are not followed while they play, see `follow_list`.
                 if self.playback_list == format!("native:{id}") && [HISTORY, QUEUE].contains(&id.as_str()) {
                     self.playback_view = Library::Saved(self.store_path.clone().unwrap_or_default(), id.clone()).search("").ok();
                     self.folia.hub.list_changed();
                 }
-                told(format!("已清空「{name}」"), stopped)
+                text
             }
             Doubles { list_id } => {
                 let id = raw(list_id);
@@ -1000,6 +1094,7 @@ impl OfficialRuntime {
                     format!("「{name}」里没有重复的歌曲")
                 } else {
                     self.playlist_filter.clear();
+                    self.leave_catalog();
                     let count = self.show_doubles(&id, &name, songs);
                     format!("「{name}」里有 {count} 首歌曲可能重复")
                 }
@@ -1115,17 +1210,35 @@ impl OfficialRuntime {
         if std::mem::replace(&mut self.lists_seen, revision) == revision {
             return;
         }
-        let Some(id) = self.playback_list.strip_prefix("native:").filter(|id| ![HISTORY, QUEUE].contains(id)) else { return };
         let Some(path) = &self.store_path else { return };
-        let (Some(old), Ok(new)) = (&self.playback_view, Library::Saved(path.clone(), id.into()).search("")) else { return };
+        let new = if self.playback_list == LOCAL {
+            Store::open(path).and_then(|db| db.of_this_computer()).and_then(|songs| Library::Songs(Arc::new(songs)).search(""))
+        } else {
+            let Some(id) = self.playback_list.strip_prefix("native:").filter(|id| ![HISTORY, QUEUE].contains(id)) else { return };
+            Library::Saved(path.clone(), id.into()).search("")
+        };
+        let (Some(old), Ok(new)) = (&self.playback_view, new) else { return };
         let at = self.current_idx.unwrap_or(0);
         // When the song itself is gone, the next one is the first that stood after it.
-        let place = old.key(at).and_then(|k| new.position(&k));
-        let place = place.or_else(|| (at + 1..old.len()).find_map(|i| new.position(&old.key(i)?)).map(|i| i.saturating_sub(1)));
-        if self.current_idx.is_some() {
-            self.current_idx = Some(place.unwrap_or(new.len().saturating_sub(1)));
+        // After a removal the cursor may be the predecessor, not the song that
+        // is still audible. An undo must find the latter even if its old index was zero.
+        let audible = self.current_song.as_ref().filter(|_| !self.interlude).map(Song::key);
+        let anchor = audible.or_else(|| old.key(at));
+        if let Some(place) = anchor.as_deref().and_then(|key| new.position(key)) {
+            self.current_idx = Some(place);
+        } else if self.current_idx.is_some() {
+            // Build the reverse lookup only on the exceptional path. A whole
+            // missing album must not cause a quadratic scan of the new list.
+            let positions: std::collections::HashMap<_, _> = (0..new.len()).filter_map(|i| Some((new.key(i)?, i))).collect();
+            self.current_idx = match (at + 1..old.len()).find_map(|i| positions.get(&old.key(i)?)) {
+                Some(next) => next.checked_sub(1),
+                None => new.len().checked_sub(1),
+            };
         }
         self.playback_view = Some(new);
+        self.list_edits += 1;
+        self.prepared.clear();
+        self.plan_next();
         self.folia.hub.list_changed();
     }
 
@@ -1183,7 +1296,7 @@ impl OfficialRuntime {
         let idle = !self.player_active && !self.loading;
         let command = match order {
             Order::Play { view, index, list } => {
-                self.error_skip_streak = 0;
+                self.chose(PlayOrigin::Continuous);
                 self.lists_seen = store::revision();
                 return self.play_index(view.clone(), *index, list.clone(), gate).map(drop);
             }
@@ -1285,7 +1398,7 @@ impl OfficialRuntime {
                 }
             }
         }
-        false
+        self.show_local().is_ok() && !self.current_songs.is_empty()
     }
 
     fn load_native_list(&mut self, list_id: &str, title: &str) -> Result<(), String> {
@@ -1296,11 +1409,14 @@ impl OfficialRuntime {
         self.playlist_filter.clear();
         let view = lib.search("").map_err(|e| e.to_string())?;
         let songs = view.all_songs().map_err(|e| e.to_string())?;
-        self.catalog_request.0 = None;
+        self.leave();
+        self.catalog_request.cancel();
         self.play_after = None;
         self.active_playlist_id = format!("native:{}", list_id);
+        self.shown_at = self.visible_revision();
         self.active_playlist_title = title.into();
         self.active_source_plugin = "library.native-sqlite".into();
+        lx_runtime::missing::look(&songs);
         *self.current_songs = songs;
         self.current_view = Some(view);
         self.status_message = Some(format!(
@@ -1351,16 +1467,20 @@ impl OfficialRuntime {
     }
 
     fn playlists(&self, gate: &dyn PluginGate) -> Shared<PlaylistSummary> {
-        let key = (store::revision(), store::queue_revision(), self.updates.revision(), gate.is_plugin_enabled("library.native-sqlite"));
+        let key = (store::revision(), store::queue_revision() + store::history_revision(), self.updates.revision(), gate.is_plugin_enabled("library.native-sqlite"));
         self.shown_lists.get(key, || self.build_playlists(gate).into())
     }
 
+    fn local_songs(&self, gate: &dyn PluginGate) -> usize {
+        let on = gate.is_plugin_enabled("library.local-folder");
+        self.shown_local.get((store::revision(), on), || self.store_path.as_ref().filter(|_| on).and_then(|p| Store::open(p).ok()).map_or(0, |db| db.local_count()))
+    }
     /// The first page shows these.
     fn recent(&self, gate: &dyn PluginGate) -> Shared<Track> {
         const MOST: usize = 12;
         let on = gate.is_plugin_enabled(lists::LIBRARY);
         // Clearing the list counts as a change of what the interface shows of lists.
-        self.shown_recent.get((self.updates.revision(), on, self.options.show_platform, self.active_lx_source.clone()), || {
+        self.shown_recent.get((self.updates.revision() + store::history_revision(), on, self.options.show_platform, self.active_lx_source.clone()), || {
             let songs = self.store_path.as_ref().filter(|_| on).and_then(|p| {
                 let db = Store::open(p).ok()?;
                 db.fetch(HISTORY, db.keys(HISTORY, "").ok()?.iter().take(MOST)).ok()
@@ -1376,6 +1496,7 @@ impl OfficialRuntime {
             hidden: gate.is_plugin_enabled("library.dislike-list").then(|| (self.disliked.version(), self.rules.version())),
             filter: self.playlist_filter.trim().to_lowercase(),
             scripts: lx_runtime::lx_source::has_active_scripts(),
+            missing: lx_runtime::missing::revision(),
             source: self.active_lx_source.clone(),
             quality: self.preferred_quality.clone(),
             plugin: self.active_source_plugin.clone(),
@@ -1389,9 +1510,16 @@ impl OfficialRuntime {
         let Some(list) = find(store::TRIAL).filter(|l| l.count > 0).or_else(|| find(LOVE).filter(|l| l.count > 0)).or_else(|| find(store::TRIAL)) else {
             return Default::default();
         };
+        // Who has only files of this computer finds them here.
+        let local = list.count == 0 && gate.is_plugin_enabled("library.local-folder");
         let lists = (store::revision(), store::queue_revision(), self.updates.revision(), self.options.show_platform);
-        let key = TracksKey { songs: 0, filter: list.id.clone(), plugin: String::new(), ..self.tracks_key(gate) };
+        let key = TracksKey { songs: 0, filter: list.id.clone(), plugin: if local { LOCAL.into() } else { String::new() }, ..self.tracks_key(gate) };
         self.shown_home.get((lists, key), || {
+            let files = || Store::open(self.store_path.as_ref()?).and_then(|db| db.of_this_computer()).ok().filter(|songs| !songs.is_empty());
+            if let Some(songs) = local.then(files).flatten() {
+                let tracks: Vec<Track> = songs.iter().filter(|s| !self.hides(s, gate)).take(MOST).map(|s| self.song_to_track(s)).collect();
+                return lx_contract::HomeDto { list_id: LOCAL.into(), title: "本地音乐".into(), count: songs.len(), tracks: tracks.into() };
+            }
             let id = list.id.trim_start_matches("native:");
             let read = || -> lx_runtime::Result<Vec<Track>> {
                 let db = Store::open(self.store_path.as_ref().ok_or("")?)?;
@@ -1442,6 +1570,7 @@ impl OfficialRuntime {
     fn song_to_track(&self, song: &Song) -> Track {
         let key = song.key();
         let dur = parse_duration_sec(&song.length);
+        let missing = matches!(&song.source, SongSource::File(p) if lx_runtime::missing::is(p));
         let (platform, badge, quality, hint) = match &song.source {
             SongSource::File(p) => {
                 let ext = p
@@ -1449,7 +1578,7 @@ impl OfficialRuntime {
                     .and_then(|e| e.to_str())
                     .map(|e| e.to_uppercase())
                     .unwrap_or_else(|| "LOCAL".into());
-                ("local".into(), "本地".into(), ext, String::new())
+                ("local".into(), "本地".into(), ext, if missing { "找不到文件".into() } else { String::new() })
             }
             SongSource::Online(v) => {
                 let src = v["source"].as_str().unwrap_or("wy");
@@ -1519,6 +1648,7 @@ impl OfficialRuntime {
             quality,
             liked: self.favorites_keys.contains(&key),
             playable_hint: hint,
+            missing,
             cover: match &song.source {
                 SongSource::File(p) => format!("file:{}", p.display()),
                 SongSource::Online(v) => lx_runtime::covers::of(v),
@@ -1604,6 +1734,7 @@ impl OfficialRuntime {
             if let Ok(db) = Store::open(p) {
                 let _ = db.add(HISTORY, std::slice::from_ref(song));
                 self.shown_lists.clear();
+                self.shown_local.clear();
                 self.shown_recent.clear();
             }
         }
@@ -1691,6 +1822,7 @@ impl OfficialRuntime {
     fn song_at_home(&self, id: &str) -> Option<Song> {
         let db = Store::open(self.store_path.as_ref()?).ok()?;
         [store::TRIAL, LOVE].iter().find_map(|list| db.fetch(list, std::iter::once(&id.to_owned())).ok()?.pop())
+            .or_else(|| db.of_this_computer().ok()?.into_iter().find(|s| s.key() == id))
     }
     fn download(&mut self, action: &lx_contract::DownloadAction, gate: &dyn PluginGate) -> Result<Option<String>, String> {
         use lx_contract::DownloadAction::*;
@@ -1793,7 +1925,17 @@ impl OfficialRuntime {
         lx_runtime::bus::platforms().into_iter().map(of).collect()
     }
 
-    fn begin_track_request(&mut self, title: String) -> Sender<BgResult> {
+    fn leave_catalog(&mut self) {
+        self.search.leave();
+        self.plaza.leave();
+        self.catalog_request.cancel();
+        self.play_after = None;
+    }
+
+    fn begin_track_request(&mut self, title: String) -> screens::Answer {
+        self.leave();
+        self.search.leave();
+        self.plaza.leave();
         self.active_playlist_id.clear();
         self.active_playlist_title = title.clone();
         self.current_view = None;
@@ -1802,6 +1944,89 @@ impl OfficialRuntime {
         self.status_message = Some(title);
         self.play_after = None;
         self.catalog_request.begin()
+    }
+
+    /// What was asked for in the background has come.
+    fn take_answer(&mut self, bg: BgResult, gate: &dyn PluginGate) {
+        match bg {
+            BgResult::SongsLoaded {
+                id,
+                title,
+                songs,
+                source_plugin,
+            } => {
+                let count = songs.len();
+                self.leave();
+                self.playlist_filter.clear();
+                self.active_playlist_id = id;
+                self.active_playlist_title = title.clone();
+                self.active_source_plugin = source_plugin;
+                self.current_view = Library::Songs(Arc::new(songs.clone())).search("").ok();
+                *self.current_songs = songs;
+                self.status_message = Some(format!("已加载「{}」（{} 首）", title, count));
+                if let Some(start) = self.play_after.take() {
+                    let done = match start {
+                        Start::At(place) => self.play_shown(place, gate),
+                        Start::All => self.play_all(false, "", gate),
+                    };
+                    if let Err(e) = done {
+                        self.status_message = Some(e);
+                    }
+                }
+            }
+            BgResult::Linked { name, song, later } => self.linked(name, song.map(|s| *s), later, gate),
+            BgResult::Found(found) => self.show_found(found),
+            BgResult::LyricsLoaded { track_key, turn, lines, art } => {
+                if self
+                    .current_song
+                    .as_ref()
+                    .is_some_and(|s| s.key() == track_key)
+                {
+                    if gate.is_plugin_enabled("lyrics.karaoke-engine"){
+                        if let Some(lines) = lines.filter(|_| turn == self.lyrics_turn) {self.set_lyrics(lines.into());}
+                    }
+                    if gate.is_plugin_enabled("library.artwork") && art.is_some() {self.artwork=art;}
+                }
+            }
+            BgResult::DavFolder(access,songs)=>{
+                if !gate.is_plugin_enabled("library.webdav-remote"){self.status_message=Some("WebDAV 曲库插件已关闭".into());return;}
+                self.dav_open=true;
+                let access=Arc::new(access);
+                self.downloads.set_dav(Some(access.clone()));
+                let _=self.player_tx.send(PlayerCmd::Dav(Some(access)));
+                self.leave();
+                self.active_playlist_id="webdav:folder".into();
+                self.active_playlist_title="WebDAV 曲库".into();
+                self.active_source_plugin="library.webdav-remote".into();
+                self.current_view=Library::Songs(Arc::new(songs.clone())).search("").ok();
+                self.status_message=Some(format!("已加载 {} 首远程歌曲",songs.len()));
+                *self.current_songs = songs;
+            }
+            BgResult::Relocated(found) => self.relocated(found),
+            BgResult::BackupDone(result)=>{
+                self.backup_pending=false;
+                if result.is_ok(){self.refresh_favorites_cache();}
+                self.status_message=Some(result.unwrap_or_else(|e|format!("WebDAV 请求失败，{e}")));
+            }
+            BgResult::PlatformChanged { list, removed, result } => {
+                if result.is_ok() {
+                    self.been.retain(|b| b.id != list);
+                }
+                if result.is_ok() && !removed.is_empty() {
+                    self.on_each(|rt| if rt.active_playlist_id == list {
+                        rt.current_songs.retain(|s| !removed.contains(&s.key()));
+                        rt.current_view = Library::Songs(Arc::new(rt.current_songs.clone())).search("").ok();
+                    });
+                }
+                self.status_message = Some(result.unwrap_or_else(|e| e));
+            }
+            BgResult::Error(msg) => {
+                if self.active_playlist_id.is_empty() && !self.catalog_request.waiting() {
+                    self.active_playlist_title = "没有加载成功".into();
+                }
+                self.status_message = Some(msg);
+            }
+        }
     }
 
     fn show_found(&mut self, found: search::Found) {
@@ -1836,6 +2061,7 @@ impl OfficialRuntime {
         }
         let id = quest.list_id();
         if first {
+            self.leave();
             self.active_playlist_title = format!("{}  ·  {}", catalog::platform_label(&quest.source), quest.text);
             self.active_source_plugin = platform_plugin(&quest.source).unwrap_or("source.lx-sandbox").into();
             self.status_message = Some(if note.is_empty() { format!("找到「{}」相关歌曲 {} 首", quest.text, songs.len()) } else { note.into() });
@@ -1882,7 +2108,10 @@ impl OfficialRuntime {
 
     /// Play a song of a list. `list` is the id the list has in the interface.
     fn play_index(&mut self, view: View, index: usize, list: String, gate: &dyn PluginGate) -> Result<Option<String>, String> {
-        let message = self.start_song(&view, index, gate)?;
+        self.play_index_at(view, index, list, 0, gate)
+    }
+    fn play_index_at(&mut self, view: View, index: usize, list: String, start_ms: u64, gate: &dyn PluginGate) -> Result<Option<String>, String> {
+        let message = self.start_song(&view, index, start_ms, gate)?;
         self.shuffle.played(&list, view.len(), index);
         if list == self.active_playlist_id {
             self.playback_title = self.active_playlist_title.clone();
@@ -1896,15 +2125,19 @@ impl OfficialRuntime {
         self.plan_next();
         Ok(message)
     }
-    fn start_song(&mut self, view: &View, index: usize, gate: &dyn PluginGate) -> Result<Option<String>, String> {
+    fn start_song(&mut self, view: &View, index: usize, start_ms: u64, gate: &dyn PluginGate) -> Result<Option<String>, String> {
         let song = view.song(index).map_err(|err| err.to_string())?;
         if self.hides(&song, gate) {return Err("该歌曲已被屏蔽".into());}
         let engine = gate.active_in_group("audio-engine");
         let native = engine.is_some();
+        let start_ms = start_ms.min(u32::MAX as u64 * 1000);
         if native {
-            self.player_tx.send(PlayerCmd::Play(view.clone(), index, false))
-                .map_err(|_| "播放器已退出，请重新启动")?;
-            self.turns += 1;
+            let play = if start_ms == 0 {
+                PlayerCmd::Play(view.clone(), index, false)
+            } else {
+                PlayerCmd::PlayAt { view: view.clone(), index, start_ms }
+            };
+            self.player_tx.send(play).map_err(|_| "播放器已退出，请重新启动")?;
         } else {
             let message = "当前引擎无法播放此曲目，请在设置中选择 Rust 原生解码引擎".to_string();
             self.status_message = Some(message.clone());
@@ -1912,11 +2145,12 @@ impl OfficialRuntime {
         }
         self.current_song = Some(song.clone());
         self.duration_sec = parse_duration_sec(&song.length);
-        self.position_ms = 0;
+        self.position_ms = start_ms;
         self.position_at = Instant::now();
         self.loading = true;
         self.playing = false;
         self.stuck = false;
+        self.cards.plays();
         // The bar of the player shows the song and that it loads. Nothing has to lie over the page for that.
         self.status_message = None;
         self.request_media(song,gate);
@@ -1924,30 +2158,33 @@ impl OfficialRuntime {
     }
 
     fn play_direct_song(&mut self, song: Song, gate: &dyn PluginGate) -> Result<Option<String>, String> {
+        self.play_direct_at(song, 0, gate)
+    }
+    fn play_direct_at(&mut self, song: Song, start_ms: u64, gate: &dyn PluginGate) -> Result<Option<String>, String> {
         let view = Library::Songs(Arc::new(vec![song])).search("").map_err(|e| e.to_string())?;
-        let message = self.start_song(&view, 0, gate)?;
+        let message = self.start_song(&view, 0, start_ms, gate)?;
         self.interlude = true;
         Ok(message)
+    }
+    fn seek_to(&mut self, ms: u64) -> Result<(), String> {
+        let ms = ms.min(u32::MAX as u64 * 1000);
+        self.player_tx.send(PlayerCmd::Seek(ms as f64 / 1000.))
+            .map_err(|_| "播放器已退出，请重新启动")?;
+        self.position_ms = ms;
+        self.position_at = Instant::now();
+        Ok(())
     }
     /// Start again from what played last.
     fn resume(&mut self, gate: &dyn PluginGate) -> Result<Option<String>, String> {
         let at = self.position_ms;
-        let done = self.start_again(gate)?;
-        if at > 0 {
-            self.position_ms = at;
-            let _ = self.player_tx.send(PlayerCmd::Seek(at as f64 / 1000.));
-        }
-        Ok(done)
-    }
-    fn start_again(&mut self, gate: &dyn PluginGate) -> Result<Option<String>, String> {
         if let Some(song) = self.current_song.clone().filter(|_| self.interlude) {
-            return self.play_direct_song(song, gate);
+            return self.play_direct_at(song, at, gate);
         }
         if let Some(view) = self.playback_view.clone() {
-            return self.play_index(view, self.current_idx.unwrap_or(0), self.playback_list.clone(), gate);
+            return self.play_index_at(view, self.current_idx.unwrap_or(0), self.playback_list.clone(), at, gate);
         }
         match self.current_view.clone() {
-            Some(view) => self.play_index(view, 0, self.active_playlist_id.clone(), gate),
+            Some(view) => self.play_index_at(view, 0, self.active_playlist_id.clone(), at, gate),
             None => Err("请先选择一首歌曲".into()),
         }
     }
@@ -1987,13 +2224,49 @@ fn tones(source: &str) -> Option<[String; 2]> {
     Some(colors)
 }
 impl CapabilityRuntime for OfficialRuntime {
+    fn pause_local(&self, browser: bool, current: Box<dyn Fn() -> bool + Send>) -> Option<Receiver<()>> {
+        let (done, confirmation) = mpsc::channel();
+        self.player_tx.send(PlayerCmd::PauseLocal { browser, current, done }).ok()?;
+        Some(confirmation)
+    }
     fn caller(&self) -> Option<lx_contract::Caller> {
         Some(std::sync::Arc::new(scripts::ask))
     }
     fn interfaces(&self) -> Vec<lx_contract::InterfaceDto> {
         scripts::interfaces()
     }
+    fn look_as(&mut self, screen: Option<&str>) {
+        match screen {
+            Some(who) => self.look_from(who),
+            None => self.look_from_last(),
+        }
+    }
+    fn catalog_view(&mut self, view: lx_contract::CatalogView) {
+        // Never cancel the foreground selection here. The new page may be
+        // showing a playlist whose open command has already been sent.
+        self.search.shelf.set_visible(view == lx_contract::CatalogView::Search);
+        self.plaza.set_visible(view == lx_contract::CatalogView::Plaza);
+    }
+    fn screen(&self) -> String {
+        self.screens.now.clone()
+    }
+    fn screen_ids(&self) -> Vec<String> {
+        self.known_screens()
+    }
+    fn removal_confirmation(&self) -> Option<String> {
+        self.cards.confirmation(&self.screens.now)
+    }
+    fn pending_relocation(&mut self) -> Option<Receiver<Result<String, String>>> {
+        self.relocation.take()
+    }
+    fn screen_used(&mut self) {
+        self.screens.used.clone_from(&self.screens.now);
+    }
     fn take_over(&mut self, cmd: &KernelCommand, turn: u64) -> bool {
+        // Invalidate even if a plugin takes over, or the new question fails.
+        if matches!(cmd, KernelCommand::Lists { action: lx_contract::ListsAction::AskRemove { .. } }) {
+            self.cards.dismiss_preview(&self.screens.now);
+        }
         self.orders.take_over(cmd, turn)
     }
     fn take_orders(&mut self) -> Vec<(u64, KernelCommand)> {
@@ -2005,14 +2278,15 @@ impl CapabilityRuntime for OfficialRuntime {
     fn poll(&mut self, gate: &dyn PluginGate) {
         if self.dav_open && !gate.is_plugin_enabled("library.webdav-remote"){
             self.dav_open=false;
+            self.been.retain(|b| b.plugin != "library.webdav-remote");
             self.downloads.set_dav(None);
             let _=self.player_tx.send(PlayerCmd::Dav(None));
-            if self.active_source_plugin=="library.webdav-remote"{
-                self.current_view=None;
-                self.current_songs.clear();
-                self.active_playlist_id.clear();
-                self.active_playlist_title="WebDAV 曲库插件已关闭".into();
-            }
+            self.on_each(|rt| if rt.active_source_plugin=="library.webdav-remote"{
+                rt.current_view=None;
+                rt.current_songs.clear();
+                rt.active_playlist_id.clear();
+                rt.active_playlist_title="WebDAV 曲库插件已关闭".into();
+            });
         }
         if let Some(dir) = self.store_path.as_deref().and_then(Path::parent) {
             let most = if gate.is_plugin_enabled(lx_contract::SONG_CACHE) { self.options.song_cache } else { 0 };
@@ -2040,7 +2314,7 @@ impl CapabilityRuntime for OfficialRuntime {
             self.status_message = Some(news);
         }
         // A song stopped because its source was too old, and now there is a new one.
-        if self.sources.again() && !self.playing && !self.loading && self.stuck && self.current_song.is_some() {
+        if !self.playing && !self.loading && self.stuck && self.current_song.is_some() && self.sources.again() {
             self.stuck = false;
             let _ = self.resume(gate);
         }
@@ -2187,7 +2461,7 @@ impl CapabilityRuntime for OfficialRuntime {
         }
 
         while let Ok(res) = self.player_rx.try_recv() {
-            if res.as_ref().map_or_else(|e| e.0, |st| st.turn) < self.turns {
+            if !self.player_tx.accepts(&res) {
                 continue;
             }
             match res.map_err(|e| e.1) {
@@ -2212,19 +2486,19 @@ impl CapabilityRuntime for OfficialRuntime {
                     self.browser = st.browser;
                     self.playing = st.playing;
                     self.player_active = st.buffering || st.song.is_some() || st.remote;
-                    self.loading = st.buffering || st.waiting;
+                    self.loading = st.loading();
                     if st.playing && !st.buffering {
                         self.error_skip_streak = 0;
+                        self.cards.plays();
                         self.tries = 0;
                     }
                     if let Some(moved) = &st.moved {
                         self.device_moved(moved);
                     }
-                    // Without a song the place to go on from stays.
                     if self.player_active {
-                        self.position_ms = (st.position.max(0.0)*1000.).round() as u64;
+                        self.position_ms = (st.position.max(0.0) * 1000.).round() as u64;
+                        self.position_at = Instant::now();
                     }
-                    self.position_at = Instant::now();
                     if st.duration > 0.0 {
                         self.duration_sec = st.duration as u32;
                     }
@@ -2263,20 +2537,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 Err(err) => {
                     self.playing = false;
                     self.loading = false;
-                    let base_msg = if !lx_runtime::lx_source::has_active_scripts()
-                        && (err.contains("落雪源")
-                            || err.contains("付费")
-                            || err.contains("VIP")
-                            || err.contains("未开放")
-                            || err.contains("格式")
-                            || err.contains("无效")
-                            || err.contains("找不到"))
-                    {
-                        "该在线曲目需落雪源：可在「设置 / 插件中心」点「在线导入」或「本地导入(.js)」解析播放"
-                            .to_string()
-                    } else {
-                        format!("播放提示: {}", err)
-                    };
+                    let why = self.why_not(&err);
                     let again = self.current_song.as_ref().is_some_and(|s| !s.is_local())
                         && lx_runtime::lx_source::has_active_scripts()
                         && !err.contains("MPV") && !err.contains("输出设备")
@@ -2287,106 +2548,47 @@ impl CapabilityRuntime for OfficialRuntime {
                         let tries = self.tries;
                         if self.resume(gate).is_ok() {
                             // There is little room for it in the bar.
-                            let why = err.trim_end_matches("，请稍后再试");
-                            self.status_message = Some(format!("{why}，正在重试（{tries}/{}）", self.options.retries));
+                            let short = err.trim_end_matches("，请稍后再试");
+                            self.status_message = Some(format!("{short}，正在重试（{tries}/{}）", self.options.retries));
                             continue;
                         }
                     }
                     self.tries = 0;
                     let len = self.playback_view.as_ref().map_or(0, View::len);
-                    if self.auto_skip_on_error && !err.contains("MPV") && !err.contains("输出设备")
+                    if self.auto_skip_on_error && self.origin == PlayOrigin::Continuous && !err.contains("MPV") && !err.contains("输出设备")
                         && self.error_skip_streak < len.saturating_sub(1).min(3)
                     {
                         self.error_skip_streak += 1;
-                        let was = self.current_idx;
+                        let was = self.current_song.as_ref().map(|s| (s.key(), s.name.clone())).unwrap_or_default();
                         self.failed = true;
                         let _ = self.handle(&KernelCommand::NextTrack, gate);
                         self.failed = false;
                         // A plugin may have chosen to stay.
-                        self.status_message = Some(if self.current_idx == was { base_msg } else { format!("{base_msg}（已按设置自动切至下一首）") });
+                        self.status_message = Some(if !self.loading && self.current_song.as_ref().is_some_and(|s| s.key() == was.0) {
+                            self.stay_on(why)
+                        } else {
+                            format!("「{}」放不了，已换下一首：{}", was.1, why.1)
+                        });
                     } else {
-                        self.stuck = true;
-                        self.status_message = Some(base_msg);
+                        self.status_message = Some(self.stay_on(why));
                     }
                 }
             }
         }
 
-        while let Some(bg) = self.catalog_request.poll().or_else(|| self.search.request.poll()).or_else(|| self.bg_rx.try_recv().ok()) {
-            match bg {
-                BgResult::SongsLoaded {
-                    id,
-                    title,
-                    songs,
-                    source_plugin,
-                } => {
-                    let count = songs.len();
-                    self.playlist_filter.clear();
-                    self.active_playlist_id = id;
-                    self.active_playlist_title = title.clone();
-                    self.active_source_plugin = source_plugin;
-                    self.current_view = Library::Songs(Arc::new(songs.clone())).search("").ok();
-                    *self.current_songs = songs;
-                    self.status_message = Some(format!("已加载「{}」（{} 首）", title, count));
-                    if let Some(start) = self.play_after.take() {
-                        let done = match start {
-                            Start::At(place) => self.play_shown(place, gate),
-                            Start::All => self.play_all(false, "", gate),
-                        };
-                        if let Err(e) = done {
-                            self.status_message = Some(e);
-                        }
-                    }
-                }
-                BgResult::Linked { name, song, later } => self.linked(name, song.map(|s| *s), later, gate),
-                BgResult::Found(found) => self.show_found(found),
-                BgResult::LyricsLoaded { track_key, turn, lines, art } => {
-                    if self
-                        .current_song
-                        .as_ref()
-                        .is_some_and(|s| s.key() == track_key)
-                    {
-                        if gate.is_plugin_enabled("lyrics.karaoke-engine"){
-                            if let Some(lines) = lines.filter(|_| turn == self.lyrics_turn) {self.set_lyrics(lines.into());}
-                        }
-                        if gate.is_plugin_enabled("library.artwork") && art.is_some() {self.artwork=art;}
-                    }
-                }
-                BgResult::DavFolder(access,songs)=>{
-                    if !gate.is_plugin_enabled("library.webdav-remote"){self.status_message=Some("WebDAV 曲库插件已关闭".into());continue;}
-                    self.dav_open=true;
-                    let access=Arc::new(access);
-                    self.downloads.set_dav(Some(access.clone()));
-                    let _=self.player_tx.send(PlayerCmd::Dav(Some(access)));
-                    self.active_playlist_id="webdav:folder".into();
-                    self.active_playlist_title="WebDAV 曲库".into();
-                    self.active_source_plugin="library.webdav-remote".into();
-                    self.current_view=Library::Songs(Arc::new(songs.clone())).search("").ok();
-                    self.status_message=Some(format!("已加载 {} 首远程歌曲",songs.len()));
-                    *self.current_songs = songs;
-                }
-                BgResult::BackupDone(result)=>{
-                    self.backup_pending=false;
-                    if result.is_ok(){self.refresh_favorites_cache();}
-                    self.status_message=Some(result.unwrap_or_else(|e|format!("WebDAV 请求失败，{e}")));
-                }
-                BgResult::PlatformChanged { list, removed, result } => {
-                    if result.is_ok() && !removed.is_empty() && self.active_playlist_id == list {
-                        self.current_songs.retain(|s| !removed.contains(&s.key()));
-                        self.current_view = Library::Songs(Arc::new(self.current_songs.clone())).search("").ok();
-                    }
-                    self.status_message = Some(result.unwrap_or_else(|e| e));
-                }
-                BgResult::Error(msg) => {
-                    if self.active_playlist_id.is_empty() && self.catalog_request.0.is_none() {
-                        self.active_playlist_title = "没有加载成功".into();
-                    }
-                    self.status_message = Some(msg);
-                }
-            }
+        while let Ok(bg) = self.bg_rx.try_recv() {
+            self.take_answer(bg, gate);
         }
+        // What was asked for on a device goes on without it, such as a list that is to be played.
+        let wait = |rt: &mut Self| {
+            while let Some(bg) = rt.catalog_request.poll().or_else(|| rt.search.request.poll()) {
+                rt.take_answer(bg, gate);
+            }
+        };
+        if self.others_wait() { self.on_each(wait) } else { wait(self) }
+        self.cards.expire();
         self.follow_list();
-        if self.shown_at != store::revision() + store::queue_revision() {
+        if self.shown_at != self.visible_revision() {
             self.show_again();
         }
         self.follow_folia(gate);
@@ -2429,6 +2631,7 @@ impl CapabilityRuntime for OfficialRuntime {
         let fetching = mpv::now();
         RuntimeProjection {
             playlists: self.playlists(gate),
+            local_songs: self.local_songs(gate),
             recent: self.recent(gate),
             home: self.home(gate),
             active_playlist_id: self.active_playlist_id.clone(),
@@ -2451,18 +2654,18 @@ impl CapabilityRuntime for OfficialRuntime {
             artwork:self.artwork.clone(),
             browser: self.engine_config.as_ref().filter(|c| c.0 == WEB_ENGINE).map(|_| {
                 let task = self.browser.unwrap_or_default();
-                lx_contract::BrowserSoundDto { sound: task.sound, jump: task.jump, heard: task.heard }
+                lx_contract::BrowserSoundDto { sound: task.sound, intent: task.intent, jump: task.jump, heard: task.heard }
             }),
             host_sound: self.audio_devices.len() > 1,
             engine_note: self.engine_config.as_ref().filter(|c| c.2).map(|_| lx_runtime::mpv::missing()).unwrap_or_default(),
             search_lists_mode: self.search_lists_mode,
-            catalog_loading: self.catalog_request.0.is_some(),
+            catalog_loading: self.catalog_request.waiting(),
             search_songlists: self.search.shelf.shown(),
             eq_presets,
             playback_modes,
             audio_devices: self.audio_devices.clone(),
             lyrics_lines: self.lyrics_lines.clone(),
-            jobs: mpv::jobs(&fetching, &downloads),
+            jobs: self.cards.jobs(&self.screens.now).chain(mpv::jobs(&fetching, &downloads)).collect(),
             downloads,
             downloads_dir,
             lists: lx_contract::ListsDto { add_first: self.add_first },
@@ -2532,7 +2735,8 @@ impl CapabilityRuntime for OfficialRuntime {
         match cmd {
             KernelCommand::Lists { action } => {
                 let news = self.change_lists(action, gate)?;
-                if news.is_some() {
+                // A question is for the one who asked.
+                if news.is_some() && !matches!(action, lx_contract::ListsAction::AskRemove { .. }) {
                     self.status_message = news.clone();
                 }
                 Ok(news)
@@ -2704,8 +2908,8 @@ impl CapabilityRuntime for OfficialRuntime {
                     let message = format!("正在加载「{}」…", place.name);
                     let tx = self.begin_track_request(message.clone());
                     let plugin = platform_plugin(&place.source)?;
-                    std::thread::spawn(move || {
-                        let _ = tx.send(match place.read() {
+                    tx.run(move || {
+                        match place.read() {
                             Ok(songs) => BgResult::SongsLoaded {
                                 id: place.key(),
                                 title: place.name.clone(),
@@ -2713,7 +2917,7 @@ impl CapabilityRuntime for OfficialRuntime {
                                 source_plugin: plugin.into(),
                             },
                             Err(e) => BgResult::Error(format!("加载「{}」失败: {e}", place.name)),
-                        });
+                        }
                     });
                     Ok(None)
                 }
@@ -2741,16 +2945,27 @@ impl CapabilityRuntime for OfficialRuntime {
                         .into_iter()
                         .find(|p| p.id == *playlist_id)
                         .map(|p| p.name)
-                        .unwrap_or_else(|| id.into());
+                        .ok_or("歌单不存在")?;
                     self.load_native_list(id, &title)?;
+                    self.leave_catalog();
                     Ok(None)
                 } else if playlist_id == LOCAL {
                     if !gate.is_plugin_enabled("library.local-folder") {
                         return Err("本地文件夹扫描插件已停用".into());
                     }
-                    self.show_local().map(|_| None)
+                    self.show_local()?;
+                    self.leave_catalog();
+                    Ok(None)
+                } else if let Some(id) = playlist_id.strip_prefix(DOUBLES) {
+                    let said = self.handle(&KernelCommand::Lists { action: lx_contract::ListsAction::Doubles { list_id: format!("native:{id}") } }, gate)?;
+                    // There are none any more, so this list is not on screen.
+                    if self.active_playlist_id != *playlist_id {
+                        return Err(said.unwrap_or_else(|| "歌单不存在".into()));
+                    }
+                    self.leave_catalog();
+                    Ok(None)
                 } else {
-                    Err("歌单不存在".into())
+                    self.back_to(playlist_id, gate).map(|()| None)
                 }
             }
             KernelCommand::CreatePlaylist { name } => {
@@ -2763,6 +2978,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 let db = Store::open(p).map_err(|e| e.to_string())?;
                 let id = db.name(None, name).map_err(|e| e.to_string())?;
                 self.load_native_list(&id, name.trim())?;
+                self.leave_catalog();
                 let msg = format!("已新建歌单「{}」", name.trim());
                 self.status_message = Some(msg.clone());
                 Ok(Some(msg))
@@ -2790,11 +3006,12 @@ impl CapabilityRuntime for OfficialRuntime {
                     return Err("原生曲库未就绪".into());
                 };
                 let db = Store::open(p).map_err(|e| e.to_string())?;
-                db.delete(raw_id).map_err(|e| e.to_string())?;
+                let taken = db.take_list(raw_id).map_err(|e| e.to_string())?;
                 if self.active_playlist_id == format!("native:{raw_id}") {
                     let _ = self.load_native_list(LOVE, "我喜欢");
                 }
                 let msg = "已删除自建歌单".to_string();
+                self.cards.taken(&self.screens.now, &msg, taken);
                 self.status_message = Some(msg.clone());
                 Ok(Some(msg))
             }
@@ -2895,12 +3112,14 @@ impl CapabilityRuntime for OfficialRuntime {
                 let label = if is_list { "歌单" } else { "榜单" };
                 let kind = if is_list { "songlist" } else { "chart" };
                 let message = format!("正在加载{}{}「{}」…", catalog::platform_label(src), label, name);
+                let priority = shelf::opening(src);
                 let tx = self.begin_track_request(message.clone());
+                self.catalog_request.prioritize(priority);
                 self.play_after = play.then_some(Start::All);
                 let source = src.to_owned();
                 // Charts of all platforms have similar names.
                 let title = if is_list { name.clone() } else { format!("{} · {name}", catalog::platform_label(src)) };
-                std::thread::spawn(move || {
+                tx.run(move || {
                     let result = if is_list {
                         catalog::open_songlist(&source, id)
                     } else {
@@ -2909,24 +3128,42 @@ impl CapabilityRuntime for OfficialRuntime {
                             _ => Err("榜单未返回歌曲列表".into()),
                         })
                     };
-                    let _ = tx.send(match result {
+                    match result {
                         Ok(songs) => BgResult::SongsLoaded {
                             id: format!("{kind}:{source}:{id}"),
                             title, songs, source_plugin: plugin.into(),
                         },
                         Err(e) => BgResult::Error(format!("加载{label}失败: {e}")),
-                    });
+                    }
                 });
                 Ok(None)
             }
             KernelCommand::Plaza { action } => {
-                if let Some(place) = self.plaza.apply(action, gate)? {
+                let place = self.plaza.apply(action, gate)?;
+                self.search.leave();
+                self.catalog_request.cancel();
+                self.play_after = None;
+                if let Some(place) = place {
                     self.save_pref(plaza::PREF, &place);
                 }
                 Ok(None)
             }
             KernelCommand::Search { action } => {
                 self.search.apply(action, &self.active_playlist_id, gate)?;
+                // The global input is present on every page. Typing in it
+                // neither opens search nor dismisses the current playlist.
+                if matches!(action, lx_contract::SearchAction::Tips { .. }) {
+                    return Ok(None);
+                }
+                self.plaza.leave();
+                if self.catalog_request.leaving_tracks() {
+                    self.play_after = None;
+                }
+                // Popular words can be shown without any result cards.
+                // Only returning to the results view or using the list resumes it.
+                if !matches!(action, lx_contract::SearchAction::Hot { .. }) {
+                    self.search.resume_shelf();
+                }
                 if matches!(action, lx_contract::SearchAction::Order { .. }) {
                     self.save_pref(search::ORDER, self.search.shelf.order());
                 }
@@ -2948,8 +3185,8 @@ impl CapabilityRuntime for OfficialRuntime {
                     self.last_search_source = source.clone();
                     self.search_lists_mode = false;
                 }
-                std::thread::spawn(move || {
-                    let _ = tx.send(match lx_runtime::bili::open_video(&address) {
+                tx.run(move || {
+                    match lx_runtime::bili::open_video(&address) {
                         Ok(songs) => BgResult::SongsLoaded {
                             id: format!("bili:{address}"),
                             title: songs[0].info().ok().map(|v| text(&v["meta"]["platformData"]["videoTitle"])).unwrap_or_default(),
@@ -2957,7 +3194,7 @@ impl CapabilityRuntime for OfficialRuntime {
                             source_plugin: plugin.into(),
                         },
                         Err(e) => BgResult::Error(e.to_string()),
-                    });
+                    }
                 });
                 Ok(Some(message))
             }
@@ -2993,9 +3230,11 @@ impl CapabilityRuntime for OfficialRuntime {
                     return Err(format!("{}插件已停用，请在插件中心启用", catalog::platform_label(&source)));
                 }
                 let message = format!("正在读取{}歌单…", catalog::platform_label(&source));
+                let priority = shelf::opening(&source);
                 let tx = self.begin_track_request(message.clone());
-                std::thread::spawn(move || {
-                    let _ = tx.send(match catalog::open_shared(&source, &address) {
+                self.catalog_request.prioritize(priority);
+                tx.run(move || {
+                    match catalog::open_shared(&source, &address) {
                         Ok(list) if list.songs.is_empty() => BgResult::Error("歌单里没有可用的歌曲".into()),
                         Ok(list) => BgResult::SongsLoaded {
                             id: format!("shared:{source}:{address}"),
@@ -3004,7 +3243,7 @@ impl CapabilityRuntime for OfficialRuntime {
                             source_plugin: plugin.into(),
                         },
                         Err(e) => BgResult::Error(format!("歌单读取失败: {e}")),
-                    });
+                    }
                 });
                 Ok(Some(message))
             }
@@ -3042,6 +3281,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 let kind = if *search_lists { "歌单" } else { "单曲" };
                 let message = format!("正在搜索{}{}「{}」…", catalog::platform_label(source), kind, q_text);
                 let quest = search::Quest { source: source.clone(), sources, text: q_text, lists: *search_lists, page: 1 };
+                self.plaza.leave();
                 self.search.begin(quest.clone());
                 let tx = if *search_lists {
                     self.status_message = Some(message.clone());
@@ -3049,6 +3289,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 } else {
                     self.begin_track_request(message.clone())
                 };
+                self.catalog_request.mark_search();
                 self.search.quest.page = 0;
                 quest.start(tx);
                 Ok(None)
@@ -3076,7 +3317,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 let artist_only = *artist_only;
                 let message = format!("正在加载 {label}…");
                 let tx = self.begin_track_request(message.clone());
-                std::thread::spawn(move || {
+                tx.run(move || {
                     let result = if artist_only {
                         catalog::related(&song, true).ok_or_else(|| "该歌曲缺少歌手资料".into()).and_then(|q| q.run()).and_then(|r| match r {
                             Response::Songs(_, songs, _) => Ok(songs),
@@ -3085,7 +3326,7 @@ impl CapabilityRuntime for OfficialRuntime {
                     } else {
                         lx_runtime::account::similar_songs(&song)
                     };
-                    let _ = tx.send(match result {
+                    match result {
                         Ok(songs) => BgResult::SongsLoaded {
                             id: format!("related:{label}"),
                             title: label,
@@ -3093,7 +3334,7 @@ impl CapabilityRuntime for OfficialRuntime {
                             source_plugin: plugin.into(),
                         },
                         Err(e) => BgResult::Error(format!("查询失败: {e}")),
-                    });
+                    }
                 });
                 Ok(None)
             }
@@ -3114,7 +3355,7 @@ impl CapabilityRuntime for OfficialRuntime {
                 let (artist, beside) = (song.artist.clone(), local.then(|| folder(&song)).flatten());
                 let path = self.store_path.clone();
                 let tx = self.begin_track_request(format!("正在加载专辑「{name}」…"));
-                std::thread::spawn(move || {
+                tx.run(move || {
                     let found = if local {
                         path.ok_or_else(|| "原生曲库不可用".into()).and_then(|p| Store::open(&p)?.of_this_computer()).map(|mut all| {
                             all.retain(|s| s.album == name && (s.artist == artist || beside.is_some() && folder(s) == beside));
@@ -3124,11 +3365,11 @@ impl CapabilityRuntime for OfficialRuntime {
                     } else {
                         catalog::album(&source, "", &song).map(|a| (a.name, a.songs))
                     };
-                    let _ = tx.send(match found {
+                    match found {
                         Ok((title, songs)) if !songs.is_empty() => BgResult::SongsLoaded { id: format!("album:{source}:{title}:{}", songs[0].key()), title, songs, source_plugin: plugin.into() },
                         Ok(_) => BgResult::Error("专辑里没有可以显示的歌曲".into()),
                         Err(e) => BgResult::Error(format!("专辑加载失败: {e}")),
-                    });
+                    }
                 });
                 Ok(None)
             }
@@ -3137,7 +3378,7 @@ impl CapabilityRuntime for OfficialRuntime {
                     return Err("未在当前列表找到该歌曲".into());
                 };
                 let view = self.current_view.clone().ok_or("当前列表不可播放")?;
-                self.error_skip_streak = 0;
+                self.chose(PlayOrigin::Selection);
                 if self.options.fresh_shuffle {
                     self.shuffle = Default::default();
                 }
@@ -3157,17 +3398,17 @@ impl CapabilityRuntime for OfficialRuntime {
                 self.handle(&KernelCommand::Lists { action }, gate)
             }
             KernelCommand::RemoveTrackFromPlaylist { track_id } => {
-                let action = lx_contract::ListsAction::Remove { track_ids: vec![track_id.clone()] };
+                let action = lx_contract::ListsAction::Remove { track_ids: vec![track_id.clone()], list_id: String::new(), confirmation: String::new() };
                 self.handle(&KernelCommand::Lists { action }, gate)
             }
             KernelCommand::Heard { report: r } => {
-                let report = lx_runtime::browser::Report { sound: r.sound, jump: r.jump, position: r.position, duration: r.duration, sounding: r.sounding, ended: r.ended, failed: r.failed };
+                let report = lx_runtime::browser::Report { sound: r.sound, intent: r.intent, jump: r.jump, position: r.position, duration: r.duration, sounding: r.sounding, ended: r.ended, failed: r.failed };
                 self.player_tx.send(PlayerCmd::Heard(report)).map_err(|_| "播放器已退出")?;
                 Ok(None)
             }
             KernelCommand::TogglePlay => {
                 if !self.player_active && !self.loading {
-                    self.error_skip_streak = 0;
+                    self.chose(PlayOrigin::Selection);
                     return self.resume(gate);
                 }
                 self.player_tx.send(PlayerCmd::Toggle).map_err(|_| "播放器已退出")?;
@@ -3183,9 +3424,7 @@ impl CapabilityRuntime for OfficialRuntime {
                     KernelCommand::SeekMs{position_ms}=>*position_ms,
                     _=>unreachable!()
                 };
-                self.position_ms=ms.min(u32::MAX as u64*1000);
-                self.position_at=Instant::now();
-                let _=self.player_tx.send(PlayerCmd::Seek(self.position_ms as f64/1000.));
+                self.seek_to(ms)?;
                 Ok(None)
             }
             KernelCommand::SetMuted{muted}=>{
@@ -3407,7 +3646,7 @@ impl CapabilityRuntime for OfficialRuntime {
                     self.set_lyrics(self.lyrics_plain.clone());
                 }
                 if badges {
-                    self.shown_tracks = Default::default();
+                    self.on_each(|rt| rt.shown_tracks = Default::default());
                 }
                 if self.search_history.len() > history {
                     self.search_history.truncate(history);
@@ -3487,10 +3726,11 @@ impl CapabilityRuntime for OfficialRuntime {
                     if let Some(ref p) = self.store_path {
                         let db = Store::open(p).map_err(|e| e.to_string())?;
                         if self.favorites_keys.contains(track_id) {
-                            let _ = db.remove(LOVE, &song);
+                            let taken = db.take(LOVE, Some(std::slice::from_ref(track_id))).map_err(|e| e.to_string())?;
+                            self.cards.taken(&self.screens.now, "已取消喜欢", taken);
                             self.favorites_keys.remove(track_id);
                         } else {
-                            let _ = db.add(LOVE, &[song]);
+                            db.add(LOVE, &[song]).map_err(|e| e.to_string())?;
                             self.favorites_keys.insert(track_id.clone());
                         }
                     }
@@ -3514,27 +3754,26 @@ impl CapabilityRuntime for OfficialRuntime {
                 if count == 0 {
                     return Err("未发现支持的音频文件 (mp3/flac/wav/m4a/ogg/aac)".into());
                 }
-                if let Some(ref p) = self.store_path {
-                    if let Ok(db) = Store::open(p) {
-                        // 我喜欢 is for songs the user chose one by one.
-                        let _ = db.add(store::TRIAL, &songs);
-                    }
-                }
-                self.playlist_filter.clear();
-                self.catalog_request.0 = None;
-                self.active_playlist_id = "local:imported".into();
-                self.active_playlist_title = "本地导入".into();
-                self.active_source_plugin = "library.local-folder".into();
-                self.current_view = Library::Songs(Arc::new(songs.clone())).search("").ok();
-                *self.current_songs = songs;
+                let path = self.store_path.as_ref().ok_or("原生曲库未就绪")?;
+                let new = Store::open(path).and_then(|db| db.add_local(&songs)).map_err(|e| e.to_string())?;
+                self.show_local()?;
+                self.leave_catalog();
                 self.refresh_favorites_cache();
-                if let Some(first) = self.current_songs.first().filter(|_| *play).map(Song::key) {
-                    self.status_message = None;
-                    return self.handle(&KernelCommand::PlayTrack { track_id: first }, gate);
+                if *play {
+                    // They play by themselves, not with everything else of this computer.
+                    let view = Library::Songs(Arc::new(songs)).search("").map_err(|e| e.to_string())?;
+                    self.chose(if count == 1 { PlayOrigin::Selection } else { PlayOrigin::Continuous });
+                    let done = self.play_index(view, 0, "local:opened".into(), gate)?;
+                    self.playback_title = "打开的文件".into();
+                    return Ok(done);
                 }
-                self.status_message =
-                    Some(format!("已扫描导入 {} 首本地歌曲，点击即可播放", count));
-                Ok(Some(format!("已扫描导入 {} 首本地歌曲", count)))
+                let msg = match (new, count - new) {
+                    (0, _) => "这些歌已经在本地音乐里了".to_owned(),
+                    (new, 0) => format!("已添加 {new} 首本地歌曲"),
+                    (new, old) => format!("已添加 {new} 首本地歌曲，{old} 首已经有了"),
+                };
+                self.status_message = Some(msg.clone());
+                Ok(Some(msg))
             }
             KernelCommand::EnqueueDownload { track_id } => {
                 let action = lx_contract::DownloadAction::Add { track_ids: vec![track_id.clone()], quality: String::new() };
@@ -3562,11 +3801,11 @@ impl CapabilityRuntime for OfficialRuntime {
                 if !gate.is_plugin_enabled("library.webdav-remote"){return Err("WebDAV 曲库插件已关闭".into());}
                 let (url,user,pass)=(url.clone(),user.clone(),pass.clone());
                 let tx=self.begin_track_request("正在读取 WebDAV 目录…".into());
-                std::thread::spawn(move||{
-                    let _=tx.send(match lx_runtime::dav::browse(&url,&user,&pass) {
+                tx.run(move || {
+                    match lx_runtime::dav::browse(&url,&user,&pass) {
                         Ok((access,songs))=>BgResult::DavFolder(access,songs),
                         Err(e)=>BgResult::Error(format!("打开 WebDAV 失败，{e}")),
-                    });
+                    }
                 });
                 Ok(None)
             }
@@ -3996,7 +4235,7 @@ mod tests {
         assert!(request.poll().is_none());
         assert!(latest.send(BgResult::Error("current".into())).is_ok());
         assert!(matches!(request.poll(), Some(BgResult::Error(m)) if m == "current"));
-        assert!(request.0.is_none());
+        assert!(!request.waiting());
     }
 
     /// `cargo test --release -p lx-plugins-official snapshot_cost -- --ignored --nocapture`

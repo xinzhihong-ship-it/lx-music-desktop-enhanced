@@ -33,7 +33,7 @@ pub(super) struct Row {
 impl Row {
     pub fn new(text: &str, what: What) -> Self {
         let icon = if matches!(what, What::Do(_) | What::Sub(_)) { icon(text) } else { None };
-        let risky = matches!(what, What::Do(_)) && ["删除", "清空", "从歌单移除", "从播放列表移除"].iter().any(|n| text.starts_with(n));
+        let risky = matches!(what, What::Do(_)) && ["删除", "清空", "从歌单移除", "从本地音乐移除", "从播放列表移除"].iter().any(|n| text.starts_with(n));
         Self { text: text.into(), mark: None, icon, what, risky }
     }
     fn height(&self) -> i32 {

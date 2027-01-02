@@ -233,9 +233,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 · 待确认	· not certain
 · 无法凭文件确认	· can't be told from the file
 · 正在更新…	· updating…
-‹ 平台音乐	‹ Accounts
 ‹ 我的曲库	‹ My library
-‹ 搜索结果	‹ Results
 ● MCP 就绪	● MCP ready
 ✓ 保持展开	✓ Keep open
 ⠿ 拖动侧边栏	⠿ Drag the sidebar
@@ -1127,6 +1125,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 平台没有返回歌单分类	The platform returned no categories
 平台没有返回歌单列表	The platform returned no playlists
 平台没有返回歌单曲目	The platform returned no songs
+平台返回的歌单不完整，请稍后重试	The platform returned an incomplete playlist. Try again later.
 平台没有返回歌曲	The platform returned no songs
 平台没有返回歌曲列表	The platform returned no songs
 平台账号	Accounts
@@ -1726,8 +1725,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 柔和	Soft
 查找字体	Find a font
 查找插件	Find plugins
-查找插件…	Find plugins…
-查找插件，留空显示全部	Find plugins, empty for all
 查找重复歌曲	Find doubles
 查看	Open
 查看全部 ›	See all ›
@@ -3786,3 +3783,138 @@ Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲
 透出「外观」里选的背景图片	Lets the background picture chosen in Appearance show through
 先在「外观」里选一张背景图片，这里才能透出来	Choose a background picture in Appearance first, then it can show through here
 动图和视频不模糊	Moving pictures and videos are not blurred
+「{}」放不了	"{}" cannot be played
+更多控制	More controls
+已从本地音乐移除「{}」	Removed "{}" from local music
+已从本地音乐移除 {} 首	Removed {} songs from local music
+这里的歌曲不能移除	Songs cannot be removed here
+「{}」放不了，已换下一首：{}	"{}" cannot be played, on to the next song: {}
+这些歌已经在本地音乐里了	These songs are already in local music
+已添加 {} 首本地歌曲	Added {} local songs
+已添加 {} 首本地歌曲，{} 首已经有了	Added {} local songs, {} were already there
+就是这个文件	This file
+重新定位	Locate
+重新定位…	Locate…
+从本地音乐移除 {} 首？{}	Remove {} from local music? {}
+从本地音乐移除	Remove from local music
+找到「{}」	Find "{}"
+在这个文件夹里找	Look in this folder
+歌词样式	Lyrics style
+在这台设备播放	Play on this device
+仅遥控（此处静音）	Remote only (silent here)
+手机出声	Sound from the phone
+电脑出声	Sound from the computer
+{}，点一下换下一种，右键列出全部	{}. Click for the next one, right-click for all
+播放模式：{}	Play mode: {}
+换歌词…	Change lyrics…
+导出歌词…	Export lyrics…
+看视频	Watch the video
+全部歌词设置…	All lyrics settings…
+全部歌词设置 ›	All lyrics settings ›
+打开歌词页	Open the lyrics
+从这句播放	Play from this line
+现在由网页或手机出声	The sound now comes from a web page or phone
+改成这台电脑出声	Play on this computer instead
+声音从哪里放出来	Where the sound comes out
+播放速度、定时停止、音效	Speed, sleep timer, sound effects
+这首歌现在在哪里	Where is this song now
+连续播放时才会。自己点的那首放不了会停下来，告诉你原因	Only while playing on. A song you chose yourself stops and tells you why
+歌词页「时间」里每按一次，歌词提前或延后多少	How far each press under Time on the lyrics page moves the lyrics
+复制全部歌词	Copy all lyrics
+复制这句	Copy this line
+收起评论	Close the comments
+画质：{}…	Picture quality: {}…
+调整时间…	Adjust the time…
+{}等 {} 个歌单	{} and others, {} playlists
+找不到文件「{}」，可能被移动或删除了	The file "{}" is not there. It may have been moved or deleted
+找不到文件	File not found
+还没有音源，导入一个就能播放	There is no source yet. Import one to play this
+没有可以撤销的操作	Nothing to undo
+歌单{}里有这些歌，也会一起移除。{}设备里的文件会保留。	These songs will also be removed from {}. The files will stay on the device. {}
+正在同步的设备也会一起移除。	Synced devices remove them too.
+只有本地歌曲可以重新定位	Only local songs can be located
+这个文件夹里没有同名的文件	No file of that name is in this folder
+找不到这个音频文件	This audio file is not there
+文件还在原来的位置	The file is still where it was
+已重新定位	Located
+已重新定位，另外找到了 {} 首	Located, and {} more were found
+已撤销	Undone
+已移除 {} 首	Removed {} songs
+黑	Black
+暖黄	Warm yellow
+青绿	Teal
+粉	Pink
+深蓝	Dark blue
+酒红	Wine red
+墨绿	Dark green
+米色	Beige
+其他颜色	Another colour
+复原	Reset
+歌词提前	Lyrics earlier
+每次移动	Step
+歌词出现得太晚点 +，太早点 −。只改这首歌	Lyrics late: press +. Early: press −. Only for this song
+显示样式	Style
+播完这首就停	Stops after this song
+{} 分	{} min
+还有 {} 分钟	{} min left
+全部音效 ›	All sound effects ›
+已复制这句歌词	The line is copied
+已复制歌词	The lyrics are copied
+现在	Now
+小一点	Smaller
+大一点	Larger
+播完这首就停，点这里取消	Stops after this song. Press to cancel
+还有 {} 分钟，点这里取消	{} min left. Press to cancel
+发现	Discover
+高级设置	Advanced settings
+{} 项	{} settings
+{} 项，平时用不到	{} settings few people need
+展开	Show
+没有找到「{}」。换个说法试试，或者到「插件中心」里找	Nothing found for "{}". Try other words, or look in Plugins
+搜索设置	Search settings
+已复制歌名	Song name copied
+这里还没有歌曲。在歌曲的「更多」菜单里点「下载」，歌曲会出现在这里	No songs here yet. Choose "Download" in the "More" menu of a song and it appears here
+在歌曲的「更多」菜单里点「下载」，歌曲会出现在这里	Choose "Download" in the "More" menu of a song and it appears here
+打开链接…	Open link…
+工具	Tools
+听歌发现	Find music
+我的音乐	My music
+还没有本地音乐	No local music yet
+打开的文件	Opened file
+已从歌单移除 {} 首	Removed {} songs from the playlist
+已从歌单移除「{}」	Removed “{}” from the playlist
+已取消喜欢	Removed from favorites
+已从待播清单移除	Removed from Up Next
+已从播放列表移除	Removed from the play queue
+从本地音乐移除 {} 首？	Remove {} songs from local music?
+歌曲已不在本地音乐中，请重新选择	This selection is no longer in local music. Select it again.
+歌单已不存在，无法撤销	This playlist no longer exists. Undo is unavailable.
+歌单已变化，未移除歌曲。请重新选择。	The playlist changed. Nothing was removed. Select the songs again.
+没能查清哪些歌单会受影响，未移除歌曲。请稍后重试。	Could not check which playlists would change. Nothing was removed. Try again later.
+重新定位的文件不正确，请重新选择	The selected file is invalid. Choose another file.
+这个文件已在曲库中，请选择其他文件	This file is already in the library. Choose a different file.
+目标文件的歌词已有记录，未改动曲库	Lyrics already exist for the destination. The library is unchanged.
+有多个同名文件「{}」，请直接选择要使用的文件	Several files are named “{}”. Select the file you want directly.
+请选择本地歌曲和新的文件位置	Select a local song and its new file location.
+正在查找文件，请稍后再试	A file search is in progress. Try again later.
+正在查找文件…	Looking for files…
+无法开始查找文件	Could not start the file search.
+文件查找已中断	File search interrupted.
+请重新确认要从本地音乐移除的歌曲	Confirm which songs to remove from Local music again.
+曲库已变化，未重新定位。请重试。	The library changed. No files were relocated. Try again.
+音频文件可能已损坏或不完整，请重新导入完整文件	The audio file may be damaged or incomplete. Import a complete copy.
+待播清单已经变了，请再试一次	Up Next has changed. Try again.
+同一文件已在曲库中，无法撤销。请查看本地音乐。	Can't undo because this file is already in your library. Check Local music.
+曲库已变化，未撤销。请重试。	The library changed. Nothing was restored. Try again.
+定位到正在播放的歌曲	Go to the song that is playing
+收起侧边栏	Hide the sidebar
+展开侧边栏	Show the sidebar
+点页面边上的小箭头也可以收起和展开	The small arrow at the edge of the page does the same
+返回	Back
+上一页	Back
+搜索结果	Results
+提供这个歌单的插件已停用，请在插件中心启用	The plugin this playlist comes from is off. Turn it on in the plugin centre
+自带歌词页颜色	Its own lyrics page colors
+打开后，「设置 › 歌词」里的背景、文字颜色、透明度和模糊存进这个主题，换主题时一起换	Keeps the background, text color, transparency and blur from Settings › Lyrics in this theme, so they change along with it
+颜色存在主题里	Kept in the theme
+下面的颜色只属于正在使用的主题，换主题时一起换	The colors below belong to the theme in use and change along with it

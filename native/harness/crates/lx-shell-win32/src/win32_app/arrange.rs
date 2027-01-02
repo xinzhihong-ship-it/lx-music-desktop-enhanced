@@ -148,9 +148,10 @@ fn aim(st: &UiState, grip: &Grip, from: (i32, i32), (x, y): (i32, i32)) -> Optio
     let go = |part: &str, zone: &str, place: Option<usize>, x: f32, y: f32| Some(LayoutAction::Move { part: part.into(), zone: zone.into(), place, x, y });
     // Before the first of the others whose middle was not passed.
     let place = |others: &[RECT], down: bool| others.iter().filter(|r| if down { y >= own(r).1 } else { x >= own(r).0 }).count();
-    let inside = |id: &str, down: bool| {
+    let inside = |id: &str| {
         let others: Vec<_> = a.layout.zone(id).iter().filter(|p| *grip != Grip::Part((*p).clone())).filter_map(|p| a.spots.iter().find(|s| s.0 == Grip::Part(p.clone())).map(|s| s.1)).collect();
-        Some(place(&others, down))
+        // Those in the sidebar may be in several rows.
+        Some(if id == "side" { others.iter().filter(|r| y >= r.bottom || y >= r.top && x >= own(r).0).count() } else { place(&others, false) })
     };
     match grip {
         Grip::Wall => None,
@@ -188,14 +189,14 @@ fn aim(st: &UiState, grip: &Grip, from: (i32, i32), (x, y): (i32, i32)) -> Optio
             let side = s((a.layout.sidebar_width as i32).clamp(186, 310), st.dpi);
             let in_bar = pt_in(&st.transport, x, y);
             if !in_bar && if a.layout.sidebar_position == "right" { x >= w - side } else { x < side } {
-                return go(id, "side", inside("side", true), 0., 0.);
+                return go(id, "side", inside("side"), 0., 0.);
             }
             let rows: [&[&str]; 2] = [&["left", "center", "right"], &["quick-left", "quick-right"]];
             for (i, names) in rows.into_iter().enumerate() {
                 let near = names.iter().filter_map(|n| Some((zone(n)?, *n))).min_by_key(|(r, _)| apart(r, x, y));
                 let Some((r, name)) = near else { continue };
                 if if i == 0 { in_bar } else { y >= r.top - s(6, st.dpi) && y < r.bottom + s(6, st.dpi) } {
-                    return go(id, name, inside(name, false), 0., 0.);
+                    return go(id, name, inside(name), 0., 0.);
                 }
             }
             // A card is moved by its middle.
@@ -270,7 +271,7 @@ pub(super) unsafe fn finish(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
         gp_soft_shadow(p.g, r, p.px(14) as f32, th.dark);
     }
     let line = p.hairline();
-    p.fill(r, 14, Some(argb(&th.bg_surface, 252)), Some(line));
+    p.fill(r, 16, Some(argb(&th.bg_surface, 252)), Some(line));
     p.st.arrange.spot(Grip::Wall, r);
     let mut x = r.right - p.px(14);
     let preset = active(snap).map_or("", |p| &p.manifest.name);
@@ -296,7 +297,7 @@ pub(super) unsafe fn finish(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
 
     let tray = rc(r.left + p.px(12), r.top + p.px(54), w - p.px(24), p.px(40));
     p.st.arrange.zone("hidden", r);
-    p.fill(tray, 9, Some(argb(&th.bg_canvas, 160)), Some(line));
+    p.fill(tray, 8, Some(argb(&th.bg_canvas, 160)), Some(line));
     let away = snap.layout.zone("hidden");
     let mut x = tray.left + p.px(8);
     if away.is_empty() {
@@ -330,7 +331,7 @@ pub(super) unsafe fn finish(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
         if !p.g.is_null() {
             gp_soft_shadow(p.g, r, p.px(9) as f32, th.dark);
         }
-        p.fill(r, 9, Some(argb(&th.accent, 240)), None);
+        p.fill(r, 8, Some(argb(&th.accent, 240)), None);
         p.text(CAPTION, r, label, &th.accent_text, CENTER);
     }
 }

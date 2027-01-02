@@ -3,15 +3,22 @@
 (function (host, aboutText) {
   'use strict'
   const about = JSON.parse(aboutText)
-  const OP = { timer: 1, clear: 2, request: 3, abort: 4, emit: 5, random: 6, md5: 7, aes: 8, rsa: 9, inflate: 10, deflate: 11, decode: 12, encode: 13 }
+  const OP = { timer: 1, clear: 2, request: 3, abort: 4, emit: 5, random: 6, md5: 7, aes: 8, rsa: 9, inflate: 10, deflate: 11, decode: 12, encode: 13, inlineSource: 14 }
   const { parse } = JSON
   // Half of a character, as of a picture sign cut in two, is written as an escape that the player cannot read.
   const stringify = value => {
     const text = JSON.stringify(value)
     return text && text.includes('\\ud') ? text.replace(/\\\\|\\ud[89a-f][0-9a-f]{2}/g, found => found.length > 2 ? '\ufffd' : found) : text
   }
-  const emit = (kind, data) => { host(OP.emit, stringify(Object.assign({ kind }, data))) }
-  const message = error => String((error && error.message) || error || 'failed')
+  let resolveVideo, pendingVideo
+  const emit = (kind, data) => {
+    // A detached timer or request callback can fail after the resolver has returned. Never
+    // publish its exception text in the diagnostics of a script that handles private media.
+    if (kind === 'error' && resolveVideo) data = { message: '插件回调出错，已隐藏详情' }
+    host(OP.emit, stringify(Object.assign({ kind }, data)))
+  }
+  // Even reading an exception's message or coercing it to text can throw a second exception.
+  const message = error => resolveVideo ? '插件回调出错，已隐藏详情' : String((error && error.message) || error || 'failed')
   const global = globalThis
 
   // Bytes
@@ -481,7 +488,42 @@
   }
   const programs = new Map()
   let engine = null, turn = 0
-  const inform = ({ event, own, data, done, error, value, message: text, act, ask, n, args, program, from, line, exit, engine: order_ }) => {
+  // A URL and optional session bytes go directly to the local native host. Never stringify a
+  // resolver result or let a provider's exception text reach the ordinary plugin diagnostics.
+  if (about.inlineVideo) player.nativeVideo = resolve => {
+    resolveVideo = works(resolve)
+    emit('inline-register', {})
+  }
+  // Stop any outstanding branches, including losers of Promise.race and Promise.all.
+  const releaseInline = task => {
+    if (pendingVideo !== task) return
+    pendingVideo = null
+    try { awaitNothing(task.abort?.()) } catch {}
+  }
+  const resolveInline = async ({ session, ref, cancel, protected: encrypted }) => {
+    const prev = pendingVideo
+    if (cancel && prev?.session !== session) return
+    if (prev) releaseInline(prev)
+    if (cancel) return
+    const task = pendingVideo = { session }
+    try {
+      const answer = await resolveVideo(ref, abort => {
+        if (pendingVideo === task) task.abort = works(abort)
+        else awaitNothing(works(abort)())
+      }, { protected: encrypted })
+      if (pendingVideo !== task) return
+      const url = answer?.url, key = answer?.key == null ? undefined : view(answer.key)
+      if (typeof url !== 'string' || url.length > 8192 || (encrypted ? !key?.length || key.length > 65536 : answer?.key != null)) throw new TypeError()
+      host(OP.inlineSource, session + '\n' + url, key)
+    } catch {
+      if (pendingVideo === task) host(OP.inlineSource, session + '\n')
+    } finally {
+      releaseInline(task)
+    }
+  }
+  const awaitNothing = value => { Promise.resolve(value).catch(() => {}) }
+  const inform = ({ event, own, data, done, error, value, message: text, act, ask, n, args, program, from, line, exit, engine: order_, inline }) => {
+    if (inline) { awaitNothing(resolveInline(inline)); return }
     if (program) {
       const runs = programs.get(program)
       if (!runs) return
@@ -496,7 +538,20 @@
       const failed = e => { console.log(message(e)); if (op === 'load') player.playing({ error: message(e) }) }
       // It would play on at the usual device without a word.
       if ((op === 'load' ? order_.device : op === 'device' && order_.value) && typeof engine.device !== 'function') player.playing({ deaf: true })
-      if (typeof engine[op] === 'function') try { Promise.resolve(engine[op](op === 'load' ? order_ : order_.value)).catch(failed) } catch (e) { failed(e) }
+      if (typeof engine[op] === 'function') try {
+        if (op === 'pause' && order_.quiet) {
+          // Bind the acknowledgement to both the load and this particular pause.
+          // An asynchronous playing() report by itself cannot confirm this handoff.
+          const { turn: track, quiet } = order_
+          let sent = false
+          const confirm = () => {
+            if (sent || track !== turn) return
+            sent = true
+            emit('playing', { report: { turn: track, quiet, paused: true } })
+          }
+          awaitNothing(Promise.resolve(engine.pause(true, confirm)).catch(failed))
+        } else Promise.resolve(engine[op](op === 'load' ? order_ : order_.value)).catch(failed)
+      } catch (e) { failed(e) }
     } else if (ask) answer({ ask, n, args })
     else if (event) {
       if (own) { /* Another plugin says something. */ }

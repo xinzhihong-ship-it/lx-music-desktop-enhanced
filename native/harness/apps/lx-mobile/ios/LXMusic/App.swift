@@ -27,4 +27,8 @@ final class PhoneScene: UIResponder, UIWindowSceneDelegate {
         for link in all.map(\.url) where link.scheme == "lxmusic" { page.run("openLink({value:\(Page.quote(link.absoluteString))})") }
     }
     func sceneWillEnterForeground(_ scene: UIScene) { page.wake() }
+    func sceneWillResignActive(_ scene: UIScene) { page.inline.foreground(false) }
+    func sceneDidEnterBackground(_ scene: UIScene) { page.inline.foreground(false) }
+    func sceneDidBecomeActive(_ scene: UIScene) { page.inline.foreground(true) }
+    func sceneDidDisconnect(_ scene: UIScene) { page.inline.close() }
 }

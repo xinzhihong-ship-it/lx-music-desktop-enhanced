@@ -17,3 +17,12 @@ void lx_folders(const char *all);
 char *lx_say(const char *locale, const char *texts);
 void lx_stop(void);
 void lx_free(char *text);
+
+// Local native video only. The callback must copy borrowed buffers before returning.
+// A null source signals resolution failure; revoked also invalidates a delivered source.
+typedef void (*LXVideoReply)(const char *session, const char *url, const uint8_t *key, size_t length, bool revoked);
+bool lx_inline_pause_music(const char *session, bool browser);
+bool lx_inline_available(const char *page);
+bool lx_inline_open(const char *page, const char *session, const char *reference, bool protected_media, LXVideoReply reply);
+bool lx_inline_allows(const char *session, const char *host);
+void lx_inline_close(const char *session);

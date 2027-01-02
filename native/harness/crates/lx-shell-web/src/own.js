@@ -160,7 +160,16 @@ const Own = (() => {
   const rowHtml = b => `<div class="s-row ${act(b.act) ? 'own-link' : ''}"${act(b.act)}><div class="own-name">${icon(b.icon, b.cover)}<div><span>${html(b.name)}</span>${b.note ? `<small>${html(b.note)}</small>` : ''}</div></div><div class="p-actions">${b.controls.map(control).join('')}${act(b.act) ? '<span class="own-go">›</span>' : ''}</div></div>`
   const songHtml = (s, i, at) => `<div class="track-row" data-own-song="${at}:${i}"><div class="art t-thumb" style="${coverStyle(s.cover, i, true)}"></div><div style="min-width:0"><div class="t-name"><span>${html(s.name)}</span></div><div class="t-sub">${html(s.singer || '')}</div></div><div class="t-alb">${html(s.album || '')}</div><div class="t-state"></div><div class="t-tools"></div><div class="t-time">${s.duration ? fmtSec(Math.round(s.duration)) : '–'}</div></div>`
   let shownSongs = []
-  const frames = new Map()
+  const frames = new Set()
+  const inlineMarkup = text => /\sdata-lx-native-video(?=[\s=/>])/i.test(text)
+  const frameHeight = b => Math.max(40, +b.value || 320) + 'px'
+  const checkInline = () => {
+    for (const view of frames) if (!view.inline.valid()) {
+      view.inline.dispose()
+      frames.delete(view)
+      if (view.parentElement) view.parentElement.shown = null
+    }
+  }
   const block = b => {
     if (b.kind === 'title') return `<div class="own-title">${html(b.name)}${b.note ? ` <span class="p-note">${html(b.note)}</span>` : ''}</div>`
     if (b.kind === 'text') return `<p class="own-text">${html(b.name)}</p>`
@@ -172,7 +181,11 @@ const Own = (() => {
     if (b.kind === 'tiles') return `<div class="p-tiles">${b.items.map((t, i) => `<div class="p-tile"${act(t.act)}><div class="p-cover" style="${coverStyle(t.cover, i)}">${!t.cover && t.icon ? `<span class="blank">${icon(t.icon)}</span>` : ''}</div><strong>${html(t.name)}</strong><small>${html(t.note)}</small></div>`).join('')}</div>`
     if (b.kind === 'songs') { const at = shownSongs.push({ title: b.name, songs: b.songs }) - 1; return `<div class="own-songs">${b.songs.length ? `<div class="p-actions own-buttons"><button class="btn btn-accent" data-own-song="${at}:0">播放全部</button><button class="btn" data-own-song="${at}:list">在曲库中打开</button></div>` : ''}${b.songs.map((s, i) => songHtml(s, i, at)).join('')}</div>` }
     if (b.kind === 'video') return `<div class="own-film" style="height:${b.value ? Math.max(160, Math.min(2000, +b.value)) + 'px;min-height:160px;max-height:calc(100vh - 128px)' : '70vh;max-height:640px'}"></div>`
-    if (b.kind === 'html') { const key = String(b.name); return `<div class="own-frame" data-own-frame="${html(key.length + ':' + key.slice(0, 40))}" style="height:${Math.max(40, +b.value || 320)}px"></div>` }
+    if (b.kind === 'html') {
+      const key = String(b.name)
+      // Resizing an inline player must not reload its document.
+      return `<div class="own-frame" data-own-frame="${html(key.length + ':' + key.slice(0, 40))}" style="height:${inlineMarkup(key) ? 'auto' : frameHeight(b)}"></div>`
+    }
     return rowHtml(b)
   }
   // Rows that follow each other share a card.
@@ -287,6 +300,7 @@ const Own = (() => {
   // The pages of plugins whose sound is listened to.
   const sounding = new Set()
   new MutationObserver(() => {
+    if (frames.size) checkInline()
     playing.forEach(at => { if (!at.isConnected) { playing.delete(at); at.unsink(); at.film.close() } })
     sounding.forEach(view => { if (!view.isConnected) { sounding.delete(view); view.unheard() } })
   }).observe(document.body, { childList: true, subtree: true })
@@ -325,7 +339,7 @@ const Own = (() => {
   }
 
   // Pages in HTML of the plugin: closed off from the player and the network, they only talk to their plugin.
-  const frame = (box, b) => {
+  const frame = (box, b, p, index) => {
     const colors = ['--bg-canvas', '--bg-surface', '--text-primary', '--text-secondary', '--accent', '--hairline'].map(n => `${n}:${document.documentElement.style.getPropertyValue(n)}`).join(';')
     output()
     const view = document.createElement('iframe')
@@ -334,11 +348,25 @@ const Own = (() => {
     view.allow = 'fullscreen *'
     view.allowFullscreen = true
     view.title = b.note || b.name.slice(0, 30)
-    view.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:"><style>:root{${colors};color-scheme:${document.documentElement.style.getPropertyValue('color-scheme') || 'dark'}}body{margin:0;font:14px ${document.documentElement.style.getPropertyValue('--font') || 'sans-serif'};color:var(--text-primary);background:transparent}</style><script>try{(${mediaSources})()}catch(e){}${lxSink.by ? lxSoundScript() : ''}${b.name.includes('data-lx-hevc') ? lxVideoHost(view) : ''}window.lx={send:v=>parent.postMessage({lx:v},'*'),on:f=>addEventListener('message',e=>f(e.data))}</` + `script>` + b.name
+    if (inlineMarkup(b.name)) {
+      const id = p.id, parameters = JSON.stringify(p.args), markup = b.name
+      const owner = id.slice(0, id.lastIndexOf('/'))
+      // Match the scheme in srcdoc even when the host changes theme mid-session.
+      view.style.colorScheme = document.documentElement.style.getPropertyValue('color-scheme') || 'dark'
+      view.inline = lxInlineHost(view, JSON.stringify([id, p.args]), () => {
+        const now = found()
+        return now?.id === id && !now.error && JSON.stringify(now.args) === parameters &&
+          snap.plugins.some(plugin => plugin.active && plugin.manifest.id === owner) &&
+          box.firstElementChild === view && frameBlocks(now.blocks).list[index]?.name === markup
+      }, iosVideo)
+      frames.add(view)
+    }
+    view.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:"><style>:root{${colors};color-scheme:${document.documentElement.style.getPropertyValue('color-scheme') || 'dark'}}body{margin:0;font:14px ${document.documentElement.style.getPropertyValue('--font') || 'sans-serif'};color:var(--text-primary);background:transparent}</style><script>try{(${mediaSources})()}catch(e){}${lxSink.by ? lxSoundScript() : ''}${b.name.includes('data-lx-hevc') ? lxVideoHost(view) : ''}window.lx={send:v=>parent.postMessage({lx:v},'*'),on:f=>addEventListener('message',e=>f(e.data))}${view.inline?.script || ''}</` + `script>` + b.name
     view.act = b.act
     if (lxSink.by) { view.unheard = lxSoundHost(view, () => lxSink.lose()); sounding.add(view) }
     view.windowVideo = !!(videoWindow && navigator.userActivation && b.name.includes('data-lx-window-fullscreen'))
     view.onload = () => {
+      if (view.ready && view.inline) view.inline.dispose()
       view.ready = true
       if (view.windowVideo) videoState(view, view === videoView && !entering)
       if (view.data && view.data !== 'null') view.contentWindow.postMessage(JSON.parse(view.data), '*')
@@ -361,8 +389,14 @@ const Own = (() => {
     }
   }
   addEventListener('message', e => {
+    if (!e.data || typeof e.data !== 'object') return
+    if (e.data.lxInlineVideo === true) {
+      for (const view of frames) if (e.source === view.contentWindow) view.inline.connect(e)
+      return
+    }
+    if (!('lx' in e.data)) return
     const view = [...document.querySelectorAll('.own-frame iframe')].find(v => v.contentWindow === e.source)
-    if (!view || !e.data || typeof e.data !== 'object' || !('lx' in e.data)) return
+    if (!view) return
     if (view.windowVideo && typeof e.data.lx?.lxWindowFullscreen === 'boolean') {
       if (e.data.lx.lxWindowFullscreen) enterVideo(view)
       else if (view === videoView) exitVideo()
@@ -392,7 +426,14 @@ const Own = (() => {
     box.lastPage = null; setPage('own:' + id); box.scrollTop = 0; look()
   }
   const goBack = () => { const [p, a] = trail.pop() || ['home', {}]; if (!p.startsWith('own:')) return setPage(p); args = a; document.getElementById('stage').lastPage = null; setPage(p); look() }
+  // Include nested HTML blocks in the same order as their frames on the page.
+  const frameBlocks = blocks => {
+    const list = [], films = [], collect = all => { for (const b of all) b.kind === 'html' ? list.push(b) : b.kind === 'video' ? films.push(b) : b.kind === 'group' && collect(b.items) }
+    collect(blocks)
+    return { list, films }
+  }
   const draw = stage => {
+    if (frames.size) checkInline()
     watchMusic()
     const p = found(), entry = (snap.ui.entries || []).find(e => e.act?.page === idOf(page))
     if (Date.now() - looked > 4000) look()
@@ -409,9 +450,7 @@ const Own = (() => {
     if (p?.error) parts.push(`<div class="set-card"><div class="set-row"><span>${html(p.error)}</span></div></div>`)
     if (pending) parts.push(waiting(entry || group?.tabs.length > 1))
     parts.push(...blocks(p?.blocks || []))
-    // Those in groups too, in the order they are drawn.
-    const list = [], films = [], collect = all => { for (const b of all) b.kind === 'html' ? list.push(b) : b.kind === 'video' ? films.push(b) : b.kind === 'group' && collect(b.items) }
-    collect(p?.blocks || [])
+    const { list, films } = frameBlocks(p?.blocks || [])
     // Only what is not the same is written anew: a page of the plugin inside goes on where it was.
     let box = stage.firstElementChild
     if (!box?.classList.contains('own-body') || box.dataset.page !== page) { stage.innerHTML = `<div class="own-body" data-page="${html(page)}"></div>`; box = stage.firstElementChild; box.has = []; const now = box; look().then(() => { now.sure = true; if (now.isConnected) draw(stage) }) }
@@ -426,8 +465,10 @@ const Own = (() => {
     box.querySelectorAll('.own-frame').forEach((at, i) => {
       const b = list[i]
       if (!b) return
-      if (at.shown !== b.name) { at.shown = b.name; frame(at, b) }
+      if (inlineMarkup(b.name) && at.style.height !== frameHeight(b)) at.style.height = frameHeight(b)
+      if (at.shown !== b.name) { at.shown = b.name; frame(at, b, p, i) }
       const view = at.firstElementChild, data = JSON.stringify(b.data ?? null)
+      view.inline?.refresh()
       view.act = b.act
       if (view.data !== data) { view.data = data; if (view.ready) view.contentWindow.postMessage(b.data, '*') }
     })
@@ -631,5 +672,5 @@ const Own = (() => {
     const node = nameNode(el), text = node && textOf(node)
     return [{ name: names[0] || '', shown: text || el.title || el.ariaLabel || el.placeholder || '', html: names.length ? '' : el.outerHTML.slice(0, 160) }]
   })
-  return { pass, draw, menuItems, show, fits, way, all, look: () => page.startsWith('own:') && Date.now() - looked > 4000 && look() }
+  return { pass, draw, checkInline, menuItems, show, fits, way, all, look: () => page.startsWith('own:') && Date.now() - looked > 4000 && look() }
 })()

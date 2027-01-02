@@ -168,6 +168,17 @@ fn texts_are_found_with_what_changes_in_them() {
     assert_eq!(say("内置原生 · v1").as_deref(), Some("Built in · v1"));
     assert_eq!(say("✓  滚动").as_deref(), Some("✓  Scroll"));
     assert_eq!(say("12 首").as_deref(), Some("12 songs"));
+    assert_eq!(say("已从本地音乐移除 2 首").as_deref(), Some("Removed 2 songs from local music"));
+    assert_eq!(say("已从歌单移除 2 首").as_deref(), Some("Removed 2 songs from the playlist"));
+    let tw = Language::open("zh-tw", &[]).unwrap();
+    assert_eq!(tw.say("已从本地音乐移除 2 首").as_deref(), Some("已從本地音樂移除 2 首"));
+    assert_eq!(tw.say("已从歌单移除 2 首").as_deref(), Some("已從歌單移除 2 首"));
+    let local = "歌单「A」里有这些歌，也会一起移除。设备里的文件会保留。";
+    let synced = "歌单「A」里有这些歌，也会一起移除。正在同步的设备也会一起移除。设备里的文件会保留。";
+    assert_eq!(say(local).unwrap().trim(), "These songs will also be removed from 「A」. The files will stay on the device.");
+    assert_eq!(say(synced).as_deref(), Some("These songs will also be removed from 「A」. The files will stay on the device. Synced devices remove them too."));
+    assert_eq!(tw.say(local).as_deref(), Some("歌單「A」裡有這些歌，也會一起移除。裝置裡的檔案會保留。"));
+    assert_eq!(tw.say(synced).as_deref(), Some("歌單「A」裡有這些歌，也會一起移除。正在同步的裝置也會一起移除。裝置裡的檔案會保留。"));
     assert_eq!((say("最后一首"), say("晴天"), say("abc")), (None, None, None));
     assert!(Language::open("zh-cn", &[]).is_none());
     assert_eq!((nearest("zh-HK"), nearest("zh_CN.UTF-8"), nearest("de-DE"), nearest("C")), ("zh-tw", "zh-cn", "en-us", "zh-cn"));

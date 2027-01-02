@@ -6,6 +6,11 @@ use std::{
     sync::Arc,
 };
 
+#[path = "relocation_paths.rs"]
+mod relocation_paths;
+pub use relocation_paths::RelocationPaths;
+pub(crate) use relocation_paths::RestorePaths;
+
 pub const PAGE: usize = 100;
 fn download(db: &Connection, id: &str) -> Result<Song> {
     let (path, raw): (String, String) = db.query_row(
@@ -82,6 +87,8 @@ impl Song {
             .iter()
             .any(|v| v.to_lowercase().contains(q))
     }
+    /// Persist the original spelling in lists and undo records. Whether two
+    /// paths lead to the same file is checked separately by RelocationPaths.
     pub fn key(&self) -> String {
         match &self.source {
             Source::File(p) => format!("path:{}", p.display()),
@@ -267,9 +274,13 @@ impl View {
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()
     }
-    /// Where a song of a saved list is, by its key.
+    /// The indices into in-memory sources are private to a view. Callers
+    /// always use the stable identifier returned by key(), even after a reload.
     pub fn position(&self, key: &str) -> Option<usize> {
-        self.keys.iter().position(|k| k == key)
+        match self.library {
+            Library::Saved(..) => self.keys.iter().position(|k| k == key),
+            _ => (0..self.len()).find(|&i| self.key(i).as_deref() == Some(key)),
+        }
     }
     /// `Song::key` of the song at a place, without reading the song.
     pub fn key(&self, index: usize) -> Option<String> {

@@ -25,7 +25,57 @@ pub use same::{same_songs, surely_same};
 pub(crate) use share::after;
 pub use share::{address as share_address, open as open_shared, platform as share_platform, Shared};
 pub use songlists::{find as find_songlists, find_everywhere as find_lists, open_songlist};
-pub(crate) use songlists::read as read_songlist;
+pub(crate) use songlists::{read as read_songlist, IncompletePlaylist, PlaylistTracks};
+
+/// Cancellation belongs to the page, not to the worker. Only synchronous
+/// catalogue reads run in this scope. Child workers inherit it explicitly.
+#[derive(Clone, Default)]
+pub struct Request {
+    stopped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    retry: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
+}
+
+thread_local! {
+    static ACTIVE: std::cell::RefCell<Option<Request>> = const { std::cell::RefCell::new(None) };
+}
+impl Request {
+    pub fn cancel(&self) {
+        self.stopped.store(true, std::sync::atomic::Ordering::Release);
+    }
+    pub fn cancelled(&self) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::Acquire)
+    }
+    /// A shared read may finish after its page closes. A second network
+    /// attempt is a new request and must still have an interested reader.
+    pub fn retry_while(mut self, wanted: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.retry = Some(std::sync::Arc::new(wanted));
+        self
+    }
+    pub(crate) fn may_retry() -> bool {
+        ACTIVE.with_borrow(|r| r.as_ref().and_then(|r| r.retry.as_ref()).is_none_or(|f| f()))
+    }
+    fn current() -> Self {
+        ACTIVE.with_borrow(Clone::clone).unwrap_or_default()
+    }
+    pub fn run<T>(&self, work: impl FnOnce() -> T) -> T {
+        struct Restore(Option<Request>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                ACTIVE.replace(self.0.take());
+            }
+        }
+        let _restore = Restore(ACTIVE.replace(Some(self.clone())));
+        work()
+    }
+}
+
+pub(crate) fn check_request() -> std::io::Result<()> {
+    if ACTIVE.with_borrow(|r| r.as_ref().is_some_and(Request::cancelled)) {
+        Err(std::io::Error::new(std::io::ErrorKind::ConnectionAborted, "请求已取消"))
+    } else {
+        Ok(())
+    }
+}
 
 const LIMIT: u64 = 30;
 const WY: &str = "https://music.163.com/api";
@@ -180,7 +230,14 @@ pub(crate) fn sort_by_match<T>(items: &mut [T], text: &str, name: impl Fn(&T) ->
 /// One page of every platform at the same time. A platform that fails is left out while another answers.
 pub(crate) fn everywhere<T: Send>(sources: &[String], ask: impl Fn(&str) -> Result<Page<T>> + Sync) -> Result<Vec<Page<T>>> {
     let answers: Vec<std::result::Result<Page<T>, String>> = std::thread::scope(|scope| {
-        let asked: Vec<_> = sources.iter().map(|s| scope.spawn(|| ask(s).map_err(|e| e.to_string()))).collect();
+        let asked: Vec<_> = sources.iter().map(|s| {
+            let request = Request::current();
+            let ask = &ask;
+            scope.spawn(move || request.run(|| {
+                check_request().map_err(|e| e.to_string())?;
+                ask(s).map_err(|e| e.to_string())
+            }))
+        }).collect();
         asked.into_iter().filter_map(|h| h.join().ok()).collect()
     });
     let mut failed = None;
@@ -748,6 +805,16 @@ fn kg_answer(encoded_text: &str, page: u64) -> Result<Value> {
     Ok(serde_json::from_slice(&raw).map_err(|_| "酷狗音乐返回格式无法解析")?)
 }
 
+/// Migu's JSON often includes the same metadata on every track.
+fn migu_json(url: &str) -> Result<Value> {
+    let raw = net::catalog_get_compressed(url, "Referer: https://m.music.migu.cn/\r\n", 10 * 1024 * 1024)?;
+    let v: Value = serde_json::from_slice(&raw).map_err(|_| "咪咕音乐返回格式无法解析")?;
+    if v["code"] != "000000" {
+        return Err("咪咕暂未返回歌单".into());
+    }
+    Ok(v)
+}
+
 /// Older lists carry only the copyright number of a Migu song.
 pub(crate) fn migu_song_id(copyright: &str) -> Result<String> {
     let url = "https://c.musicapp.migu.cn/MIGUM2.0/v1.0/content/resourceinfo.do?resourceType=2";
@@ -776,7 +843,7 @@ fn migu_search_json(raw_text: &str, encoded_text: &str, page: u64, lists: bool) 
     let headers = format!(
         "uiVersion: A_music_3.6.1\r\ndeviceId: {device_id}\r\ntimestamp: {time_ms}\r\nsign: {sign}\r\nchannel: 0146921\r\nUser-Agent: Mozilla/5.0 (Linux; Android 11) Mobile Safari/534.30\r\n"
     );
-    let raw = net::catalog_fetch(&url, "GET", &headers, &[], 10 * 1024 * 1024)?;
+    let raw = net::catalog_get_compressed(&url, &headers, 10 * 1024 * 1024)?;
     let v: Value = serde_json::from_slice(&raw).map_err(|_| "咪咕音乐返回格式无法解析")?;
     Ok(v)
 }

@@ -232,6 +232,10 @@ pub fn within<T>(origin: Origin, run: impl FnOnce() -> T) -> T {
 }
 /// What the plugins say. `None` when none of them takes it. Blocks.
 pub fn ask(name: &str, args: &Value, patience: Duration) -> Option<std::result::Result<Value, String>> {
+    ask_from(name, args, patience, |_| {})
+}
+// A page name alone isn't proof of ownership. Another script can also answer it.
+fn ask_from(name: &str, args: &Value, patience: Duration, answered: impl FnOnce(&str)) -> Option<std::result::Result<Value, String>> {
     let from = ORIGIN.with_borrow(Clone::clone);
     // Only for reading: a plugin may add another one while it is asked.
     let offers: Vec<Offer> = read().offers.iter().filter(|o| o.fits(name, args, &from.passed)).cloned().collect();
@@ -250,7 +254,10 @@ pub fn ask(name: &str, args: &Value, patience: Duration) -> Option<std::result::
         let said = if sent { answer.recv_timeout(patience) } else { Err(mpsc::RecvTimeoutError::Disconnected) };
         offer.open.fetch_sub(1, Ordering::Relaxed);
         let error = match said {
-            Ok(Said::Answer(Ok(v))) => return Some(Ok(v)),
+            Ok(Said::Answer(Ok(v))) => {
+                answered(&offer.plugin);
+                return Some(Ok(v));
+            }
             Ok(Said::Pass) => continue,
             Ok(Said::Answer(Err(e))) => e,
             // It is done, only the plugin has not finished what it does afterwards.
@@ -286,6 +293,9 @@ pub fn or<T>(name: &str, args: impl FnOnce() -> Value, read: impl FnOnce(Value) 
         None => return usual(),
         Some(Ok(v)) => match read(v) {
             Ok(out) => return Ok(out),
+            // A complete-list provider answered, but committing its data
+            // would lose tracks. Do not hide that behind a fallback request.
+            Err(e) if e.is::<crate::catalog::IncompletePlaylist>() => return Err(e),
             Err(e) => {
                 let e = e.to_string();
                 for (.., plugin, _, _) in offers().into_iter().filter(|o| o.0 == name) {

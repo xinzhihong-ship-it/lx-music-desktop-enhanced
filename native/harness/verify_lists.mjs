@@ -165,7 +165,12 @@ async function atHome() {
   await mkdir(join(home, 'plugins'), { recursive: true })
   silence.write('RIFF', 0); silence.writeUInt32LE(silence.length - 8, 4); silence.write('WAVEfmt ', 8); silence.writeUInt32LE(16, 16); silence.writeUInt16LE(1, 20); silence.writeUInt16LE(1, 22)
   silence.writeUInt32LE(44100, 24); silence.writeUInt32LE(88200, 28); silence.writeUInt16LE(2, 32); silence.writeUInt16LE(16, 34); silence.write('data', 36); silence.writeUInt32LE(silence.length - 44, 40)
-  for (let i = 0; i < 35; i++) { files.push(join(home, `${10 + i}.wav`)); await writeFile(files[i], i < 3 ? silence : silence.subarray(0, 44 + 88200)) }
+  // The freshly liked song at index 20 can become the first recent song.
+  // It must still be playing at restart, not advance into the waiting queue.
+  const lastLiked = 20
+  const short = Buffer.from(silence.subarray(0, 44 + 88200))
+  short.writeUInt32LE(short.length - 8, 4); short.writeUInt32LE(short.length - 44, 40)
+  for (let i = 0; i < 35; i++) { files.push(join(home, `${10 + i}.wav`)); await writeFile(files[i], i < 3 || i === lastLiked ? silence : short) }
   const see = s => [s.home.list_id, s.home.title, s.home.count, s.home.tracks.length], tried = ['native:default', '试听列表', 35, 30]
   await run(async({ state, command, lists, ok, fails, until, tool }) => {
     assert.deepEqual(see(await state()), ['native:default', '试听列表', 0, 0])
@@ -182,11 +187,11 @@ async function atHome() {
     await ok(command('open-playlist', { playlist_id: 'native:history' }))
     assert.deepEqual(see(await state()), tried, 'all recent songs are open')
     // Songs of the first page that are not in the open list.
-    const last = s.home.tracks[20].id
+    const last = s.home.tracks[lastLiked].id
     await fails(command('play-track', { track_id: last }), /未在当前列表/)
     await ok(lists('queue', { track_ids: [first, last] }))
     s = await ok(command('toggle-like', { track_id: last }))
-    assert.deepEqual([s.home.tracks[20].liked, find(s, '我喜欢').count, find(s, '下一首播放').count], [true, 3, 2])
+    assert.deepEqual([s.home.tracks[lastLiked].liked, find(s, '我喜欢').count, find(s, '下一首播放').count], [true, 3, 2])
     const hidden = s.home.tracks[25].id
     s = await ok(command('toggle-dislike', { track_id: hidden }))
     assert.deepEqual(see(s), tried, 'the next one comes up for a hidden one'); assert.ok(!s.home.tracks.some(t => t.id === hidden))
@@ -210,7 +215,10 @@ async function atHome() {
     await command('play-track', { track_id: id(72) }); assert.equal((await state()).home.count, 36, 'once')
     await ok(command('open-playlist', { playlist_id: 'native:favorites' }))
     await command('play-track', { track_id: (await state()).tracks[0].id }); assert.equal((await state()).home.count, 36, 'own songs are in the library')
-    await ok(lists('play', { list_id: 'native:history', track_id: (await state()).recent[0].id })); await sleep(1200)
+    await until('the liked song is in history', s => s.recent[0]?.id === last && s.playback.playing)
+    await ok(lists('play', { list_id: 'native:history', track_id: last }))
+    await until('the history song is still playing', s => s.playback.playing && s.playback.list.id === 'native:history'
+      && s.playback.current_track.id === last && s.playback.position_ms >= 1200)
   }, home, { LX_NULL_AUDIO: '1' })
   await run(async({ state, command, ok, fails }) => {
     let s = await state()

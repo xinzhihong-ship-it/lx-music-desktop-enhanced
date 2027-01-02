@@ -13,6 +13,23 @@ pub const TABS: [(&str, &str, &[&str]); 8] = [
     ("general", "常规", &["启动与窗口", "手机与车机", "车机", "歌单", "搜索", "更新与插件", "关于"]),
 ];
 
+/// The lines of each section few people ever need: they wait behind 「高级设置」 at its end. What begins with a space belongs to the line above it.
+pub const ADVANCED: &str = include_str!("../assets/settings-advanced.tsv");
+pub fn is_advanced(tab: &str, name: &str) -> bool {
+    ADVANCED.lines().filter_map(|l| l.split_once('\t')).any(|(t, names)| t == tab && names.split('|').any(|n| n == name))
+}
+
+/// Words that mean the same when one looks for a setting, one family a line.
+pub const WORDS: &str = include_str!("../assets/settings-words.tsv");
+/// Whether all the words (lower case) are in the place or the text of a setting, and at least one in the text.
+pub fn is_meant(words: &[String], place: &str, text: &str) -> bool {
+    let (place, text) = (place.to_lowercase(), text.to_lowercase());
+    let has = |hay: &str, word: &str| {
+        hay.contains(word) || WORDS.lines().map(str::to_lowercase).any(|l| l.split('|').any(|w| w == word) && l.split('|').any(|w| hay.contains(w)))
+    };
+    words.iter().all(|w| has(&place, w) || has(&text, w)) && words.iter().any(|w| has(&text, w))
+}
+
 /// What stood elsewhere up to preview 13: the section and the group then, the section and the group now, and the lines
 /// that went along. Plugins written for the old places still find them.
 const MOVED: [(&str, &str, &str, &str, &[&str]); 18] = [
@@ -78,6 +95,17 @@ pub fn moved(at: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn advanced_lines_are_of_a_section() {
+        assert!(ADVANCED.lines().all(|l| l.split_once('\t').is_some_and(|(tab, names)| TABS.iter().any(|t| t.0 == tab) && !names.contains(','))));
+        assert!(is_advanced("play", "重试次数") && !is_advanced("play", "优先音质") && !is_advanced("look", "重试次数"));
+    }
+    #[test]
+    fn settings_are_found_by_other_words() {
+        let meant = |words: &str, place, text| is_meant(&words.split(' ').map(str::to_lowercase).collect::<Vec<_>>(), place, text);
+        assert!(meant("歌词 大小", "歌词 歌词页", "歌词页字号") && meant("耳机", "播放 声音", "输出设备") && meant("mpv", "播放 声音", "MPV"));
+        assert!(!meant("歌词", "歌词 歌词页", "频谱") && !meant("大小 mpv", "歌词", "歌词页字号"));
+    }
     #[test]
     fn old_places_are_found_again() {
         for (old, new) in [

@@ -1,5 +1,5 @@
 //! `lxmusic://` links and the start options `-search=` and `-play=`, as the original has them.
-use super::{BgResult, OfficialRuntime};
+use super::{BgResult, OfficialRuntime, PlayOrigin};
 use lx_contract::{CapabilityRuntime, KernelCommand, PluginGate};
 use lx_runtime::{
     catalog,
@@ -240,6 +240,7 @@ impl OfficialRuntime {
     pub(super) fn play_shown(&mut self, place: usize, gate: &dyn PluginGate) -> Result<Option<String>, String> {
         let view = self.current_view.clone().filter(|v| v.len() > 0).ok_or("歌单里没有歌曲")?;
         let place = place.min(view.len() - 1);
+        self.chose(PlayOrigin::Selection);
         self.play_index(view, place, self.active_playlist_id.clone(), gate)
     }
 }

@@ -1,6 +1,6 @@
 //! Shuffled playing: every song once before any comes again, and a way back.
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Shuffle {
     list: (String, usize),
     /// Played places of the list, in order.

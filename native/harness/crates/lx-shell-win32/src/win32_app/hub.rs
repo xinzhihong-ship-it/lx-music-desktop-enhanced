@@ -155,8 +155,11 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     p.fill(rc(all.left + p.px(SIDE) - 1, all.top - frame::lead(), 1, all.bottom - all.top + frame::lead()), 0, Some(line), None);
     p.text(HEADING, rc(all.left + p.px(20), all.top + p.px(18), p.px(SIDE - 30), p.px(26)), "插件中心", &th.text_primary, LEFT);
     // The groups the user makes may be more than fit: this side is moved by the wheel on its own.
-    let side = rc(all.left, all.top + p.px(52), p.px(SIDE) - 1, all.bottom - all.top - p.px(52));
-    let content = p.px(35) * (snap.sidebar_groups.len() as i32 + 4) + p.px(20);
+    let query = p.st.plugin_query.clone();
+    let field = rc(all.left + p.px(12), all.top + p.px(52), p.px(SIDE - 24), p.px(30));
+    find::field(&mut p, field, find::Where::Plugins, &query);
+    let side = rc(all.left, all.top + p.px(90), p.px(SIDE) - 1, all.bottom - all.top - p.px(90));
+    let content = p.px(35) * (snap.sidebar_groups.len() as i32 + 3) + p.px(20);
     p.st.hub_side = p.st.hub_side.clamp(0, (content - (side.bottom - side.top)).max(0));
     p.st.hub_region = side;
     let whole = std::mem::replace(&mut p.area, side);
@@ -166,7 +169,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
         let on = p.st.plugin_group == market::GROUP;
         if on || p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
             let fill = if on { argb(&th.accent_soft, 255) } else { p.tint(false) };
-            p.fill(r, 10, Some(fill), None);
+            p.fill(r, 12, Some(fill), None);
         }
         p.text(if on { BOLD } else { BODY }, rc(r.left + p.px(12), y, p.px(SIDE - 76), p.px(32)), "插件市场", if on { &th.accent } else { &th.text_secondary }, LEFT);
         if snap.market.updates > 0 {
@@ -181,7 +184,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
         let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
         if on || hover {
             let fill = if on { argb(&th.accent_soft, 255) } else { p.tint(false) };
-            p.fill(r, 10, Some(fill), None);
+            p.fill(r, 12, Some(fill), None);
         }
         let color = if on { &th.accent } else { &th.text_secondary };
         let (font, at) = (if on { BOLD } else { BODY }, rc(r.left + p.px(12), y, p.px(SIDE - 76), p.px(32)));
@@ -193,11 +196,11 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     }
 
     y += p.px(8);
-    for (label, action) in [("+ 新建分类", PostAction::NewCategory(None)), ("查找插件…", PostAction::FindPlugin), ("开发插件…", PostAction::PluginGuide)] {
+    for (label, action) in [("+ 新建分类", PostAction::NewCategory(None)), ("开发插件…", PostAction::PluginGuide)] {
         let r = rc(all.left + p.px(10), y, p.px(SIDE - 20), p.px(32));
         if p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
             let fill = p.tint(false);
-            p.fill(r, 10, Some(fill), None);
+            p.fill(r, 12, Some(fill), None);
         }
         p.text(BODY, rc(r.left + p.px(12), y, p.px(SIDE - 40), p.px(32)), label, &th.accent, LEFT);
         p.hit(r, HitAction::Later(action));
@@ -206,7 +209,6 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     p.end_scroll();
     p.area = whole;
 
-    let query = p.st.plugin_query.clone();
     let group = p.st.plugin_group.clone();
     let info = snap.sidebar_groups.iter().find(|g| g.id == group);
     let own = info.filter(|g| g.own);
@@ -297,7 +299,7 @@ unsafe fn pick(mut p: Pane, snap: &KernelSnapshot, group: &lx_contract::SidebarG
         let on = group.plugins.contains(&m.id);
         if on || p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
             let fill = if on { argb(&th.accent_soft, 255) } else { p.tint(false) };
-            p.fill(r, 10, Some(fill), None);
+            p.fill(r, 12, Some(fill), None);
         }
         if on {
             p.text(BOLD, rc(r.left + p.px(10), r.top, p.px(22), p.px(40)), "✓", &th.accent, LEFT);
@@ -387,12 +389,6 @@ fn found(rec: &PluginRecord, query: &str) -> bool {
     let m = &rec.manifest;
     let query = query.to_lowercase();
     [&m.name, &m.description, &m.id].iter().any(|t| t.to_lowercase().contains(&query))
-}
-pub(super) unsafe fn find(h: HWND) {
-    let old = STATE.with(|c| c.borrow().as_ref().map(|st| st.plugin_query.clone())).unwrap_or_default();
-    let Some(query) = form::ask(h, "查找插件，留空显示全部", &old) else { return };
-    STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() { (st.plugin_query, st.scroll_y) = (query.trim().into(), 0) });
-    InvalidateRect(h, null(), 0);
 }
 /// Everything for making a plugin, for whoever has only the player. The guide lies beside the plugins as a text.
 pub(super) unsafe fn guide(h: HWND) {

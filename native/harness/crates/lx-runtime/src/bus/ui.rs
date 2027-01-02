@@ -25,6 +25,8 @@ pub struct Page {
     pub data: Value,
     pub error: String,
     pub loading: bool,
+    // Private to the host. Page JSON cannot grant itself native capabilities.
+    by_owner: bool,
     looked: Instant,
     asked: Instant,
     /// It has changed since it was asked for.
@@ -103,6 +105,18 @@ pub fn parts() -> Vec<Part> {
 pub fn pages() -> Vec<Page> {
     shown().pages.clone()
 }
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn inline_page(id: &str, args: &Value) -> bool {
+    fn video(blocks: &Value) -> bool {
+        blocks.as_array().is_some_and(|list| list.iter().any(|b| match b["kind"].as_str() {
+            Some("html") => b["name"].as_str().is_some_and(|s| s.contains("data-lx-native-video")),
+            Some("group") => video(&b["items"]),
+            _ => false,
+        }))
+    }
+    shown().pages.iter().find(|p| p.id == id && p.args == *args)
+        .is_some_and(|p| p.by_owner && p.error.is_empty() && video(&p.data["blocks"]))
+}
 pub fn goal() -> (u64, Value) {
     shown().go.clone()
 }
@@ -133,7 +147,7 @@ pub fn look(id: &str, args: &Value) {
                 let oldest = s.pages.iter().enumerate().min_by_key(|p| p.1.looked).map_or(0, |p| p.0);
                 s.pages.remove(oldest);
             }
-            s.pages.push(Page { id: id.into(), args: args.clone(), data: Value::Null, error: String::new(), loading: true, looked: now, asked: now, old: false });
+            s.pages.push(Page { id: id.into(), args: args.clone(), data: Value::Null, error: String::new(), loading: true, by_owner: false, looked: now, asked: now, old: false });
             true
         }
     };
@@ -154,10 +168,13 @@ pub fn look(id: &str, args: &Value) {
         while STARTING.load(Ordering::Relaxed) > 0 && !takes(&name, &args) && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));
         }
-        let said = ask(&name, &args, PATIENCE).unwrap_or_else(|| Err("没有这个页面，提供它的插件可能停用了".into()));
+        let mut by_owner = false;
+        let said = super::ask_from(&name, &args, PATIENCE, |plugin| by_owner = plugin == owner(&id))
+            .unwrap_or_else(|| Err("没有这个页面，提供它的插件可能停用了".into()));
         let mut s = shown();
         let Some(page) = s.pages.iter_mut().find(|p| p.id == id && p.args == args) else { return };
         page.loading = false;
+        page.by_owner = by_owner;
         match said {
             Ok(data) => (page.data, page.error) = (data, String::new()),
             Err(e) => page.error = e.trim_start_matches(super::SETTLED).to_owned(),

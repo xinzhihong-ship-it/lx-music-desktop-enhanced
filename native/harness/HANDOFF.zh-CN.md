@@ -26,7 +26,7 @@
 
 ### 布局
 
-- 播放栏、快捷栏和主页由 17 个部件组成，名称和能放的区域在 `lx-contract/src/layout.rs`（`LAYOUT_PARTS`、`LAYOUT_ZONES`）。布局插件的 `slots` 写每个区域里有哪些部件，`free` 写悬浮部件的位置（0～1）。
+- 播放栏、快捷栏和主页由 18 个部件组成，名称和能放的区域在 `lx-contract/src/layout.rs`（`LAYOUT_PARTS`、`LAYOUT_ZONES`）。布局插件的 `slots` 写每个区域里有哪些部件，`free` 写悬浮部件的位置（0～1）。
 - `LayoutTokens::settle` 保证每个部件正好出现一次：漏写的回到默认位置，重复和不认识的忽略。所以加新部件时，旧的布局文件不用改。后来加的部件写进 `LATER`，旧布局里漏写时收起来，这样旧外观不变。
 - 网页的部件是真实元素，由 `desk.js` 移动，不重新生成；Windows 的部件在 `parts.rs` 绘制，拖动在 `arrange.rs`。加部件时两边都要做，再加进 MCP 的说明。
 - 默认布局是 `layout.cover`「封面」，旧的默认布局 `layout.apple-music` 还在。封面颜色、图标颜色、歌单顶部、侧栏封面和歌曲行内容都是布局的字段（`cover_tint`、`icons`、`list_header`、`list_covers`、`row_parts`），默认值就是旧外观。放在布局里而不是主题或 `lx.style` 里，是因为 Windows 窗口不认 CSS，而且全部主题都能配着用。设置在「外观 › 界面样式」。
@@ -46,7 +46,17 @@
 
 ### 歌单广场和调性
 
-- 日期：`OnlineSonglistItem.created/updated`（秒，0 为未知）。酷我和咪咕的列表接口不给日期，由 `catalog/plaza.rs` 的 `detail` 逐个补，6 个线程，有缓存。
+- 歌单的 created/updated 均用秒，0 表示未知。搜索和广场共用 runtime/shelf.rs 的详情队列，按来源与歌单编号去重，最多 8 个工作线程。首个和末个结果即时显示，中间最多每 200 毫秒刷新一次。进入本地音乐、其他歌单、搜索或广场时，上一页退订，保留已有列表和排序。回来时按缺项重新订阅。切换设备视图、后台刷新曲库都不算离页。共享任务完成后先结算每个订阅者的 remaining，再单独调用其回调，一个回调异常不会跳过其他页面。
+- 网页按现有会话标识 who 发送 POST /api/catalog-view?page=search|songlist|other&who=…，空标识只用于主窗口，不能省略 who。只报告页面类别变化。新页面类别可以先于上一条通知的回执发出。Win32 在 render_frame 同步同一 CatalogView。两端都不改变最后操作设备，不取消正在打开的歌单。隐藏时收到晚到结果也不启动查日期。search/tips 只更新联想词。
+- CatalogView::Search 只用于实际显示歌单搜索结果的页面。单曲、空热门页按 other 处理。提交期间只报告真实离页，旧卡片不配新标题。网页的搜索框、切平台和切类型统一走 submitSearch。换词时不发送短暂的离页通知，等宿主接收最新命令、清空旧列表后，核对关键词、来源与类型再通报。Win32 同步提交后按显示中的关键词和类型判断，不读取正在输入的文字。热门词命令不会恢复旧详情，返回原结果时由页面通知续查。搜索框失焦后延时关闭联想，回调时先检查焦点。实际编辑立即取消旧选择，回车读取输入框当前内容。
+- 网页第一次请求前同步选定标签页标识。浏览器可能把 sessionStorage.lxScreen 复制到新标签，复制操作还可能报告 back_forward。先排除 localStorage 中 lx:live:<标识> 仍存在的标签，再按刷新、历史导航或匹配的 window.name 恢复原标识。pagehide 移除标记，从前进后退缓存恢复时重新登记。主窗口继续使用空标识。标识只用来区分界面，不作身份认证。
+- 网页的 search-online 和 /api/catalog-view 共用发起顺序。view_run 取 web_run，view_epoch 取文档首份快照的 web_seq，view_seq 从 1 开始。新文档及从前进后退缓存恢复后的首个 /api/snapshot 携带 init=1，常规轮询不带。宿主在生成首份快照的同一把锁内为该 who 初始化搜索和页面两项记录。进程重启后从新快照重新计数。三个参数全缺省时保留旧接口行为。只传一部分、重复传参、进程不符及无效序号都不执行。
+- 在同一把内核锁下，按 (view_epoch, view_seq) 各自比较最后搜索和最后页面。切页只更新页面。新词替代旧词，只有搜索比切页更新时，才在清空旧结果后更新页面可见性。先搜词再打开歌词，哪怕请求迟到也会保留新卡片，隐藏期间不补查日期，回到结果页才续查。过期的切页通知返回 204，过期搜索返回 {"ok":false,"superseded":true}，不触发插件、不写历史。网页只在当前提交被拒时按快照恢复显示。
+- 整单插件在 bus/forms.rs 核对声明总数，按与曲库相同的 Song::key 通过 PlaylistTracks 校验。与内置咪咕一样保留首次出现的曲目顺序。连续 8 行为已见标识，或超过 2 个且超过五分之一的行重复时拒绝。内置分页也逐页检查。IncompletePlaylist 是明确的完整性错误，bus 不再转请求其他提供方，防止后续 HTTP 错误遮盖原因。
+- 打开歌单或在播放器加载曲目时，暂缓同平台新的详情请求。正在读取的详情允许读完，其他平台照常工作。选曲优先权由 player 的 Loading 状态持有，暂停时交还，恢复时重新申请。预取不占用。线程名额先交给 Worker，线程创建失败或异常退出也会归还，并清理失去执行者的订阅。
+- runtime/screens.rs 的 Loads 按设备共享给目录、搜索翻页和广场。每台设备最多两个前台加载任务，新请求只保留最后一个等待项。请求被替换、页面离开或设备被淘汰时取消，歌单优先权立即交还。catalog::Request 在同步调用期间生效，跨线程分页显式传递。正在阻塞的系统调用或插件调用可返回，后续分页、目录重试和读取数据块时会检查取消。旧答复不能发布。
+- 咪咕搜索列表的 ts 是标签数组。日期取歌单详情的 publishTime，缺失时用 createTime。仅在内置咪咕的本地排序已经请求多页时，广场才会同时取至多 3 页，仍按页码提交。第三方广场插件按原顺序逐页调用。打开已有标题的歌单直接取曲目，导入分享链接仍取介绍。曲目按每页 50 首、每批最多 4 页处理，总数必须一致且不超过 10,000，先核对每页去重前的原始行数，再按页码合并、去重。保留少量重复或有编号的下架占位所对应的其余曲目。必要页失败、总数缺失或分页明显不完整时返回错误，不交给收藏更新或 Folia 的五分钟缓存。
+- 咪咕目录、搜索与评论用 net::catalog_get_compressed 请求压缩 JSON。传输和解压后分别限制大小。目录 GET 遇到连接中断、超时或 HTTP 5xx 时，从头再读一次。HTTP 4xx、超限和解析错误直接返回。搜索、广场和评论不再整批重试，也不重复执行第三方插件。账号和取流协议未改。
 - 排序在 `runtime/plaza.rs`：平台不支持时先取 `PAGES` 页再排。选择保存为 `平台,排序;顺序,分类,分类名`。
 - 播放栏里的调性和爱心：网页 `pages.js` 的 `lcdMore`，Windows `key.rs` 的 `in_bar`。位置不够时先收起调性，手机上两个都在播放页里。调性面板有两种外观：歌词页里的，和播放栏旁弹出的（网页 `showKey`，Windows `key::card`）；弹出时发 `look`，不动 `open`。
 - 收藏菜单：网页 `collect`，Windows `picked::collect`。`playback.kept_in` 是正在播放的歌所在的歌单，`lists` 的 `put` 放入或移出，不管屏幕上是哪个列表。平台歌单由 `accounts.rs` 的 `own_songs` 先换成该平台的同一首歌（`catalog::surely_same`）。
@@ -101,12 +111,50 @@
 
 - 直播方式：什么时候倒数、显示前奏还是间奏由 `overlay.rs` 的 `Cue` 决定；网页 `/live` 是独立的 `live.html`，数据来自 `lx-shell-web/src/live.rs`，歌词只在换歌时发送一次。检查用 `verify_live.mjs`。
 
+### 歌词页和播放栏的操作
+
+- 网页在 `lyrics.js`：上方按钮、「时间」和「Aa」两张卡片、「更多控制」、滚动时的定位线（`sight`）、右键和长按的菜单。Windows 在 `win32_app/stage.rs`（页面、定位线 `aim`、两个菜单）、`panels.rs`（卡片）、`deck.rs`（封面下面的进度和按钮）。两边的文字和顺序要一样。
+- 定位线只画在歌词两边的空白里。滚动后 4 秒消失并回到正在唱的一句；▶ 从那一句开始播放。手指点一句歌词只把它移到中间，鼠标点一句直接跳。
+- 歌名最多两行。没有空格的长文件名按宽度断开：网页用 `overflow-wrap:anywhere`，Windows 用 `first_row`。
+- 播放栏的 `more`（更多控制）里是速度、定时停止、音效和桌面歌词。没有动过播放栏的旧布局升级时自动换成新的排法（`LayoutTokens::calm`），自己排过的不动。
+- 「播放位置」只有一个设备、也没有网页在出声时不显示。
+
+### 侧边栏、发现和设置搜索
+
+- 侧边栏的分组在 `lx_contract::nav_group`（`find`、`mine`、`tools`），布局字段 `nav_groups` 关掉就是以前那样一行一行排。条目 `discover` 代替 `songlist` 和 `charts`（两个页面还在，由「发现」上方的两个标签切换，记住上次看的是哪个）。没有 `discover` 的旧布局由内核 `active_layout` 补上：两个旧条目都收起来的人也看不到它。
+- 「工具」网页在 `pages.js` 的 `toolsMenu`，窗口在 `win32_app/home.rs` 的 `tools`。侧边栏里的「下载管理」不改名：插件按界面上的中文找东西，文档里的例子就是它。
+- 设置的「高级设置」：清单是 `assets/settings-advanced.tsv`，以全角空格开头的行跟着上一行走。同义词在 `assets/settings-words.tsv`，一行一组。网页 `settingsPage`、`settingsFound`，窗口 `settings.rs` 的 `split`、`found`。网页的 `SETTINGS[tab](s)` 本身不变，`group()` 只在画设置页时才把高级的挑出来。
+- 网页的几个 JS 文件拼在一起，顶层名字共用一个空间，新名字先搜一遍有没有重复。
+
+### 每台设备各看各的
+
+- `lx-plugins-official/src/runtime/screens.rs`：打开的歌单、筛选、搜索、歌单广场放在 `Screen` 里。运行时手里始终只有一份，`look_from(设备)` 换上别人的，用完换回窗口的（编号是空的）。最多记 12 台，最久没来的先忘掉。给运行时加「屏幕上看的东西」时，要同时加进 `Screen` 和 `trade`。
+- 网页、MCP 一律用 `lx_kernel::seen(&kernel, 设备)`，离开作用域自动换回，不要直接 `lock()` 后打开歌单。网页每次请求带 `who`（`whose()`，标签页各有一个；应用自己窗口里的网页是空的）。不带 `who` 时跟随最近一次成功操作的设备。只读快照、预检、失败命令都不换目标。MCP 内置工具可传 `who` 选择已有设备，也可用 `expected_list_id` 校验当前列表。
+- 网页的列表版本号（`lean.rs`）也按设备分开，不然两台设备会互相让对方重新下载整张列表。
+
+### 移除、撤销和放不了的歌
+
+- 右下角的卡片都在 `snapshot.jobs`（`lx-contract/src/jobs.rs`）：`UNDO` 是「已移除 · 撤销」，`TROUBLE*` 是放不了的歌，带「重新定位」「导入音源」「重试」。同一句话已经在卡片里时不再提示一遍（`told_by_card`）。逻辑在 `runtime/cards.rs`。每台设备只保留最近 10 秒内最后一次移除，按钮将卡片的 `id` 原样传给 `ListsAction::Undo.operation_id`。只在恢复成功后消费。当前播放列表还要恢复位置和播放进度，用户已经另选了歌时尊重后来的操作。
+- 本地移除先发 `AskRemove`。网页和 MCP 从本次回复顶层读取 `confirmation`，Win32 在同一个内核锁内读 `removal_confirmation()`。预检失败或缺少凭据时停止。`message=ok` 表示没有关联歌单，仍须回传凭据。MCP 还要求 `user_agreed=true`。每台设备只保留最近一次预检，凭据两分钟失效，不能自动续签、换设备或复用。
+- `Store::local_removal` 同时记录歌曲、歌单身份、名称、行号和曲库版本。仅当目标涉及待播或最近播放时才关注相应版本。`take_local` 在 `BEGIN IMMEDIATE` 事务内重新核对，变化时整批拒绝。普通曲库的其他写入也可能要求重新确认。
+- 曲库里的本地歌曲单独存一张表，不再靠「试听列表」。丢失的文件由 `lx-runtime/src/missing.rs` 判断，歌曲带 `missing`；重新定位在 `runtime/relocate.rs` 的后台线程里完成，等待回执前要释放内核锁。同名时按目录和元数据双向检查，无法唯一匹配就让用户选文件。写入前重新核对源和目标，任一冲突整批回滚。
+- `RelocationPaths` 在写锁外按卷和文件编号查重，取不到编号时使用规范化的路径。写事务内再次核对已存路径和整批目标。重定位成功后同步各设备的撤销卡和独立播放队列，回执尚未应用时保留撤销卡并提示稍后重试。
+- 撤销时，`put_back` 将 `Taken.local` 和 `Taken.songs` 中的身份键一起交给 `RestorePaths`，按重定位规则检查整批本地文件。取消喜欢、普通歌单和删除整张歌单的记录只在后者。已按原键重新导入的记录保留，其他路径指向同一文件时整批拒绝。验证在 `put_back` 的第一条写操作之前完成，失败时保留原撤销卡。
+- 播放来源由 `PlayOrigin` 区分，只有自动接续跳过坏歌。用户控制命令经 `player::Controller` 发送，原生回报和错误须匹配最新播放版本。网页的 `sound`、`intent`、`jump` 校验覆盖整条回报。旧网页没有 `intent` 时仍兼容，缺少 `jump` 只适用于尚未跳转的流。暂停后回报不能把位置清零。
+- 移除当前曲目时记录自动消耗的待播项和所在位置。撤销时如有后续播放操作，保留最新播放状态，只补回队列项目和索引。恢复待播项还要核对待播版本。移除本地歌曲或撤销时，只有实际删除或插入待播记录才更新待播版本。
+- 非零位置恢复使用一次 `PlayAt`。打开失败与该次播放使用同一版本，用户随后主动跳转仍会淘汰旧回报。已落盘的 WAV 在选择输出引擎前检查文件头和 `data` 块声明长度。`fmt ` 横跨音质探测的 128 KiB 边界时，仍按实际文件长度核对数据。正在缓冲的文件、未声明长度的流不套用这项长度比较。
+- `verify_repair.mjs` 覆盖重定位、播放顺序、跨设备撤销、影响范围、播放失败和最近播放，`verify_mcp.mjs` 和 `verify_look.mjs` 分别检查设备选择和旧布局迁移。
+- `verify_rel4_paths.mjs` 验证本地移除、取消喜欢和歌单移除撤销时的路径别名和整批回滚。`verify_rel4_playback.mjs` 验证跨设备播放意图、待播恢复、跳转后的过期回报和播放队列路径迁移。`verify_repair.mjs` 另含移除确认竞态、重定位后撤销和 WAV 读取边界对照。`verify_browser.mjs` 在隔离浏览器里验证损坏文件的三种语言提示、重试和待播。
+- 交叉回归可单独运行 `node verify_rel4_paths.mjs exact case links`（同路径、大小写别名和硬链接下的撤销）、`node verify_rel4_playback.mjs waiting`（其他歌曲撤销与待播）、`node verify_repair.mjs R9_undoBadAudio R10_truncatedWav`（缺失和损坏文件，含真实短曲对照）。用环境变量 `LX_TEST_EXE` 指定当前测试程序。
+- 检查用 `verify_hands.mjs`，侧边栏、菜单、设置搜索、手机长按多选、横竖屏和多台设备也在里面。
+
 ### 歌词页的背景
 
 - 默认都跟着封面走，两边的做法不同。Windows 在 `win32_app/stage.rs`：`ground` 从封面取两个颜色画成渐变，`dark` 压到白字看得清，`calm` 再把过艳的颜色收柔和，明暗不变，本来就柔和的封面不受影响。
 - 网页是封面本身模糊后压暗（`ui.html` 的 `.lyr-bg`），`brightness(.42)` 已经限制了最艳的颜色：纯红的封面显示成 `(107, 0, 0)`，而 Windows 没有 `calm` 时是 `(247, 0, 0)`。所以网页不用再收一次。
 - 用户或布局可以指定颜色：布局字段 `lyric_back`（背景，留空跟随封面）和 `lyric_ink`（文字，留空自动）。指定的背景不经过 `dark` 和 `calm`，选什么就是什么。自动的文字颜色由 `lx_contract::ink_on` 决定，取对比度高的一个，任何背景上都不低于 4（有测试）；网页的 `lyricInk` 用同一个界线（相对亮度 0.203），改一边要改另一边。
 - `lyric_clear` 和 `lyric_blur` 让外观的背景图片透出来，只在 `lyric_back` 有颜色、外观有图片时起作用（`LayoutTokens::lyric_through`）。画的顺序是图片、外观的压暗、歌词页颜色。自动的文字颜色看的是混合后的颜色（`lyric_seen`，网页是 `lyricSeen`），两边算法要一样。
+- 主题可以自带这四个颜色（`config.lyric`，类型 `LyricLook`）。内核的 `active_layout()` 给界面看，已经把主题的颜色盖在布局上；`kept_layout()` 是布局文件里的原样，**写回布局只能用它**，否则主题的颜色会混进布局。主题自带颜色时，`layout set` 里的这四个字段写进主题，其余的照旧写进布局。浏览器跟随自己的系统深浅色时，用 `light_theme`、`dark_theme` 里的 `lyric`，这两个总是填好的。
 - 模糊由播放器先算好（`lx_runtime::media::soften_points`），网页向 `/api/theme-picture?id=…&blur=1..100` 要一张小图，不用 `backdrop-filter`，旧手机和车机才不卡。会动的背景不模糊。
 - 设置里的滑块按着时只改预览，松开才发命令；色相存不进灰色，所以网页的 `toneOf` 和窗口的 `tones` 会记住上次的色相。检查用 `verify_lyric_colours.mjs`，用 `LX_BROWSER` 指定 Chromium 61 可以查旧网页。
 - 歌词页上不要直接写白色：Windows 用 `Paint` 里的 `ink`，网页用 `rgb(var(--on))`，画布用 `lyricInk()`。例外是全屏视频和全屏时的底栏，它们压在画面或黑色渐变上，一直是白字。
@@ -133,6 +181,13 @@
 ### 视频
 
 - `lx-runtime/src/video.rs` 的 `Film` 找到地址并转发给网页（`/api/film`），画面跟着播放器的时间走，本身没有声音。用内置引擎放 MP4 时，`SoundOnly` 把画面轨道藏起来，否则解码器会反复重来。检查用 `verify_video.mjs`。
+
+### 自绘页的内嵌原生视频
+
+- 用法见 [插件说明](PLUGINS.zh-CN.md#内嵌原生视频)，供应方协议和测试步骤见 [原生接入](docs/inline-video.zh-CN.md)。这是 iOS 的可选画面、解码和网络能力。选集、画质和连播策略都由当前脚本插件决定。普通 `{ video }` 仍用下一节的播放链。
+- `own.js` 绑定当前沙箱，`inline-video.js` 报告完整矩形和可见裁剪区。iOS 的 `InlineVideo.swift` 只接自己的主页面，`InlinePlayback.swift` 把不接触摸的 AVPlayerLayer 垫在 WKWebView 下。离开页面、切换脚本、Web 进程退出或场景断开要关掉整个会话。旧版网页由 `crates/lx-shell-web/old/make.mjs` 一起生成。
+- `bus::ask_from` 记录谁真正提供了页面。脚本注册取源函数，`inline_video.rs` 用脚本的运行实例和会话标识校验一次性回答。QuickJS 的操作 14 走单独的字节通道，Swift 回调只在内存里接收，不走网页、HTTP、MCP 或命令日志。脚本退出和 Session 丢弃时都要撤销。
+- `InlineMedia.swift` 只把内部标识交给 AVFoundation，范围读取由 `InlineRanges.swift` 负责。供应方须使用受限读取器。当前未注册第三方内核。公开样片、部署目标和模拟器结果都不能当成旧系统加密真机验收。
 
 ### 插件的视频
 
@@ -201,10 +256,19 @@ iPhone 上快点两下只来一个 `click` 和一个 `dblclick`，别的浏览�
 
 - **搜索播放列表**：`/api/queue?find=文字`（`find_queued`），`places` 是每首歌在整个列表里的位置，`found` 是一共找到几首。找到的不是全部，所以搜索时不能拖动排序。
 - **边打字边筛选**：网页的输入框由 `pages.js` 的 `findBox` 画，打字时 `keepFinding` 只重画歌曲，输入框不能重建，否则光标和拼音会丢。Windows 在 `win32_app/find.rs`：只有一个真正的 `EDIT`，盖在正在输入的那个框上，其他时候框是画出来的。
-- **本地音乐**：`local:all` 是曲库里这台设备上的全部歌曲（`Store::of_this_computer`），不是歌单，每次打开都重新读。新的侧边栏项目会自动插到旧布局里它平常的位置。
+- **本地音乐**：`local:all` 是曲库里这台设备上的全部歌曲（`Store::of_this_computer`），不是歌单，每次打开都重新读。新的侧边栏项目会自动插到旧布局里它平常的位置。缺失状态统一读 `Track.missing`，网页和 Windows 在亮色、暗色下都优先标红歌名，恢复后按当前播放状态显示。移除前由 `runtime/cards.rs` 列出涉及的歌单，说明设备里的文件会保留。
 - **查看专辑**：命令 `load-album`，各平台在 `lx-runtime/src/catalog/album.rs`，插件用接口 `album` 接管。歌曲里没有专辑编号时先按歌名和歌手搜索补上。
 - **双击播放**：网页 `onlyAimed`，Windows `aimed`；两下要点在同一首歌上，只拦鼠标的第一下，手指和键盘不受影响。
 - 检查：`node verify_finding.mjs`，旧浏览器用 `LX_BROWSER` 指定。
+
+### 返回、定位和收起侧边栏
+
+- **返回**：走过的页面和歌单由各个界面自己记，网页是 `phone.js` 的 `visited`，Windows 是 `win32_app/way.rs`。画页面时记一笔，所以从哪里打开都算。歌词页不算；搜索只留最后一次，因为搜索框只有一个。
+- 曲库里没有的列表（专辑、排行榜、搜索结果）离开时由 `runtime.rs` 的 `leave` 记进 `been`，最多 8 个、3000 首，`open-playlist` 凭编号重新显示（`back_to`），不联网。正在播放的列表随时能打开。搜索结果再次显示时，`search.rs` 的 `resume` 接回它搜到第几页，「加载更多」继续可用。
+- **定位**：网页 `locate`，Windows `way::locate` 只做标记，画歌曲行时（`tracks::around`）才知道要滚到哪里。
+- **收起侧边栏**是布局的 `sidebar_hidden`，和别的布局设置一样所有界面共用，窄屏和车机界面（`compact()`）不理会，平板和电脑一样。调整布局时总是显示。网页收起后带 `side-right`，让 Mac 窗口按钮旁边的留白照常起作用。
+- **侧边栏底部的部件**：Windows 在 `parts.rs` 的 `rows` 换行，网页是 `.side-zone` 的 `flex-wrap`。
+- 检查：`node verify_back.mjs`。
 
 ### 歌曲缓存
 
@@ -251,7 +315,7 @@ iPhone 上快点两下只来一个 `click` 和一个 `dblclick`，别的浏览�
 - 手机键盘弹出时，底部的播放栏和标签栏会让开（`phone.js` 的 `typing`，`ui.html` 的 `.typing`）。安卓应用用 `phoneEdges` 的第五个数告诉网页键盘多高；手机浏览器没有这个数，只能看页面是不是变矮了；iPhone 的键盘盖在页面上，不需要这样做。不能在输入框失去焦点时马上放回两条栏，否则手指按着的按钮会跑掉。检查：`verify_phone.mjs`，以及 `.scratch/work/keys.mjs <exe>`（浏览器那条路）。
 - **同步的失败次数**只算输错连接码的，用户按「换一个」才清零（自动换码不清，否则可以慢慢猜）。跨网络来的设备地址都是 127.0.0.1，所以不能按地址拦已配对的设备。
 - **旧浏览器缺的接口**：加了新的浏览器接口以后，要确认 `old/old.js` 有没有补上。2026-12 漏过 `Blob.text()`，结果旧车机导入不了音源。
-- **真实点按**：`verify_taps.mjs` 在安卓模拟器里用手指点按打开每个页面、设置分类、下拉框、播放列表和歌词，分平板、车机、车机大字三种界面。发安卓包前在安卓 8.1（自带 WebView 61）和新系统上各跑一遍。
+- **真实点按**：`verify_taps.mjs` 在安卓模拟器里用手指点按打开每个页面、设置分类、下拉框、播放列表和歌词，分平板、车机、车机大字三种界面。导入后先点本地歌曲，进入「发现」后用分段按钮切换排行榜和歌单广场，工具按布局从菜单或抽屉打开。发安卓包前在安卓 8.1（自带 WebView 61）和新系统上各跑一遍。
 - 应用只有一层薄壳：`lx_mobile::start` 启动播放器和只在本机可见的网页（随机端口和口令），应用用 WebView 打开它。`state` 等到有变化才返回，应用据此更新锁屏卡片、悬浮歌词和常亮；`act`、`play`、`browse` 处理按键、语音和汽车屏幕上的列表。安卓经 JNI（`android.rs` ↔ `Core.java`），iOS 经 C（`ios.rs` ↔ `Core.h`）。
 - 网页那一侧在 `phone.js`。网页要应用做事：`POST /api/window?do=need-files|need-all-files|need-microphone|need-overlay|quit`。应用对网页说话：`phoneSays(事, 是否允许)`、`phoneBack()`、`phoneEdges(上, 右, 下, 左)`。
 - 应用在 User-Agent 后面加 `LXMusicApp/版本`，车机再加 `LXMusicCar`。`html` 上的 `on-phone`、`car`、`drive` 三个 class 决定样子：`car` 是横屏的车机布局，`drive` 是车机里的正在播放页。
@@ -277,6 +341,7 @@ iPhone 上快点两下只来一个 `click` 和一个 `dblclick`，别的浏览�
 - `ui.html` 和 `*.js` 用 `include_str!` 编进程序，改完要重新编译。
 - `win32_app` 里有名为 `Ok` 的常量遮住标准库的，写 `Result::Ok(..)`。改变焦点的调用要放在 `STATE` 借用之外。
 - 界面样式：控件不画边框，靠很浅的底色区分。网页用变量 `--fill`（文字颜色的 8 %）、`--fill-more`、`--card`、`--glass`、`--round`；Windows 用 `kit.rs` 的 `tint`、`card`、`button`、`chip`、`select`、`segments`。选中用 `accent_soft` 底加主题色文字，只有页面里最主要的一个按钮用实心主题色。Windows 的图标在 `win32_app.rs` 的 `svg_of`，和网页同一套形状；只有图标的按钮要用 `Pane::hint` 登记作用。
+- Windows 的滚动条由 `Pane::scroll` 统一画，也是一种滑块（`Slide::Bar`）。同一个 `scroll_y` 借给播放列表或调性面板时，要先把 `st.scrolls` 设成对应的 `Scrolled`，画完改回 `Page`，不然拖的是后面的页面。
 - Mac 换窗口标题时，AppKit 会把红黄绿按钮放回原位，`mac/frame.rs` 的 `keep_lights` 每次都放回来。
 - 窗口没有标题栏。Windows 在 `frame.rs`：`WM_NCCALCSIZE` 去掉顶部、留下另外三边，三个按钮自己画在最上面那一条的右端（播放栏、快捷栏或页面顶部），空白处和按住拖动都能移动窗口；对话框和启动选择窗口也用它。Mac 在 `mac/frame.rs`：网页铺满窗口，系统的三个按钮移到侧边栏顶部，网页（`.framed`）给它们留位置，按到空白处时用 `lxWindow` 消息让窗口跟着鼠标走，全屏时加 `.whole`。
 - 界面文字直接写中文，显示时查 `assets/lang/*.tsv`（`中文<Tab>译文`，变化的部分写 `{}`，顺序不同时写 `{0}`、`{1}`）。加了新文字就在两张表里各加一行，`lx-contract` 的测试会检查空格数。歌名、歌词、评论用 `draw_plain`／`Pane::plain`，网页用 `data-raw`，它们不翻译。

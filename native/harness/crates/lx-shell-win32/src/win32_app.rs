@@ -5,6 +5,7 @@ mod parts;
 mod queue;
 mod reorder;
 mod typography;
+mod way;
 mod tray;
 mod popup;
 mod system;
@@ -44,6 +45,8 @@ mod finder;
 mod island;
 mod key;
 mod bars;
+mod deck;
+mod panels;
 mod covers;
 mod accounts;
 mod sync;
@@ -159,7 +162,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetTimer, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, SetWindowTextW,
     ShowWindow, SystemParametersInfoW, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
     WINDOWPLACEMENT, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE,
-    WM_COMMAND, WM_COPYDATA, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC,
+    WM_APPCOMMAND, WM_COMMAND, WM_COPYDATA, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC,
     WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DRAWITEM, WM_DROPFILES,
     WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY,
     WM_IME_STARTCOMPOSITION, WM_INITDIALOG, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
@@ -198,6 +201,10 @@ enum ActivePopover {
     SearchTips,
     /// The key of the playing song.
     Key,
+    /// Light cards: the time of the lyrics, how they look, and what the bar does not show all the time.
+    LyricTime,
+    LyricLooks,
+    More,
 }
 
 #[derive(Clone)]
@@ -240,7 +247,6 @@ enum HitAction {
     ArrangeUndo,
     /// Shows what plays and what follows.
     QueuePanel(bool),
-    ImportPlaylistFromSearch,
     TriggerSearch,
     ClearSearch,
     ApplyPreset(String),
@@ -248,19 +254,20 @@ enum HitAction {
     TogglePlugin(String),
     EditAnyPlugin(String),
     PlayTrack(String),
-    AddToQueue(String),
     ToggleLike(String),
-    EnqueueDownload(String),
     DownloadTab(&'static str),
-    RemoveFromPlaylist(String),
     TogglePlay,
     PrevTrack,
     NextTrack,
     /// Track of a slider and what it sets.
     Slide(RECT, slide::Slide),
-    SeekToMs(u64),
+    /// A lyric line and the button on the guide both start playback here.
+    PlayFrom(u64),
+    /// How the list goes on: the next way. The button itself, where the right mouse button shows all of them.
+    NextMode(RECT),
     EffectsTab(bool),
     SettingsTab(&'static str),
+    SettingsMore(&'static str),
     OpenDropdown(ActivePopover, RECT),
     ClosePopover,
     SetPlaybackMode(usize),
@@ -271,8 +278,6 @@ enum HitAction {
     SetAudioDevice(String),
     SetAutoSkipOnError(bool),
     SetStartupAutoPlay(bool),
-    ToggleLyricTrans,
-    ToggleLyricRoman,
     ToggleDesktopLyrics,
     // Layout & Sidebar full customization
     SetTransportPos(String),
@@ -299,6 +304,12 @@ enum HitAction {
 
 #[derive(Clone)]
 enum PostAction {
+    /// What the sidebar keeps behind 「工具」.
+    Tools,
+    /// The link of a playlist is asked for.
+    OpenListLink,
+    /// The lists these songs can go to.
+    AddSongs(Vec<String>),
     /// The cursor goes into the search box.
     TypeSearch,
     /// Something of a plugin of the user.
@@ -310,7 +321,10 @@ enum PostAction {
     RenameNav(String),
     /// How to write plugins.
     PluginGuide,
-    FindPlugin,
+    /// To the page or list before.
+    Back,
+    /// To the song that plays, in its list.
+    Locate,
     Market(market::Do),
     SleepTime,
     RecordKey(lx_contract::HotkeyScope, String),
@@ -350,7 +364,7 @@ enum PostAction {
     SourceImport,
     AddMusic,
     PluginMenu(String),
-    PlazaMenu,
+    PlazaMenu(plaza::Choice),
     SearchMenu,
     PluginLog(String),
     AllowProgram(String),
@@ -376,7 +390,6 @@ enum PostAction {
     RecordMenu,
     VoiceMenu,
     SingSizes,
-    LyricClock,
     MicMenu,
     DownloadName,
     Proxy,
@@ -411,7 +424,10 @@ enum PostAction {
     /// Asks where to keep the playing song.
     Collect,
     PlaceSongs(Vec<String>),
-    RemoveSongs(Vec<String>),
+    /// Keep the originating list even if the view changes while a menu is open.
+    RemoveSongs(String, Vec<String>),
+    /// A local song whose file is somewhere else now.
+    Relocate(String),
     PickSongs(Vec<String>),
     /// A button of the bar below chosen songs.
     Picked(&'static str),
@@ -425,7 +441,11 @@ enum PostAction {
     LyricSteps,
     LyricImport,
     LyricCopy,
-    StageStyle,
+    /// A page of the settings.
+    Settings(&'static str),
+    /// One of the light cards, at its button.
+    Panel(ActivePopover),
+    PlayFrom(u64),
     LyricWords,
     SingVoice,
     LyricFile,
@@ -453,6 +473,9 @@ struct UiState {
     kernel: Arc<Mutex<Kernel>>,
     page: String,
     prev_page: String,
+    catalog_view: Option<lx_contract::CatalogView>,
+    /// The side of 「发现」 that was open last.
+    found: &'static str,
     plugin_group: String,
     search_source: String, // "wy" | "tx" | "kg" | "kw" | "mg" | "all"
     search_lists: bool,    // false = 单曲, true = 歌单
@@ -470,6 +493,10 @@ struct UiState {
     still: bool,
     /// How far each page and list was scrolled, and which one was drawn last.
     places: (String, std::collections::HashMap<String, i32>),
+    /// What was looked at before, the page on screen at the end.
+    been: Vec<way::Place>,
+    /// The song that plays comes into view with the next picture.
+    locate: bool,
     picked: picked::Picked,
     list_region:RECT,
     split: split::Split,
@@ -482,6 +509,8 @@ struct UiState {
     effects_vst: bool,
     /// The slider held with the mouse.
     drag: Option<slide::Drag>,
+    /// What the bars drawn at the moment belong to.
+    scrolls: slide::Scrolled,
     /// Listen to the microphone instead of the computer.
     recognize_mic: bool,
     /// Milliseconds between two looks at the state.
@@ -489,6 +518,7 @@ struct UiState {
     /// Put the cursor into the search box.
     focus_search: bool,
     bars: bars::Bars,
+    deck: deck::Deck,
     /// Where the level of the microphone is shown, and when it was drawn.
     meters: (Vec<RECT>, std::time::Instant),
     /// The only part that moves while the song plays on, up to this position.
@@ -540,6 +570,9 @@ struct UiState {
     search_hwnd: HWND,
     url_hwnd: HWND,
     settings_tab: &'static str,
+    /// What is looked for in the settings, and the sections that show their advanced lines.
+    settings_find: String,
+    settings_more: Vec<&'static str>,
     /// The search page was open a moment ago.
     searching: bool,
     download_tab: &'static str,
@@ -949,11 +982,42 @@ enum AppleIcon {
     Plus,
     Down,
     Up,
+    Compass,
+    Tools,
+    AddTo,
+    Left,
+    Right,
+    /// Where something is.
+    Aim,
 }
 
+/// A row of the sidebar: a page, or the name of a group.
+enum Entry {
+    Head(&'static str),
+    Item(own::Nav),
+}
+/// What a plugin put in between belongs to the entry above it.
+fn group_nav(all: Vec<own::Nav>, grouped: bool) -> Vec<Entry> {
+    if !grouped {
+        return all.into_iter().map(Entry::Item).collect();
+    }
+    let (mut find, mut mine, mut now) = (Vec::new(), Vec::new(), "find");
+    for item in all {
+        if !item.id.is_empty() {
+            now = lx_contract::nav_group(&item.id);
+        }
+        if now == "find" { &mut find } else { &mut mine }.push(Entry::Item(item));
+    }
+    if !mine.is_empty() {
+        find.push(Entry::Head("我的音乐"));
+    }
+    find.extend(mine);
+    find
+}
 fn nav_icon_for(id: &str) -> AppleIcon {
     match id {
         "home" => AppleIcon::Home,
+        "discover" => AppleIcon::Compass,
         "songlist" => AppleIcon::Square,
         "charts" => AppleIcon::Browse,
         "library" => AppleIcon::Songs,
@@ -982,6 +1046,8 @@ unsafe fn draw_apple_icon(
 fn svg_of(kind: AppleIcon) -> &'static str {
     match kind {
         AppleIcon::Home => r#"<path d="M3 11.5 12 4l9 7.5M5.5 10v9.5h13V10"/>"#,
+        AppleIcon::Compass => r#"<circle cx="12" cy="12" r="8.500"/><path d="m15.500 8.500-2 5-5 2 2-5z"/>"#,
+        AppleIcon::Tools => r#"<rect x="4" y="4" width="6.500" height="6.500" rx="1.800"/><circle cx="16.750" cy="7.250" r="3.250"/><circle cx="7.250" cy="16.750" r="3.250"/><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.800"/>"#,
         AppleIcon::Browse => r#"<path d="M5 20v-7M12 20V4M19 20v-11"/>"#,
         AppleIcon::Square => r#"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>"#,
         AppleIcon::Songs => r#"<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>"#,
@@ -1016,9 +1082,13 @@ fn svg_of(kind: AppleIcon) -> &'static str {
         AppleIcon::Words => r#"<rect x="3.500" y="5" width="17" height="12" rx="3"/><path d="M7 9.500h6M7 13h10M9 20.500h6"/>"#,
         AppleIcon::Speaker => r#"<rect x="6" y="3.500" width="12" height="17" rx="3"/><circle cx="12" cy="14.500" r="3"/><circle cx="12" cy="7.700" r=".6" fill="currentColor"/>"#,
         AppleIcon::Parts => r#"<rect x="4" y="4.500" width="16" height="15" rx="3.5"/><path d="M9.500 4.500v15M9.500 10.500H20"/>"#,
+        AppleIcon::AddTo => r#"<path d="M4 6.500h16M4 12h16M4 17.500h7M17.500 14.500v6M14.500 17.500h6"/>"#,
         AppleIcon::Plus => r#"<path d="M12 5v14M5 12h14"/>"#,
         AppleIcon::Down => r#"<path d="m7 10 5 5 5-5"/>"#,
         AppleIcon::Up => r#"<path d="m7 14 5-5 5 5"/>"#,
+        AppleIcon::Left => r#"<path d="m14.500 6-5 6 5 6"/>"#,
+        AppleIcon::Right => r#"<path d="m9.500 6 5 6-5 6"/>"#,
+        AppleIcon::Aim => r#"<circle cx="12" cy="12" r="6.500"/><circle cx="12" cy="12" r="1.500" fill="currentColor"/><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3"/>"#,
     }
 }
 
@@ -1224,12 +1294,18 @@ fn mode_icon(index: usize) -> AppleIcon {
 // === Main Frame Renderer (Supports Top/Bottom Transport, Left/Right Custom Sidebar, 5 Platforms, Cover->Lyrics) ===
 
 unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut UiState) {
-    let mut snap: KernelSnapshot = st
-        .kernel
-        .lock()
-        .unwrap()
-        .snapshot("Windows Native · Apple & LX Full Plugins");
+    // Buttons, hotkeys, overlays and back navigation all converge here.
+    let mut snap: KernelSnapshot = {
+        let mut kernel = st.kernel.lock().unwrap();
+        let view = search::catalog_view(&st.page, &st.last_query, st.search_lists);
+        if st.catalog_view != Some(view) {
+            kernel.catalog_view(view);
+            st.catalog_view = Some(view);
+        }
+        kernel.snapshot("Windows Native · Apple & LX Full Plugins")
+    };
     arrange::begin(st, &mut snap, (width, height));
+    way::visit(st, &snap);
     st.hints.clear();
     embedded::begin();
     embedded::film::music(snap.playback.playing);
@@ -1271,17 +1347,20 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     let tinted = lay.cover_tint > 0;
     let tone = tone::of(st, &snap);
     let sidebar_w = s(lay.sidebar_width as i32, dpi).clamp(s(186, dpi), s(310, dpi));
-    let sidebar_right = lay.sidebar_position == "right";
+    // Folded away it is out of sight, except while parts are moved. The page then has the whole window.
+    let side_off = lay.sidebar_hidden && !st.arrange.on;
+    let whole = full || side_off;
+    let sidebar_right = lay.sidebar_position == "right" && !side_off;
     let transport_bottom = lay.transport_position == "bottom" || full;
     let transport_h = if transport_bottom { s(62, dpi) } else { s(54, dpi) };
 
     // On the whole screen the sidebar is out of sight.
-    let side_x = if full { -sidebar_w } else if sidebar_right { width - sidebar_w } else { 0 };
+    let side_x = if whole { -sidebar_w } else if sidebar_right { width - sidebar_w } else { 0 };
     let side_h = height;
-    let main_x = if sidebar_right || full { 0 } else { sidebar_w };
-    let main_w = if full { width } else { (width - sidebar_w).max(320) };
+    let main_x = if sidebar_right || whole { 0 } else { sidebar_w };
+    let main_w = if whole { width } else { (width - sidebar_w).max(320) };
     // Without parts there is no room for it either, except to put some there.
-    let quick = |zone| lay.slots.get(zone).is_some_and(|parts: &Vec<String>| !parts.is_empty());
+    let quick = |zone| lay.zone(zone).iter().any(|id| parts::visible(id, &snap, st.arrange.on));
     let show_subbar = (st.arrange.on || lay.show_audio_bar && (quick("quick-left") || quick("quick-right")))
         && matches!(
             st.page.as_str(),
@@ -1339,19 +1418,22 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     }
     drop(search_place);
 
-    let mut ny = side_top + s(if st.arrange.on { 76 } else { 56 }, dpi);
+    let arranging = st.arrange.on;
+    // In groups, unless they are being moved about.
+    let grouped = lay.nav_groups && !arranging;
+    let mut ny = side_top + s(if arranging { 76 } else { 56 }, dpi);
     draw_text(
         dc,
         st.fonts[4],
         rc(side_x + s(18, dpi), ny, sidebar_w - s(28, dpi), s(16, dpi)),
-        "浏览",
+        if grouped { "听歌发现" } else { "浏览" },
         colorref(&th.text_muted),
         DT_LEFT | DT_SINGLELINE,
     );
     ny += s(18, dpi);
 
-    let arranging = st.arrange.on;
-    let items = lay.sidebar_items.iter().filter(|i| (i.visible || arranging) && (i.id != "local" || tray::enabled(&snap, lists::LOCAL_PLUGIN))).map(|item| own::Nav {
+    let tools = home::tool_items(&snap);
+    let items = lay.sidebar_items.iter().filter(|i| (i.visible || arranging) && !(grouped && lx_contract::nav_group(&i.id) == "tools") && (i.id != "local" || tray::enabled(&snap, lists::LOCAL_PLUGIN))).map(|item| own::Nav {
         id: item.id.clone(),
         label: item.label.clone(),
         badge: String::new(),
@@ -1361,11 +1443,13 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         on: match item.id.as_str() {
             "library" => st.page == "shelf" || st.page == "library" && !lists::local(&snap) && !(lay.show_sidebar_playlists && snap.playlists.iter().any(|l| l.id == snap.active_playlist_id && lists::beside(l))),
             "local" => st.page == "library" && lists::local(&snap),
+            "discover" => ["charts", "songlist"].contains(&st.page.as_str()),
             id => st.page == id,
         },
         action: match item.id.as_str() {
             "library" => HitAction::SwitchPage("shelf".into()),
             "local" => HitAction::OpenPlaylist("local:all".into()),
+            "discover" => HitAction::SwitchPage(st.found.into()),
             id => HitAction::SwitchPage(id.into()),
         },
     }).collect();
@@ -1376,14 +1460,18 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         below("plugins", "插件中心", AppleIcon::Plugins, if snap.market.updates > 0 { language::say(&format!("{} 个更新", snap.market.updates)).into_owned() } else { enabled_plugins.to_string() }, HitAction::SwitchPage("plugins".into())),
         below("settings", "设置", AppleIcon::Settings, String::new(), HitAction::SwitchPage("settings".into())),
     ];
+    if grouped && !tools.is_empty() {
+        let on = tools.iter().any(|t| t.0 == st.page) || st.page == "sources";
+        bottom_nav.insert(0, own::Nav { on, ..below("tools", "工具", AppleIcon::Tools, String::new(), HitAction::Later(PostAction::Tools)) });
+    }
     if let Some(url) = &st.web_url {
         bottom_nav.push(below("", "打开网页", AppleIcon::Globe, String::new(), HitAction::OpenWebUrl(url.clone())));
     }
     let bottom_nav = own::nav("foot", bottom_nav, &st.page);
     let foot = side_h - s(14 + 34 * bottom_nav.len() as i32, dpi);
-    let parts_h = parts::side_height(st, &snap);
+    let parts_h = parts::side_height(&mut kit::Pane::new(dc, g, st, &snap, rc(side_x, 0, sidebar_w, side_h)), &snap, sidebar_w - s(24, dpi));
     let bottom_util_y = foot - parts_h;
-    let items = own::nav("side", items, &st.page);
+    let items = group_nav(own::nav("side", items, &st.page), grouped);
     let (nav_y, below_nav) = (ny, bottom_util_y - s(8, dpi));
     // Without the lists there is nothing to share the room with.
     let kept = if lay.show_sidebar_playlists { lay.lists_shift } else { 0 };
@@ -1393,8 +1481,16 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
             break;
         }
         let ir = rc(side_x + s(10, dpi), ny, sidebar_w - s(20, dpi), s(30, dpi));
+        let item = match item {
+            Entry::Item(item) => item,
+            Entry::Head(name) => {
+                draw_text(dc, st.fonts[4], rc(side_x + s(18, dpi), ny + s(8, dpi), sidebar_w - s(28, dpi), s(18, dpi)), name, colorref(&th.text_muted), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                ny += s(32, dpi);
+                continue;
+            }
+        };
         if !g.is_null() && item.on {
-            gp_round_rect(g, ir, s(10, dpi) as f32, Some(sidebar_sel), None);
+            gp_round_rect(g, ir, s(12, dpi) as f32, Some(sidebar_sel), None);
         }
         item.icon.draw(dc, g, st.fonts[4], ir.left + s(16, dpi), ir.top + s(15, dpi), s(13, dpi), argb(if item.on { &th.accent } else { tone::ink(&snap) }, if item.visible { 255 } else { 90 }));
         draw_text(
@@ -1463,7 +1559,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
             let ir = rc(side_x + s(10, dpi), ny, sidebar_w - s(20, dpi), row);
             let act = st.page == "library" && snap.active_playlist_id == pl.id;
             if !g.is_null() && act {
-                gp_round_rect(g, ir, s(9, dpi) as f32, Some(sidebar_sel), None);
+                gp_round_rect(g, ir, s(8, dpi) as f32, Some(sidebar_sel), None);
             }
             if pictured {
                 let face = rc(ir.left + s(8, dpi), ir.top + (row - s(26, dpi)) / 2, s(26, dpi), s(26, dpi));
@@ -1533,7 +1629,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
             s(30, dpi),
         );
         if !g.is_null() && item.on {
-            gp_round_rect(g, ir, s(10, dpi) as f32, Some(sidebar_sel), None);
+            gp_round_rect(g, ir, s(12, dpi) as f32, Some(sidebar_sel), None);
         }
         let col = if item.on { argb(&th.accent, 255) } else { argb(&th.text_secondary, 220) };
         item.icon.draw(dc, g, st.fonts[4], ir.left + s(16, dpi), ir.top + s(15, dpi), s(13, dpi), col);
@@ -1562,7 +1658,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     if arranging {
         // Beside the search box, which keeps its place.
         let grip = rc(side_x + s(12, dpi), side_top + s(50, dpi), sidebar_w - s(24, dpi), s(20, dpi));
-        gp_round_rect(g, grip, s(10, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
+        gp_round_rect(g, grip, s(12, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
         draw_text(dc, st.fonts[4], grip, "⠿ 拖动侧边栏", colorref(&th.text_secondary), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         st.arrange.spot(arrange::Grip::Side, grip);
         let edge = rc(if sidebar_right { side_x } else { side_x + sidebar_w - s(6, dpi) }, 0, s(6, dpi), side_h);
@@ -1674,6 +1770,10 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         parts::floating(&mut kit::Pane::new(dc, g, st, &snap, stage_r), &snap, width, height);
         let lift = if st.picked.active() && ["library", "search", "home"].contains(&st.page.as_str()) { s(picked::BAR, dpi) } else { 0 };
         jobs::render(&mut kit::Pane::new(dc, g, st, &snap, stage_r), &snap, stage_r, lift);
+        if !st.arrange.on {
+            let right = lay.sidebar_position == "right";
+            way::handle(&mut kit::Pane::new(dc, g, st, &snap, stage_r), side_off, right, if right { main_x + main_w } else { main_x }, height);
+        }
     }
 
     // === 3b. Notice, gone after a few seconds ===
@@ -1682,8 +1782,8 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     }
     st.notice_until = None;
     // Pages show themselves that they load and what was found.
-    let known = |m: &String| ["正在加载", "正在搜索", "已加载「", "找到「"].iter().any(|w| m.starts_with(w));
-    if let (Some(msg), since) = (st.notice.0.as_ref().filter(|m| !known(m)), &st.notice.1) {
+    let known = |m: &String| ["正在加载", "正在搜索", "已加载「", "找到「"].iter().any(|w| m.starts_with(w)) || panels::is(&st.popover) || st.page == "lyrics" && m.starts_with("歌词时间轴偏移");
+    if let (Some(msg), since) = (st.notice.0.as_ref().filter(|m| !known(m) && !lx_contract::told_by_card(&snap.jobs, m)), &st.notice.1) {
         let warn = ["失败", "停用", "无法", "不支持", "错误"].iter().any(|w| msg.contains(w));
         let until = *since + std::time::Duration::from_secs(if warn { 9 } else { 5 });
         if std::time::Instant::now() < until {
@@ -1892,6 +1992,7 @@ unsafe fn render_popovers(
     match st.popover {
         ActivePopover::None => {}
         ActivePopover::Key => key::card(&mut kit::Pane::new(dc, g, st, snap, rc(0, 0, win_w, win_h)), snap, transport_bottom),
+        ActivePopover::LyricTime | ActivePopover::LyricLooks | ActivePopover::More => panels::card(&mut kit::Pane::new(dc, g, st, snap, rc(0, 0, win_w, win_h)), snap, transport_bottom),
         ActivePopover::SearchTips => {
             let side = s(lay.sidebar_width as i32, dpi);
             let left = if lay.sidebar_position == "right" { win_w - side } else { 0 };
@@ -1921,7 +2022,7 @@ unsafe fn render_popovers(
                 win_h,
                 prefer_up,
                 s(172, dpi),
-                Some("选择默认播放模式"),
+                Some("播放模式"),
                 &items,
                 None,
                 rim_card,
@@ -2141,10 +2242,16 @@ unsafe fn render_popovers(
                 .into_iter()
                 .take(8)
                 .map(|d| {
-                    let act = d == snap.playback.active_device;
+                    let act = d == snap.playback.active_device && snap.playback.browser.is_none();
                     (d.clone(), act, HitAction::SetAudioDevice(d))
                 })
                 .collect();
+            // The sound went to a phone or another browser: this brings it back.
+            let items = if snap.playback.browser.is_some() {
+                vec![("现在由网页或手机出声".into(), true, HitAction::ClosePopover), ("改成这台电脑出声".into(), false, HitAction::ActivatePlugin("audio.rust-native".into()))]
+            } else {
+                items
+            };
             render_dropdown_menu(
                 dc,
                 g,
@@ -2154,7 +2261,7 @@ unsafe fn render_popovers(
                 win_h,
                 false,
                 s(280, dpi),
-                Some("选择默认音频输出设备"),
+                Some("声音从哪里放出来"),
                 &items,
                 None,
                 rim_card,
@@ -2250,10 +2357,10 @@ unsafe fn render_popovers(
             let ok_r = rc(mx + mw - s(110, dpi), my + mh - s(48, dpi), s(88, dpi), s(30, dpi));
 
             if !g.is_null() {
-                gp_round_rect(g, paste_r, s(15, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
-                gp_round_rect(g, local_r, s(15, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
-                gp_round_rect(g, cancel_r, s(15, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
-                gp_round_rect(g, ok_r, s(15, dpi) as f32, Some(argb(&th.accent, 255)), None);
+                gp_round_rect(g, paste_r, s(16, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
+                gp_round_rect(g, local_r, s(16, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
+                gp_round_rect(g, cancel_r, s(16, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
+                gp_round_rect(g, ok_r, s(16, dpi) as f32, Some(argb(&th.accent, 255)), None);
             }
             draw_text(dc, st.fonts[4], paste_r, "粘贴", colorref(&th.text_primary), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             draw_text(dc, st.fonts[4], local_r, "选择文件…", colorref(&th.text_secondary), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -2280,7 +2387,7 @@ unsafe fn render_popovers(
             );
             if !g.is_null() {
                 gp_soft_shadow(g, pr, s(14, dpi) as f32, dark);
-                gp_round_rect(g, pr, s(14, dpi) as f32, Some(argb(&th.bg_surface, 252)), Some(rim_card));
+                gp_round_rect(g, pr, s(16, dpi) as f32, Some(argb(&th.bg_surface, 252)), Some(rim_card));
             }
             draw_text(
                 dc,
@@ -2377,7 +2484,7 @@ unsafe fn render_popovers(
                 );
                 let up_r = rc(pr.right - s(94, dpi), ry + s(1, dpi), s(26, dpi), s(22, dpi));
                 if !g.is_null() {
-                    gp_round_rect(g, up_r, s(11, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
+                    gp_round_rect(g, up_r, s(12, dpi) as f32, Some(argb(&th.text_primary, 20)), None);
                 }
                 draw_text(dc, st.fonts[4], up_r, "↑", colorref(&th.text_secondary), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 st.hits.push(HitBox {
@@ -2567,7 +2674,7 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::SourceImport => unsafe { sources::import(hwnd) },
         PostAction::AddMusic => unsafe { home::add_menu(hwnd) },
         PostAction::PluginMenu(id) => unsafe { hub::menu(hwnd, &id) },
-        PostAction::PlazaMenu => unsafe { plaza::menu(hwnd) },
+        PostAction::PlazaMenu(choice) => unsafe { plaza::menu(hwnd, choice) },
         PostAction::SearchMenu => unsafe { search::menu(hwnd) },
         PostAction::AllowProgram(id) => unsafe { hub::allow(hwnd, &id) },
         PostAction::PluginLog(id) => unsafe { hub::log(hwnd, &id) },
@@ -2579,19 +2686,29 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::RenameCategory(id) => unsafe { hub::rename_category(hwnd, id) },
         PostAction::PickPlugins(id) => unsafe { hub::picking(hwnd, &id) },
         PostAction::PluginGuide => unsafe { hub::guide(hwnd) },
-        PostAction::FindPlugin => unsafe { hub::find(hwnd) },
+        PostAction::Back => unsafe { way::back(hwnd) },
+        PostAction::Locate => unsafe { way::locate(hwnd) },
         PostAction::Market(what) => unsafe { market::act(hwnd, what) },
         PostAction::LayoutPresets => unsafe { arrange::presets(hwnd) },
         PostAction::SaveLayout => unsafe { arrange::save(hwnd) },
         PostAction::PartMenu(grip) => unsafe { arrange::menu(hwnd, grip) },
         PostAction::RenameNav(id) => unsafe { arrange::rename(hwnd, &id) },
+        PostAction::Relocate(id) => unsafe { picked::relocate(hwnd, id) },
         PostAction::StageMenu => unsafe { stage::menu(hwnd) },
         PostAction::LyricTime => unsafe { stage::type_time(hwnd) },
         PostAction::LyricStep => unsafe { stage::type_step(hwnd) },
         PostAction::LyricSteps => unsafe { stage::step_menu(hwnd) },
         PostAction::LyricImport => unsafe { finder::import(hwnd) },
         PostAction::LyricCopy => unsafe { stage::copy(hwnd) },
-        PostAction::StageStyle => unsafe { stage::styles(hwnd) },
+        PostAction::Panel(what) => unsafe { panels::open(hwnd, what) },
+        PostAction::PlayFrom(ms) => STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() { play_from(st, ms) }),
+        PostAction::Settings(tab) => {
+            STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() {
+                (st.page, st.settings_tab, st.scroll_y, st.popover) = ("settings".into(), tab, 0, ActivePopover::None);
+                st.settings_find.clear();
+            });
+            unsafe { InvalidateRect(hwnd, null(), 0) };
+        }
         PostAction::SingVoice => {
             STATE.with(|c| c.borrow_mut().as_mut().map(sing::voice));
             unsafe { InvalidateRect(hwnd, null(), 0) };
@@ -2654,7 +2771,7 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::Collect => unsafe { picked::collect(hwnd) },
         PostAction::NewListOf(ids, take) => unsafe { picked::new_list(hwnd, ids, take) },
         PostAction::PlaceSongs(ids) => unsafe { picked::place(hwnd, ids) },
-        PostAction::RemoveSongs(ids) => unsafe { picked::remove_songs(hwnd, ids) },
+        PostAction::RemoveSongs(list, ids) => unsafe { picked::remove_songs(hwnd, &list, ids); },
         PostAction::PickSongs(ids) => unsafe { picked::pick(hwnd, ids) },
         PostAction::Picked(op) => unsafe { picked::act(hwnd, op) },
         PostAction::DownloadMenu => unsafe { transfers::page_menu(hwnd) },
@@ -2662,7 +2779,6 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::RecordMenu => unsafe { settings::record_menu(hwnd) },
         PostAction::VoiceMenu => unsafe { sing::voice_menu(hwnd) },
         PostAction::SingSizes => unsafe { sing::sizes(hwnd) },
-        PostAction::LyricClock => unsafe { stage::clock_click(hwnd) },
         PostAction::MicMenu => unsafe { settings::mic_menu(hwnd) },
         PostAction::RecordFormat => unsafe { transfers::pick_record_format(hwnd) },
         PostAction::DownloadPlace => unsafe { transfers::pick_place(hwnd) },
@@ -2682,6 +2798,9 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::ConvertTrack(id) => unsafe { transfers::convert_track(hwnd, id) },
         PostAction::Reveal(path) => transfers::reveal(&path),
         PostAction::LibraryMenu => unsafe { lists::library_menu(hwnd) },
+        PostAction::Tools => unsafe { home::tools(hwnd) },
+        PostAction::OpenListLink => unsafe { plaza::open_link(hwnd) },
+        PostAction::AddSongs(ids) => unsafe { picked::add_to(hwnd, ids) },
         PostAction::PickLocalAudio => {
             let paths=unsafe{lists::files(hwnd, "导入本地音乐，可多选")};
             if !paths.is_empty(){
@@ -2723,6 +2842,15 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
             }
         }
     }
+}
+
+/// The line one scrolled to, or asked for: from there on, also when nothing played.
+fn play_from(st: &mut UiState, ms: u64) {
+    let mut k = st.kernel.lock().unwrap();
+    let playing = k.snapshot("Windows").playback.playing;
+    stage::play_line(ms, playing, |cmd| k.execute(cmd).is_ok());
+    drop(k);
+    st.stage.follow();
 }
 
 /// Runs a command and, when it worked, shows the page of its result.
@@ -3029,6 +3157,15 @@ unsafe extern "system" fn wndproc(
             0
         }
         WM_SYSKEYDOWN if hotkeys::key(hwnd, wparam as u16, lparam & (1<<30) != 0) => 0,
+        // Alt with the arrow, as in a browser, and the button at the side of a mouse.
+        WM_SYSKEYDOWN if wparam == 0x25 => {
+            way::back(hwnd);
+            0
+        }
+        WM_APPCOMMAND if lparam >> 16 & 0xfff == 1 => {
+            way::back(hwnd);
+            1
+        }
         // Alt with a letter beeps otherwise. Alt with space is the window menu.
         WM_SYSCHAR if wparam != 32 => 0,
         WM_KILLFOCUS => {
@@ -3155,6 +3292,7 @@ unsafe extern "system" fn wndproc(
                         if let Some(st) = guard.as_ref() {
                             if let Some((hx, hy)) = st.hover_pt {
                                 return match st.hits.iter().rev().find(|hb| pt_in(&hb.rect, hx, hy)) {
+                                    Some(HitBox { action: HitAction::Slide(_, slide::Slide::Bar(..)), .. }) => Some(false),
                                     Some(HitBox { action: HitAction::Picture, .. }) => if st.screen.controls() { Some(false) } else { None },
                                     hit => Some(hit.is_some()),
                                 };
@@ -3222,8 +3360,10 @@ unsafe extern "system" fn wndproc(
                                 let part = SaveDC(mem);
                                 IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
                                 bars::begin(st);
+                            deck::begin(st);
                                 render_frame(hwnd, mem, w, h, st);
                                 bars::end(st);
+                            deck::end(st);
                                 RestoreDC(mem, part);
                             });
                             canvas::pace(hwnd, st);
@@ -3234,10 +3374,12 @@ unsafe extern "system" fn wndproc(
                         IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
                         if !(live && stage::quick(st, mem, ps.rcPaint)) {
                             bars::begin(st);
+                            deck::begin(st);
                             render_frame(hwnd, mem, w, h, st);
                             bars::end(st);
+                            deck::end(st);
                             // Below a message or the list of what plays only whole pictures will do.
-                            if st.notice_until.is_some() || stage::below(st) {
+                            if st.notice_until.is_some() || st.popover != ActivePopover::None || stage::below(st) {
                                 st.live_rest = st.live_rest.max(33);
                             }
                         }
@@ -3279,7 +3421,11 @@ unsafe extern "system" fn wndproc(
                             repaint = true;
                             match act {
                                 HitAction::Run(KernelCommand::Queue { action: lx_contract::QueueAction::Play { ref track_id, .. } | lx_contract::QueueAction::PlayLater { ref track_id } }) if !aimed(st, track_id, x, y) => {}
+                                HitAction::Run(KernelCommand::Lists { action: lx_contract::ListsAction::Play { ref track_id, .. } }) if !track_id.is_empty() && !aimed(st, track_id, x, y) => {}
                                 HitAction::Run(cmd) => {
+                                    if matches!(cmd, KernelCommand::LyricFinder { action: lx_contract::LyricFinderAction::Open }) {
+                                        st.popover = ActivePopover::None;
+                                    }
                                     let _ = st.kernel.lock().unwrap().execute(cmd);
                                 }
                                 HitAction::RunOn(cmd, page) => run_on(st, cmd, page),
@@ -3314,6 +3460,9 @@ unsafe extern "system" fn wndproc(
                                 HitAction::SwitchPage(p) => {
                                     if p == "songlist" {
                                         plaza::open(st);
+                                    }
+                                    if let Some(side) = ["charts", "songlist"].into_iter().find(|side| *side == p) {
+                                        st.found = side;
                                     }
                                     if p != "lyrics" {
                                         st.prev_page = p.clone();
@@ -3412,12 +3561,6 @@ unsafe extern "system" fn wndproc(
                                 }
                                 HitAction::CreateQuickPlaylist => post=Some(PostAction::NewList),
                                 HitAction::ListMenu(pid)=>post=Some(PostAction::ListMenu(pid)),
-                                HitAction::ImportPlaylistFromSearch => {
-                                    let input = get_search_text(st.search_hwnd);
-                                    let _ = st.kernel.lock().unwrap().execute(KernelCommand::ImportOnlinePlaylist { input });
-                                    st.page = "library".into();
-                                    st.scroll_y = 0;
-                                }
                                 HitAction::ClearHistory=>{let _=st.kernel.lock().unwrap().execute(KernelCommand::ClearSearchHistory);}
                                 HitAction::ClearSearch => {
                                     search::clear(st);
@@ -3491,21 +3634,12 @@ unsafe extern "system" fn wndproc(
                                         let _ = st.kernel.lock().unwrap().execute(snap.play(&tid));
                                     }
                                 }
-                                HitAction::AddToQueue(tid) => {
-                                    let _ = st.kernel.lock().unwrap().execute(KernelCommand::AddToPlayQueue { track_id: tid });
-                                }
                                 HitAction::ToggleLike(tid) => {
                                     let _ = st.kernel.lock().unwrap().execute(KernelCommand::ToggleLike { track_id: tid });
-                                }
-                                HitAction::EnqueueDownload(tid) => {
-                                    let _ = st.kernel.lock().unwrap().execute(KernelCommand::EnqueueDownload { track_id: tid });
                                 }
                                 HitAction::DownloadTab(tab) => {
                                     st.download_tab = tab;
                                     st.scroll_y = 0;
-                                }
-                                HitAction::RemoveFromPlaylist(tid) => {
-                                    let _ = st.kernel.lock().unwrap().execute(KernelCommand::RemoveTrackFromPlaylist { track_id: tid });
                                 }
                                 HitAction::TogglePlay => {
                                     let _ = st.kernel.lock().unwrap().execute(KernelCommand::TogglePlay);
@@ -3516,10 +3650,16 @@ unsafe extern "system" fn wndproc(
                                 HitAction::NextTrack => {
                                     let _ = st.kernel.lock().unwrap().execute(KernelCommand::NextTrack);
                                 }
-                                HitAction::SeekToMs(ms) => {
-                                    let _ = st.kernel.lock().unwrap().execute(KernelCommand::SeekMs {
-                                        position_ms:ms,
-                                    });
+                                HitAction::PlayFrom(ms) => play_from(st, ms),
+                                HitAction::NextMode(_) => {
+                                    let mut k = st.kernel.lock().unwrap();
+                                    let snap = k.snapshot("Windows");
+                                    let index = (snap.playback.active_mode_idx + 1) % snap.playback_modes.len().max(1);
+                                    if k.execute(KernelCommand::SetPlaybackMode { index }).is_ok() {
+                                        // The picture alone does not say it to everybody.
+                                        k.set_notice(snap.playback_modes[index].clone());
+                                    }
+                                    st.popover = ActivePopover::None;
                                 }
                                 // Handled when the button went down.
                                 HitAction::Slide(..) => {}
@@ -3527,13 +3667,20 @@ unsafe extern "system" fn wndproc(
                                     st.settings_tab = tab;
                                     st.scroll_y = 0;
                                 }
+                                HitAction::SettingsMore(tab) => {
+                                    let open = st.settings_more.len();
+                                    st.settings_more.retain(|t| *t != tab);
+                                    if st.settings_more.len() == open {
+                                        st.settings_more.push(tab);
+                                    }
+                                }
                                 HitAction::EffectsTab(vst) => {
                                     st.effects_vst = vst;
                                     st.scroll_y = 0;
                                 }
                                 HitAction::OpenDropdown(p, anchor) => {
+                                    st.key_scroll = 0;
                                     if p == ActivePopover::Key {
-                                        st.key_scroll = 0;
                                         let _ = st.kernel.lock().unwrap().execute(key::command(lx_contract::SongKeyAction::Look));
                                     }
                                     if st.popover == p {
@@ -3578,12 +3725,6 @@ unsafe extern "system" fn wndproc(
                                 }
                                 HitAction::SetStartupAutoPlay(en) => {
                                     let _ = st.kernel.lock().unwrap().execute(KernelCommand::SetStartupAutoPlay { enabled: en });
-                                }
-                                HitAction::ToggleLyricTrans => {
-                                    let _ = st.kernel.lock().unwrap().execute(KernelCommand::ToggleLyricTranslation);
-                                }
-                                HitAction::ToggleLyricRoman => {
-                                    let _ = st.kernel.lock().unwrap().execute(KernelCommand::ToggleLyricRoman);
                                 }
                                 HitAction::ToggleDesktopLyrics => {
                                     let _ = st.kernel.lock().unwrap().execute(KernelCommand::ToggleDesktopLyrics);
@@ -3695,16 +3836,13 @@ unsafe extern "system" fn wndproc(
                     if let Some(st) = guard.as_mut() {
                         let mut pt=POINT{x:lparam as i16 as i32,y:(lparam>>16) as i16 as i32};
                         ScreenToClient(hwnd,&mut pt);
-                        if st.popover==ActivePopover::Key{st.key_scroll=(st.key_scroll-delta/2).max(0);return;}
+                        if st.popover==ActivePopover::Key||panels::is(&st.popover){st.key_scroll=(st.key_scroll-delta/2).max(0);return;}
                         if st.queue.wheel(pt.x,pt.y,delta/2){return;}
                         if st.page=="plugins" && pt_in(&st.hub_region,pt.x,pt.y){st.hub_side=(st.hub_side-delta/2).max(0);return;}
                         if st.split.wheel(pt.x,pt.y,delta>0){return;}
                         if pt_in(&st.list_region,pt.x,pt.y){
                             st.list_offset=st.list_offset.saturating_add_signed((-delta/40) as isize);
                             return;
-                        }
-                        if st.page=="lyrics" {
-                            if let Some(cmd)=stage::turns_clock(st,pt.x,pt.y,delta){let _=st.kernel.lock().unwrap().execute(cmd);return;}
                         }
                         if st.page=="lyrics" && st.stage.comments==(false,false,false){st.stage.wheel(delta/2);return;}
                         let amount=delta/2;
@@ -3826,6 +3964,12 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
             ("search".to_string(), "theme".to_string())
         } else if opts.initial_view.starts_with("settings:") {
             ("settings".into(), "theme".to_string())
+        } else if let Some(card) = opts.initial_view.strip_prefix("lyrics:") {
+            initial_popover = if card == "time" { ActivePopover::LyricTime } else { ActivePopover::LyricLooks };
+            ("lyrics".to_string(), "theme".to_string())
+        } else if opts.initial_view == "popover:more" {
+            initial_popover = ActivePopover::More;
+            ("home".to_string(), "theme".to_string())
         } else if opts.initial_view == "popover:quality" {
             initial_popover = ActivePopover::Quality;
             ("home".to_string(), "theme".to_string())
@@ -3967,6 +4111,8 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
                 kernel,
                 page: initial_page,
                 prev_page: "home".into(),
+                catalog_view: None,
+                found: "charts",
                 plugin_group: initial_group,
                 search_source: init_search_src,
                 search_lists: initial_lists,
@@ -3985,14 +4131,18 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
                 effect_typing: false,
                 effects_vst: false,
                 drag: None,
+                scrolls: Default::default(),
                 recognize_mic: false,
                 pace: 0,
                 focus_search: false,
                 bars: Default::default(),
+                deck: Default::default(),
                 scroll_y: 0,
                 glide: None,
                 still: false,
                 places: Default::default(),
+                been: Vec::new(),
+                locate: false,
                 picked: Default::default(),
                 hits: Vec::new(),
                 font_size:16,
@@ -4001,6 +4151,8 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
                 fonts,
                 search_hwnd,
                 url_hwnd,
+                settings_find: String::new(),
+                settings_more: Vec::new(),
                 settings_tab: lx_contract::settings::TABS.iter().find(|t| opts.initial_view.strip_prefix("settings:") == Some(t.0)).map_or("play", |t| t.0),
                 searching: false,
                 download_tab: "all",

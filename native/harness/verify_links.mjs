@@ -93,7 +93,7 @@ try {
     assert.equal(s.playlists.find(l => l.id === 'native:favorites').count, 0)
 
     // One of the own lists, from the second song on.
-    s = await state()
+    s = await ok(command('lists', { action: { op: 'add-files', list_id: 'native:default', paths: [music] } }))
     const own = s.playlists.find(l => l.count === 3)
     await ok(open(`-play=type=songList&source=myList&name=${own.name}&index=2`))
     await until('second song', s => s.playback.playing && s.playback.current_track.title === s.tracks[1]?.title && s.tracks.length === 3)

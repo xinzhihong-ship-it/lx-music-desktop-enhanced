@@ -7,20 +7,22 @@ use std::collections::BTreeMap;
 /// the first page from top to bottom, and what is put away.
 pub const LAYOUT_ZONES: [&str; 8] = ["left", "center", "right", "quick-left", "quick-right", "side", "home", "hidden"];
 /// Every part that can be moved, its name and where it usually stands. Those of the first page stay there.
-pub const LAYOUT_PARTS: [(&str, &str, &str); 17] = [
+pub const LAYOUT_PARTS: [(&str, &str, &str); 18] = [
     ("controls", "播放控制", "left"),
     ("mode", "播放模式", "left"),
-    ("speed", "播放速度", "left"),
     ("now", "正在播放", "center"),
     ("quality", "音质", "right"),
-    ("lyrics", "桌面歌词", "right"),
+    ("output", "播放位置", "right"),
     ("volume", "音量", "right"),
     ("queue", "播放列表", "right"),
-    ("layout", "布局", "right"),
-    ("sound", "音效", "quick-left"),
-    ("sleep", "定时停止", "quick-right"),
-    ("output", "播放位置", "quick-right"),
-    ("mcp", "MCP", "quick-right"),
+    ("more", "更多控制", "right"),
+    // `more` has what these do. Somebody who needs one all the time can put it into the bar.
+    ("speed", "播放速度", "hidden"),
+    ("lyrics", "桌面歌词", "hidden"),
+    ("layout", "布局", "hidden"),
+    ("sound", "音效", "hidden"),
+    ("sleep", "定时停止", "hidden"),
+    ("mcp", "MCP", "hidden"),
     ("recent", "最近播放", "home"),
     ("charts", "排行榜", "home"),
     ("songs", "歌曲", "home"),
@@ -28,6 +30,14 @@ pub const LAYOUT_PARTS: [(&str, &str, &str); 17] = [
 ];
 /// Parts that came later. Layouts from before do not name them, and stay as they were.
 const LATER: [&str; 1] = ["lists"];
+/// Before `layout_version`, a partial file inherited this bar, including the two quick sections.
+const OLD_BAR: [(&str, &[&str]); 5] = [
+    ("left", &["controls", "mode", "speed"]),
+    ("center", &["now"]),
+    ("right", &["quality", "lyrics", "volume", "queue", "layout"]),
+    ("quick-left", &["sound"]),
+    ("quick-right", &["sleep", "output", "mcp"]),
+];
 fn usual(part: &str) -> Option<&'static str> {
     LAYOUT_PARTS.iter().find(|p| p.0 == part).map(|p| p.2)
 }
@@ -60,6 +70,14 @@ pub enum LayoutAction {
 }
 
 impl LayoutTokens {
+    /// Version of the defaults for omitted parts, independent of the plugin author's version.
+    pub const VERSION: u64 = 1;
+    pub fn lyric_look(&self) -> crate::LyricLook {
+        crate::LyricLook { lyric_back: self.lyric_back.clone(), lyric_ink: self.lyric_ink.clone(), lyric_clear: self.lyric_clear, lyric_blur: self.lyric_blur }
+    }
+    pub fn wear(&mut self, look: crate::LyricLook) {
+        (self.lyric_back, self.lyric_ink, self.lyric_clear, self.lyric_blur) = (look.lyric_back, look.lyric_ink, look.lyric_clear, look.lyric_blur);
+    }
     /// Whether the picture behind the window shows through the colour of the lyrics page.
     pub fn lyric_through(&self, theme: &crate::ThemeTokens) -> bool {
         !self.lyric_back.is_empty() && self.lyric_clear > 0 && !theme.picture.is_empty()
@@ -82,6 +100,10 @@ impl LayoutTokens {
     }
     /// Whatever a file says, every part is in exactly one place afterwards, and new ones where they usually are.
     pub fn settle(&mut self) {
+        self.settle_version(Self::VERSION, false);
+    }
+    /// Only the original cover layout may exchange an untouched old bar for the current one.
+    pub fn settle_version(&mut self, version: u64, covers: bool) {
         // Files are written by hand too. What is no colour there gives the usual one.
         for color in [&mut self.lyric_back, &mut self.lyric_ink] {
             if !crate::appearance::is_hex(color) {
@@ -110,9 +132,23 @@ impl LayoutTokens {
             });
             slots.insert(zone.to_string(), parts);
         }
+        // A file that already places `more` has the new defaults, even before the first versioned save.
+        let old = version == 0 && !seen.iter().any(|p| p == "more");
+        if old {
+            for (zone, parts) in OLD_BAR {
+                for &part in parts {
+                    if !seen.iter().any(|p| p == part) {
+                        slots.get_mut(zone).expect("a zone").push(part.into());
+                        seen.push(part.into());
+                    }
+                }
+            }
+        }
         for (part, _, zone) in LAYOUT_PARTS {
             if !seen.iter().any(|p| p == part) {
-                let zone = if LATER.contains(&part) { "hidden" } else { zone };
+                // `more` has nothing to offer where its parts stand in the open.
+                let open = |p: &&str| seen.iter().any(|s| s == p) && !slots["hidden"].iter().any(|s| s == p);
+                let zone = if LATER.contains(&part) || part == "more" && ["speed", "sleep"].iter().all(open) { "hidden" } else { zone };
                 slots.get_mut(zone).expect("a zone").push(part.into());
             }
         }
@@ -121,6 +157,22 @@ impl LayoutTokens {
         if !self.show_charts_shelf {
             self.put("charts", "hidden", None);
         }
+        if old && covers {
+            self.calm();
+        }
+    }
+    /// The bar of 「封面」 from before `more`, which the user never arranged, becomes the shorter one. Any other stays.
+    fn calm(&mut self) {
+        if self.zone("left") != ["controls", "mode", "speed"] || self.zone("center") != ["now"]
+            || self.zone("right") != ["quality", "lyrics", "sleep", "output", "volume", "queue", "layout"]
+            || !self.free.is_empty() || ["quick-left", "quick-right", "side"].iter().any(|z| !self.zone(z).is_empty())
+        {
+            return;
+        }
+        for part in ["speed", "lyrics", "layout", "sound", "sleep", "mcp", "more"] {
+            self.take(part);
+        }
+        self.settle();
     }
     fn take(&mut self, part: &str) {
         self.free.remove(part);
@@ -152,6 +204,7 @@ impl LayoutTokens {
     /// This layout in the look with covers: what the user set stays, the quick bar moves into the playback bar.
     pub fn with_covers(mut self) -> Self {
         self.settle();
+        let untouched = OLD_BAR.iter().all(|(zone, parts)| self.zone(zone) == *parts);
         (self.cover_tint, self.icons, self.list_header, self.list_covers) = (60, "quiet".into(), "cover".into(), true);
         for zone in ["quick-left", "quick-right"] {
             for part in self.zone(zone).to_vec() {
@@ -165,6 +218,10 @@ impl LayoutTokens {
             }
         }
         self.show_audio_bar = true;
+        // The older layouts have every page in one row, this one has groups.
+        if !std::mem::replace(&mut self.nav_groups, true) {
+            self.sidebar_items = crate::default_sidebar_items();
+        }
         let home = self.zone("home");
         if home == ["recent", "charts", "songs"] {
             self.slots.insert("home".into(), ["charts", "lists", "recent", "songs"].map(String::from).to_vec());
@@ -173,6 +230,9 @@ impl LayoutTokens {
             self.put("lists", "home", Some(at));
         }
         self.settle();
+        if untouched {
+            self.calm();
+        }
         self
     }
     /// Takes over the fields of `change`. What makes no sense is an error, sizes are kept within bounds.
@@ -241,19 +301,19 @@ mod tests {
     #[test]
     fn every_part_has_one_place() {
         let mut l = new();
-        assert_eq!((l.zone("left"), l.zone("home"), count(&l)), (&["controls", "mode", "speed"].map(String::from)[..], &["recent", "charts", "songs"].map(String::from)[..], LAYOUT_PARTS.len()));
+        assert_eq!((l.zone("left"), l.zone("home"), count(&l)), (&["controls", "mode"].map(String::from)[..], &["recent", "charts", "songs"].map(String::from)[..], LAYOUT_PARTS.len()));
         // A file with a part twice, one nobody knows, one of the first page elsewhere, and an older one without some.
         l.slots = [("left".to_string(), ["volume", "volume", "what", "recent"].map(String::from).to_vec()), ("side".into(), vec!["volume".into(), "mode".into()])].into();
         l.free = [("quality".to_string(), [2., f32::NAN]), ("songs".into(), [0., 0.])].into();
         l.settle();
-        assert_eq!((l.zone("left"), l.zone("side"), count(&l)), (&["volume", "controls", "speed"].map(String::from)[..], &["mode".to_string()][..], LAYOUT_PARTS.len()));
+        assert_eq!((l.zone("left"), l.zone("side"), count(&l)), (&["volume", "controls"].map(String::from)[..], &["mode".to_string()][..], LAYOUT_PARTS.len()));
         assert_eq!((l.free["quality"], l.free.len()), ([1., 0.5], 1));
     }
     #[test]
     fn parts_move() {
         let mut l = new();
         l.put_part("volume", "left", Some(1), [0.; 2]).unwrap();
-        assert_eq!(l.zone("left"), ["controls", "volume", "mode", "speed"]);
+        assert_eq!(l.zone("left"), ["controls", "volume", "mode"]);
         l.put_part("volume", "free", None, [0.25, 0.5]).unwrap();
         assert!(l.shows("volume") && !l.zone("left").contains(&"volume".to_string()));
         l.put_part("volume", "hidden", None, [0.; 2]).unwrap();
@@ -271,8 +331,17 @@ mod tests {
         assert!(!new().shows("lists") && new().cover_tint == 0 && new().row_parts.len() == 4);
         let l = new().with_covers();
         assert_eq!(l.zone("home"), ["charts", "lists", "recent", "songs"]);
-        assert_eq!(l.zone("right"), ["quality", "lyrics", "sleep", "output", "volume", "queue", "layout"]);
-        assert_eq!((l.zone("hidden"), l.zone("quick-left").len() + l.zone("quick-right").len(), count(&l)), (&["sound", "mcp"].map(String::from)[..], 0, LAYOUT_PARTS.len()));
+        assert_eq!(l.zone("right"), ["quality", "output", "volume", "queue", "more"]);
+        assert_eq!((l.zone("hidden").len(), l.zone("quick-left").len() + l.zone("quick-right").len(), count(&l)), (6, 0, LAYOUT_PARTS.len()));
+        // The groups of pages come with it, and an order of one's own stays.
+        let sides = |l: &LayoutTokens| l.sidebar_items.iter().filter(|i| i.visible).map(|i| i.id.clone()).collect::<Vec<_>>();
+        let mut row = new();
+        (row.nav_groups, row.sidebar_items) = (false, vec![]);
+        let row = row.with_covers();
+        assert!(row.nav_groups && sides(&row) == sides(&new()) && sides(&row).iter().any(|i| i == "discover"));
+        let mut mine = new();
+        mine.sidebar_items.reverse();
+        assert_eq!(sides(&mine.clone().with_covers()), sides(&mine));
         // What the user moved stays there.
         let mut own = new();
         own.sidebar_width = 260;
@@ -282,7 +351,70 @@ mod tests {
         own.put_part("charts", "hidden", None, [0.; 2]).unwrap();
         let l = own.with_covers();
         assert_eq!((l.zone("side"), l.zone("home"), l.sidebar_width), (&["sleep".to_string()][..], &["lists", "songs", "recent"].map(String::from)[..], 260));
-        assert!(l.free.contains_key("volume") && !l.shows("charts") && l.zone("right").ends_with(&["output".to_string()]));
+        assert!(l.free.contains_key("volume") && !l.shows("charts") && l.shows("output"));
+    }
+    #[test]
+    fn partial_layouts_inherit_the_bar_of_their_version() {
+        let mut partial = LayoutTokens {
+            slots: [("side".into(), vec!["sleep".into()]), ("home".into(), ["songs", "recent", "charts"].map(String::from).into())].into(),
+            free: [("volume".into(), [0.5, 0.5])].into(),
+            ..Default::default()
+        };
+        let mut old = partial.clone();
+        old.settle_version(0, false);
+        assert_eq!(old.zone("left"), ["controls", "mode", "speed"]);
+        assert_eq!(old.zone("right"), ["quality", "lyrics", "queue", "layout"]);
+        assert_eq!(old.zone("quick-right"), ["output", "mcp"]);
+        assert_eq!(old.zone("hidden"), ["more", "lists"]);
+        let mut covered = old.with_covers();
+        assert_eq!(covered.zone("right"), ["quality", "lyrics", "queue", "layout", "output"]);
+        assert_eq!(covered.zone("home"), ["songs", "recent", "charts", "lists"]);
+        assert_eq!(covered.zone("side"), ["sleep"]);
+        assert_eq!((covered.free["volume"], count(&covered)), ([0.5, 0.5], LAYOUT_PARTS.len()));
+        let kept = covered.slots.clone();
+        covered.settle();
+        assert_eq!(covered.slots, kept);
+        partial.settle_version(LayoutTokens::VERSION, true);
+        assert_eq!(partial.zone("left"), ["controls", "mode"]);
+        assert_eq!(partial.zone("right"), ["quality", "output", "queue", "more"]);
+        assert_eq!(count(&partial), LAYOUT_PARTS.len());
+    }
+    #[test]
+    fn only_a_bar_nobody_arranged_gets_shorter() {
+        let old = |left: &[&str], right: &[&str]| {
+            let list = |parts: &[&str]| parts.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+            let mut l = LayoutTokens { slots: [("left".to_string(), list(left)), ("right".into(), list(right)), ("hidden".into(), list(&["sound", "mcp"]))].into(), ..Default::default() };
+            l.settle_version(0, true);
+            l
+        };
+        let right = ["quality", "lyrics", "sleep", "output", "volume", "queue", "layout"];
+        let l = old(&["controls", "mode", "speed"], &right);
+        assert_eq!((l.zone("left"), l.zone("right"), count(&l)), (&["controls", "mode"].map(String::from)[..], &["quality", "output", "volume", "queue", "more"].map(String::from)[..], LAYOUT_PARTS.len()));
+        let mut short = LayoutTokens { slots: [("right".to_string(), right.map(String::from).to_vec()), ("hidden".into(), vec!["sound".into(), "mcp".into()])].into(), ..Default::default() };
+        let mut own_copy = short.clone();
+        own_copy.settle_version(0, false);
+        assert_eq!(own_copy.zone("right"), right);
+        assert!(own_copy.shows("speed") && !own_copy.shows("more"));
+        let mut moved = short.clone();
+        moved.free.insert("now".into(), [0.25, 0.25]);
+        moved.settle_version(0, true);
+        assert_eq!(moved.zone("right"), right);
+        assert!(moved.shows("speed") && !moved.shows("more"));
+        short.settle_version(0, true);
+        assert_eq!(short.zone("right"), ["quality", "output", "volume", "queue", "more"]);
+        // One that was arranged keeps all it had, and needs nothing more.
+        let own = old(&["controls", "speed", "mode"], &right);
+        assert_eq!((own.zone("left"), own.zone("right"), own.shows("more")), (&["controls", "speed", "mode"].map(String::from)[..], &right.map(String::from)[..], false));
+        // So does the look from before.
+        let mut plain = LayoutTokens { slots: [("left", &["controls", "mode", "speed"][..]), ("right", &["quality", "lyrics", "volume", "queue", "layout"]), ("quick-left", &["sound"]), ("quick-right", &["sleep", "output", "mcp"])].map(|(z, p)| (z.to_string(), p.iter().map(|p| p.to_string()).collect())).into(), ..Default::default() };
+        plain.settle();
+        assert_eq!((plain.zone("quick-right").len(), plain.zone("right").len(), plain.zone("hidden")), (3, 5, &["more", "lists"].map(String::from)[..]));
+        assert_eq!(plain.with_covers().zone("right"), ["quality", "output", "volume", "queue", "more"]);
+        // Parts put back into the short one stay there.
+        let mut back = l;
+        back.put_part("speed", "left", None, [0.; 2]).unwrap();
+        back.settle();
+        assert!(back.shows("speed") && back.shows("more"));
     }
     #[test]
     fn changes_are_checked() {
@@ -307,7 +439,7 @@ mod tests {
         assert!(set(json!({ "icons": "red;" })).is_err() && set(json!({ "list_header": "huge" })).is_err());
         assert!(set(json!({ "sidebar_position": "up" })).is_err() && set(json!([])).is_err() && set(json!({ "slots": 5 })).is_err());
         let hidden = set(json!({ "show_charts_shelf": false })).unwrap();
-        assert_eq!(hidden.zone("hidden"), ["lists", "charts"]);
+        assert!(hidden.zone("hidden").ends_with(&["lists", "charts"].map(String::from)));
         assert_eq!(hidden.with(&json!({ "show_charts_shelf": true })).unwrap().zone("home"), ["recent", "charts", "songs"]);
         assert_eq!(hidden.with(&json!({ "slots": { "home": ["charts", "songs", "recent"] } })).unwrap().zone("home"), ["charts", "songs", "recent"]);
         let nav = set(json!({ "sidebar_items": [{ "id": "charts", "label": " " }, { "id": "charts", "label": "x" }, { "id": "bogus", "label": "x" }] })).unwrap();

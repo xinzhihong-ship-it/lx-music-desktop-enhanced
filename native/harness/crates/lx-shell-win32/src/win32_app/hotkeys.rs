@@ -176,6 +176,7 @@ unsafe fn act(h: HWND, action: &str) {
         "close" => tray::quit(h),
         "focus-search" => {
             tray::show(h);
+            way::unfold(h);
             let edit = STATE.with(|c| c.try_borrow().ok()?.as_ref().map(|st| st.search_hwnd));
             if let Some(edit) = edit {
                 SetFocus(edit);

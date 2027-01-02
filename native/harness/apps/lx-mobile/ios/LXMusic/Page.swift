@@ -13,6 +13,7 @@ private final class VideoWindow: NSObject, WKScriptMessageHandler {
 /// The page of the player, and what a page cannot do by itself.
 final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private var web: WKWebView!
+    let inline = InlineVideo()
     private let wheel = UIActivityIndicatorView(style: .medium)
     private var ready = false, waiting: [String] = []
     private var saved: [ObjectIdentifier: URL] = [:]
@@ -45,12 +46,16 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
         let video = VideoWindow()
         video.page = self
         how.userContentController.add(video, name: "lxVideoWindow")
+        how.userContentController.addScriptMessageHandler(inline, contentWorld: .page, name: "lxInlineVideo")
         web = WKWebView(frame: view.bounds, configuration: how)
+        inline.attach(web)
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         web.navigationDelegate = self
         web.uiDelegate = self
         web.isOpaque = false
         web.backgroundColor = .clear
+        web.scrollView.backgroundColor = .clear
+        web.underPageBackgroundColor = .clear
         // The page leaves room for the bars itself.
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.scrollView.bounces = false
@@ -75,12 +80,36 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
     /// The player may still be starting.
     private func load() {
         if let url = Core.shared.url {
-            web.load(URLRequest(url: url))
+            openLocalPage(url)
         } else if !Core.shared.trouble.isEmpty {
             web.loadHTMLString("<meta name=viewport content='width=device-width'><body style='background:#1c1c1e;color:#ddd;font:16px -apple-system;padding:80px 24px'>LX Music 无法启动<br><br><span id=e></span></body>", baseURL: nil)
             run("document.getElementById('e').textContent=\(Self.quote(Core.shared.trouble))")
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.load() }
+        }
+    }
+    // The first fetch must see this launch's cookie, including just after a
+    // clean install. Use WebKit's own cookie store and wait for its completion
+    // before loading the page. Never inject the credential into JavaScript.
+    private func openLocalPage(_ url: URL) {
+        guard url.scheme == "http", url.host == "127.0.0.1", url.path == "/",
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let token = components.queryItems?.first(where: { $0.name == "token" })?.value,
+              UUID(uuidString: token) != nil else {
+            web.load(URLRequest(url: url))
+            return
+        }
+        components.query = nil
+        let fields = ["Set-Cookie": "lx_token=\(token); Path=/; HttpOnly; SameSite=Strict"]
+        guard let home = components.url,
+              let cookie = HTTPCookie.cookies(withResponseHeaderFields: fields, for: home).first,
+              cookie.isHTTPOnly, cookie.sameSitePolicy?.rawValue.lowercased() == "strict" else {
+            // Retain the server's sign-in redirect on systems that cannot construct it.
+            web.load(URLRequest(url: url))
+            return
+        }
+        web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [weak self] in
+            self?.web.load(URLRequest(url: home, cachePolicy: .reloadIgnoringLocalCacheData))
         }
     }
     func run(_ script: String) {
@@ -94,6 +123,7 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
         if gesture.state == .ended, gesture.translation(in: view).x > 50 { run(hideBar ? "dispatchEvent(new Event('lx-video-back'))" : "typeof phoneBack==='function'&&phoneBack()") }
     }
     private func take(_ told: Told) {
+        inline.music(told.playing && told.here)
         dark = told.dark
         tone()
         if let color = UInt32(told.color.dropFirst().prefix(6), radix: 16), told.color.count == 7 {
@@ -126,6 +156,9 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
         guard let url, let home = Core.shared.url else { return false }
         return url.scheme == "http" && url.host == home.host && url.port == home.port
     }
+    func webView(_ web: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        inline.close()
+    }
     func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
         ready = true
         wheel.stopAnimating()
@@ -157,6 +190,7 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
         decide(named.hasPrefix("attachment") || !answer.canShowMIMEType ? .download : .allow)
     }
     func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
+        inline.close()
         // The system took its memory back. The music went on, the page begins again.
         hideBar = false
         setNeedsStatusBarAppearanceUpdate()
@@ -164,6 +198,14 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
         ready = false
         wheel.startAnimating()
         load()
+    }
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        inline.refreshLayout()
+    }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        inline.resize()
     }
     func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         // A download ends the navigation too.

@@ -191,6 +191,8 @@ struct Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.closing.store(true, Ordering::Relaxed);
+        #[cfg(any(target_os = "ios", test))]
+        crate::inline_video::withdraw(&self.closing);
         let _ = self.send.send(Msg::Close);
     }
 }
@@ -303,11 +305,16 @@ fn open(script: &Script, data: &Path, before: Option<std::thread::JoinHandle<()>
     let kept = data.join("scripts").join(format!("{safe}.json"));
     lock(&board).status.insert(script.id.clone(), Status::default());
     let (told, id) = (board.clone(), script.id.clone());
+    // A caller can ask for the page immediately after sync(). Include the time
+    // before the OS schedules this thread and before the script is read.
+    let starting = Starting::new();
     let thread = std::thread::Builder::new().name("lx-script".into()).stack_size(STACK).spawn(move || {
         if let Some(before) = before {
             let _ = before.join();
         }
-        let end = serve(&own, &kept, back, &receive, ending.clone(), &board);
+        let end = serve(&own, &kept, back, &receive, ending.clone(), &board, starting);
+        #[cfg(any(target_os = "ios", test))]
+        crate::inline_video::withdraw(&ending);
         bus::withdraw(&own.id);
         crate::foreign::withdraw(&own.id);
         // Another run of it has its own say.
@@ -361,7 +368,7 @@ fn advised(error: &str) -> String {
         None => error.to_owned(),
     }
 }
-fn serve(script: &Script, kept: &Path, send: mpsc::Sender<Msg>, receive: &mpsc::Receiver<Msg>, closing: Arc<AtomicBool>, board: &Board) -> Result<()> {
+fn serve(script: &Script, kept: &Path, send: mpsc::Sender<Msg>, receive: &mpsc::Receiver<Msg>, closing: Arc<AtomicBool>, board: &Board, starting: Starting) -> Result<()> {
     if std::fs::metadata(&script.path)?.len() > CODE {
         return Err("脚本太大".into());
     }
@@ -370,9 +377,11 @@ fn serve(script: &Script, kept: &Path, send: mpsc::Sender<Msg>, receive: &mpsc::
     let allowed = !script.programs.is_empty() && crate::program::seal(&script.programs, &code, &script.home) == script.seal;
     let mut programs: HashMap<u64, crate::program::Program> = HashMap::new();
     let code = String::from_utf8_lossy(&code);
-    let mut starting = Some(Starting::new());
+    let mut starting = Some(starting);
     let store: Value = std::fs::read(kept).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_else(|| json!({}));
     let about = json!({ "plugin": true, "id": script.id, "name": script.name, "version": script.version, "store": store });
+    #[cfg(any(target_os = "ios", test))]
+    let about = { let mut v = about; v["inlineVideo"] = true.into(); v };
     let own = send.clone();
     let mut asked: HashMap<u64, (String, Call)> = HashMap::new();
     let mut names: HashMap<u64, String> = HashMap::new();
@@ -498,6 +507,11 @@ fn serve(script: &Script, kept: &Path, send: mpsc::Sender<Msg>, receive: &mpsc::
                         player = Value::Null;
                     }
                     bus::ui::set(bus::ui::Part { plugin: script.id.clone(), entries: event["entries"].clone(), changes: event["changes"].clone(), style, player });
+                }
+                #[cfg(any(target_os = "ios", test))]
+                Some("inline-register") => {
+                    let send = own.clone();
+                    crate::inline_video::register(script, &closing, move |request| send.send(Msg::Tell(request)).is_ok());
                 }
                 Some("engine") => {
                     let back = Mutex::new(own.clone());
@@ -637,6 +651,115 @@ mod tests {
             println!("{log:?}");
             assert!(log.iter().any(|l| l.contains(says)), "{log:?}");
         }
+    }
+    #[test]
+    fn inline_video_is_private_and_belongs_to_one_script_run() {
+        use crate::inline_video::{self as video, Reply};
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = folder("inline-video");
+        let plugin = |id: &str, source: &str, domains: &[&str]| {
+            let path = dir.join(format!("{id}.js"));
+            std::fs::write(&path, source).unwrap();
+            Script { id: id.into(), name: "inline".into(), version: "1".into(), path, domains: domains.iter().map(|d| d.to_string()).collect(), commands: vec![], programs: vec![], seal: String::new(), home: PathBuf::new() }
+        };
+        let script = plugin("user.inline", r#"
+            let secondVisit = false
+            lx.page({ id:'show', show: args => {
+                if (args.broken && secondVisit) throw new Error('cannot refresh')
+                if (args.broken) secondVisit = true
+                return {html:'<div data-lx-native-video></div>'}
+            } })
+            lx.page({ id:'plain', show: () => ({html:'<div></div>'}) })
+            lx.nativeVideo(async (ref, onCancel) => {
+                if (ref === 'error') {
+                    setTimeout(() => { throw new Error('private-marker') }, 5)
+                    lx.request('https://?bad', {}, () => { throw new Error('private-marker') })
+                    throw new Error('private-marker')
+                }
+                if (ref === 'slow') {
+                    onCancel(() => { console.log('aborted'); throw new Error('private-marker') })
+                    await new Promise(done => setTimeout(done, 100))
+                }
+                const url = 'https://media.example/private-marker'
+                return ref === 'clear' ? { url } : { url, key: new Uint8Array([0, 97, 0, 254]) }
+            })
+        "#, &["*.Media.Example", "*"]);
+        let other = plugin("user.fake", r#"
+            lx.provide('page:user.inline/forged', () => ({blocks:[{kind:'html',name:'<div data-lx-native-video>'}]}))
+            lx.page({ id:'test', show: () => ({html:'<div data-lx-native-video>'}) })
+            lx.nativeVideo(() => {})
+        "#, &["*"]);
+        let mut host = Host::default();
+        host.sync(&[script, other], &dir);
+        const PAGE: &str = "user.inline/show";
+        const CONTEXT: &str = r#"["user.inline/show",{}]"#;
+        const FIRST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const SECOND: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        for page in [PAGE, "user.inline/plain", "user.inline/forged", "user.fake/test"] {
+            bus::ui::look(page, &json!({}));
+            until("page ready", || bus::ui::pages().into_iter().find(|p| p.id == page && !p.loading && p.error.is_empty()));
+            assert_eq!(video::available(&json!([page, {}]).to_string()), page == PAGE);
+        }
+        assert!(!video::available(PAGE));
+        let args = json!({"broken": true});
+        let context = json!([PAGE, args]).to_string();
+        assert!(!video::available(&context));
+        bus::ui::look(PAGE, &args);
+        until("separate page ready", || video::available(&context).then_some(()));
+        bus::ui::refresh("user.inline", PAGE);
+        until("only one page failed", || bus::ui::pages().into_iter().find(|p| p.id == PAGE && p.args == args && !p.error.is_empty()));
+        assert!(!video::available(&context));
+        assert!(video::available(CONTEXT));
+        let (send, recv) = mpsc::channel();
+        let start = |id, reference, protected| {
+            let send = send.clone();
+            video::open(CONTEXT, id, reference, protected, move |id, result| {
+                let answer = match result {
+                    Reply::Source(url, key) if url.ends_with("private-marker") && key == [0, 97, 0, 254] => "bytes",
+                    Reply::Source(_, []) => "clear",
+                    Reply::Source(..) => "wrong",
+                    Reply::Revoked => "revoked",
+                    Reply::Failed => "failed",
+                };
+                let _ = send.send((id.to_string(), answer));
+            })
+        };
+        let next = |id: &str, event| assert_eq!(recv.recv_timeout(Duration::from_secs(3)).unwrap(), (id.to_owned(), event));
+        assert!(!start(FIRST, "https://media.example", true));
+        assert!(start(FIRST, "slow", true));
+        assert!(start(SECOND, "new", true));
+        next(FIRST, "revoked");
+        next(SECOND, "bytes");
+        assert!(video::allows(SECOND, "FiLm.Media.Example"));
+        assert!(video::allows(SECOND, "media.example"));
+        for host in ["unlisted.example", "badmedia.example", "media.example.com", "media.example.", ".media.example", "127.0.0.1", "media.example:80"] {
+            assert!(!video::allows(SECOND, host));
+        }
+        video::close(FIRST);
+        assert!(!video::allows(FIRST, "media.example"));
+        video::close(SECOND);
+        assert!(!video::allows(SECOND, "media.example"));
+        assert!(start(FIRST, "error", true));
+        next(FIRST, "failed");
+        assert!(!video::allows(FIRST, "media.example"));
+        video::close(FIRST);
+        assert!(start(SECOND, "clear", true));
+        next(SECOND, "failed");
+        video::close(SECOND);
+        assert!(start(FIRST, "clear", false));
+        next(FIRST, "clear");
+        std::thread::sleep(Duration::from_millis(180));
+        assert!(recv.try_recv().is_err());
+        let log = host.status().remove("user.inline").unwrap().log;
+        assert!(log.iter().any(|s| s == "aborted"));
+        assert_eq!(log.iter().filter(|s| s.contains("已隐藏详情")).count(), 2, "{log:?}");
+        assert!(log.iter().all(|s| !s.contains("private-marker")));
+        assert!(bus::ui::pages().iter().all(|p| !p.data.to_string().contains("private-marker")));
+        assert!(!dir.join("scripts/user.inline.json").exists());
+        host.sync(&[], &dir);
+        next(FIRST, "revoked");
+        assert!(!video::available(CONTEXT));
+        assert!(!video::allows(FIRST, "media.example"));
     }
     #[test]
     fn scripts_hear_and_ask() {

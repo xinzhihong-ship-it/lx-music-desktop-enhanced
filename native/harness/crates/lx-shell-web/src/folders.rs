@@ -71,7 +71,7 @@ fn trouble(e: &std::io::Error) -> String {
         _ => format!("无法打开这个文件夹: {e}"),
     }
 }
-/// The content of a folder. `want` is `music`, `picture` or `mpv` to see files as well. Without a path, or when
+/// The content of a folder. `want` is `music`, `song` (one of them), `picture` or `mpv` to see files as well. Without a path, or when
 /// it does not exist, the nearest one that does.
 pub fn list(typed: &str, want: &str, strict: bool) -> Value {
     let asked = if typed.trim().is_empty() { home().ok_or_else(|| "请填写完整的路径".to_string()) } else { whole(typed) };
@@ -91,7 +91,7 @@ pub fn list(typed: &str, want: &str, strict: bool) -> Value {
         Ok(read) => read,
         Err(e) => return json!({ "path": path, "error": trouble(&e), "places": places() }),
     };
-    let kinds: &[&str] = match want { "music" => &MUSIC, "picture" => &PICTURES, _ => &[] };
+    let kinds: &[&str] = match want { "music" | "song" => &MUSIC, "picture" => &PICTURES, _ => &[] };
     let (mut folders, mut files, mut more) = (Vec::new(), Vec::new(), false);
     for e in read.flatten().filter(|e| !hidden(e)) {
         let name = e.file_name().to_string_lossy().into_owned();

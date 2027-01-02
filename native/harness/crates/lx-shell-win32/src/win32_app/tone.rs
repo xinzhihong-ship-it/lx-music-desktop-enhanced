@@ -84,6 +84,7 @@ pub(super) fn sign(id: &str) -> Option<(AppleIcon, u32)> {
         "native:favorites" => (AppleIcon::HeartFull, 0xfff8426a),
         "native:history" => (AppleIcon::Clock, 0xff3a75f0),
         "native:queue" => (AppleIcon::Queue, 0xfff8903a),
+        "local:all" => (AppleIcon::Local, 0xff2bb293),
         "native:default" => (AppleIcon::Phones, 0xff8255f0),
         _ => return None,
     })

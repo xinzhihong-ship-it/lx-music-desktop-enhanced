@@ -80,21 +80,43 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     let head = p.header("设置", "");
     let tabs: Vec<_> = TABS.iter().map(|(id, name, _)| (name.to_string(), p.st.settings_tab == *id, HitAction::SettingsTab(id))).collect();
     let x = p.after(&head, "设置");
-    p.segments(x, head.top + p.px(2), &tabs);
-    let groups = match p.st.settings_tab {
+    let find = p.st.settings_find.clone();
+    let wide = p.px(190);
+    // The sections beside the name when there is room, or else in a row of their own.
+    let beside = x + p.segments_width(&tabs) + p.px(12) + wide <= p.area.right;
+    let field = rc(p.area.right - wide, head.top + p.px(2), wide, p.px(30));
+    find::field(&mut p, field, find::Where::Settings, &find);
+    if find.is_empty() {
+        p.segments(if beside { x } else { p.area.left }, if beside { head.top + p.px(2) } else { p.area.top }, &tabs);
+        if !beside {
+            p.area.top += p.px(42);
+        }
+    }
+    let id = p.st.settings_tab;
+    let look_width = p.width() * 96 / p.st.dpi;
+    let web = p.st.web_url.clone();
+    let of = |id: &str| match id {
         "lyrics" => lyrics(snap),
-        "look" => look(snap, p.width() * 96 / p.st.dpi),
-        "desktop" => desktop(snap, p.st.web_url.as_deref()),
+        "look" => look(snap, look_width),
+        "desktop" => desktop(snap, web.as_deref()),
         "download" => download(snap),
         "keys" => shortcuts(snap),
-        "link" => link(snap, p.st.web_url.as_deref()),
+        "link" => link(snap, web.as_deref()),
         "general" => general(snap),
         _ => play(snap),
     };
-    let tab = TABS.iter().find(|t| t.0 == p.st.settings_tab).map_or("", |t| t.1);
-    let _in = own::inside(&[tab]);
-    let groups = with_plugins(tab, groups, snap);
-    let folia = p.st.settings_tab == "link";
+    let tab = TABS.iter().find(|t| t.0 == id).map_or("", |t| t.1);
+    let _in = own::inside(&[if find.is_empty() { tab } else { "" }]);
+    let groups = if find.is_empty() {
+        split(id, with_plugins(tab, of(id), snap), p.st.settings_more.contains(&id))
+    } else {
+        found(&find, of)
+    };
+    if groups.is_empty() {
+        let r = rc(p.area.left, p.area.top, p.width(), p.px(24));
+        p.text(SMALL, r, &format!("没有找到「{find}」。换个说法试试，或者到「插件中心」里找"), &th_muted(&p), LEFT);
+    }
+    let folia = find.is_empty() && id == "link";
     let total: i32 = groups.iter().map(|g| 30 + 16 + g.lines.iter().map(Line::height).sum::<i32>()).sum();
     let mut y = p.scroll(p.px(total + if folia { folia::height(&snap.folia) } else { 0 } + 16));
     for group in groups {
@@ -133,6 +155,57 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
         folia::section(&mut p, y, &snap.folia);
     }
     p.end_scroll();
+}
+
+fn th_muted(p: &Pane) -> String {
+    p.th.text_muted.clone()
+}
+/// What few people need goes to the end, behind 「高级设置」. A line that begins with a space belongs to the one above it.
+fn split(tab: &'static str, groups: Vec<Group>, open: bool) -> Vec<Group> {
+    let (mut usual, mut rest, mut count) = (Vec::new(), Vec::new(), 0);
+    for group in groups {
+        let mut to = false;
+        let (late, now): (Vec<_>, Vec<_>) = group.lines.into_iter().partition(|l| {
+            if !l.name.starts_with('　') {
+                to = lx_contract::settings::is_advanced(tab, &l.name);
+            }
+            to
+        });
+        count += late.len();
+        usual.extend((!now.is_empty()).then_some(Group { title: group.title, lines: now }));
+        rest.extend((!late.is_empty()).then_some(Group { title: group.title, lines: late }));
+    }
+    if count > 0 {
+        let more = line("高级设置", button(if open { "收起" } else { "展开" }, HitAction::SettingsMore(tab))).note(format!("{count} 项，平时用不到"));
+        usual.push(Group { title: "", lines: vec![more] });
+        if open {
+            usual.extend(rest);
+        }
+    }
+    usual
+}
+/// Every setting whose name, note or group says all the words. They work right there.
+fn found(find: &str, of: impl Fn(&str) -> Vec<Group>) -> Vec<Group> {
+    let words: Vec<String> = find.to_lowercase().split_whitespace().map(str::to_owned).collect();
+    let both = |text: &str| format!("{text} {} ", language::say(text));
+    let meant = lx_contract::settings::is_meant;
+    let mut out = Vec::new();
+    for (id, name, _) in TABS {
+        for group in of(id) {
+            let (own, mut to) = (meant(&words, &both(name), &both(group.title)), false);
+            let place = both(name) + &both(group.title);
+            let lines: Vec<_> = group.lines.into_iter().filter(|l| {
+                if !l.name.starts_with('　') || !to {
+                    to = own || meant(&words, &place, &(both(&l.name) + &both(&l.note)));
+                }
+                to
+            }).collect();
+            if !lines.is_empty() {
+                out.push(Group { title: own::keep(&format!("{name} › {}", group.title)), lines });
+            }
+        }
+    }
+    out
 }
 
 /// The settings as the plugins of the user want them.
@@ -297,7 +370,7 @@ unsafe fn draw(p: &mut Pane, r: RECT, line: Line) {
                 }
                 let dot = rc(cx - size / 2, cy - size / 2, size, size);
                 let border = p.hairline();
-                p.fill(dot, 9, Some(argb(if hex.is_empty() { &th.accent } else { &hex }, 255)), Some(border));
+                p.fill(dot, 99, Some(argb(if hex.is_empty() { &th.accent } else { &hex }, 255)), Some(border));
                 if hex.is_empty() {
                     p.text(CAPTION, dot, "A", &th.accent_text, CENTER);
                 }
@@ -372,7 +445,7 @@ fn play(snap: &KernelSnapshot) -> Vec<Group> {
     if !o.steps.is_empty() {
         trouble.push(flag("严格音质", "strict_quality", o.strict_quality).note("实际音质低于音源所说的音质时，按上面的顺序继续尝试"));
     }
-    trouble.push(line("仍然失败时自动切歌", Control::Switch(now.auto_skip_on_error, HitAction::SetAutoSkipOnError(!now.auto_skip_on_error))));
+    trouble.push(line("仍然失败时自动切歌", Control::Switch(now.auto_skip_on_error, HitAction::SetAutoSkipOnError(!now.auto_skip_on_error))).note("连续播放时才会。自己点的那首放不了会停下来，告诉你原因"));
     let mut songs = vec![
         line("音源", Control::List(active_lx_source_display(snap), ActivePopover::SettingsSource)).note("音源负责提供歌曲的播放地址"),
     ];
@@ -450,6 +523,7 @@ fn theme_editor(snap: &KernelSnapshot) -> Option<Group> {
         part("侧栏颜色", "bg_sidebar", "theme.bg_sidebar", &th.bg_sidebar),
         part("文字颜色", "text_primary", "theme.text_primary", &th.text_primary),
     ];
+    lines.push(line("自带歌词页颜色", Control::Switch(e["lyric"].is_object(), run(themes::edit(json!({ "lyric": !e["lyric"].is_object() }))))).note("打开后，「设置 › 歌词」里的背景、文字颜色、透明度和模糊存进这个主题，换主题时一起换"));
     let mut picture = vec![("选择…".to_string(), HitAction::Later(PostAction::ThemePicture))];
     if now.picture {
         picture.push(("移除".into(), run(themes::act(Picture { path: String::new() }))));
@@ -513,6 +587,7 @@ fn covered(snap: &KernelSnapshot) -> Group {
         line("封面颜色", Control::Choice(tints.iter().map(|(n, name)| (name.to_string(), *n == l.cover_tint, set("cover_tint", json!(n)))).collect())).note("主页和歌单的顶部带上封面的颜色。车机上不显示，避免滑动变慢"),
         line("歌单顶部", Control::Choice([("cover", "大封面"), ("plain", "一行标题")].map(|(id, name)| (name.to_string(), l.list_header == id, set("list_header", json!(id)))).into())),
         line("图标颜色", Control::Choice(inks)),
+        line("收起侧边栏", Control::Switch(l.sidebar_hidden, set("sidebar_hidden", json!(!l.sidebar_hidden)))).note("点页面边上的小箭头也可以收起和展开"),
         line("侧边栏显示歌单封面", Control::Switch(l.list_covers, set("list_covers", json!(!l.list_covers)))),
         line("歌曲行显示", Control::Choice(parts.collect())),
         flag("显示歌曲的平台", "show_platform", snap.options.show_platform).note("在歌曲列表里标出来自哪个平台"),
@@ -563,6 +638,9 @@ fn lyrics(snap: &KernelSnapshot) -> Vec<Group> {
     let start = if l.lyric_back.is_empty() { "#FFFFFF" } else { lx_contract::ink_on(&l.lyric_back) };
     colours.push(line("文字颜色", pick("lyric_ink", &l.lyric_ink, "自动", "自定义", start)).note("自动会按背景选白字或黑字。其他句和译文比正在唱的一句淡"));
     colours.extend(tones(true, &l.lyric_ink));
+    if snap.appearance.edited["lyric"].is_object() {
+        colours.insert(0, line("颜色存在主题里", Control::Nothing).note("下面的颜色只属于正在使用的主题，换主题时一起换"));
+    }
     if !(l.lyric_back.is_empty() && l.lyric_ink.is_empty()) {
         // Above the sliders: below them it would lie outside a small window.
         colours.insert(0, line("", Control::Sample(Box::new(snap.clone()))));
@@ -583,7 +661,7 @@ fn lyrics(snap: &KernelSnapshot) -> Vec<Group> {
         Group { title: "歌词内容", lines: vec![
             flag("显示繁体字", "traditional", snap.options.traditional),
             flag("罗马音放在译文上方", "swap_lyrics", snap.options.swap_lyrics),
-            line("歌词时间每次移动", button(&format!("{} 秒", lx_contract::seconds(snap.options.lyric_step.into(), false)), HitAction::Later(PostAction::LyricSteps))).note("歌词页调整时间的菜单每按一次，歌词提前或延后多少"),
+            line("歌词时间每次移动", button(&format!("{} 秒", lx_contract::seconds(snap.options.lyric_step.into(), false)), HitAction::Later(PostAction::LyricSteps))).note("歌词页「时间」里每按一次，歌词提前或延后多少"),
         ] },
         Group { title: "K 歌", lines: vec![
             line("K 歌下方的字", percent("sing_words", snap.options.sing_words, &[60, 80, 100, 125, 150, 200, 250])).note("音高条下面那排字，直播歌词也用这个大小"),
@@ -1137,6 +1215,7 @@ pub(super) unsafe fn open(h: HWND, tab: &'static str) {
     STATE.with(|cell| {
         if let Some(st) = cell.borrow_mut().as_mut() {
             st.settings_tab = tab;
+            st.settings_find.clear();
             st.page = "settings".into();
             st.prev_page = st.page.clone();
             st.scroll_y = 0;
@@ -1200,6 +1279,13 @@ pub(super) unsafe fn color(h: HWND, key: &'static str) {
         let old = kernel.lock().unwrap().active_layout().icons;
         if let Some(hex) = desk::pick_color(h, if old == "quiet" { "" } else { &old }) {
             tray::run(h, KernelCommand::Layout { action: LayoutAction::Set { layout: json!({ key: hex }) } });
+        }
+        return;
+    }
+    if let Some(key) = key.strip_prefix("page.") {
+        let l = kernel.lock().unwrap().active_layout();
+        if let Some(hex) = desk::pick_color(h, if key == "lyric_ink" { &l.lyric_ink } else { &l.lyric_back }) {
+            tray::run(h, layout(json!({ key: hex })));
         }
         return;
     }

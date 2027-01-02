@@ -28,6 +28,16 @@ pub(super) enum Slide {
     RecordAhead,
     /// One of a plugin, set when the button is released.
     Own(usize),
+    /// The bar beside what can be scrolled: how far that goes, and how long the bar is.
+    Bar(Scrolled, i32, i32),
+}
+/// What a bar moves.
+#[derive(Clone, Copy, PartialEq, Default)]
+pub(super) enum Scrolled {
+    #[default]
+    Page,
+    Queue,
+    Key,
 }
 
 impl Slide {
@@ -36,6 +46,8 @@ impl Slide {
         let between = |low: f32, high: f32| (low + (high - low) * ratio).round();
         let action = match self {
             Slide::Own(index) => return own::slide_command(index, ratio).unwrap_or(KernelCommand::Ui { action: lx_contract::ui::UiAction::Look { page: String::new(), args: serde_json::Value::Null } }),
+            // Moves nothing but the window, see `send`.
+            Slide::Bar(..) => return KernelCommand::Ui { action: lx_contract::ui::UiAction::Look { page: String::new(), args: serde_json::Value::Null } },
             Slide::Seek(duration) => return KernelCommand::SeekMs { position_ms: (duration as f64 * 1000. * ratio as f64) as u64 },
             Slide::Volume => return KernelCommand::SetVolume { volume: between(0., 100.) as u8 },
             Slide::LyricSize => return desk::set(serde_json::json!({ "size": between(12., 96.) as u16 })),
@@ -74,11 +86,28 @@ fn ratio(track: &RECT, x: i32, y: i32) -> f32 {
     r.clamp(0., 1.)
 }
 
+fn scrolled(st: &mut UiState, over: Scrolled) -> &mut i32 {
+    match over {
+        Scrolled::Page => &mut st.scroll_y,
+        Scrolled::Queue => &mut st.queue.scroll,
+        Scrolled::Key => &mut st.key_scroll,
+    }
+}
+/// Where the mouse goes from the start to the end of what is scrolled. Taken at the bar it stays under the mouse,
+/// beside it the middle of the bar comes there.
+fn way(track: &RECT, range: i32, size: i32, now: i32, y: i32) -> RECT {
+    let free = (track.bottom - track.top - size).max(1);
+    let top = track.top + (free as i64 * now as i64 / range.max(1) as i64) as i32;
+    let hold = if (top..top + size).contains(&y) { y - top } else { size / 2 };
+    // Without a width, so that it always counts as one that stands.
+    RECT { top: track.top + hold, bottom: track.top + hold + free, left: track.left, right: track.left }
+}
 /// The button went down. True when it took hold of a slider.
 pub(super) unsafe fn press(h: HWND, st: &mut UiState, x: i32, y: i32) -> bool {
     let Some(HitAction::Slide(track, kind)) = st.hits.iter().rev().find(|hit| pt_in(&hit.rect, x, y)).map(|hit| hit.action.clone()) else {
         return false;
     };
+    let track = if let Slide::Bar(over, range, size) = kind { way(&track, range, size, *scrolled(st, over), y) } else { track };
     st.drag = Some(Drag { track, kind, ratio: ratio(&track, x, y) });
     SetCapture(h);
     send(st);
@@ -102,13 +131,33 @@ pub(super) fn release(st: &mut UiState) -> bool {
     unsafe { ReleaseCapture() };
     true
 }
-fn send(st: &UiState) {
+fn send(st: &mut UiState) {
+    if let Some(Drag { kind: Slide::Bar(over, range, _), ratio, .. }) = st.drag {
+        // Sliders that stand begin at their lower end.
+        *scrolled(st, over) = ((1. - ratio as f64) * range as f64).round() as i32;
+        st.glide = None;
+        return;
+    }
     if let Some(drag) = st.drag.filter(|d| !matches!(d.kind, Slide::Seek(_) | Slide::Own(_))) {
         let _ = st.kernel.lock().unwrap().execute(drag.kind.command(drag.ratio));
         if let Slide::LyricTone(ink, part) = drag.kind {
             settings::turn(ink, part, drag.ratio);
         }
     }
+}
+
+#[test]
+fn a_bar_stays_under_the_mouse() {
+    let track = RECT { left: 0, top: 100, right: 10, bottom: 500 };
+    let at = |way: &RECT, y| ((1. - ratio(way, 0, y)) * 1000.).round() as i32;
+    // 400 high, the bar 100 of it: 300 lead through 1000. In the middle it begins at 250.
+    let held = way(&track, 1000, 100, 500, 270);
+    assert_eq!([at(&held, 270), at(&held, 300), at(&held, 0), at(&held, 900)], [500, 600, 0, 1000]);
+    let beside = way(&track, 1000, 100, 500, 450);
+    assert_eq!([at(&beside, 450), at(&beside, 300)], [1000, 500]);
+    // A page hardly higher than the window leaves the bar less way than it is wide.
+    let short = way(&track, 8, 392, 0, 200);
+    assert_eq!([at(&short, 200), at(&short, 204), at(&short, 208)], [0, 500, 1000]);
 }
 
 impl kit::Pane<'_> {

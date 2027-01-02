@@ -92,7 +92,7 @@ pub(super) unsafe fn tick(hwnd: HWND, st: &mut UiState) -> Option<KernelSnapshot
         tray::sync(hwnd, tray::enabled(&snap, hotkeys::ID));
         hotkeys::follow(hwnd, st, &snap);
         let searching = st.page == "search";
-        st.focus_search |= searching && !st.searching && snap.options.focus_search;
+        st.focus_search |= searching && !st.searching && snap.options.focus_search && !snap.layout.sidebar_hidden;
         if std::mem::replace(&mut st.searching, searching) && !searching && snap.options.clear_search && st.page != "lyrics" {
             SetWindowTextW(st.search_hwnd, [0].as_ptr());
         }
@@ -147,6 +147,9 @@ pub(super) unsafe fn tick(hwnd: HWND, st: &mut UiState) -> Option<KernelSnapshot
         st.canvas = Canvas::default();
     }
     // The bar moves a pixel at a time, the clock once a second.
+    if now / 1000 != st.drawn_ms / 1000 {
+        deck::step(hwnd, st, &snap);
+    }
     if now.abs_diff(st.drawn_ms) >= 500 || now / 1000 != st.drawn_ms / 1000 {
         st.drawn_ms = now;
         InvalidateRect(hwnd, &st.now, 0);

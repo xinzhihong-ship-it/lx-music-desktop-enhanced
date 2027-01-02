@@ -137,6 +137,8 @@ try {
   // The album from the menu of a song.
   await run(`const row = [...document.querySelectorAll('#stage .track-row')].find(r => r.textContent.includes('降落')), r = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 200, clientY: r.top + 10 }))`)
   const ENTRY = `[...document.querySelectorAll('button, .menu-item, [role=menuitem]')].find(b => b.offsetWidth && b.textContent.trim() === '查看专辑')`
+  const MORE = `[...document.querySelectorAll('.menu-pane button')].find(b => b.offsetWidth && b.textContent.trim().startsWith('更多'))`
+  await until('the rest of the menu', `return !!${MORE}`); await click(MORE)
   await until('the entry', `return !!${ENTRY}`); await shot('menu'); await click(ENTRY)
   await until('the album', LIST, ['起飞', '云层', '降落'])
   assert.deepEqual(await run(`return [...document.querySelectorAll('#customSidebarNav .active')].map(e => e.dataset.nav)`), ['library'])
@@ -169,6 +171,13 @@ try {
   const ROW = `[...document.querySelectorAll('#stage .track-row')].find(r => r.textContent.includes('降落'))`
   await click(ROW); await sleep(500); assert.equal(await playing(), '白云', 'one click in a list does nothing')
   await sleep(300); await click(ROW, 2); await soon('two clicks play it', s => s.playback.current_track?.title === '降落')
+  // The first page shows what was played last, for the same clicks.
+  await run(`setPage('home')`)
+  const TILE = `[...document.querySelectorAll('.home-part[data-part=recent] .p-tile')].find(r => r.textContent.includes('白云'))`
+  await until('played last', `return !!${TILE}`)
+  await click(TILE); await sleep(500); assert.equal(await playing(), '降落', 'one click on the first page does nothing')
+  await sleep(300); await click(TILE, 2); await soon('two clicks there play it', s => s.playback.current_track?.title === '白云')
+  await run(`setPage('library')`); await until('the list again', `return !!${ROW}`)
   await ok('options', { action: { op: 'set', settings: { double_click: false } } })
   await until('the page knows it', 'return !snap.options.double_click')
   await click(`[...document.querySelectorAll('#stage .track-row')].find(r => r.textContent.includes('起飞'))`)

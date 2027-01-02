@@ -1,4 +1,4 @@
-//! Fields in the page that find while one types: one for the list on the page, one for the player's list. A real box
+//! Fields in the page that find while one types: one for the list on the page, one for the player's list, one for the plugins. A real box
 //! for text lies over the one that is typed into, so there is only ever one.
 use super::*;
 use kit::{Pane, BODY, LEFT, SMALL};
@@ -14,6 +14,8 @@ const PAUSE: u32 = 160;
 pub(super) enum Where {
     List,
     Queue,
+    Settings,
+    Plugins,
 }
 #[derive(Default)]
 pub(super) struct Find {
@@ -33,6 +35,8 @@ fn label(to: Where) -> &'static str {
     match to {
         Where::List => "筛选歌曲",
         Where::Queue => "搜索播放列表",
+        Where::Settings => "搜索设置",
+        Where::Plugins => "查找插件",
     }
 }
 /// `words` are what is looked for now.
@@ -42,7 +46,7 @@ pub(super) unsafe fn field(p: &mut Pane, r: RECT, to: Where, words: &str) {
     }
     let th = p.th;
     // A box of Windows knows nothing of the edge of a page that scrolls.
-    let whole = to == Where::Queue || r.top >= p.area.top && r.bottom <= p.area.bottom;
+    let whole = to != Where::List || r.top >= p.area.top && r.bottom <= p.area.bottom;
     let typing = p.st.find.open == Some(to) && whole;
     p.fill(r, 99, Some(argb(&field_color(th), 255)), typing.then(|| argb(&th.accent, 160)));
     let middle = (r.top + r.bottom) as f32 / 2.;
@@ -81,6 +85,9 @@ pub(super) unsafe fn field(p: &mut Pane, r: RECT, to: Where, words: &str) {
 /// Before and after a picture of the window.
 pub(super) fn begin(st: &mut UiState, list: &str) {
     st.find.drawn = false;
+    if !["settings", "lyrics"].contains(&st.page.as_str()) {
+        st.settings_find.clear();
+    }
     if st.find.open == Some(Where::List) && st.find.list != list {
         st.find.open = None;
     }
@@ -126,6 +133,8 @@ pub(super) unsafe fn open(h: HWND, to: Where, all: bool) {
             _ if all => String::new(),
             Where::List => st.kernel.lock().unwrap().snapshot("").playlist_filter.clone(),
             Where::Queue => st.queue.find.clone(),
+            Where::Settings => st.settings_find.clone(),
+            Where::Plugins => st.plugin_query.clone(),
         }
     });
     let Some(words) = words else { return };
@@ -183,6 +192,13 @@ pub(super) unsafe fn look(h: HWND) {
             }
         }
         Some(Where::Queue) => st.queue.look_for(words),
+        Some(Where::Settings) => {
+            if st.settings_find != words {
+                (st.settings_find, st.scroll_y) = (words, 0);
+            }
+        }
+        Some(Where::Plugins) if st.plugin_query != words => (st.plugin_query, st.scroll_y) = (words, 0),
+        Some(Where::Plugins) => {}
         None => {}
     });
     InvalidateRect(h, null(), 0);

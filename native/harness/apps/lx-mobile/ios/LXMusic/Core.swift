@@ -92,6 +92,14 @@ final class Core {
         if on { try? AVAudioSession.sharedInstance().setActive(true) }
         run { lx_sound(on) }
     }
+    // Serialize with the music controls. A video interrupted by a call does not resume the song.
+    func quietForVideo(_ id: String, browser: Bool, _ done: @escaping (Bool) -> Void) {
+        resume = false
+        work.async {
+            let quiet = lx_inline_pause_music(id, browser)
+            DispatchQueue.main.async { done(quiet) }
+        }
+    }
     func link(_ link: String) {
         guard let quoted = try? JSONSerialization.data(withJSONObject: ["cmd": "open-link", "link": link]) else { return }
         send(String(decoding: quoted, as: UTF8.self))

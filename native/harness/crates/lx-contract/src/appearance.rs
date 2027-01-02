@@ -70,6 +70,25 @@ pub fn moving(picture: &str) -> Option<(&'static str, &'static str)> {
     MOVING.into_iter().find(|m| m.0 == ending)
 }
 
+/// The colours of the lyrics page, named as in `LayoutTokens`. A theme of the user's own can bring them along.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LyricLook {
+    pub lyric_back: String,
+    pub lyric_ink: String,
+    pub lyric_clear: u32,
+    pub lyric_blur: u32,
+}
+impl Default for LyricLook {
+    fn default() -> Self {
+        crate::LayoutTokens::default().lyric_look()
+    }
+}
+/// Whether a change of the layout is about one of them.
+pub fn is_lyric_look(key: &str) -> bool {
+    ["lyric_back", "lyric_ink", "lyric_clear", "lyric_blur"].contains(&key)
+}
+
 type Rgb = (u8, u8, u8);
 fn hex(c: Rgb) -> String {
     format!("#{:02X}{:02X}{:02X}", c.0, c.1, c.2)
@@ -232,8 +251,12 @@ fn derived(dark: bool, accent: &str, tint: f32, own: impl Fn(&str) -> Option<Str
 /// The theme a plugin describes. Without `text_muted` and the like it is a simple one.
 pub fn theme_of(config: &Value) -> Option<ThemeTokens> {
     let all = config.as_object()?;
+    // Files are written by hand too. What cannot be read there leaves the lyrics page to the layout.
+    let lyric = all.get("lyric").filter(|l| l.is_object()).and_then(|l| serde_json::from_value::<LyricLook>(l.clone()).ok());
     if COLORS.iter().all(|c| all.contains_key(*c)) {
-        return serde_json::from_value(config.clone()).ok();
+        let mut all = all.clone();
+        all.remove("lyric");
+        return serde_json::from_value(Value::Object(all)).ok().map(|theme| ThemeTokens { lyric, ..theme });
     }
     let own = |key: &str| all.get(key).filter(|v| is_color(v)).and_then(|v| v.as_str()).map(str::to_uppercase);
     let dark = all.get("dark").and_then(Value::as_bool).unwrap_or(true);
@@ -247,6 +270,7 @@ pub fn theme_of(config: &Value) -> Option<ThemeTokens> {
     }
     theme.picture = all.get("picture").and_then(Value::as_str).unwrap_or_default().into();
     theme.dim = all.get("dim").and_then(Value::as_u64).unwrap_or(80).min(100) as u8;
+    theme.lyric = lyric;
     Some(theme)
 }
 /// Replaces some settings of a simple theme.
@@ -257,6 +281,10 @@ pub fn edit_theme(config: &mut Value, changes: &Value) -> Result<(), String> {
         let fine = match key.as_str() {
             _ if value.is_null() => key != "accent" && key != "dark",
             "dark" => value.is_boolean(),
+            "lyric" => value.as_object().is_some_and(|all| all.iter().all(|(key, v)| match key.as_str() {
+                "lyric_back" | "lyric_ink" => v == "" || is_color(v),
+                key => is_lyric_look(key) && v.as_u64().is_some_and(|n| n <= 100),
+            })),
             "tint" | "dim" => value.as_u64().is_some_and(|n| n <= 100),
             "radius_px" => value.as_u64().is_some_and(|n| n <= 24),
             "font_family" => value.as_str().is_some_and(|s| s.len() < 300 && !s.contains([';', '{', '}'])),
@@ -278,7 +306,7 @@ pub fn edit_theme(config: &mut Value, changes: &Value) -> Result<(), String> {
 /// The few settings a copy starts with. The greys follow from the accent again.
 pub fn simple(theme: &ThemeTokens, config: &Value) -> Value {
     let mut all = serde_json::json!({ "dark": theme.dark, "accent": theme.accent, "tint": 0 });
-    for key in ["accent", "tint", "picture", "dim", "font_family", "bg_canvas", "bg_sidebar", "text_primary"] {
+    for key in ["accent", "tint", "picture", "dim", "font_family", "lyric", "bg_canvas", "bg_sidebar", "text_primary"] {
         // A complete theme names all of them, which would leave nothing to follow.
         let complete = config.get("text_muted").is_some() && matches!(key, "bg_canvas" | "bg_sidebar" | "text_primary");
         if let Some(value) = config.get(key).filter(|_| !complete) {
@@ -342,6 +370,21 @@ mod tests {
         assert_ne!(theme_of(&all).unwrap().bg_canvas, "#102030");
         for bad in [json!({ "accent": "red" }), json!({ "accent": null }), json!({ "tint": 101 }), json!({ "what": 1 }), json!([]), json!({ "font_family": "a;}b" }), json!({ "picture": "../x" })] {
             assert!(edit_theme(&mut all, &bad).is_err(), "{bad}");
+        }
+        // The lyrics page can come along. Nonsense in a file does not take the theme away.
+        let look = json!({ "lyric_back": "#102030", "lyric_ink": "", "lyric_clear": 30, "lyric_blur": 0 });
+        edit_theme(&mut all, &json!({ "lyric": look })).unwrap();
+        assert_eq!(serde_json::to_value(theme_of(&all).unwrap().lyric).unwrap(), look);
+        assert_eq!(simple(&theme_of(&all).unwrap(), &all)["lyric"], look);
+        for bad in [json!({ "lyric": { "lyric_back": "red" } }), json!({ "lyric": { "lyric_blur": 101 } }), json!({ "lyric": { "font_size": 15 } }), json!({ "lyric": 1 })] {
+            assert!(edit_theme(&mut all, &bad).is_err(), "{bad}");
+        }
+        edit_theme(&mut all, &json!({ "lyric": null })).unwrap();
+        assert_eq!(theme_of(&all).unwrap().lyric, None);
+        let mut by_hand = serde_json::to_value(ThemeTokens::default()).unwrap();
+        for (lyric, want) in [(json!({ "lyric_back": 5 }), None), (json!({ "lyric_back": "#102030" }), Some(LyricLook { lyric_back: "#102030".into(), ..Default::default() }))] {
+            by_hand["lyric"] = lyric;
+            assert_eq!(theme_of(&by_hand).unwrap(), ThemeTokens { lyric: want, ..Default::default() });
         }
         let complete = serde_json::to_value(ThemeTokens::default()).unwrap();
         assert_eq!(theme_of(&complete).unwrap(), ThemeTokens::default());

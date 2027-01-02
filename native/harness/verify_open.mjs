@@ -52,14 +52,15 @@ try {
   const others = ['10 十', '2 二', '1 一'].map(n => start(song(n)))
   const ends = await Promise.all(others.map(end))
   assert.deepEqual(ends, [0, 0, 0], 'they hand over and end')
-  s = await until('three songs as one list', s => plays('1 一')(s) && s.tracks.length === 3)
-  assert.deepEqual(titles(s), ['1 一', '2 二', '10 十'])
+  s = await until('three songs as one list', s => plays('1 一')(s) && s.tracks.length === 4)
+  assert.equal(s.active_playlist_title, '本地音乐')
+  assert.deepEqual((await (await fetch(base + '/api/queue')).json()).songs.map(t => t.title), ['1 一', '2 二', '10 十'], 'only these play, not all of this computer')
   await command('next-track')
   await until('the next of them', plays('2 二'))
 
   // A folder is only added.
   assert.equal(await end(start(more)), 0)
-  s = await until('the folder', s => titles(s)[0] === '别的')
+  s = await until('the folder', s => titles(s).includes('别的'))
   assert.ok(plays('2 二')(s), 'the song goes on')
 
   // A search is no file, whatever it ends in.

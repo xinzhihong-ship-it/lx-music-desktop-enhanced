@@ -13,7 +13,7 @@ pub(super) fn name(id: &str) -> &'static str {
     LAYOUT_PARTS.iter().find(|p| p.0 == id).map_or("", |p| p.1)
 }
 /// Round buttons that open the sound menus: label, in use, whether it is the one for rooms.
-fn pills(snap: &KernelSnapshot) -> Vec<(String, bool, bool)> {
+pub(super) fn pills(snap: &KernelSnapshot) -> Vec<(String, bool, bool)> {
     let (eq, rooms) = (&snap.sound.equalizer, &snap.sound.rooms);
     let mut out = vec![];
     if eq.enabled {
@@ -44,6 +44,10 @@ fn queue(snap: &KernelSnapshot) -> String {
 fn own_part(id: &str) -> Option<(String, HitAction)> {
     own::buttons("bar").into_iter().nth(id.strip_prefix("own:")?.parse().ok()?)
 }
+/// The default entry and one physical device are a single destination.
+pub(super) fn visible(id: &str, snap: &KernelSnapshot, editing: bool) -> bool {
+    id != "output" || editing || snap.playback.browser.is_some() || snap.audio_devices.len() > 2
+}
 /// Nothing for the song that plays, which takes what is left.
 unsafe fn width(p: &Pane, snap: &KernelSnapshot, id: &str) -> i32 {
     let text = |t: &str, more: i32, least: i32| (language::width(p.dc, p.st.fonts[CAPTION], t) + p.px(more)).max(p.px(least));
@@ -52,7 +56,8 @@ unsafe fn width(p: &Pane, snap: &KernelSnapshot, id: &str) -> i32 {
     }
     match id {
         "controls" => p.px(92),
-        "mode" | "lyrics" | "layout" | "output" => p.px(PICTURE),
+        _ if !visible(id, snap, p.st.arrange.on) => 0,
+        "mode" | "lyrics" | "layout" | "output" | "more" => p.px(PICTURE),
         "speed" => text(&speed(snap), 18, 46),
         "quality" => text(quality_short_label(&snap.playback.preferred_quality), 18, 50),
         "volume" => p.px(104),
@@ -120,10 +125,10 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, id: &str, all: RECT) {
     let th = p.th;
     let mid = (all.top + all.bottom) / 2;
     let line = |h: i32| RECT { top: mid - h / 2, bottom: mid - h / 2 + h, ..all };
-    let r = line(p.px(30));
+    let r = line(p.px(PICTURE));
     let pb = &snap.playback;
     if let Some((label, action)) = own_part(id) {
-        return p.button(line(p.px(26)), &label, kit::Tone::Plain, Some(action));
+        return p.button(line(p.px(28)), &label, kit::Tone::Plain, Some(action));
     }
     match id {
         "controls" => {
@@ -131,7 +136,8 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, id: &str, all: RECT) {
             let x = (all.left + all.right) / 2 - p.px(46);
             let color = [argb(&th.text_secondary, 225), argb(&th.text_primary, 240)];
             for (at, size, icon, tint, action) in [(14, 11, 2, 0, HitAction::PrevTrack), (46, 15, if pb.playing { 1 } else { 0 }, 1, HitAction::TogglePlay), (78, 11, 3, 0, HitAction::NextTrack)] {
-                let spot = rc(x + p.px(at - 15), mid - p.px(15), p.px(30), p.px(30));
+                let side = p.px(if at == 46 { 34 } else { 28 });
+                let spot = rc(x + p.px(at) - side / 2, mid - side / 2, side, side);
                 plate(p, spot, false);
                 if !p.g.is_null() {
                     draw_transport_icon(p.g, (x + p.px(at)) as f32, mid as f32, p.px(size) as f32, icon, color[tint]);
@@ -141,9 +147,18 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, id: &str, all: RECT) {
         }
         "mode" => {
             let at = pb.active_mode_idx;
-            let on = matches!(at, 2 | 3) || p.st.popover == ActivePopover::Mode;
-            if picture(p, r, mode_icon(at), "", on, mode_label(snap), mode_label(snap)) {
-                opens(p, r, ActivePopover::Mode);
+            // One click is the next way, as in other players. The right button shows all of them.
+            if picture(p, r, mode_icon(at), "", matches!(at, 2 | 3), mode_label(snap), mode_label(snap)) {
+                if p.st.popover == ActivePopover::Mode && p.st.popover_anchor.right <= p.st.popover_anchor.left {
+                    p.st.popover_anchor = r;
+                }
+                p.hit(r, HitAction::NextMode(r));
+            }
+        }
+        "more" => {
+            let on = pb.speed_percent != 100 || pb.sleep_timer_rem_sec.is_some() || p.st.popover == ActivePopover::More;
+            if picture(p, r, AppleIcon::Sliders, "", on, name(id), "播放速度、定时停止、音效") {
+                opens(p, r, ActivePopover::More);
             }
         }
         "speed" => opener(p, r, &speed(snap), pb.speed_percent != 100, ActivePopover::Speed),
@@ -156,7 +171,7 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, id: &str, all: RECT) {
         }
         "output" => {
             let on = p.st.popover == ActivePopover::SettingsDevice;
-            if picture(p, r, AppleIcon::Speaker, "", on, name(id), "输出设备") {
+            if picture(p, r, AppleIcon::Speaker, "", on || pb.browser.is_some(), name(id), "声音从哪里放出来") {
                 opens(p, r, ActivePopover::SettingsDevice);
             }
         }
@@ -166,10 +181,10 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, id: &str, all: RECT) {
             }
         }
         "volume" => {
-            let speaker = rc(all.left, mid - p.px(11), p.px(22), p.px(22));
+            let speaker = rc(all.left, mid - p.px(14), p.px(28), p.px(28));
             if !p.g.is_null() {
                 let kind = if pb.muted || pb.volume == 0 { AppleIcon::Mute } else { AppleIcon::Loud };
-                draw_apple_icon(p.g, (speaker.left + p.px(10)) as f32, mid as f32, p.px(13) as f32, kind, argb(if pb.muted { &th.accent } else { &th.text_secondary }, 235));
+                draw_apple_icon(p.g, (speaker.left + p.px(14)) as f32, mid as f32, p.px(13) as f32, kind, argb(if pb.muted { &th.accent } else { &th.text_secondary }, 235));
             }
             p.hit(speaker, HitAction::Run(KernelCommand::SetMuted { muted: !pb.muted }));
             let volume = if pb.muted { 0 } else { pb.volume };
@@ -182,7 +197,7 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, id: &str, all: RECT) {
             if !p.g.is_null() {
                 gp_circle(p.g, (track.left + full) as f32, mid as f32, 5., argb(&th.text_primary, 240));
             }
-            p.hit(RECT { top: mid - p.px(10), bottom: mid + p.px(10), ..all }, HitAction::Slide(track, slide::Slide::Volume));
+            p.hit(RECT { top: speaker.top, bottom: speaker.bottom, ..all }, HitAction::Slide(track, slide::Slide::Volume));
         }
         "queue" => {
             let open = p.st.queue.open;
@@ -196,7 +211,7 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, id: &str, all: RECT) {
             }
         }
         "sound" => {
-            let (mut x, h) = (all.left, p.px(26));
+            let (mut x, h) = (all.left, p.px(28));
             let all_pills = pills(snap);
             if all_pills.is_empty() && p.st.arrange.on {
                 let fill = p.tint(false);
@@ -205,6 +220,9 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, id: &str, all: RECT) {
             }
             for (label, on, room) in all_pills {
                 let w = p.chip_width(&label).min(all.right - x);
+                if w < h {
+                    break;
+                }
                 let r = rc(x, mid - h / 2, w, h);
                 let fill = if on { argb(&th.accent_soft, 255) } else { p.tint(p.over(&r)) };
                 p.fill(r, 99, Some(fill), None);
@@ -346,21 +364,50 @@ pub(super) unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, r: RECT, zones: &[
     }
 }
 
-const LINE: i32 = 36;
+const LINE: i32 = 38;
+/// Puts things side by side, and in a new row where there is no room left: left end and width of each, in rows.
+/// What has no width of its own takes a whole row.
+fn rows<T>(all: impl IntoIterator<Item = (T, Option<i32>)>, room: i32, gap: i32) -> Vec<Vec<(T, i32, i32)>> {
+    let mut rows: Vec<Vec<(T, i32, i32)>> = vec![];
+    let mut x = room + 1;
+    for (thing, wide) in all {
+        let w = wide.map_or(room, |w| w.min(room));
+        if x + w > room {
+            rows.push(vec![]);
+            x = 0;
+        }
+        rows.last_mut().unwrap().push((thing, x, w));
+        x += w + gap;
+    }
+    rows
+}
+unsafe fn side_rows<'a>(p: &Pane, snap: &'a KernelSnapshot, room: i32) -> Vec<(i32, Vec<(&'a str, i32, i32)>)> {
+    let all = snap.layout.zone("side").iter()
+        .filter(|id| visible(id, snap, p.st.arrange.on))
+        .map(|id| (id.as_str(), (id != "now").then(|| width(p, snap, id))))
+        .filter(|(_, w)| *w != Some(0));
+    rows(all, room, p.px(GAP)).into_iter().map(|row| (p.px(if row[0].0 == "now" { 48 } else { LINE }), row)).collect()
+}
 /// Room the parts in the sidebar need.
-pub(super) fn side_height(st: &UiState, snap: &KernelSnapshot) -> i32 {
-    let tall = |id: &String| s(if id == "now" { 48 } else { LINE }, st.dpi);
-    let used: i32 = snap.layout.zone("side").iter().map(tall).sum();
-    if st.arrange.on { used.max(s(LINE, st.dpi)) + s(8, st.dpi) } else { used }
+pub(super) unsafe fn side_height(p: &mut Pane, snap: &KernelSnapshot, room: i32) -> i32 {
+    let used: i32 = side_rows(p, snap, room).iter().map(|row| row.0).sum();
+    if p.st.arrange.on { used.max(p.px(LINE)) + p.px(8) } else { used }
 }
 pub(super) unsafe fn side(p: &mut Pane, snap: &KernelSnapshot, r: RECT) {
     p.st.arrange.zone("side", RECT { bottom: r.bottom - p.px(6), ..r });
     let mut y = r.top;
-    for id in snap.layout.zone("side") {
-        let h = p.px(if id == "now" { 48 } else { LINE });
-        put(p, snap, id, rc(r.left, y, r.right - r.left, h - p.px(4)));
+    for (h, row) in side_rows(p, snap, r.right - r.left) {
+        for (id, x, w) in row {
+            put(p, snap, id, rc(r.left + x, y, w, h - p.px(4)));
+        }
         y += h;
     }
+}
+#[test]
+fn parts_in_the_sidebar_lie_side_by_side() {
+    let all = [("a", Some(34)), ("b", Some(50)), ("now", None), ("c", Some(100)), ("d", Some(60)), ("e", Some(900))];
+    assert_eq!(rows(all, 162, 4), [vec![("a", 0, 34), ("b", 38, 50)], vec![("now", 0, 162)], vec![("c", 0, 100)], vec![("d", 0, 60)], vec![("e", 0, 162)]]);
+    assert_eq!(rows([("c", Some(100)), ("d", Some(58))], 162, 4), [vec![("c", 0, 100), ("d", 104, 58)]], "just fits");
 }
 
 /// Parts above everything else, each on a card of its own.
@@ -387,4 +434,18 @@ pub(super) unsafe fn floating(p: &mut Pane, snap: &KernelSnapshot, w: i32, h: i3
         put(p, snap, id, rc(r.left + p.px(9), r.top, wide, ch));
         p.st.arrange.spot(Grip::Part(id.clone()), r);
     }
+}
+
+#[test]
+fn output_appears_only_when_there_is_a_choice_or_the_layout_is_being_edited() {
+    let mut snap = KernelSnapshot::default();
+    for n in 0..=3 {
+        snap.audio_devices = vec![String::new(); n].into();
+        assert_eq!(visible("output", &snap, false), n > 2);
+        assert!(visible("output", &snap, true));
+        assert!(visible("volume", &snap, false));
+    }
+    snap.audio_devices = Default::default();
+    snap.playback.browser = Some(Default::default());
+    assert!(visible("output", &snap, false));
 }

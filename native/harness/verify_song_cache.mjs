@@ -149,7 +149,7 @@ try {
     if (all.length) {
       await ok('set-audio-device', { device: all[0] })
       await until('on the device', s => s.playback.playing && !s.playback.loading && s.playback.current_track?.id === 'id:kw_1' && s.playback.position_ms > 13500)
-      assert.doesNotMatch((await state()).status_message ?? '', /播放提示/, 'the song was opened again')
+      assert.doesNotMatch((await state()).status_message ?? '', /播放提示|放不了/, 'the song was opened again')
       assert.deepEqual(asked, [], 'it was not fetched again')
     }
     works = true

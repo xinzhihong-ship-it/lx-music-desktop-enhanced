@@ -141,15 +141,21 @@ fn excluded(host: &str, list: &str) -> bool {
     }) || list.trim() == "*"
 }
 
-fn dial(host: &str, port: u16) -> io::Result<TcpStream> {
+fn dial(host: &str, port: u16, stop: Option<&RequestStop>) -> io::Result<TcpStream> {
     let missing = |_| io::Error::new(io::ErrorKind::NotConnected, "找不到服务器，请检查网络");
     let mut all: Vec<_> = (host, port).to_socket_addrs().map_err(missing)?.collect();
     // Containers often have an IPv6 name server but no way out.
     all.sort_by_key(|a| a.is_ipv6());
     let mut late = false;
     for address in all.into_iter().take(4) {
+        if let Some(stop) = stop { stop.check()?; }
         match TcpStream::connect_timeout(&address, Duration::from_secs(6)) {
             Ok(stream) => {
+                if let Some(stop) = stop {
+                    let mut current = hold(&stop.socket);
+                    stop.check()?;
+                    *current = Some(stream.try_clone()?);
+                }
                 stream.set_nodelay(true)?;
                 stream.set_write_timeout(Some(Duration::from_secs(12)))?;
                 stream.set_read_timeout(Some(Duration::from_secs(12)))?;
@@ -219,15 +225,15 @@ fn read_head(input: &mut impl BufRead) -> io::Result<(u16, String)> {
 }
 
 /// Connects and sends a request; the answer is still to be read.
-fn send(url: &str, method: &str, headers: &str, data: &[u8], allow_http: bool, extra: &str) -> Result<BufReader<Line>> {
+fn send(url: &str, method: &str, headers: &str, data: &[u8], allow_http: bool, extra: &str, stop: Option<&RequestStop>) -> Result<BufReader<Line>> {
     let (host, port, path, tls) = address_with_http(url, allow_http)?;
     let proxy = proxy_for(host).or_else(|| system_proxy(host, tls));
     let mut stream = match &proxy {
         Some(proxy) => {
             let (name, port) = proxy.rsplit_once(':').ok_or("无效的代理地址")?;
-            dial(name, port.parse()?)?
+            dial(name, port.parse()?, stop)?
         }
-        None => dial(host, port)?,
+        None => dial(host, port, stop)?,
     };
     let mut target: String = path.bytes().map(|b| if b.is_ascii() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect();
     if proxy.is_some() && tls {
@@ -331,7 +337,10 @@ fn next_chunk(input: &mut impl BufRead, later: bool) -> io::Result<u64> {
 }
 
 pub(super) fn attempt(url: &str, method: &str, headers: &str, data: &[u8], allow_http: bool, patience: i32) -> Result<Response> {
-    let mut input = send(url, method, headers, data, allow_http, "Connection: close\r\n")?;
+    with_stop(url, method, headers, data, allow_http, patience, None)
+}
+pub(super) fn with_stop(url: &str, method: &str, headers: &str, data: &[u8], allow_http: bool, patience: i32, stop: Option<&RequestStop>) -> Result<Response> {
+    let mut input = send(url, method, headers, data, allow_http, "Connection: close\r\n", stop)?;
     input.get_ref().raw().set_read_timeout(Some(Duration::from_millis(patience.max(1) as u64)))?;
     let (status, head) = loop {
         let (status, head) = read_head(&mut input).map_err(plain)?;
@@ -375,7 +384,7 @@ impl Socket {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let key = STANDARD.encode(crate::sync::wire::random::<16>());
         let extra = format!("Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n");
-        let mut input = send(url, "GET", headers, &[], allow_http, &extra)?;
+        let mut input = send(url, "GET", headers, &[], allow_http, &extra, None)?;
         let (status, head) = read_head(&mut input).map_err(plain)?;
         let accept = head.lines().filter_map(|l| l.split_once(':')).find(|(k, _)| k.eq_ignore_ascii_case("sec-websocket-accept"));
         if status != 101 || accept.is_none_or(|(_, v)| v.trim() != crate::sync::wire::accept(&key)) {

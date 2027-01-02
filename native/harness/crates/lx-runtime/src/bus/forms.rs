@@ -175,7 +175,51 @@ pub(crate) fn tags_in(v: &Value) -> plaza::Tags {
     out
 }
 pub(crate) fn shared_in(v: &Value, source: &str) -> Result<Shared> {
-    Ok(Shared { source: source.into(), name: text(&v["name"]), cover: address(&v["cover"]), about: text(&v["about"]), author: text(&v["author"]), plays: number(&v["plays"]), songs: songs(v, source)? })
+    // Legacy plugins return just an array. When a plugin does declare a
+    // total, the whole-playlist contract must not accept a single page.
+    let count = rows(v, &["songs", "list"])?.len() as u64;
+    let declared = [v.get("total"), v.get("totalCount")].into_iter().flatten().filter(|n| !n.is_null());
+    if v["more"] == true || v["hasMore"] == true || declared.clone().any(|n| catalog::number(n) != Some(count)) {
+        return Err(catalog::IncompletePlaylist.into());
+    }
+    let songs = songs(v, source)?;
+    if declared.count() > 0 && songs.len() as u64 != count {
+        return Err(catalog::IncompletePlaylist.into());
+    }
+    let mut tracks = catalog::PlaylistTracks::default();
+    tracks.append(songs)?;
+    let songs = tracks.finish()?;
+    Ok(Shared { source: source.into(), name: text(&v["name"]), cover: address(&v["cover"]), about: text(&v["about"]), author: text(&v["author"]), plays: number(&v["plays"]), songs })
+}
+#[test]
+fn shared_playlists_refuse_a_declared_partial_result() {
+    let row = json!({"id": "1", "name": "N", "source":"mg"});
+    for list in [json!([row]), json!({"songs":[row],"total":"1"})] {
+        assert_eq!(shared_in(&list, "mg").unwrap().songs.len(), 1);
+    }
+    for list in [json!({"songs":[row],"total":3}), json!({"songs":[row],"totalCount":2}), json!({"list":[row],"more":true})] {
+        assert_eq!(shared_in(&list, "mg").err().unwrap().to_string(), catalog::IncompletePlaylist.to_string());
+    }
+}
+#[test]
+fn shared_playlists_detect_repeated_blocks_before_storage() {
+    let rows = |n: usize| (0..n).map(|id| json!({"id":id.to_string(),"name":"N"})).collect::<Vec<_>>();
+    for length in [101, 120, 233, 1000] {
+        let mut page = rows(length);
+        page[50] = json!({"id":"id:mg_49","name":"renamed"});
+        let ok = shared_in(&json!({"songs":page,"total":length}), "mg").unwrap();
+        let expected = (0..length).filter(|i| *i != 50).map(|id| format!("id:mg_{id}")).collect::<Vec<_>>();
+        assert_eq!(ok.songs.iter().map(Song::key).collect::<Vec<_>>(), expected);
+        page[50..100].clone_from_slice(&rows(50));
+        for result in [json!({"songs":page,"totalCount":length}),json!(page)] {
+            assert!(shared_in(&result, "mg").err().unwrap().is::<catalog::IncompletePlaylist>());
+        }
+    }
+    let mut mixed = rows(101);
+    for i in (1..101).step_by(2) {
+        mixed[i] = mixed[i-1].clone();
+    }
+    assert!(shared_in(&json!({"list":mixed,"total":101}), "mg").is_err());
 }
 pub(crate) fn words_in(v: &Value) -> Result<Vec<String>> {
     Ok(rows(v, &["words", "list"])?.iter().map(text).filter(|w| !w.is_empty()).take(50).collect())

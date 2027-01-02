@@ -2,10 +2,10 @@
 use crate::{
     catalog,
     library::{Song, Source},
-    store::{is_system, writing, Store, HISTORY},
+    store::{is_system, writing, Store, HISTORY, QUEUE},
     Result,
 };
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -119,6 +119,77 @@ pub struct Follow {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
 }
+/// A song that was in a list, and where.
+#[derive(Clone, Debug)]
+struct Gone {
+    list: String,
+    seq: i64,
+    key: String,
+    song: String,
+    info: Option<String>,
+}
+/// A consistent preview. The database row numbers bind each song to the
+/// precise memberships shown to the user, even for two lists of the same name.
+#[derive(Debug)]
+pub struct LocalRemoval {
+    pub confirmation: String,
+    pub impact: LocalImpact,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct LocalImpact {
+    pub lists: Vec<crate::library::List>,
+    // Detect remove/re-add with a reused row number. Only track the
+    // high-churn queue and history revisions when affected.
+    versions: (u64, Option<u64>, Option<u64>),
+    rows: Vec<(String, i64, Vec<(String, i64)>)>,
+}
+
+pub const REMOVAL_CHANGED: &str = "歌单已变化，未移除歌曲。请重新选择。";
+
+/// What was taken out at once, for `Store::put_back`.
+#[derive(Clone, Debug, Default)]
+pub struct Taken {
+    songs: Vec<Gone>,
+    local: Vec<(i64, String, String)>,
+    followed: Vec<String>,
+    list: Option<(String, String, i64, String)>,
+}
+impl Taken {
+    /// A pending restore must follow a successful relocation, including rows
+    /// from a deleted album or a local file imported again before undo.
+    pub fn relocated(&mut self, changed: &HashMap<&str, &Song>) {
+        let update = |key: &mut String, text: &mut String| {
+            let Some(song) = changed.get(key.as_str()) else { return false };
+            // moved_files has already serialized this exact Song successfully.
+            *text = serde_json::to_string(song).expect("committed song");
+            *key = song.key();
+            true
+        };
+        for row in &mut self.songs {
+            if update(&mut row.key, &mut row.song) {
+                row.info = None;
+            }
+        }
+        for (_, key, text) in &mut self.local {
+            update(key, text);
+        }
+    }
+    /// Entries, or files when those went from everywhere.
+    pub fn count(&self) -> usize {
+        if self.local.is_empty() { self.songs.len() } else { self.local.len() }
+    }
+    pub fn from_local(&self) -> bool {
+        !self.local.is_empty()
+    }
+    /// A list followed its platform until now.
+    pub fn stopped(&self) -> bool {
+        !self.followed.is_empty()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.songs.is_empty() && self.local.is_empty() && self.list.is_none()
+    }
+}
 /// What became of the songs a platform sent, see `Store::refresh`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Refreshed {
@@ -197,30 +268,205 @@ impl Store {
     /// What the user takes out of a list: these songs, or all of them. A list from a platform follows it no longer,
     /// or they would come back. Returns how many went, and whether it did follow until now.
     pub fn take_out(&self, id: &str, keys: Option<&[String]>) -> Result<(usize, bool)> {
+        self.take(id, keys).map(|t| (t.count(), t.stopped()))
+    }
+    /// Like `take_out`, and returns what `put_back` needs.
+    pub fn take(&self, id: &str, keys: Option<&[String]>) -> Result<Taken> {
         let lock = writing();
         let tx = self.change()?;
-        let mut n = 0;
+        let mut taken = Taken::default();
+        self.take_from(&tx, id, keys, &mut taken)?;
+        tx.commit()?;
+        if taken.count() > 0 || taken.stopped() {
+            lock.touched(id);
+        }
+        Ok(taken)
+    }
+    /// The question and the final check both read a single SQLite snapshot.
+    pub fn local_removal(&self, keys: &[String]) -> Result<LocalRemoval> {
+        let _guard = writing();
+        let tx = self.0.unchecked_transaction()?;
+        let impact = self.removal_rows(&tx, keys)?;
+        let confirmation = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+        tx.commit()?;
+        Ok(LocalRemoval { confirmation, impact })
+    }
+
+    fn removal_rows(&self, tx: &Connection, keys: &[String]) -> Result<LocalImpact> {
+        if keys.is_empty() {
+            return Err("请指定要移除的歌曲".into());
+        }
+        let mut present = tx.prepare_cached("SELECT seq,song FROM local_songs WHERE identity=?1")?;
+        let mut places = tx.prepare_cached("SELECT album,seq FROM tracks WHERE identity=?1 ORDER BY album")?;
+        let mut rows = Vec::with_capacity(keys.len());
+        let mut affected = HashSet::new();
+        for key in keys {
+            let entry = present.query_row([key], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).optional()?;
+            let Some((seq, text)) = entry else { return Err("歌曲已不在本地音乐中，请重新选择".into()) };
+            if !serde_json::from_str::<Song>(&text).is_ok_and(|s| s.key() == *key && matches!(s.source, Source::File(p) if p.is_absolute())) {
+                return Err("歌曲已不在本地音乐中，请重新选择".into());
+            }
+            let memberships = places.query_map([key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            affected.extend(memberships.iter().map(|(id, _)| id.clone()));
+            rows.push((key.clone(), seq, memberships));
+        }
+        rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let lists = self.lists()?.into_iter().filter(|l| affected.contains(&l.id)).collect();
+        let versions = (
+            crate::store::revision(),
+            affected.contains(QUEUE).then(crate::store::queue_revision),
+            affected.contains(HISTORY).then(crate::store::history_revision),
+        );
+        Ok(LocalImpact { lists, rows, versions })
+    }
+
+    /// Recheck after BEGIN IMMEDIATE. No writer can insert a membership
+    /// between this check and the last deletion, including a sync worker.
+    pub fn take_local(&self, keys: &[String], approved: &LocalRemoval) -> Result<Taken> {
+        let lock = writing();
+        let tx = self.change()?;
+        let plan = self.removal_rows(&tx, keys)?;
+        if plan != approved.impact {
+            return Err(REMOVAL_CHANGED.into());
+        }
+        let mut taken = Taken::default();
+        for key in keys {
+            let row = tx.query_row("DELETE FROM local_songs WHERE identity=?1 RETURNING seq,song", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+            taken.local.extend(row.map(|(seq, song): (i64, String)| (seq, key.clone(), song)));
+        }
+        for list in plan.lists {
+            self.take_from(&tx, &list.id, Some(keys), &mut taken)?;
+        }
+        tx.commit()?;
+        for (_, _, json) in &taken.local {
+            if let Ok(Song { source: Source::File(path), .. }) = serde_json::from_str(json) {
+                crate::missing::note(&path, false);
+            }
+        }
+        lock.changed();
+        for id in [QUEUE, HISTORY] {
+            if taken.songs.iter().any(|row| row.list == id) {
+                lock.touched(id);
+            }
+        }
+        Ok(taken)
+    }
+    fn take_from(&self, tx: &Connection, id: &str, keys: Option<&[String]>, taken: &mut Taken) -> Result<()> {
+        let row = |r: &rusqlite::Row| Ok(Gone { list: id.into(), seq: r.get(0)?, key: r.get(1)?, song: r.get(2)?, info: r.get(3)? });
+        let before = taken.songs.len();
         match keys {
-            None => n = tx.execute("DELETE FROM tracks WHERE album=?1", [id])?,
+            None => taken.songs.extend(tx.prepare("DELETE FROM tracks WHERE album=?1 RETURNING seq,identity,song,info")?.query_map([id], row)?.collect::<rusqlite::Result<Vec<_>>>()?),
             Some(keys) => {
+                let mut stmt = tx.prepare_cached("DELETE FROM tracks WHERE album=?1 AND identity=?2 RETURNING seq,identity,song,info")?;
                 for key in keys {
-                    n += tx.execute("DELETE FROM tracks WHERE album=?1 AND identity=?2", params![id, key])?;
+                    taken.songs.extend(stmt.query_map([id, key], row)?.collect::<rusqlite::Result<Vec<_>>>()?);
                 }
             }
         }
-        let mut stopped = false;
-        if (n > 0 || keys.is_none()) && self.origin(id)?.is_some() {
+        if (taken.songs.len() > before || keys.is_none()) && self.origin(id)?.is_some() {
             self.note(id, |f| {
-                stopped = std::mem::take(&mut f.auto);
+                if std::mem::take(&mut f.auto) {
+                    taken.followed.push(id.into());
+                }
                 f.cut += 1;
                 f.removed.clear();
             })?;
         }
-        tx.commit()?;
-        if n > 0 || stopped {
-            lock.touched(id);
+        Ok(())
+    }
+    /// Deletes a list of the user, and returns what `put_back` needs.
+    pub fn take_list(&self, id: &str) -> Result<Taken> {
+        if is_system(id) {
+            return Err("系统歌单不能删除".into());
         }
-        Ok((n, stopped))
+        let lock = writing();
+        let tx = self.change()?;
+        let mut taken = Taken::default();
+        taken.list = tx.query_row("SELECT id,name,position,info FROM albums WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
+        self.take_from(&tx, id, None, &mut taken)?;
+        tx.execute("DELETE FROM albums WHERE id=?1", [id])?;
+        tx.commit()?;
+        lock.changed();
+        Ok(taken)
+    }
+    /// Undoes `take`, `take_local` and `take_list`. What was added again meanwhile stays as it is.
+    pub fn put_back(&self, taken: &Taken) -> Result<()> {
+        // Unlikes and playlist removals have only track rows. Their files
+        // can have been imported again under another name before undo.
+        let keys = taken.local.iter().map(|(_, key, _)| key.as_str())
+            .chain(taken.songs.iter().map(|row| row.key.as_str()));
+        let paths = crate::library::RestorePaths::prepare(&self.0, keys)?;
+        let lock = writing();
+        let tx = self.change()?;
+        paths.validate(&tx)?;
+        if let Some((id, name, position, info)) = &taken.list {
+            tx.execute("INSERT OR IGNORE INTO albums(id,name,position,info) VALUES(?1,?2,?3,?4)", params![id, name, position, info])?;
+        }
+        for (seq, key, song) in &taken.local {
+            let free = tx.query_row("SELECT 1 FROM local_songs WHERE seq=?1", [seq], |_| Ok(())).optional()?.is_none();
+            tx.execute("INSERT INTO local_songs(seq,identity,song) VALUES(?1,?2,?3) ON CONFLICT(identity) DO NOTHING", params![free.then_some(seq), key, song])?;
+        }
+        let mut albums = HashSet::new();
+        let (mut queue_changed, mut history_changed) = (false, false);
+        for g in &taken.songs {
+            if albums.insert(&g.list) && !tx.prepare_cached("SELECT 1 FROM albums WHERE id=?1")?.exists([&g.list])? {
+                return Err("歌单已不存在，无法撤销".into());
+            }
+            // Its number may belong to a song that came later. Then it was the last one, and goes to the end again.
+            let free = tx.query_row("SELECT 1 FROM tracks WHERE seq=?1", [g.seq], |_| Ok(())).optional()?.is_none();
+            let inserted = tx.execute(
+                "INSERT INTO tracks(seq,album,identity,song,info) SELECT ?1,?2,?3,?4,?5 WHERE EXISTS(SELECT 1 FROM albums WHERE id=?2) ON CONFLICT(album,identity) DO NOTHING",
+                params![free.then_some(g.seq), g.list, g.key, g.song, g.info],
+            )?;
+            if inserted != 0 {
+                queue_changed |= g.list == QUEUE;
+                history_changed |= g.list == HISTORY;
+            }
+        }
+        for id in &taken.followed {
+            self.note(id, |f| f.auto = true)?;
+        }
+        tx.commit()?;
+        lock.changed();
+        if queue_changed { lock.touched(QUEUE); }
+        if history_changed { lock.touched(HISTORY); }
+        Ok(())
+    }
+    /// A file lies elsewhere now: every list, and the songs of this computer, name the new place.
+    pub fn moved_files(&self, moved: &[(String, Song)]) -> Result<()> {
+        self.moved_files_with_paths(moved, Default::default())
+    }
+
+    pub fn moved_files_with_paths(&self, moved: &[(String, Song)], mut paths: crate::library::RelocationPaths) -> Result<()> {
+        paths.prepare(&self.0, moved)?;
+        let lock = writing();
+        let tx = self.change()?;
+        paths.validate(&tx, moved)?;
+        let mut sources = HashSet::new();
+        for (old, song) in moved {
+            if !matches!(&song.source, Source::File(path) if path.is_absolute()) || !sources.insert(old) {
+                return Err("重新定位的文件不正确，请重新选择".into());
+            }
+            if !tx.prepare_cached("SELECT 1 FROM local_songs WHERE identity=?1")?.exists([old])? {
+                return Err("歌曲已不在本地音乐中，请重新选择".into());
+            }
+        }
+        for (old, song) in moved {
+            let (key, text) = (song.key(), serde_json::to_string(song)?);
+            if *old == key { continue; }
+            tx.execute("UPDATE local_songs SET identity=?2,song=?3 WHERE identity=?1", params![old, key, text])?;
+            tx.execute("UPDATE tracks SET identity=?2,song=?3,info=NULL WHERE identity=?1", params![old, key, text])?;
+            for table in ["lyrics", "lyric_choices"] {
+                tx.execute(&format!("UPDATE {table} SET key=?2 WHERE key=?1"), params![old, key])
+                    .map_err(|_| "目标文件的歌词已有记录，未改动曲库")?;
+            }
+        }
+        tx.commit()?;
+        lock.changed();
+        lock.touched(QUEUE);
+        lock.touched(HISTORY);
+        Ok(())
     }
     /// Another device sent this list without these songs. The caller has begun the change.
     pub(crate) fn lost_elsewhere(&self, id: &str, keys: Vec<String>) -> Result<()> {
@@ -576,6 +822,78 @@ mod tests {
         assert_eq!(found.len(), 4);
         let at = |i: usize| found.iter().position(|x| *x == i).unwrap();
         assert_eq!((at(2), at(4)), (at(0) + 1, at(3) + 1));
+    }
+    #[test]
+    fn local_songs_leave_every_list_and_come_back() {
+        let dir = std::env::temp_dir().join(format!("lx-local-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (one, two) = (Song::from_file(dir.join("a.mp3")), Song::from_file(dir.join("b.mp3")));
+        let base = dir.join("x.sqlite3");
+        let db = Store::open(&base).unwrap();
+        let keys = |list: &str| db.keys(list, "").unwrap();
+        // Added files are in no list, those put into a list are local songs as well.
+        assert_eq!(db.add_local(std::slice::from_ref(&one)).unwrap(), 1);
+        assert!(keys("default").is_empty());
+        let list = db.name(None, "我的").unwrap();
+        db.add(&list, &[one.clone(), song(7, "online", "", ""), two.clone()]).unwrap();
+        db.add(crate::store::LOVE, std::slice::from_ref(&one)).unwrap();
+        assert_eq!((db.of_this_computer().unwrap().len(), db.add_local(&[one.clone(), two.clone()]).unwrap()), (2, 0));
+        let before = (keys(&list), keys(crate::store::LOVE), db.of_this_computer().unwrap().iter().map(Song::key).collect::<Vec<_>>());
+        // Neither a collision with a previous row nor two sources naming
+        // the same new file may leave a partially moved batch behind.
+        let free = Song::from_file(dir.join("free.mp3"));
+        for target in [one.clone(), free.clone()] {
+            assert!(db.moved_files(&[(one.key(), free.clone()), (two.key(), target)]).is_err());
+            assert_eq!(keys(&list), before.0);
+            assert_eq!(keys(crate::store::LOVE), before.1);
+            assert_eq!(db.of_this_computer().unwrap().iter().map(Song::key).collect::<Vec<_>>(), before.2);
+        }
+        let wrong = [one.key(), song(7, "online", "", "").key()];
+        assert!(db.local_removal(&wrong).is_err());
+        let approval = db.local_removal(&[one.key()]).unwrap();
+        assert!(db.take_local(&wrong, &approval).is_err());
+        assert!(db.take_local(&[two.key()], &approval).is_err());
+        assert_eq!(keys(&list), before.0);
+        assert_eq!(db.local_count(), 2);
+        // Out of a list only, it stays with the local songs.
+        let taken = db.take(&list, Some(&[two.key()])).unwrap();
+        assert_eq!((taken.count(), db.of_this_computer().unwrap().len()), (1, 2));
+        db.put_back(&taken).unwrap();
+        assert_eq!(keys(&list), before.0);
+        // Out of the local songs, it leaves every list. Then all of it is undone, in the old order.
+        let approved = db.local_removal(&[one.key()]).unwrap();
+        let other = db.name(None, "确认后加入").unwrap();
+        db.add(&other, std::slice::from_ref(&one)).unwrap();
+        assert_eq!(db.take_local(&[one.key()], &approved).unwrap_err().to_string(), REMOVAL_CHANGED);
+        assert_eq!(keys(&other), vec![one.key()]);
+        assert_eq!(keys(&list), before.0);
+        assert_eq!(db.local_count(), 2);
+        db.take(&other, None).unwrap();
+        let approved = db.local_removal(&[one.key()]).unwrap();
+        let taken = db.take_local(&[one.key()], &approved).unwrap();
+        assert_eq!((taken.count(), keys(crate::store::LOVE).len(), keys(&list).len(), db.of_this_computer().unwrap().len()), (1, 0, 2, 1));
+        db.put_back(&taken).unwrap();
+        assert_eq!((keys(&list), keys(crate::store::LOVE), db.of_this_computer().unwrap().iter().map(Song::key).collect::<Vec<_>>()), before);
+        // A deleted list comes back with its songs.
+        let taken = db.take_list(&list).unwrap();
+        assert!(!db.lists().unwrap().iter().any(|l| l.id == list));
+        db.put_back(&taken).unwrap();
+        assert_eq!(keys(&list), before.0);
+        assert!(db.lists().unwrap().iter().any(|l| l.id == list && l.name == "我的"));
+        // The file moved: every place names the new one.
+        let moved = Song { source: Source::File(dir.join("new/a.mp3")), ..one.clone() };
+        db.moved_files(&[(one.key(), moved.clone())]).unwrap();
+        assert_eq!((keys(crate::store::LOVE), keys(&list)[0].clone()), (vec![moved.key()], moved.key()));
+        assert!(db.of_this_computer().unwrap().iter().any(|s| s.key() == moved.key()) && !db.of_this_computer().unwrap().iter().any(|s| s.key() == one.key()));
+        drop(db);
+        // A library of an earlier version: what its lists hold are the local songs, once.
+        let raw = Connection::open(&base).unwrap();
+        raw.execute_batch("DELETE FROM local_songs; PRAGMA user_version=2;").unwrap();
+        drop(raw);
+        let db = Store::open(&base).unwrap();
+        assert_eq!(db.of_this_computer().unwrap().len(), 2);
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn origins() {

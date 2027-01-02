@@ -39,8 +39,21 @@ impl Kernel {
     pub fn active_theme(&self) -> ThemeTokens {
         self.dressed(self.theme(&self.active_theme_id()).and_then(|r| theme_of(&r.manifest.config)).unwrap_or_default())
     }
+    /// The colours of the lyrics page, if the theme in use has its own.
+    pub(crate) fn theme_lyric(&self) -> Option<lx_contract::LyricLook> {
+        theme_of(&self.theme(&self.active_theme_id())?.manifest.config)?.lyric
+    }
+    pub(crate) fn keep_theme_lyric(&mut self, look: lx_contract::LyricLook) -> Result<(), String> {
+        self.change_appearance(AppearanceAction::Edit { theme: serde_json::json!({ "lyric": look }) }).map(drop)
+    }
     pub(crate) fn appearance(&self) -> AppearanceDto {
         let of = |id: &str| self.theme(id).and_then(|r| theme_of(&r.manifest.config)).unwrap_or_default();
+        // A browser that follows its own system takes these from the half it shows, whatever is in use here.
+        let usual = self.kept_layout().lyric_look();
+        let half = |id: &str| {
+            let theme = self.dressed(of(id));
+            ThemeTokens { lyric: Some(theme.lyric.clone().unwrap_or_else(|| usual.clone())), ..theme }
+        };
         let active = self.active_theme_id();
         let mut themes: Vec<ThemeCardDto> = self.records.values().filter(|r| self.theme(&r.manifest.id).is_some()).filter_map(|r| {
             let t = theme_of(&r.manifest.config)?;
@@ -60,8 +73,8 @@ impl Kernel {
         themes.sort_by_key(|t| place(&t.id));
         AppearanceDto {
             follow: self.halves.follow,
-            light_theme: self.dressed(of(&self.halves.light)),
-            dark_theme: self.dressed(of(&self.halves.dark)),
+            light_theme: half(&self.halves.light),
+            dark_theme: half(&self.halves.dark),
             fonts: self.own_fonts(),
             light: self.halves.light.clone(),
             dark: self.halves.dark.clone(),
@@ -164,11 +177,17 @@ impl Kernel {
                 self.remember_theme(&id);
                 news = format!("已新建「{name}」");
             }
-            AppearanceAction::Edit { theme } => {
+            AppearanceAction::Edit { mut theme } => {
+                // On begins with what is on screen, off leaves the lyrics page to the layout again.
+                match theme.get("lyric").and_then(Value::as_bool) {
+                    Some(true) => theme["lyric"] = serde_json::to_value(self.active_layout().lyric_look()).map_err(|e| e.to_string())?,
+                    Some(false) => theme["lyric"] = Value::Null,
+                    None => {}
+                }
                 let now = self.active_theme();
                 let before = now.dark;
                 // A theme that names every colour leaves nothing to work out from these.
-                let derives = theme.as_object().is_some_and(|t| t.iter().any(|(k, v)| v.is_null() || k == "tint" || k == "dark"));
+                let derives = theme.as_object().is_some_and(|t| t.iter().any(|(k, v)| v.is_null() && k != "lyric" || k == "tint" || k == "dark"));
                 self.write_theme(&active, |m| {
                     let mut config = if derives && m.config.get("text_muted").is_some() { simple(&now, &m.config) } else { m.config.clone() };
                     edit_theme(&mut config, &theme)?;

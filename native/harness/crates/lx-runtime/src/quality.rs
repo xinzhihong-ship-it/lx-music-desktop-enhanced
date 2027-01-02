@@ -55,19 +55,28 @@ fn flac(b: &[u8]) -> Option<Spec> {
     }
     Some(spec)
 }
+fn riff(b: &[u8]) -> bool {
+    matches!(b.get(..4), Some(b"RIFF" | b"RF64" | b"BW64"))
+}
+fn is_wave(b: &[u8]) -> bool {
+    riff(b) && b.get(8..12) == Some(b"WAVE")
+}
 fn wave(b: &[u8]) -> Option<Spec> {
-    if !(b.starts_with(b"RIFF") || b.starts_with(b"RF64") || b.starts_with(b"BW64")) || b.get(8..12)? != b"WAVE" {
+    if !is_wave(b) {
         return None;
     }
     let mut spec = Spec { format: "wav", ..Default::default() };
-    let mut at = 12;
-    while let Some(size) = le(b, at + 4, 4) {
-        if &b[at..at + 4] == b"fmt " {
-            spec.rate = le(b, at + 12, 4)? as u32;
-            spec.bits = Some(le(b, at + 22, 2)? as u16);
+    let mut chunk = &b[12..];
+    while let Some(size) = le(chunk, 4, 4) {
+        if chunk.starts_with(b"fmt ") {
+            // A bounded quality probe may end halfway through fmt.
+            spec.rate = le(chunk, 12, 4).unwrap_or_default() as u32;
+            spec.bits = le(chunk, 22, 2).map(|bits| bits as u16);
             break;
         }
-        at += 8 + (size + (size & 1)) as usize;
+        let next = 8 + size + (size & 1);
+        if next > chunk.len() as u64 { break; }
+        chunk = &chunk[next as usize..];
     }
     Some(spec)
 }
@@ -175,13 +184,82 @@ pub fn read(b: &[u8]) -> Option<Spec> {
 }
 /// Reads a file on this computer.
 pub fn of_file(mut file: impl Read + Seek, length: u64) -> Option<Spec> {
+    let (_, head) = file_head(&mut file)?;
+    Some(Spec { length: Some(length), ..read(&head)? })
+}
+
+fn file_head(file: &mut (impl Read + Seek)) -> Option<(u64, Vec<u8>)> {
     let mut head = vec![0; 10];
     file.read_exact(&mut head).ok()?;
     // Pictures in the tag can be larger than the rest of the head.
-    file.seek(SeekFrom::Start(behind_tag(&head) as u64)).ok()?;
+    let start = file.seek(SeekFrom::Start(behind_tag(&head) as u64)).ok()?;
     head.clear();
     file.take(HEAD as u64 / 2).read_to_end(&mut head).ok()?;
-    Some(Spec { length: Some(length), ..read(&head)? })
+    Some((start, head))
+}
+
+/// A decoder can treat early EOF as a normal end. Only compare a finished
+/// file to a known data chunk length, never to an estimated playing time.
+pub(crate) fn playback_spec(mut file: impl Read + Seek, length: u64, path: &std::path::Path) -> crate::Result<Option<Spec>> {
+    // A RIFF header needs a fourcc, length and form type. A truncated
+    // signature may be all that is left, before even the ID3 probe can run.
+    if length < 12 {
+        let mut magic = [0; 4];
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+            || (file.read_exact(&mut magic).is_ok() && riff(&magic))
+        {
+            return Err("音频文件不完整".into());
+        }
+        return Ok(None);
+    }
+    let Some((start, head)) = file_head(&mut file) else { return Ok(None) };
+    // Integrity is a property of the container, independent of how much
+    // of its optional quality information fits in the initial read.
+    if is_wave(&head) {
+        check_wave_data(&mut file, &head, start, length)?;
+    }
+    Ok(read(&head).map(|info| Spec { length: Some(length), ..info }))
+}
+
+fn check_wave_data(file: &mut (impl Read + Seek), head: &[u8], start: u64, length: u64) -> crate::Result<()> {
+    // Use the bytes already read for quality. Seek over large artwork or
+    // metadata instead of reading its contents to find the next chunk.
+    let mut read_at = |offset: u64, buf: &mut [u8]| -> std::io::Result<()> {
+        if let Some(bytes) = usize::try_from(offset).ok().and_then(|at| head.get(at..)?.get(..buf.len())) {
+            buf.copy_from_slice(bytes);
+            Ok(())
+        } else {
+            file.seek(SeekFrom::Start(start + offset))?;
+            file.read_exact(buf)
+        }
+    };
+    let mut offset = 12u64;
+    while start + offset + 8 <= length {
+        let mut header = [0; 8];
+        read_at(offset, &mut header)?;
+        let size = u64::from(u32::from_le_bytes(header[4..].try_into().unwrap()));
+        offset += 8;
+        let available = length - start - offset;
+        // RF64 and streaming writers can use all-ones for an unknown size.
+        if size != u32::MAX as u64 && size > available {
+            break;
+        }
+        if &header[..4] == b"data" {
+            if available == 0 { break; }
+            return Ok(());
+        }
+        // Segmented WAV can store samples inside LIST/wavl instead of
+        // a top-level data chunk. Leave that format to the decoder.
+        if &header[..4] == b"LIST" && size >= 4 && available >= 4 {
+            let mut kind = [0; 4];
+            read_at(offset, &mut kind)?;
+            if &kind == b"wavl" { return Ok(()); }
+        }
+        if size == u32::MAX as u64 { return Ok(()); }
+        offset += size + (size & 1);
+    }
+    // The file ended before the complete sample header or its payload.
+    Err("音频文件不完整".into())
 }
 
 impl Spec {
@@ -370,6 +448,70 @@ mod tests {
         one.resize(frame(&[0xff, 0xfb, kbps << 4, 0, 0, 0, 0]).unwrap().1, 0);
         one.repeat(count)
     }
+    #[test]
+    fn wave_short_headers_are_rejected_only_for_finished_files() {
+        use std::io::Cursor;
+        let wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x04\0\0\0\x00\x00\x00\x00";
+        for len in 0..wav.len() {
+            let cut = &wav[..len];
+            let err = playback_spec(Cursor::new(cut), len as u64, "song.WAV".as_ref()).unwrap_err();
+            assert_eq!(err.to_string(), "音频文件不完整", "cut at {len}");
+        }
+        assert!(of_file(Cursor::new(&wav[..4]), 48).is_none());
+        assert!(of_file(Cursor::new(&wav[..36]), 48).is_some());
+        let mut segmented = [&wav[..36], b"LIST\x10\0\0\0wavldata\x04\0\0\0\x00\x00\x00\x00"].concat();
+        let riff_size = (segmented.len() as u32 - 8).to_le_bytes();
+        segmented[4..8].copy_from_slice(&riff_size);
+        assert!(playback_spec(Cursor::new(&segmented), segmented.len() as u64, "song.wav".as_ref()).is_ok());
+        assert!(playback_spec(Cursor::new(b"RF64"), 4, "cache".as_ref()).is_err());
+        assert!(playback_spec(Cursor::new(b"abcd"), 4, "plugin.custom".as_ref()).unwrap().is_none());
+    }
+
+    #[test]
+    fn wave_chunks_across_the_quality_probe_are_checked_independently() {
+        use std::io::Cursor;
+        let check = |file: &[u8]| playback_spec(Cursor::new(file), file.len() as u64, "song.bin".as_ref());
+        // Sweep both the format and data headers across the read boundary.
+        for fmt in (HEAD / 2 - 36..=HEAD / 2 + 4).step_by(2) {
+            let mut wav = b"RIFF\0\0\0\0WAVEJUNK".to_vec();
+            wav.extend(((fmt - 20) as u32).to_le_bytes());
+            wav.resize(fmt, 0);
+            wav.extend(b"fmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x04\0\0\0");
+            wav[4..8].copy_from_slice(&((fmt + 32 + 4 - 8) as u32).to_le_bytes());
+            wav.extend([0, 0]);
+            assert_eq!(check(&wav).unwrap_err().to_string(), "音频文件不完整", "fmt at {fmt}");
+            wav.extend([0, 0]);
+            assert_eq!(check(&wav).unwrap().unwrap().format, "wav", "fmt at {fmt}");
+        }
+    }
+
+    #[test]
+    fn wave_payload_is_measured_from_its_chunk_not_the_duration_or_riff_size() {
+        use std::io::Cursor;
+        let check = |file: &[u8]| playback_spec(Cursor::new(file), file.len() as u64, "song.wav".as_ref());
+        for padding in [3usize, HEAD + 1] {
+            let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+            wav.extend(8000u32.to_le_bytes());
+            wav.extend(16000u32.to_le_bytes());
+            wav.extend(b"\x02\0\x10\0JUNK");
+            wav.extend((padding as u32).to_le_bytes());
+            wav.extend(vec![0; padding + 1]); // odd-sized chunks include a pad
+            wav.extend(b"data\x04\0\0\0");
+            let data = wav.len();
+            for n in [0, 2, 4] {
+                wav.resize(data + n, 0);
+                if n == 4 {
+                    assert_eq!(check(&wav).unwrap().unwrap().format, "wav");
+                } else {
+                    assert_eq!(check(&wav).unwrap_err().to_string(), "音频文件不完整");
+                    assert!(of_file(Cursor::new(&wav), (data + 4) as u64).is_some());
+                }
+            }
+            wav[data - 4..data].copy_from_slice(&u32::MAX.to_le_bytes());
+            assert!(check(&wav).is_ok()); // unknown streaming length
+        }
+    }
+
     #[test]
     fn reads_headers() {
         // STREAMINFO: 96 kHz, two channels, 24 bit.

@@ -314,17 +314,18 @@ mod tests {
             std::fs::write(music.join(name), &wav).unwrap();
         }
         act(&json!({ "cmd": "import-local-paths", "paths": [music] }).to_string()).unwrap();
-        // A list of the user, its songs, and one of them.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let list = loop {
-            let all = browse("");
-            if let Some(l) = all.iter().find(|l| l["id"].as_str().unwrap().starts_with("native:") && l["songs"] == 2) {
-                break l["id"].as_str().unwrap().to_owned();
-            }
-            assert!(Instant::now() < deadline, "{all:?}");
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        let songs = browse(&list);
+        // Import opens local music without populating the trial list or any other playlist.
+        let snap = hold(&phone().unwrap().kernel).snapshot(LABEL);
+        assert_eq!(snap.active_playlist_id, "local:all");
+        assert_eq!((snap.local_songs, snap.tracks.len()), (2, 2));
+        assert!(snap.playlists.iter().all(|l| l.count == 0));
+        assert!(browse("").is_empty());
+
+        let list = snap.playlists.iter().find(|l| l.name == "路上听").unwrap();
+        assert!(list.id.starts_with("native:"));
+        act(&json!({"cmd":"lists","action":{"op":"add","list_id":list.id}}).to_string()).unwrap();
+        assert_eq!(browse(""), vec![json!({"id":list.id,"title":"路上听","songs":2})]);
+        let songs = browse(&list.id);
         assert_eq!(songs.len(), 2);
         act(r#"{"cmd":"set-volume","volume":0}"#).unwrap();
         // A computer without a sound device cannot play it, but it is chosen.

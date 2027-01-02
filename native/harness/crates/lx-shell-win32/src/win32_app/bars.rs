@@ -67,6 +67,10 @@ pub(super) fn wanted(snap: &KernelSnapshot) -> bool {
 }
 pub(super) unsafe fn step(hwnd: HWND, st: &mut UiState) {
     let Some(r) = st.bars.place else { return };
+    if st.screen.holes.iter().any(|h| h.left < r.right && r.left < h.right && h.top < r.bottom && r.top < h.bottom) {
+        st.bars.alive = false;
+        return;
+    }
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     let dc = GetDC(hwnd);
     let b = &mut st.bars;

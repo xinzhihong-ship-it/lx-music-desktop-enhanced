@@ -12,33 +12,50 @@ type Shared = Arc<Mutex<Kernel>>;
 pub(crate) const STEPS: &str = "To make a plugin of any kind: 1. read lx_plugin_dev op=guide first and follow it: a plugin is a manifest and one small script run by the player (or JSON alone), never a program, server or web site of its own. 2. lx_create_plugin with the starter that is nearest and a slug of its own that says what it is, never a general one such as test or my-1: the id has to differ from those of all other people. 3. lx_read_plugin_source, then lx_edit_plugin_source for script and manifest (permissions, author, description). 4. lx_plugin_dev op=check until problems is empty. 5. op=look at every page, op=press its controls, op=play its songs. 6. lx_market op=pack makes the package. Tell the user what the player cannot do instead of working around it.";
 
 pub(crate) fn run(kernel: &Shared, args: &Value) -> Result<Value, String> {
+    if args.get("list_id").is_some() || args.get("device").is_some() {
+        return Err("请用 who 指定设备，用 expected_list_id 核对列表".into());
+    }
+    // Drawing can take a while. Remember the screen, release the lock, and recheck before acting.
+    let mut selected = super::selected(kernel, args)?;
+    if args.get("expected_list_id").is_some() {
+        super::check_list(args, &selected.snapshot("MCP"))?;
+    }
+    let who = selected.screen();
+    drop(selected);
+    let act = |action| {
+        let mut k = lx_kernel::seen_existing(kernel, Some(&who))?;
+        if args.get("expected_list_id").is_some() {
+            super::check_list(args, &k.snapshot("MCP"))?;
+        }
+        k.execute(KernelCommand::Ui { action })
+    };
     let text = |key: &str| args[key].as_str().unwrap_or_default().trim();
     match text("op") {
         "" | "guide" => guide(text("section")),
-        "check" => check(kernel, text("plugin_id")),
-        "look" if text("page").is_empty() => pages(kernel, text("plugin_id")),
-        "look" => look(kernel, &page_of(args), &about(args)),
+        "check" => check(kernel, &who, text("plugin_id")),
+        "look" if text("page").is_empty() => pages(kernel, &who, text("plugin_id")),
+        "look" => look(kernel, &who, &page_of(args), &about(args)),
         "press" => {
             let action = UiAction::Press { run: text("run").to_owned(), value: args["value"].clone(), tracks: vec![], list: String::new() };
-            let message = kernel.lock().unwrap().execute(KernelCommand::Ui { action })?;
+            let message = act(action)?;
             if text("page").is_empty() {
                 return Ok(json!({ "message": message }));
             }
             // It redraws when the press is done.
             std::thread::sleep(Duration::from_millis(400));
-            let page = look(kernel, &page_of(args), &about(args))?;
-            let said = kernel.lock().unwrap().snapshot("MCP").status_message;
+            let page = look(kernel, &who, &page_of(args), &about(args))?;
+            let said = lx_kernel::seen_existing(kernel, Some(&who))?.snapshot("MCP").status_message;
             Ok(json!({ "said": said, "page": page }))
         }
         "play" => {
-            let page = shown(kernel, &page_of(args), &about(args))?;
+            let page = shown(kernel, &who, &page_of(args), &about(args))?;
             let songs = page["blocks"].as_array().into_iter().flatten().find(|b| b["kind"] == "songs").ok_or("这一页没有歌曲")?["songs"].as_array().cloned().unwrap_or_default();
             let index = args["index"].as_u64().unwrap_or(0) as usize;
             if index >= songs.len() {
                 return Err(format!("这一页只有 {} 首", songs.len()));
             }
             let title = page["name"].as_str().unwrap_or_default().to_owned();
-            let message = kernel.lock().unwrap().execute(KernelCommand::Ui { action: UiAction::Songs { title, songs, index: Some(index) } })?;
+            let message = act(UiAction::Songs { title, songs, index: Some(index) })?;
             Ok(json!({ "message": message, "next": "lx_get_state 里的 playback 能看到有没有放出来" }))
         }
         other => Err(format!("没有 {other} 这个操作")),
@@ -74,34 +91,34 @@ fn guide(section: &str) -> Result<Value, String> {
     if section.is_empty() {
         return Ok(json!({
             "steps": STEPS, "guide": parts.iter().take(3).map(|p| p.1.as_str()).collect::<String>(), "sections": names,
-            "next": "写脚本前至少再读「脚本」「加页面、按钮和菜单」「清单的写法」：op=guide 加 section，all 是全文",
+            "next": "写脚本前至少再读「脚本」「加页面、按钮和菜单」「清单的写法」。自绘视频见「内嵌原生视频」。用 op=guide 加 section，all 是全文。不要向 MCP 传媒体凭据或临时播放地址。",
         }));
     }
     let found = parts.iter().find(|p| p.0 == section).or_else(|| parts.iter().find(|p| p.0.contains(section))).or_else(|| parts.iter().find(|p| p.1.contains(&format!("### {section}"))));
     found.map(|p| json!({ "section": p.0, "guide": p.1 })).ok_or_else(|| format!("没有「{section}」这一节，有：{}", names.join("、")))
 }
 
-fn pages(kernel: &Shared, plugin: &str) -> Result<Value, String> {
-    let ui = kernel.lock().unwrap().snapshot("MCP").ui;
+fn pages(kernel: &Shared, who: &str, plugin: &str) -> Result<Value, String> {
+    let ui = lx_kernel::seen_existing(kernel, Some(who))?.snapshot("MCP").ui;
     let own = |id: &str| plugin.is_empty() || id == plugin;
     let entries: Vec<_> = ui.entries.iter().filter(|e| own(&e.plugin)).map(|e| slim(&json!(e))).collect();
     let changes: Vec<_> = ui.changes.iter().filter(|c| own(&c.plugin)).map(|c| slim(&json!(c))).collect();
     Ok(json!({ "entries": entries, "changes": changes, "next": "act.page 是页面的 id，用 op=look 加 page 看它的内容。at: false 的页面不在这里，要写出它的 id" }))
 }
-fn look(kernel: &Shared, page: &str, args: &Value) -> Result<Value, String> {
-    shown(kernel, page, args).map(|p| slim(&p))
+fn look(kernel: &Shared, who: &str, page: &str, args: &Value) -> Result<Value, String> {
+    shown(kernel, who, page, args).map(|p| slim(&p))
 }
 /// The page once it is drawn. The kernel is free while the plugin works on it.
-fn shown(kernel: &Shared, page: &str, args: &Value) -> Result<Value, String> {
+fn shown(kernel: &Shared, who: &str, page: &str, args: &Value) -> Result<Value, String> {
     let end = Instant::now() + Duration::from_secs(20);
     let mut asked = None;
     loop {
         if asked.is_none_or(|at: Instant| at.elapsed() > Duration::from_secs(3)) {
             asked = Some(Instant::now());
-            kernel.lock().unwrap().execute(KernelCommand::Ui { action: UiAction::Look { page: page.into(), args: args.clone() } })?;
+            lx_kernel::seen_existing(kernel, Some(who))?.execute(KernelCommand::Ui { action: UiAction::Look { page: page.into(), args: args.clone() } })?;
         }
         std::thread::sleep(Duration::from_millis(120));
-        let ui = kernel.lock().unwrap().snapshot("MCP").ui;
+        let ui = lx_kernel::seen_existing(kernel, Some(who))?.snapshot("MCP").ui;
         if let Some(p) = ui.pages.iter().find(|p| p.id == page && &p.args == args && !p.loading) {
             return if p.error.is_empty() { Ok(json!(p)) } else { Err(format!("这一页出错：{}", p.error)) };
         }
@@ -130,7 +147,7 @@ fn slim(v: &Value) -> Value {
     }
 }
 
-fn check(kernel: &Shared, id: &str) -> Result<Value, String> {
+fn check(kernel: &Shared, who: &str, id: &str) -> Result<Value, String> {
     if id.is_empty() {
         return Err("缺少 plugin_id".into());
     }
@@ -138,13 +155,13 @@ fn check(kernel: &Shared, id: &str) -> Result<Value, String> {
     std::thread::sleep(Duration::from_millis(1200));
     let end = Instant::now() + Duration::from_secs(8);
     let snap = loop {
-        let snap = kernel.lock().unwrap().snapshot("MCP");
+        let snap = lx_kernel::seen_existing(kernel, Some(who))?.snapshot("MCP");
         if Instant::now() > end || !snap.scripts.iter().any(|s| s.id == id && s.state == "starting") {
             break snap;
         }
         std::thread::sleep(Duration::from_millis(150));
     };
-    let checked = kernel.lock().unwrap().check_plugin(id)?;
+    let checked = lx_kernel::seen_existing(kernel, Some(who))?.check_plugin(id)?;
     let script = snap.scripts.iter().find(|s| s.id == id);
     let source = snap.plugins.iter().any(|p| p.manifest.id == id && p.manifest.group == PluginGroup::Source);
     Ok(json!({

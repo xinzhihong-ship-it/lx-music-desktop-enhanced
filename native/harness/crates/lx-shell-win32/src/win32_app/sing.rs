@@ -257,9 +257,9 @@ unsafe fn pill(p: &mut Pane, x: &mut i32, r: RECT, label: &str, wide: i32, (on, 
         return;
     }
     let w = if wide > 0 { p.px(wide) } else { language::width(p.dc, p.st.fonts[CAPTION], label) + p.px(24) };
-    let r = rc(*x, r.top, w, p.px(26));
+    let r = rc(*x, r.top, w, p.px(28));
     let hover = !off && p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
-    p.fill(r, 13, Some(argb(&shade(1.), if on { 230 } else if hover { 56 } else { 30 })), None);
+    p.fill(r, 12, Some(argb(&shade(1.), if on { 230 } else if hover { 56 } else { 30 })), None);
     p.text(CAPTION, r, label, &if on { stage::over(&shade(1.)).to_string() } else { shade(if off { 0.35 } else { 0.95 }) }, CENTER);
     if !off {
         p.hit(r, action);
@@ -295,9 +295,9 @@ pub(super) unsafe fn keys(p: &mut Pane, snap: &KernelSnapshot, st: &Singing, r: 
         let label = format!("{name} ▾");
         let (meter, most) = (p.px(34), p.px(210));
         let text = language::width(p.dc, p.st.fonts[CAPTION], &label).min(most);
-        let r = rc(x, r.top, text + meter + p.px(31), p.px(26));
+        let r = rc(x, r.top, text + meter + p.px(31), p.px(28));
         let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
-        p.fill(r, 13, Some(argb(&shade(1.), if hover { 56 } else { 30 })), None);
+        p.fill(r, 12, Some(argb(&shade(1.), if hover { 56 } else { 30 })), None);
         p.meter(rc(r.left + p.px(12), (r.top + r.bottom) / 2 - p.px(3), meter, p.px(6)));
         Pane::plain(p, CAPTION, RECT { left: r.left + p.px(19) + meter, ..r }, &label, &shade(0.95), LEFT);
         p.hit(r, HitAction::Later(PostAction::MicMenu));

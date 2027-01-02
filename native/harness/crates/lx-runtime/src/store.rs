@@ -36,6 +36,7 @@ static WRITER: Mutex<()> = Mutex::new(());
 static REVISION: AtomicU64 = AtomicU64::new(1);
 static LOVED: AtomicU64 = AtomicU64::new(1);
 static LATER: AtomicU64 = AtomicU64::new(1);
+static RECENT: AtomicU64 = AtomicU64::new(1);
 /// Grows with every change of the lists that other devices may see.
 pub fn revision() -> u64 {
     REVISION.load(Ordering::Acquire)
@@ -47,6 +48,10 @@ pub fn love_revision() -> u64 {
 /// Like `revision`, for the songs to play next, which `revision` leaves out.
 pub fn queue_revision() -> u64 {
     LATER.load(Ordering::Acquire)
+}
+/// Recording a listen invalidates history, without invalidating ordinary song lists.
+pub fn history_revision() -> u64 {
+    RECENT.load(Ordering::Acquire)
 }
 /// Held while lists change, so that a merge never overwrites an edit made in between.
 pub(crate) struct Writing(#[allow(dead_code)] MutexGuard<'static, ()>);
@@ -61,7 +66,9 @@ impl Writing {
     /// One list changed.
     pub fn touched(&self, id: &str) {
         match id {
-            HISTORY => {}
+            HISTORY => {
+                RECENT.fetch_add(1, Ordering::AcqRel);
+            }
             QUEUE => {
                 LATER.fetch_add(1, Ordering::AcqRel);
             }
@@ -133,6 +140,7 @@ impl Store {
      CREATE TABLE IF NOT EXISTS tracks(seq INTEGER PRIMARY KEY,album TEXT REFERENCES albums(id) ON DELETE CASCADE,
        identity TEXT NOT NULL, song TEXT NOT NULL, info TEXT, UNIQUE(album,identity));
      CREATE INDEX IF NOT EXISTS by_album ON tracks(album,seq);
+     CREATE TABLE IF NOT EXISTS local_songs(seq INTEGER PRIMARY KEY,identity TEXT UNIQUE NOT NULL,song TEXT NOT NULL);
      CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY,value TEXT);
      CREATE TABLE IF NOT EXISTS lyrics(key TEXT PRIMARY KEY,tracks TEXT NOT NULL,used INTEGER NOT NULL);
      CREATE TABLE IF NOT EXISTS lyric_choices(key TEXT PRIMARY KEY,choice TEXT NOT NULL);
@@ -144,6 +152,7 @@ impl Store {
         upgrade(&db)?;
         repair_ids(&db)?;
         join_doubles(&db)?;
+        gather_local(&db)?;
         // After the ids, which the first of these columns repeats.
         if db.prepare("SELECT track FROM transfers").is_err() {
             db.execute_batch("ALTER TABLE transfers ADD COLUMN track TEXT NOT NULL DEFAULT '';
@@ -258,6 +267,9 @@ impl Store {
                     continue;
                 }
             }
+            if id != HISTORY && id != QUEUE {
+                keep_local(&tx, &s, None)?;
+            }
             let seq = first.then(|| lowest - (songs.len() - i) as i64);
             n+=tx.execute("INSERT INTO tracks(seq,album,identity,song) VALUES(?4,?1,?2,?3) ON CONFLICT(album,identity) DO NOTHING",params![id,s.key(),serde_json::to_string(&s)?,seq])?;
             there.extend(mark.map(|m| (m, vec![(tx.last_insert_rowid(), s.key())])));
@@ -326,17 +338,36 @@ impl Store {
         }
         Ok(all)
     }
-    /// The lists that hold a song, without the played ones and those to play next.
-    /// The songs of this computer in all lists, once each, in the order they came. Those only played or waiting are left out.
+    /// The songs of this computer that the user added, newest first unless new songs go to the end of lists.
     pub fn of_this_computer(&self) -> Result<Vec<Song>> {
-        let mut found = self.0.prepare("SELECT song,min(rowid) FROM tracks WHERE album NOT IN (?1,?2) AND identity LIKE 'path:%' GROUP BY identity ORDER BY 2")?;
-        let mut rows = found.query(params![HISTORY, QUEUE])?;
+        let mut found = self.0.prepare("SELECT song FROM local_songs ORDER BY seq")?;
+        let mut rows = found.query([])?;
         let mut all = Vec::new();
         while let Some(r) = rows.next()? {
             all.extend(serde_json::from_str::<Song>(r.get_ref(0)?.as_str()?).ok());
         }
         Ok(all)
     }
+    pub fn local_count(&self) -> usize {
+        self.0.query_row("SELECT count(*) FROM local_songs", [], |r| r.get::<_, i64>(0)).map_or(0, |n| n as usize)
+    }
+    /// Adds files to the songs of this computer, and to no list. Returns how many were not there yet.
+    pub fn add_local(&self, songs: &[Song]) -> Result<usize> {
+        let lock = writing();
+        let tx = self.change()?;
+        let lowest: i64 = tx.query_row("SELECT coalesce(min(seq),1) FROM local_songs", [], |r| r.get(0))?;
+        let first = self.adds_first();
+        let mut n = 0;
+        for (i, song) in songs.iter().enumerate() {
+            n += keep_local(&tx, song, first.then(|| lowest - (songs.len() - i) as i64))?;
+        }
+        tx.commit()?;
+        if n > 0 {
+            lock.touched(TRIAL);
+        }
+        Ok(n)
+    }
+    /// The lists that hold a song, without the played ones and those to play next.
     pub fn holding(&self, key: &str) -> Result<Vec<String>> {
         let mut found = self.0.prepare_cached("SELECT album FROM tracks WHERE identity=?1 AND album NOT IN (?2,?3)")?;
         let lists = found.query_map(params![key, HISTORY, QUEUE], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
@@ -585,6 +616,31 @@ fn same_songs(db: &Connection, id: &str) -> Result<HashMap<String, Vec<(i64, Str
         }
     }
     Ok(all)
+}
+/// A file goes to the songs of this computer. One that another device named in its own way does not.
+pub(crate) fn keep_local(db: &Connection, song: &Song, seq: Option<i64>) -> Result<usize> {
+    let Source::File(path) = &song.source else { return Ok(0) };
+    if !path.is_absolute() {
+        return Ok(0);
+    }
+    Ok(db.execute("INSERT INTO local_songs(seq,identity,song) VALUES(?1,?2,?3) ON CONFLICT(identity) DO NOTHING", params![seq, song.key(), serde_json::to_string(song)?])?)
+}
+/// Once per library: the songs of this computer were those in any list, now they have a place of their own.
+fn gather_local(db: &Connection) -> Result<()> {
+    if db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? >= 3 {
+        return Ok(());
+    }
+    let tx = change(db)?;
+    let songs: Vec<String> = tx
+        .prepare("SELECT song,min(seq) FROM tracks WHERE album NOT IN (?1,?2) AND identity LIKE 'path:%' GROUP BY identity ORDER BY 2")?
+        .query_map(params![HISTORY, QUEUE], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for song in songs.iter().filter_map(|s| serde_json::from_str::<Song>(s).ok()) {
+        keep_local(&tx, &song, None)?;
+    }
+    tx.pragma_update(None, "user_version", 3)?;
+    tx.commit()?;
+    Ok(())
 }
 /// Once per library: earlier versions kept every id of a song in the lists that should have it once.
 fn join_doubles(db: &Connection) -> Result<()> {

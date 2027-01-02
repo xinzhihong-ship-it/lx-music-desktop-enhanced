@@ -8,6 +8,7 @@
 #![recursion_limit = "256"]
 
 mod develop;
+mod lists;
 
 use lx_contract::KernelCommand;
 use lx_kernel::Kernel;
@@ -56,7 +57,7 @@ pub fn handle_mcp_request(kernel: &Arc<Mutex<Kernel>>, raw_json: &str) -> Option
                     "name": "lx-music-harness-mcp",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": format!("Control LX Music: playback, sound, online search, lists, looks and plugins. {}", develop::STEPS)
+                "instructions": format!("Control LX Music: playback, sound, online search, lists, looks and plugins. lx_get_state returns who, screens and active_playlist.id. For changes pass who and expected_list_id from that state to avoid acting on a different screen or list. {}", develop::STEPS)
             }
         }),
         "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
@@ -93,7 +94,7 @@ pub fn handle_mcp_request(kernel: &Arc<Mutex<Kernel>>, raw_json: &str) -> Option
         }),
         "resources/read" => {
             let uri = params.get("uri").and_then(|u| u.as_str()).unwrap_or("");
-            let snap = kernel.lock().unwrap().snapshot("MCP");
+            let snap = lx_kernel::seen(kernel, None).snapshot("MCP");
             let text = match uri {
                 "lx://state" => serde_json::to_string_pretty(&snap).unwrap_or_default(),
                 "lx://plugins" => serde_json::to_string_pretty(&snap.plugins).unwrap_or_default(),
@@ -115,7 +116,7 @@ pub fn handle_mcp_request(kernel: &Arc<Mutex<Kernel>>, raw_json: &str) -> Option
             let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             // Check MCP server plugin gate!
-            let mcp_on = kernel.lock().unwrap().is_mcp_enabled();
+            let mcp_on = lx_kernel::seen(kernel, None).is_mcp_enabled();
             if !mcp_on && name != "lx_get_state" {
                 json!({
                     "jsonrpc": "2.0",
@@ -176,12 +177,44 @@ pub fn run_mcp_stdio(kernel: Arc<Mutex<Kernel>>) -> Result<(), String> {
     Ok(())
 }
 
+/// An omitted id follows the last action. An empty id selects the window, and a bad one never falls back.
+fn selected<'a>(kernel: &'a Mutex<Kernel>, args: &Value) -> Result<lx_kernel::Seen<'a>, String> {
+    if !args.is_object() {
+        return Err("工具参数应为 JSON 对象".into());
+    }
+    let who = args.get("who").map(|v| v.as_str().filter(|w| w.len() <= 32 && w.bytes().all(|b| b.is_ascii_alphanumeric())).ok_or("参数无效，请使用 screens 里的 who")).transpose()?;
+    lx_kernel::seen_existing(kernel, who)
+}
+fn check_list(args: &Value, snap: &lx_contract::KernelSnapshot) -> Result<(), String> {
+    if let Some(expected) = args.get("expected_list_id") {
+        if expected.as_str().filter(|id| !id.is_empty()) != Some(snap.active_playlist_id.as_str()) {
+            return Err("这台设备当前打开的列表与 expected_list_id 不符，请用 lx_get_state 重新确认".into());
+        }
+    }
+    Ok(())
+}
+
 fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Result<Value, String> {
-    let mut k = kernel.lock().unwrap();
+    let mut k = selected(kernel, args)?;
+    if args.get("device").is_some() && !(name == "lx_play_control" && args["action"] == "device") {
+        return Err("请用 who 指定操作设备。device 仅用于选择音频输出".into());
+    }
+    if name == "lx_lists" {
+        return lists::run(kernel, k, args);
+    }
+    if args.get("list_id").is_some() && !(name == "lx_play_queue" && args["op"] == "play-all") {
+        return Err("这个操作不接受 list_id。要核对当前列表，请用 expected_list_id".into());
+    }
+    if args.get("expected_list_id").is_some() {
+        check_list(args, &k.snapshot("MCP"))?;
+    }
     match name {
         "lx_get_state" => {
             let snap = k.snapshot("MCP");
             Ok(json!({
+                "who": k.screen(),
+                "screens": k.screen_ids(),
+                "jobs": snap.jobs,
                 "active_preset": snap.active_preset,
                 "playback": snap.playback,
                 "layout": snap.layout,
@@ -488,26 +521,6 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
             Ok(json!({ "message": message, "folder": snap.downloads_dir, "settings": snap.transfers.settings, "formats": *snap.transfers.formats,
                 "downloads": snap.downloads.iter().take(100).collect::<Vec<_>>(), "conversions": snap.transfers.conversions.iter().take(100).collect::<Vec<_>>() }))
         }
-        "lx_lists" => {
-            let mut message = None;
-            if args.get("op").and_then(|v| v.as_str()) == Some("clear") {
-                asks_to_clear(&mut k, args, args.get("list_id").and_then(|v| v.as_str()).unwrap_or_default())?;
-            }
-            match args.get("op").and_then(|v| v.as_str()) {
-                None | Some("status") => {}
-                Some("local") => message = Some(k.execute(KernelCommand::OpenPlaylist { playlist_id: "local:all".into() })?),
-                Some("album") => {
-                    let track_id = args.get("track_id").and_then(|v| v.as_str()).ok_or("参数无效: track_id")?.into();
-                    message = Some(k.execute(KernelCommand::LoadAlbum { track_id })?);
-                }
-                _ => {
-                    let action = serde_json::from_value(args.clone()).map_err(|e| format!("参数无效: {e}"))?;
-                    message = Some(k.execute(KernelCommand::Lists { action })?);
-                }
-            }
-            let snap = k.snapshot("MCP");
-            Ok(json!({ "message": message, "add_first": snap.lists.add_first, "playlists": *snap.playlists, "on_screen": snap.active_playlist_id, "title": snap.active_playlist_title, "songs": snap.tracks.len() }))
-        }
         "lx_sound" => {
             if args.get("op").and_then(|v| v.as_str()).is_some_and(|op| op != "status") {
                 let action = serde_json::from_value(args.clone()).map_err(|e| format!("参数无效: {e}"))?;
@@ -534,10 +547,15 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
                 return Ok(json!({ "message": msg }));
             }
             let order = args["order"].as_str();
-            if let Some(order) = order {
-                k.execute(KernelCommand::Search { action: lx_contract::SearchAction::Order { order: order.into() } })?;
-            }
             let more = args["more"] == true;
+            if let Some(order) = order {
+                let cmd = KernelCommand::Search { action: lx_contract::SearchAction::Order { order: order.into() } };
+                if more || args["query"].as_str().is_some_and(|s| !s.is_empty()) {
+                    k.execute_step(cmd)?;
+                } else {
+                    k.execute(cmd)?;
+                }
+            }
             if more {
                 k.execute(KernelCommand::Search { action: lx_contract::SearchAction::More })?;
             }
@@ -567,7 +585,7 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
                     lx_contract::MPV_ENGINE => KernelCommand::Mpv { action: lx_contract::MpvAction::Install { then_use: true } },
                     // The engine of the music stays as it is.
                     lx_contract::MPV_VIDEO => {
-                        k.execute(KernelCommand::ActivatePlugin { plugin_id })?;
+                        k.execute_step(KernelCommand::ActivatePlugin { plugin_id })?;
                         KernelCommand::Mpv { action: lx_contract::MpvAction::Install { then_use: false } }
                     }
                     _ => return Err("只有 MPV 引擎需要另外安装程序".into()),
@@ -684,7 +702,7 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
             match args.get("op").and_then(|v| v.as_str()).unwrap_or("status") {
                 "status" => {}
                 "clear-later" => {
-                    asks_to_clear(&mut k, args, "native:queue")?;
+                    lists::asks_to_clear(&k.snapshot("MCP"), args, "native:queue")?;
                     message = Some(k.execute(KernelCommand::Queue { action: lx_contract::QueueAction::ClearLater })?);
                 }
                 "find" => {
@@ -692,14 +710,17 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
                     let count = args.get("count").and_then(|v| v.as_u64()).unwrap_or(50).min(500) as usize;
                     return Ok(json!({ "queue": k.find_in_queue(words, count) }));
                 }
-                "play-all" => message = Some(k.execute(KernelCommand::PlayAll { shuffle: args.get("shuffle").and_then(|v| v.as_bool()).unwrap_or(false), list_id: args.get("list_id").and_then(|v| v.as_str()).unwrap_or_default().into() })?),
+                "play-all" => {
+                    let list_id = lists::list_id(args)?.unwrap_or_default();
+                    message = Some(k.execute(KernelCommand::PlayAll { shuffle: args["shuffle"] == true, list_id })?);
+                }
                 _ => {
                     let action = serde_json::from_value(args.clone()).map_err(|e| format!("参数无效: {e}"))?;
                     message = Some(k.execute(KernelCommand::Queue { action })?);
                 }
             }
             let number = |key: &str| args.get(key).and_then(|v| v.as_u64()).map(|n| n as usize);
-            Ok(json!({ "message": message, "queue": k.queue(number("first"), number("count").unwrap_or(50).min(500)) }))
+            Ok(json!({ "message": message, "who": k.screen(), "jobs": k.snapshot("MCP").jobs, "queue": k.queue(number("first"), number("count").unwrap_or(50).min(500)) }))
         }
         "lx_apply_preset" => {
             let preset_id = args.get("preset_id").and_then(|v| v.as_str()).ok_or("缺少 preset_id")?.to_string();
@@ -736,12 +757,17 @@ fn dispatch_tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Resul
 /// The tools of plugins: `lx.provide('mcp', …, { when: { tool: 'name' } })`.
 fn own_tools(kernel: &Arc<Mutex<Kernel>>) -> Vec<(String, String)> {
     let fits = |n: &str| !n.is_empty() && n.len() <= 64 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    kernel.lock().unwrap().interfaces().into_iter().filter(|i| i.name == "mcp").filter_map(|i| Some((i.when.strip_prefix("tool=").filter(|n| fits(n))?.to_owned(), i.about))).collect()
+    lx_kernel::seen(kernel, None).interfaces().into_iter().filter(|i| i.name == "mcp").filter_map(|i| Some((i.when.strip_prefix("tool=").filter(|n| fits(n))?.to_owned(), i.about))).collect()
 }
 fn all_tools(kernel: &Arc<Mutex<Kernel>>) -> Value {
     let mut all = tool_definitions();
     if let Some(all) = all.as_array_mut() {
         all.push(develop::definition());
+        for tool in all.iter_mut().filter(|tool| tool["name"] != "lx_call") {
+            let p = &mut tool["inputSchema"]["properties"];
+            p["who"] = json!({ "type": "string", "pattern": "^[a-zA-Z0-9]{0,32}$", "description": "Existing screen id from lx_get_state.screens. Empty string selects the local window. Omit to follow the last successful user action." });
+            p["expected_list_id"] = json!({ "type": "string", "minLength": 1, "description": "Proceed only if the selected screen still shows this exact active_playlist.id. This checks the source, independently of a destination list_id." });
+        }
         for (name, about) in own_tools(kernel) {
             if !all.iter().any(|t| t["name"] == name) {
                 all.push(json!({ "name": name, "description": about, "inputSchema": { "type": "object", "additionalProperties": true } }));
@@ -750,27 +776,19 @@ fn all_tools(kernel: &Arc<Mutex<Kernel>>) -> Value {
     }
     all
 }
-/// The user has to hear first how many songs go.
-fn asks_to_clear(k: &mut Kernel, args: &Value, list: &str) -> Result<(), String> {
-    if args.get("user_agreed").and_then(|v| v.as_bool()) == Some(true) {
-        return Ok(());
-    }
-    let snap = k.snapshot("MCP");
-    let id = if list.contains(':') { list.to_owned() } else { format!("native:{list}") };
-    // What is no list of the library is refused further on, with the reason.
-    let Some(list) = snap.playlists.iter().find(|l| l.id == id) else { return Ok(()) };
-    Err(format!("清空「{}」会移除 {} 首歌曲（音乐文件会保留），请先告诉用户，得到同意后再带上 user_agreed=true", list.name, list.count))
-}
 /// Nothing holds the kernel while a plugin works: it may need it.
 fn tool(kernel: &Arc<Mutex<Kernel>>, name: &str, args: &Value) -> Result<Value, String> {
     let ask = |name: &str, args: Value| {
-        let caller = kernel.lock().unwrap().caller();
+        let caller = lx_kernel::seen(kernel, None).caller();
         caller.ok_or("运行时未就绪")?(name, args)
     };
     if name == "lx_call" {
+        if args.get("who").is_some() || args.get("expected_list_id").is_some() || args.get("list_id").is_some() {
+            return Err("插件自定义接口不支持指定设备或列表".into());
+        }
         return match args["name"].as_str() {
             Some(name) => ask(name, args.get("args").cloned().unwrap_or_else(|| json!({}))),
-            None => Ok(json!({ "interfaces": kernel.lock().unwrap().interfaces() })),
+            None => Ok(json!({ "interfaces": lx_kernel::seen(kernel, None).interfaces() })),
         };
     }
     if name == "lx_plugin_dev" {
@@ -787,7 +805,7 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "lx_get_state",
-            "description": "Read LX Music live state: playback, tracks, playlists, active theme, layout, EQ, modes, devices, and MCP status.",
+            "description": "Read playback, tracks, playlists, looks, EQ, modes, devices and MCP status. who is the selected screen, screens lists existing screen ids, and jobs includes that screen’s available undo operation. Reading a screen does not select it for future calls.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -1020,7 +1038,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_appearance",
-            "description": "Themes. op=status lists them with the one in use and its colours. use picks one; while following the system (op=follow) it becomes the light or the dark one. new copies the theme in use into one of the user's own, which edit then changes live: accent, dark, tint (0-100, how much accent the greys take on), bg_canvas, bg_sidebar, text_primary and other colours of the status as #RRGGBB, null to let a colour follow from the others, dim (0-100, how much of the picture is covered), font_family. picture puts an image file behind the window. Colours that would be hard to read are adjusted.",
+            "description": "Themes. op=status lists them with the one in use and its colours. use picks one; while following the system (op=follow) it becomes the light or the dark one. new copies the theme in use into one of the user's own, which edit then changes live: accent, dark, tint (0-100, how much accent the greys take on), bg_canvas, bg_sidebar, text_primary and other colours of the status as #RRGGBB, null to let a colour follow from the others, dim (0-100, how much of the picture is covered), font_family, lyric (true keeps the colours of the lyrics page in this theme, so that they change along with it: lyric_back, lyric_ink, lyric_clear and lyric_blur of the layout, which can also be given here as an object; false leaves them to the layout again). picture puts an image file behind the window. Colours that would be hard to read are adjusted.",
             "inputSchema": {
                 "type": "object",
                 "required": ["op"],
@@ -1158,14 +1176,16 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_lists",
-            "description": "Work on playlists as a whole and on several songs of the list on screen (open one with the playlist tools first; its track ids are in the state). local opens all songs of this computer, album those of the album of track_id, both on the screen; an album of a platform takes a moment to load, then on_screen changes. add copies songs to list_id or a new list new_list, move=true takes them out of the list on screen. put keeps track_id, which may be the playing song, in list_id (on=true) or takes it out (on=false). play plays list_id from track_id on (from its first song without) and leaves the screen as it is. queue plays them next. place moves track_ids within the list on screen: right before or after another song (before or after, a track id), or to a position of the whole list (from 1). Give one of the three; with a filter on use before or after. 最近播放 is ordered by time. remove takes track_ids out of the list on screen; the files stay. sort orders a list. doubles shows songs a list seems to hold twice. keep saves the platform playlist or chart on screen as a list that can be updated; update reads it again from the platform once (all lists without list_id). follow (和平台自动同步, off by default) makes the list like the one of the platform at once and at every start; songs put in by hand are replaced. When it fails, failed in the list says why and nothing is lost. remove, a move, clear and an order of one's own (place, sort) end it, so that nothing comes back by itself; follow turns it on again. Nothing is ever changed on the platform. clear empties any list of the library (native:…), also on devices that share the lists; the list and the files stay. Tell the user how many songs it has and pass user_agreed=true only after a yes. native:queue is 「下一首播放」 (once 「待播清单」): the songs to play next, shown in the sidebar only while there are some, like native:default (试听列表). export writes .lxmc, .json, .txt or .csv to an absolute path.",
+            "description": "Each screen has its own list. status returns who, screens, on_screen and jobs. For changes send who and expected_list_id equal to the on_screen you checked. open shows list_id on that device. local opens all songs of this computer, album opens the album of track_id. Online albums can take a moment to load. add copies songs to list_id or a new list new_list, move=true takes them out of the list on screen. put keeps track_id, which may be the playing song, in list_id (on=true) or takes it out (on=false). play plays list_id from track_id on (from its first song without) and leaves the screen as it is. queue plays them next. place moves track_ids within the list on screen: right before or after another song (before or after, a track id), or to a position of the whole list (from 1). Give one of the three; with a filter on use before or after. 最近播放 is ordered by time. remove takes track_ids out of list_id or the list on screen. Removing from local:all also removes the songs from every playlist but leaves the files. Use ask-remove first, show the impact to the user and send its confirmation with user_agreed=true only after they agree, keeping the same who, list_id and track_ids. Ask again if the receipt expires or the lists change. For undo pass the original who and operation_id from that screen’s job with state=undo. Expired, reused and other screens’ ids are refused. A song with missing=true has no file any more: relocate finds it again with track_id and path, the file or a folder to look in, where others that moved along are found too. dismiss puts away the card about a song that does not play. sort orders a list. doubles shows songs a list seems to hold twice. keep saves the platform playlist or chart on screen as a list that can be updated; update reads it again from the platform once (all lists without list_id). follow (和平台自动同步, off by default) makes the list like the one of the platform at once and at every start; songs put in by hand are replaced. When it fails, failed in the list says why and nothing is lost. remove, a move, clear and an order of one's own (place, sort) end it, so that nothing comes back by itself; follow turns it on again. Nothing is ever changed on the platform. clear empties any list of the library (native:…), also on devices that share the lists; the list and the files stay. Tell the user how many songs it has and pass user_agreed=true only after a yes. native:queue is 「下一首播放」 (once 「待播清单」): the songs to play next, shown in the sidebar only while there are some, like native:default (试听列表). export writes .lxmc, .json, .txt or .csv to an absolute path.",
             "inputSchema": {
                 "type": "object",
                 "required": ["op"],
                 "properties": {
-                    "op": { "type": "string", "enum": ["status", "local", "album", "add", "put", "remove", "play", "queue", "dislike", "place", "sort", "clear", "doubles", "arrange", "keep", "update", "follow", "add-files", "export", "add-first"] },
-                    "list_id": { "type": "string", "description": "like native:favorites, see playlists" },
-                    "track_id": { "type": "string", "description": "play: where to start; put: the song; album: a song of it" },
+                    "op": { "type": "string", "enum": ["status", "open", "local", "album", "add", "put", "ask-remove", "remove", "undo", "relocate", "dismiss", "play", "queue", "dislike", "place", "sort", "clear", "doubles", "arrange", "keep", "update", "follow", "add-files", "export", "add-first"] },
+                    "list_id": { "type": "string", "minLength": 1, "description": "Library id from playlists, such as native:favorites. open, play, ask-remove and remove also accept local:all. For add and put this is the destination. For place, album, queue, dislike, keep and relocate it must match on_screen." },
+                    "confirmation": { "type": "string", "minLength": 1, "description": "Required to remove from local:all. Use the single-use confirmation from ask-remove on this screen within two minutes, even when its message is ok." },
+                    "operation_id": { "type": "string", "minLength": 1, "description": "Required by undo. Use jobs[].id where state is undo on the same screen. Do not substitute a newer id." },
+                    "track_id": { "type": "string", "description": "play: where to start; put, relocate: the song; album: a song of it" },
                     "track_ids": { "type": "array", "items": { "type": "string" }, "description": "ids of tracks in the list on screen; add without them takes all" },
                     "new_list": { "type": "string" },
                     "move": { "type": "boolean" },
@@ -1177,8 +1197,8 @@ fn tool_definitions() -> Value {
                     "name": { "type": "string", "description": "keep: another name" },
                     "on": { "type": "boolean", "description": "follow, add-first, put" },
                     "paths": { "type": "array", "items": { "type": "string" }, "description": "add-files: files or folders" },
-                    "path": { "type": "string", "description": "export" },
-                    "user_agreed": { "type": "boolean", "description": "clear: the user has been told how many songs go and said yes" }
+                    "path": { "type": "string", "description": "export; relocate: the file or a folder" },
+                    "user_agreed": { "type": "boolean", "description": "clear: the user has been told how many songs go and said yes; remove: which playlists lose the songs" }
                 }
             }
         },
@@ -1363,7 +1383,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lx_layout",
-            "description": "Move the parts of the player window. move puts a part into a zone (left, center, right of the playback bar, quick-left, quick-right, side, home, hidden) at a place counted from 0, or anywhere with zone free and x, y from 0 (left, top) to 1 (right, bottom). set changes fields of layout (font_weight is how heavy all text is, 300 to 600 and usually 400; lists_shift moves the lists in the sidebar down, or up when below 0, in pixels; cover_tint 0 to 100 is how strongly the first page and lists take the colour of a cover, 0 for not at all; icons is the colour of icons: empty for the accent of the theme, quiet for grey, or #RRGGBB; list_header plain or cover is the top of a list; list_covers shows covers in the sidebar; row_parts lists what song rows say, of album, like, quality, time; lyric_back is the colour behind the lyrics page for all songs, #RRGGBB, or empty for that of the cover; lyric_ink is the colour of the words there, #RRGGBB, or empty for white or black by the background; lyric_clear 0 to 100 is how much of the picture behind the window shows through lyric_back, 0 for nothing; lyric_blur 0 to 100 is how blurred that picture is there), save keeps the layout as a new preset plugin, reset restores the one in use. Switch presets with lx_switch_plugin.",
+            "description": "Move the parts of the player window. move puts a part into a zone (left, center, right of the playback bar, quick-left, quick-right, side, home, hidden) at a place counted from 0, or anywhere with zone free and x, y from 0 (left, top) to 1 (right, bottom). set changes fields of layout (font_weight is how heavy all text is, 300 to 600 and usually 400; nav_groups puts the pages of the sidebar in groups with the tools behind one entry, sidebar_items says which pages are there, discover being charts and platform playlists in one; lists_shift moves the lists in the sidebar down, or up when below 0, in pixels; cover_tint 0 to 100 is how strongly the first page and lists take the colour of a cover, 0 for not at all; icons is the colour of icons: empty for the accent of the theme, quiet for grey, or #RRGGBB; list_header plain or cover is the top of a list; list_covers shows covers in the sidebar; sidebar_hidden folds the sidebar away on computers; row_parts lists what song rows say, of album, like, quality, time; lyric_back is the colour behind the lyrics page for all songs, #RRGGBB, or empty for that of the cover; lyric_ink is the colour of the words there, #RRGGBB, or empty for white or black by the background; lyric_clear 0 to 100 is how much of the picture behind the window shows through lyric_back, 0 for nothing; lyric_blur 0 to 100 is how blurred that picture is there), save keeps the layout as a new preset plugin, reset restores the one in use. Switch presets with lx_switch_plugin.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1387,7 +1407,7 @@ fn tool_definitions() -> Value {
                     "op": { "type": "string", "enum": ["status", "find", "play-all", "play", "remove", "move", "play-later", "remove-later", "move-later", "clear-later"] },
                     "shuffle": { "type": "boolean" },
                     "words": { "type": "string", "description": "find" },
-                    "list_id": { "type": "string", "description": "play-all: one of the own lists, such as native:default" },
+                    "list_id": { "type": "string", "description": "play-all uses a library playlist such as native:default or local:all" },
                     "place": { "type": "integer" },
                     "to": { "type": "integer", "description": "Where the song goes, from 0. In the list of songs that go first for move-later" },
                     "track_id": { "type": "string" },

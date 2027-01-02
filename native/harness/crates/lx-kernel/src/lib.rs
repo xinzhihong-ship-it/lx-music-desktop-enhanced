@@ -95,6 +95,62 @@ struct Views {
     layout: LayoutTokens,
 }
 
+/// The player as one device sees it, until this goes. Everybody else who locks the kernel is at the window.
+pub struct Seen<'a>(std::sync::MutexGuard<'a, Kernel>);
+/// `who` names the device. `None` follows the last successful user action.
+pub fn seen<'a>(kernel: &'a std::sync::Mutex<Kernel>, who: Option<&str>) -> Seen<'a> {
+    Seen::at(kernel.lock().unwrap(), who)
+}
+/// An assistant must never create a screen for a misspelled or expired id. Check and use it under one lock.
+pub fn seen_existing<'a>(kernel: &'a std::sync::Mutex<Kernel>, who: Option<&str>) -> Result<Seen<'a>, String> {
+    let kernel = kernel.lock().unwrap();
+    if who.is_some_and(|name| !kernel.screen_ids().iter().any(|s| s == name)) {
+        return Err("找不到这台设备，请用 lx_get_state 查看 screens 后重新选择 who".into());
+    }
+    Ok(Seen::at(kernel, who))
+}
+impl<'a> Seen<'a> {
+    fn at(mut kernel: std::sync::MutexGuard<'a, Kernel>, who: Option<&str>) -> Self {
+        if let Some(rt) = kernel.runtime.as_mut() {
+            rt.look_as(who);
+        }
+        Self(kernel)
+    }
+}
+impl std::ops::Deref for Seen<'_> {
+    type Target = Kernel;
+    fn deref(&self) -> &Kernel {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Seen<'_> {
+    fn deref_mut(&mut self) -> &mut Kernel {
+        &mut self.0
+    }
+}
+impl Drop for Seen<'_> {
+    fn drop(&mut self) {
+        if let Some(rt) = self.0.runtime.as_mut() {
+            rt.look_as(Some(""));
+        }
+    }
+}
+
+/// A search changes the result set. Only a newer view may change which
+/// list gets its dates filled in. Both decisions are made under the kernel lock.
+#[derive(Default)]
+struct CatalogOrder {
+    last_search: (u64, u64),
+    last_view: (u64, u64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CatalogSearch {
+    Superseded,
+    KeepView,
+    UpdateView,
+}
+
 pub struct Kernel {
     plugins_dir: PathBuf,
     /// Nothing was chosen here before.
@@ -111,6 +167,7 @@ pub struct Kernel {
     presets: Shared<PresetConfig>,
     active_preset: String,
     runtime: Option<Box<dyn CapabilityRuntime>>,
+    catalog_orders: BTreeMap<String, CatalogOrder>,
     open_api_state: lx_contract::OpenApiDto,
     fallback_playlists: Vec<PlaylistSummary>,
     fallback_tracks: Vec<Track>,
@@ -132,6 +189,8 @@ pub struct Kernel {
     settled: bool,
     /// Settings of another device are being put in place, or handed out.
     copying: bool,
+    /// Polling, or a step within another operation. Neither counts as an action on this screen.
+    internal: bool,
     /// Chosen plugins whose files are gone or cannot be read, in groups that need one.
     gone: BTreeMap<PluginGroup, String>,
     market: market::Market,
@@ -245,10 +304,10 @@ impl Kernel {
             self.old_look = false;
             return self.write_choices();
         }
-        let look = self.active_layout().with_covers();
+        let look = self.kept_layout().with_covers();
         self.activate_plugin(COVERS);
         let same = |a: &LayoutTokens, b: &LayoutTokens| serde_json::to_value(a).ok() == serde_json::to_value(b).ok();
-        if !same(&look, &self.active_layout()) {
+        if !same(&look, &self.kept_layout()) {
             if let Err(e) = self.write_layout(&look) {
                 // Nothing the user has set may be lost: the old look stays, and the next start tries it again.
                 self.log(format!("布局未能保存：{e}"));
@@ -311,6 +370,7 @@ impl Kernel {
             places: Watched::default(),
             active_preset: "preset.official-original".into(),
             runtime: None,
+            catalog_orders: BTreeMap::new(),
             open_api_state: Default::default(),
             fallback_playlists: Vec::new(),
             fallback_tracks: Vec::new(),
@@ -326,6 +386,7 @@ impl Kernel {
             problems: BTreeMap::new(),
             settled: false,
             copying: false,
+            internal: false,
             gone: BTreeMap::new(),
             market: Default::default(),
             old_look: false,
@@ -337,6 +398,61 @@ impl Kernel {
 
     pub fn plugins_dir(&self) -> &Path {
         &self.plugins_dir
+    }
+    pub fn screen(&self) -> String {
+        self.runtime.as_ref().map(|rt| rt.screen()).unwrap_or_default()
+    }
+    fn catalog_order(&mut self) -> &mut CatalogOrder {
+        let screen = self.screen();
+        if !self.catalog_orders.contains_key(&screen) {
+            let live = self.screen_ids();
+            self.catalog_orders.retain(|id, _| live.contains(id));
+        }
+        self.catalog_orders.entry(screen).or_default()
+    }
+
+    /// Reserve the new document before its first snapshot leaves the host.
+    pub fn advance_catalog_epoch(&mut self, epoch: u64) {
+        let order = self.catalog_order();
+        order.last_search = order.last_search.max((epoch, 0));
+        order.last_view = order.last_view.max((epoch, 0));
+    }
+
+    pub fn accept_catalog_view(&mut self, epoch: u64, seq: u64) -> bool {
+        let order = self.catalog_order();
+        if (epoch, seq) <= order.last_view {
+            return false;
+        }
+        order.last_view = (epoch, seq);
+        true
+    }
+
+    pub fn accept_catalog_search(&mut self, epoch: u64, seq: u64) -> CatalogSearch {
+        let order = self.catalog_order();
+        if (epoch, seq) <= order.last_search {
+            return CatalogSearch::Superseded;
+        }
+        order.last_search = (epoch, seq);
+        if (epoch, seq) <= order.last_view {
+            return CatalogSearch::KeepView;
+        }
+        order.last_view = (epoch, seq);
+        CatalogSearch::UpdateView
+    }
+
+    pub fn catalog_view(&mut self, view: lx_contract::CatalogView) {
+        if let Some(rt) = self.runtime.as_mut() {
+            rt.catalog_view(view);
+        }
+    }
+    pub fn screen_ids(&self) -> Vec<String> {
+        self.runtime.as_ref().map_or_else(|| vec![String::new()], |rt| rt.screen_ids())
+    }
+    pub fn removal_confirmation(&self) -> Option<String> {
+        self.runtime.as_ref()?.removal_confirmation()
+    }
+    pub fn pending_relocation(&mut self) -> Option<std::sync::mpsc::Receiver<Result<String, String>>> {
+        self.runtime.as_mut()?.pending_relocation()
     }
 
     /// What asks the functions of plugins. It is used without the kernel, which they may need themselves.
@@ -356,6 +472,9 @@ impl Kernel {
         for mut manifest in bundle.manifests() {
             // Every single plugin is editable (built-ins fork into plugins/overrides/ on demand!)
             manifest.editable = true;
+            if manifest.group == PluginGroup::Layout && manifest.config.is_object() && manifest.config.get("layout_version").is_none() {
+                manifest.config["layout_version"] = LayoutTokens::VERSION.into();
+            }
             self.builtin_ids.insert(manifest.id.clone());
             self.builtin_manifests.push(manifest.clone());
             self.register_manifest(manifest, false);
@@ -383,6 +502,10 @@ impl Kernel {
     }
 
     pub fn poll_runtime(&mut self) {
+        self.without_screen_change(Self::poll_plugins);
+    }
+
+    fn poll_plugins(&mut self) {
         // Automatic hot-reload whenever the user saves any plugin file in Notepad / IDE (~1.2s interval)
         if self.last_watch_check.elapsed() >= std::time::Duration::from_millis(1200) {
             self.last_watch_check = std::time::Instant::now();
@@ -405,7 +528,13 @@ impl Kernel {
         };
         let Some(rt) = self.runtime.as_mut() else { return };
         rt.poll(&gate);
-        for (turn, cmd) in rt.take_orders() {
+        let orders = rt.take_orders();
+        // What a plugin opens is for who pressed something of it.
+        let screen = (!orders.is_empty()).then(|| rt.screen());
+        if screen.is_some() {
+            rt.look_as(None);
+        }
+        for (turn, cmd) in orders {
             // Plugins may change how the player looks, not which plugins run.
             let looks = |id: &str| self.records.get(id).is_some_and(|r| matches!(r.manifest.group, PluginGroup::Theme | PluginGroup::Layout | PluginGroup::Language | PluginGroup::Font));
             let result = match &cmd {
@@ -415,6 +544,9 @@ impl Kernel {
             if let Some(rt) = self.runtime.as_mut() {
                 rt.finish_order(turn, result);
             }
+        }
+        if let (Some(screen), Some(rt)) = (screen, self.runtime.as_mut()) {
+            rt.look_as(Some(&screen));
         }
         let Some(rt) = self.runtime.as_mut() else { return };
         let engine = rt.take_engine();
@@ -463,6 +595,9 @@ impl Kernel {
     }
     pub fn sound(&self, sound: u64) -> Option<lx_contract::OpenSound> {
         self.runtime.as_ref()?.sound(sound)
+    }
+    pub fn pause_local(&self, browser: bool, current: impl Fn() -> bool + Send + 'static) -> Option<std::sync::mpsc::Receiver<()>> {
+        self.runtime.as_ref()?.pause_local(browser, Box::new(current))
     }
     pub fn film(&self, song: &str) -> Option<lx_contract::OpenSound> {
         self.runtime.as_ref()?.film(song)
@@ -924,9 +1059,40 @@ impl Kernel {
         }
     }
 
+    fn without_screen_change<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = std::mem::replace(&mut self.internal, true);
+        let result = work(self);
+        self.internal = previous;
+        result
+    }
+    /// Intermediate commands must not claim a device if the operation later fails.
+    pub fn execute_step(&mut self, cmd: KernelCommand) -> Result<String, String> {
+        self.without_screen_change(|k| k.execute_as(cmd, 0))
+    }
     /// Failures are also shown in the status bar, so shells need not repeat them.
     pub fn execute(&mut self, cmd: KernelCommand) -> Result<String, String> {
-        self.execute_as(cmd, 0)
+        use lx_contract::{AppearanceAction, ListsAction, MarketAction, PlazaAction, RecordAction, SearchAction, SongKeyAction, SourceAction, UiAction, UpdateAction};
+        // A page can send these on its own. The worker confirms a relocation only after the move succeeds.
+        let user = !self.internal && !matches!(&cmd,
+            KernelCommand::Heard { .. } | KernelCommand::ForkPluginForEdit { .. }
+            | KernelCommand::Lists { action: ListsAction::AskRemove { .. } | ListsAction::Relocate { .. } }
+            | KernelCommand::Ui { action: UiAction::Look { .. } }
+            | KernelCommand::SongKey { action: SongKeyAction::Look }
+            | KernelCommand::Search { action: SearchAction::Hot { .. } | SearchAction::Tips { .. } | SearchAction::More }
+            | KernelCommand::Plaza { action: PlazaAction::More }
+            | KernelCommand::Appearance { action: AppearanceAction::System { .. } }
+            | KernelCommand::Record { action: RecordAction::Devices }
+            | KernelCommand::Market { action: MarketAction::Refresh { .. } | MarketAction::Check }
+            | KernelCommand::Sources { action: SourceAction::Check { .. } }
+            | KernelCommand::Update { action: UpdateAction::Check | UpdateAction::Refused { .. } }
+        );
+        let result = self.execute_step(cmd);
+        if user && result.is_ok() {
+            if let Some(rt) = self.runtime.as_mut() {
+                rt.screen_used();
+            }
+        }
+        result
     }
     /// Every command comes by here, whoever gives it. A plugin that takes it does it from now on by itself.
     fn execute_as(&mut self, cmd: KernelCommand, turn: u64) -> Result<String, String> {
@@ -952,6 +1118,11 @@ impl Kernel {
                 self.poll_runtime();
                 Ok(news)
             }
+            KernelCommand::ActivatePlugin { plugin_id } | KernelCommand::TogglePlugin { plugin_id }
+                if self.records.get(&plugin_id).is_none_or(|r| matches!(r.security, SecurityLevel::Blocked(_))) =>
+            {
+                Err("插件不存在或已被安全检查拦截，请在插件中心确认".into())
+            }
             KernelCommand::ActivatePlugin { plugin_id } => {
                 self.activate_plugin(&plugin_id);
                 self.layout_chosen(&plugin_id);
@@ -975,6 +1146,9 @@ impl Kernel {
                 Ok("ok".into())
             }
             KernelCommand::ApplyPreset { preset_id } => {
+                if !self.presets.iter().any(|p| p.id == preset_id) {
+                    return Err("没有这个预设，请重新选择".into());
+                }
                 self.old_look = false;
                 self.apply_preset(&preset_id);
                 self.theme_chosen();
@@ -1014,7 +1188,7 @@ impl Kernel {
                 move_sidebar_item_up,
                 rename_sidebar_item,
             } => {
-                let mut layout = self.active_layout();
+                let mut layout = self.kept_layout();
                 if let Some(size)=font_size{layout.font_size=size.clamp(15,18);}
                 if let Some(w) = sidebar_width {
                     layout.sidebar_width = w.clamp(180, 320);
@@ -1323,11 +1497,22 @@ impl Kernel {
     fn active_layout_id(&self) -> String {
         self.records.values().find(|r| r.manifest.group == PluginGroup::Layout && r.active).map_or_else(|| COVERS.into(), |r| r.manifest.id.clone())
     }
+    /// What is on screen: the layout, and the colours of the lyrics page that the theme brings along.
     pub fn active_layout(&self) -> LayoutTokens {
-        let used = self.records.values().filter(|r| r.manifest.group == PluginGroup::Layout && r.active);
-        let mut tokens = used.filter_map(|r| serde_json::from_value::<LayoutTokens>(r.manifest.config.clone()).ok()).next().unwrap_or_default();
+        let mut tokens = self.kept_layout();
+        if let Some(look) = self.theme_lyric() {
+            tokens.wear(look);
+            tokens.settle();
+        }
+        tokens
+    }
+    /// The layout as its file has it. Only this may be written back.
+    fn kept_layout(&self) -> LayoutTokens {
+        let used = self.records.values().find(|r| r.manifest.group == PluginGroup::Layout && r.active).map(|r| &r.manifest);
+        let mut tokens = used.and_then(|m| serde_json::from_value::<LayoutTokens>(m.config.clone()).ok()).unwrap_or_default();
         // Pages added by an update also appear in layouts saved before it.
         let known = default_sidebar_items();
+        let (joined, mut found) = (tokens.sidebar_items.iter().any(|i| i.id == "discover"), false);
         for (at, item) in known.iter().enumerate() {
             if !tokens.sidebar_items.iter().any(|i| i.id == item.id) {
                 // Below the one it usually follows, wherever the user has put that.
@@ -1335,7 +1520,17 @@ impl Kernel {
                 tokens.sidebar_items.insert(after.map_or(0, |n| n + 1), item.clone());
             }
         }
-        tokens.settle();
+        // One entry instead of the two there were, and none for who wanted neither.
+        if !joined {
+            for item in tokens.sidebar_items.iter_mut().filter(|i| ["songlist", "charts"].contains(&i.id.as_str())) {
+                found |= std::mem::take(&mut item.visible);
+            }
+            if let Some(item) = tokens.sidebar_items.iter_mut().find(|i| i.id == "discover") {
+                item.visible = found;
+            }
+        }
+        let version = used.map_or(LayoutTokens::VERSION, |m| m.config["layout_version"].as_u64().unwrap_or_default());
+        tokens.settle_version(version, used.is_some_and(|m| m.id == COVERS));
         tokens
     }
     /// Into the file of the layout in use. An official one gets a file of its own first.
@@ -1344,6 +1539,7 @@ impl Kernel {
         let rel_path = self.fork_plugin_for_edit(&id)?;
         let mut m = self.records.get(&id).ok_or("当前布局不存在")?.manifest.clone();
         m.config = serde_json::to_value(layout).map_err(|e| e.to_string())?;
+        m.config["layout_version"] = LayoutTokens::VERSION.into();
         let json = serde_json::to_string_pretty(&m).map_err(|e| e.to_string())?;
         user_plugins::write_user_plugin_file(&self.plugins_dir, &rel_path, &json)?;
         self.reload_user_plugins();
@@ -1352,9 +1548,22 @@ impl Kernel {
     }
     fn change_layout(&mut self, action: lx_contract::LayoutAction) -> Result<String, String> {
         use lx_contract::LayoutAction::*;
-        let mut layout = self.active_layout();
+        let mut layout = self.kept_layout();
         match action {
-            Set { layout: change } => {
+            Set { layout: mut change } => {
+                if self.theme_lyric().is_some() {
+                    // The theme keeps these. The rest is checked first, so that a mistake changes nothing at all.
+                    let new = self.active_layout().with(&change)?;
+                    let all = change.as_object_mut().ok_or("布局应为 JSON 对象")?;
+                    let before = all.len();
+                    all.retain(|key, _| !lx_contract::is_lyric_look(key));
+                    if all.len() < before {
+                        self.keep_theme_lyric(new.lyric_look())?;
+                    }
+                    if all.is_empty() {
+                        return Ok("ok".into());
+                    }
+                }
                 self.write_layout(&layout.with(&change)?)?;
                 Ok("ok".into())
             }
@@ -1548,6 +1757,7 @@ impl Kernel {
             plugins: views.plugins,
             uninstalled: views.uninstalled,
             playlists: proj.playlists,
+            local_songs: proj.local_songs,
             recent: proj.recent,
             home: proj.home,
             active_playlist_id: proj.active_playlist_id,

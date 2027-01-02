@@ -1,0 +1,12 @@
+{
+  "id": "user.integration.inline-example",
+  "name": "内嵌视频体验",
+  "version": "1.0.0",
+  "group": "integration",
+  "runtime": "sandboxed-script",
+  "author": "LX",
+  "description": "使用 Caminandes 公开授权影片测试页面内原生视频。默认静音，点播时才联网。影片由 Blender Foundation 提供，CC BY 3.0。",
+  "provides": ["player.script"],
+  "permissions": [{ "kind": "net-domains", "scope": ["archive.org"] }],
+  "config": { "script_file": "scripts/inline-example.js" }
+}
