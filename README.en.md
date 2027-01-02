@@ -10,6 +10,7 @@
 <p align="center">An unofficial, enhanced fork of the open-source <a href="https://github.com/lyswhut/lx-music-desktop">LX Music Desktop</a>: steadier playback, careful audio output, fully reworked lyrics, song recognition, and pairing with Folia's lyric animations. Now also available as a <a href="#native-rust-edition-preview">native edition</a> rewritten in Rust.</p>
 
 > [!IMPORTANT]
+> - **Project motto**: Every useful suggestion will be adopted unless it is technically infeasible. Suggestions and feedback in [Issues](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/issues) as well as [PRs](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/pulls) are always welcome!
 > - This is an **unofficial** personal fork. It is not affiliated with, or endorsed by, the author of LX Music. Please report problems with this fork in [this repository's Issues](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/issues), not to the original author.
 > - The app itself **provides no audio, lyrics or cover art**. Playback links come from the "custom sources" you import, from accounts of your own that you sign in to, or from links you paste. What you can play, and at what quality, depends on what those sources allow you. Only use content you have the right to access.
 > - All code added or changed in this fork (design, implementation, debugging, wording) was written by AI coding assistants; none of it was written by hand. It is for personal learning and technical exchange only.

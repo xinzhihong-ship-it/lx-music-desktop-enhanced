@@ -3,6 +3,7 @@
 用 Rust 重写的 LX Music。Windows 上是原生窗口，macOS、安卓和 iOS 上是应用，汽车屏幕上有专门的大字界面，也可以作为 Web 服务运行在 Linux、NAS 和 Docker 里。所有功能都是插件，可以单独启用、停用、修改和替换。
 
 > [!IMPORTANT]
+> - **项目宗旨**：有用建议必采纳，除非做不到。欢迎多到 [Issues](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/issues) 提建议和反馈，也欢迎直接提 [PR](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/pulls)！
 > - 这是**非官方**的个人分支，与 LX Music 原作者及其项目没有关系。问题请到 [本仓库的 Issues](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/issues) 反馈。
 > - 播放器本身**不提供任何音频、歌词或封面**。能播什么、是什么音质，取决于你自己导入的音源和你自己的账号。请只使用你有权访问的内容。
 > - 代码全部由 AI 编程助手完成，仅供个人学习和技术交流。

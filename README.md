@@ -10,6 +10,7 @@
 <p align="center">开源项目 <a href="https://github.com/lyswhut/lx-music-desktop">LX Music 桌面版</a> 的非官方增强分支：播放更稳、输出更讲究、歌词全部重做，另有听歌识曲和 Folia 歌词动画对接。现在还有用 Rust 重写的<a href="#rust-原生版预览">原生版</a>。</p>
 
 > [!IMPORTANT]
+> - **项目宗旨**：有用建议必采纳，除非做不到。欢迎多到 [Issues](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/issues) 提建议和反馈，也欢迎直接提 [PR](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/pulls)！
 > - 这是**非官方**的个人分支，与 LX Music 原作者及其项目没有关系，也没有得到原作者认可。本版本的问题请到 [本仓库的 Issues](https://github.com/xinzhihong-ship-it/lx-music-desktop-enhanced/issues) 反馈，不要去打扰原作者。
 > - 本软件自身**不提供任何音频、歌词或封面**。播放链接来自你自己导入的「自定义源」、你在软件里登录的你自己的账号，或你粘贴的链接；能播什么、是什么音质，取决于这些来源给你的权限。请只使用你有权访问的内容。
 > - 本分支新增和修改的代码（功能设计、实现、调试、文案）全部由 AI 编程助手完成，没有人工手写代码。仅供个人学习和技术交流。
