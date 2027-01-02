@@ -40,7 +40,9 @@ for (const abi of abis) {
   if (given('--libs')) { copyFileSync(join(given('--libs'), abi, 'liblxmobile.so'), to); continue }
   const host = { win32: 'windows-x86_64', darwin: 'darwin-x86_64', linux: 'linux-x86_64' }[process.platform], bin = join(need('ANDROID_NDK_HOME'), 'toolchains/llvm/prebuilt', host, 'bin')
   const compiler = join(bin, `${clang}26-clang`) + (exe && '.cmd'), low = target.replaceAll('-', '_')
-  run('cargo', ['rustc', '--locked', '-p', 'lx-mobile', '--crate-type', 'cdylib', '--target', target, ...(debug ? [] : ['--release'])], { cwd: root, env: { ...process.env,
+  run('cargo', ['rustc', '--locked', '-p', 'lx-mobile', '--crate-type', 'cdylib', '--target', target, ...(debug ? [] : ['--release']),
+    // The table of addresses to adjust, packed: over 1 MB less. Android reads it since 6, we start at 8.
+    '--', '-C', 'link-arg=-Wl,--pack-dyn-relocs=android'], { cwd: root, env: { ...process.env,
     [`CC_${low}`]: compiler, [`CXX_${low}`]: compiler.replace(/clang(\.cmd)?$/, 'clang++$1'), [`AR_${low}`]: join(bin, 'llvm-ar' + exe), [`CARGO_TARGET_${low.toUpperCase()}_LINKER`]: compiler } })
   copyFileSync(join(process.env.CARGO_TARGET_DIR || join(root, 'target'), target, debug ? 'debug' : 'release', 'liblxmobile.so'), to)
 }

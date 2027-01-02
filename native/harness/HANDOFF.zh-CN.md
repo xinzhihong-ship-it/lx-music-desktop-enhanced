@@ -429,7 +429,7 @@ for f in verify_*.mjs; do node "$f"; done
 - `.github/workflows/native.yml`：推送 `native-preview-<序号>` 分支就编译 Windows、macOS、iOS、安卓和 Docker，跑单元测试，全部成功后放进草稿发布 `v0.1.0-native.<序号>`。公开要人来点。
 - 动手前改两处：`crates/lx-contract/src/update.rs` 的 `RELEASE`（要和分支的序号一样，否则单元测试那一步会停），`packaging/number.txt`（就是 `LX_BUILD`，每次加一）。
 - 安装包由 `packaging/pack.py` 装好，里面的说明和许可证也在 `packaging`。依赖变了要重新生成 `THIRD-PARTY-LICENSES.txt`。
-- 安卓包先用临时钥匙打好，再由单独的「Android signature」任务换成正式钥匙，并核对证书和以前的版本一样。正式钥匙在环境 `native-release` 的 Secrets 里，只有 `native-preview-*` 分支能用，编译的任务拿不到。`update.json` 的签名在本地做。
+- 安卓包先用临时钥匙打好，再由单独的「Android signature」任务换成正式钥匙，并核对证书和以前的版本一样。两个原生库链接时加 `--pack-dyn-relocs=android`，重定位表压缩存放，省 1 MB 多（安卓 6 起支持）；安装包上限见 GOALS.md。正式钥匙在环境 `native-release` 的 Secrets 里，只有 `native-preview-*` 分支能用，编译的任务拿不到。`update.json` 的签名在本地做。
 - 编译器和 SDK 都固定了版本：Rust、llvm-mingw、NDK、Xcode。Mac 程序用 26.4 的 SDK，换新的会改变窗口在系统里的样子，要先试。
 
 ## 容易踩的坑
