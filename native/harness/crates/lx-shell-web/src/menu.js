@@ -30,8 +30,9 @@ let menuOpen = null
 /**
  * A menu where the mouse is. Entries are [name, action or entries below it, checked, own icon]; null
  * draws a rule. `head`: { cover, i, title, note } of the song or list it is about.
+ * `whole`: a title that is a message takes as many lines as it needs.
  */
-function menu(title, items, { head, at = pressed, wide = 0, plain = false, kind = '', about } = {}) {
+function menu(title, items, { head, at = pressed, wide = 0, plain = false, kind = '', about, whole = false } = {}) {
   // An entry that opens the next menu has closed this one, and old browsers do not close twice.
   if (menuOpen?.open) menuOpen.close()
   items = Own.menuItems(items, title, kind, about)
@@ -49,7 +50,7 @@ function menu(title, items, { head, at = pressed, wide = 0, plain = false, kind 
     pane.className = 'menu-pane'; pane.tabIndex = -1; pane.setAttribute('role', 'menu')
     const top = !from && head ? `<div class="menu-head"><div class="art" style="${head.art ? html(`background:${head.art}`) : coverStyle(head.cover, head.i || 0)}"></div><div><strong data-raw>${html(head.title)}</strong><small>${html(head.note || '')}</small></div></div>`
       : from && small() ? `<button class="menu-back" data-back>${line('<path d="M14.500 5.500 8 12l6.500 6.500"/>')}<span>${html(name)}</span></button>`
-        : !from && title ? `<div class="menu-title${title.length > 40 ? ' long' : ''}">${html(title)}</div>` : ''
+        : !from && title ? `<div class="menu-title${whole ? ' long' : ''}">${html(title)}</div>` : ''
     pane.innerHTML = top + list.map((it, i) => !it ? '<hr>'
       : `<button role="menuitem" data-at="${i}" class="${RISKY.test(it[0]) && !plain && !it[3] ? 'risky' : ''}" ${it[1] ? '' : 'disabled'}>${marks ? `<i>${it[2] ? line('<path d="m5 12.500 4.500 4.500L19 7.500"/>') : ''}</i>` : ''}${icons ? `<em>${icon(it) ? line(icon(it)) : ''}</em>` : ''}<span>${html(it[0])}</span>${Array.isArray(it[1]) ? `<b>${line('<path d="m9.500 6 6 6-6 6"/>')}</b>` : ''}</button>`).join('')
     box.append(pane)

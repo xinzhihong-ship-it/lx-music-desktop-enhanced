@@ -704,7 +704,7 @@ function voiceMenu() {
   const v = snap.sing.voice, any = snap.effects.plugins.some(p => !p.error)
   if (!any && !v.path) return menu(snap.effects.scanning ? '正在扫描插件…' : '还没有扫描过插件', snap.effects.scanning ? [] : [voiceScan], { plain: true })
   if (!v.path) return pickVoice()
-  menu(v.on && v.trouble ? `${v.name}：${v.state}` : v.name, [micHere() && ['打开插件界面', () => sendCmd(voiceAct('editor'))], ['换一个插件…', pickVoice], ['不用插件', () => voicePlugin('')], null, voiceScan].filter(it => it !== false), { plain: true })
+  menu(v.on && v.trouble ? `${v.name}：${v.state}` : v.name, [micHere() && ['打开插件界面', () => sendCmd(voiceAct('editor'))], ['换一个插件…', pickVoice], ['不用插件', () => voicePlugin('')], null, voiceScan].filter(it => it !== false), { plain: true, whole: v.on && v.trouble })
 }
 /** All plugins, with a field to find one. */
 function pickVoice() {
