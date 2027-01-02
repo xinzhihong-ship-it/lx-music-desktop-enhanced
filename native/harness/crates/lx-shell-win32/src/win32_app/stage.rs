@@ -856,6 +856,7 @@ pub(super) unsafe fn menu(h: HWND) {
     let mut items = vec![];
     if let Some(t) = &play.current_track {
         items.push(Item::Head(t.title.clone(), t.artist.clone(), t.cover.clone(), 0));
+        items.push(Item::Do("添加到歌单…".into(), later(PostAction::Collect)));
         if snap.lyric_finder.enabled {
             items.push(Item::Do("换歌词…".into(), find(lx_contract::LyricFinderAction::Open)));
         }

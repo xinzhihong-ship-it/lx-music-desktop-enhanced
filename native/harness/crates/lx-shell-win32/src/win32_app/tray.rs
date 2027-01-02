@@ -260,6 +260,9 @@ pub(super) unsafe fn sync(h: HWND, on: bool) {
 }
 /// Shows a menu of plain entries; an empty one is a rule. The number of the chosen one, 0 for none.
 pub(super) unsafe fn menu(h: HWND, labels: &[String]) -> usize {
+    menu_by(h, labels, popup::show)
+}
+unsafe fn menu_by(h: HWND, labels: &[String], show: unsafe fn(HWND, Vec<popup::Row>) -> usize) -> usize {
     let _in = own::inside(&["菜单"]);
     let rows = labels.iter().enumerate().filter(|(_, label)| !own::hidden(label)).map(|(i, label)| {
         let what = if label.is_empty() { popup::What::Line } else { popup::What::Do(i + 1) };
@@ -267,7 +270,7 @@ pub(super) unsafe fn menu(h: HWND, labels: &[String]) -> usize {
         row.mark = (label.starts_with(['✓', ' '])).then(|| label.starts_with('✓'));
         row
     });
-    let id = popup::show(h, rows.collect());
+    let id = show(h, rows.collect());
     PostMessageW(h, WM_NULL, 0, 0);
     id
 }
@@ -377,7 +380,7 @@ pub(super) unsafe fn clicked(h: HWND, msg: u32) {
         WM_LBUTTONUP => come(h),
         WM_RBUTTONUP => control(
             h,
-            menu(
+            menu_by(
                 h,
                 &[
                     "播放 / 暂停",
@@ -389,6 +392,7 @@ pub(super) unsafe fn clicked(h: HWND, msg: u32) {
                     "退出",
                 ]
                 .map(String::from),
+                popup::show_outside,
             ),
         ),
         _ => {}

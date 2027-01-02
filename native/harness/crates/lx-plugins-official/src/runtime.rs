@@ -1812,11 +1812,20 @@ impl OfficialRuntime {
             };
         }
         let known: std::collections::HashMap<String, &Song> = self.current_songs.iter().chain(&self.current_song).map(|s| (s.key(), s)).collect();
-        ids.iter().map(|id| known.get(id).map(|s| (*s).clone()).or_else(|| self.song_at_home(id)).ok_or_else(|| "未找到目标歌曲".to_owned())).collect()
+        ids.iter().map(|id| known.get(id).map(|s| (*s).clone()).or_else(|| self.song_in_queue(id)).or_else(|| self.song_at_home(id)).ok_or_else(|| "未找到目标歌曲".to_owned())).collect()
     }
     /// A song on screen, or the playing one.
     fn shown_song(&self, id: &str) -> Option<Song> {
-        self.current_songs.iter().chain(&self.current_song).find(|s| s.key() == id).cloned().or_else(|| self.song_at_home(id))
+        self.current_songs.iter().chain(&self.current_song).find(|s| s.key() == id).cloned().or_else(|| self.song_in_queue(id)).or_else(|| self.song_at_home(id))
+    }
+    /// The playlist is open beside any page, and what plays may come from a list that is not on screen.
+    fn song_in_queue(&self, id: &str) -> Option<Song> {
+        let playing = || {
+            let view = self.playback_view.as_ref()?;
+            view.song(view.position(id)?).ok()
+        };
+        let waiting = || Store::open(self.store_path.as_ref()?).ok()?.fetch(QUEUE, std::iter::once(&id.to_owned())).ok()?.pop();
+        playing().or_else(waiting)
     }
     /// The first page has songs of its own, beside the list that is open.
     fn song_at_home(&self, id: &str) -> Option<Song> {

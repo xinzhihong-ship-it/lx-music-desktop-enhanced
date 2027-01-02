@@ -298,7 +298,8 @@
   .link-btn { background: none; border: none; color: var(--accent); font-size: 13.5px; font-weight: var(--w500, 500); cursor: pointer; font-family: inherit; }
 
   .back-btn { flex-basis: 100%; justify-self: start; text-align: left; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13.5px; font-weight: var(--w500, 500); letter-spacing: 0; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .track-row.found { background: var(--accent-soft); } .list-now svg { width: 19px; height: 19px; }
+  .track-row.found { background: var(--accent-soft); } /* Above the rows at the corner, wherever one has scrolled to. */
+  .list-now { position: -webkit-sticky; position: sticky; z-index: 4; bottom: calc(14px + var(--under)); display: grid; place-items: center; width: 44px; height: 44px; margin: 10px 2px 0 auto; padding: 0; border: 1px solid var(--hairline); border-radius: 50%; background: var(--bg-surface); color: var(--accent); cursor: pointer; box-shadow: 0 3px 12px rgba(0,0,0,.16); } .list-now svg { width: 21px; height: 21px; }
   .art { position: relative; overflow: hidden; display: grid; place-items: center; color: #fff; font-weight: var(--w700, 700); }
   /* A gradient and no `filter`: every row of a list has one. */
   .art::after { content: ""; position: absolute; inset: 0; background: radial-gradient(85% 85% at 85% 15%, rgba(255,255,255,.13), rgba(255,255,255,.075) 40%, rgba(255,255,255,.02) 75%, transparent); pointer-events: none; }
@@ -416,7 +417,7 @@
   .deck .now-keys { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; } .deck button { all: unset; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: rgb(var(--on)); cursor: pointer; } .deck button.dim { color: rgba(var(--on),.62); } .deck button:hover { background: rgba(var(--on),.13); } .deck button:focus-visible { outline: 2px solid rgba(var(--on),.7); }
   .deck button svg { width: 24px; height: 24px; } .deck button:not(:first-child):not(:last-child) svg { width: 28px; height: 28px; } .deck button.main svg { width: 34px !important; height: 34px !important; } .full .deck { display: none; }
   /* Light panels at a button. */
-  #pop { position: fixed; z-index: 74; width: 340px; max-width: calc(100vw - 20px); box-sizing: border-box; padding: 8px 16px 12px; overflow-y: auto; border: 1px solid var(--hairline); border-radius: 16px; background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 12px 36px rgba(0,0,0,.26); font-size: 13.5px; } #pop[hidden] { display: none; }
+  #pop { position: fixed; z-index: 74; width: 340px; max-width: calc(100vw - 20px); box-sizing: border-box; padding: 8px 16px 12px; overflow-y: auto; border: 1px solid var(--hairline); border-radius: 16px; background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 6px 20px rgba(0,0,0,.16); font-size: 13.5px; } #pop[hidden] { display: none; }
   #pop.sheet { left: 10px; right: 10px; bottom: calc(10px + var(--safe-bottom)); top: auto; width: auto; max-width: none; max-height: 48vh; padding: 10px 18px 14px; }
   .pop-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; } .pop-row > span:first-child { flex: none; } .pop-row > span small { margin-left: 8px; color: var(--text-muted); } .pop-row.tall { display: block; padding: 7px 0; } .pop-row.tall > span:first-child { display: block; margin-bottom: 7px; }
   #pop .btn, #pop .pop-color { white-space: nowrap; flex: none; } .pop-seg { display: flex; } .pop-seg button { flex: 1 1 auto; min-height: 28px; padding: 0 11px; white-space: nowrap; } .pop-row.tall .pop-seg button { padding: 0 6px; }
@@ -603,7 +604,7 @@
   .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .d-bar { height: 3px; margin-top: 7px; border-radius: 2px; background: var(--hairline); overflow: hidden; } .d-bar i { display: block; height: 100%; background: var(--accent); }
   dialog.menu { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: none; color: var(--text-primary); overflow: hidden; } .menu::backdrop { background: none; }
-  .menu-pane { position: absolute; min-width: 188px; max-width: min(320px, calc(100vw - 16px)); padding: 5px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; outline: none; border-radius: 12px; background: color-mix(in srgb, var(--bg-surface) 80%, transparent); -webkit-backdrop-filter: blur(36px) saturate(1.9); backdrop-filter: blur(36px) saturate(1.9); box-shadow: 0 0 0 .5px rgba(0,0,0,.22), inset 0 0 0 .5px rgba(255,255,255,.14), 0 2px 6px rgba(0,0,0,.08), 0 14px 44px rgba(0,0,0,.26); animation: menu-in .14s cubic-bezier(.2,.9,.3,1); }
+  .menu-pane { position: absolute; min-width: 188px; max-width: min(320px, calc(100vw - 16px)); padding: 5px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; outline: none; border-radius: 12px; background: color-mix(in srgb, var(--bg-surface) 80%, transparent); -webkit-backdrop-filter: blur(36px) saturate(1.9); backdrop-filter: blur(36px) saturate(1.9); box-shadow: 0 0 0 .5px rgba(0,0,0,.22), inset 0 0 0 .5px rgba(255,255,255,.14), 0 1px 4px rgba(0,0,0,.06), 0 6px 18px rgba(0,0,0,.14); animation: menu-in .14s cubic-bezier(.2,.9,.3,1); }
   @keyframes menu-in { from { opacity: 0; transform: scale(.94); } }
   .menu button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 31px; padding: 5px 9px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-size: 13.5px; line-height: 1.35; text-align: left; cursor: default; outline: none; }
   .menu button:focus, .menu button.open { background: color-mix(in srgb, var(--text-primary) 9%, transparent); } .menu button:active { background: color-mix(in srgb, var(--text-primary) 15%, transparent); } .menu button:disabled { opacity: .4; }
@@ -616,7 +617,7 @@
   .menu.sheet::backdrop { background: rgba(0,0,0,.4); } .sheet .menu-pane { left: 8px; right: 8px; bottom: calc(8px + var(--safe-bottom)); max-width: none; max-height: 76dvh; padding: 7px; border-radius: 16px; animation: sheet-in .24s cubic-bezier(.2,.9,.3,1); } .sheet .menu-pane:not(:last-child) { visibility: hidden; }
   @keyframes sheet-in { from { transform: translateY(60%); opacity: .4; } }
   .sheet button { min-height: 47px; padding: 8px 12px; gap: 13px; border-radius: 12px; font-size: 15px; } .sheet em, .sheet em svg { width: 21px; height: 21px; } .sheet .menu-back { color: var(--accent); font-weight: var(--semi); } .sheet .menu-title { padding: 9px 12px 5px; font-size: 13.5px; } .sheet .menu-head { padding: 7px 11px 12px; } .sheet .menu-head .art { width: 46px; height: 46px; } .sheet .menu-head strong { font-size: 15px; } .sheet .menu-head small { font-size: 13.5px; }
-  .key-pop { position: fixed; z-index: 58; width: min(400px, calc(100vw - 20px)); padding: 16px 18px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; border-radius: 16px; color: var(--text-primary); background: color-mix(in srgb, var(--bg-surface) 88%, transparent); -webkit-backdrop-filter: blur(36px) saturate(1.9); backdrop-filter: blur(36px) saturate(1.9); box-shadow: 0 0 0 .5px rgba(0,0,0,.22), inset 0 0 0 .5px rgba(var(--on),.14), 0 2px 6px rgba(0,0,0,.08), 0 14px 44px rgba(0,0,0,.24); animation: key-in .16s cubic-bezier(.2,.9,.3,1); }
+  .key-pop { position: fixed; z-index: 58; width: min(400px, calc(100vw - 20px)); padding: 16px 18px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; border-radius: 16px; color: var(--text-primary); background: color-mix(in srgb, var(--bg-surface) 88%, transparent); -webkit-backdrop-filter: blur(36px) saturate(1.9); backdrop-filter: blur(36px) saturate(1.9); box-shadow: 0 0 0 .5px rgba(0,0,0,.22), inset 0 0 0 .5px rgba(var(--on),.14), 0 1px 4px rgba(0,0,0,.06), 0 6px 18px rgba(0,0,0,.14); animation: key-in .16s cubic-bezier(.2,.9,.3,1); }
   @keyframes key-in { from { opacity: 0; transform: translateY(-6px) scale(.98); } } .key-pop .talk { padding: 0; overflow: visible; } .key-pop .find-top strong { font-size: 16px; } .key-pop .key-now b { font-size: 25px; } .key-pop .find-top:last-child, .key-pop .find-tabs:last-child { margin-bottom: 0; }
   .key-pop .key-now small, .key-pop .key-sync small, .key-pop .key-hint, .key-pop .find-tabs span { color: var(--text-muted); } .key-pop .btn { background: color-mix(in srgb, var(--text-primary) 8%, transparent); color: var(--text-primary); } .key-pop .btn:hover { background: color-mix(in srgb, var(--text-primary) 14%, transparent); }
   .key-pop .key-mode { background: color-mix(in srgb, var(--text-primary) 7%, transparent); } .key-pop .key-mode button { color: var(--text-secondary); } .key-pop .btn.on, .key-pop .key-mode button.on { background: var(--accent); color: var(--accent-text, rgb(var(--on))); } .key-pop input[type=range] { width: 100%; accent-color: var(--accent); }
@@ -667,6 +668,10 @@
   body { background-image: var(--picture, none); background-size: cover; background-position: center; background-attachment: fixed; }
   /* A background that moves has a layer of its own, so the page is not drawn again with every frame. */
   .moving body { background: none; }
+  /* The keyboard of Android makes the page lower. The picture would become smaller and move up with it. */
+  .android.pictured:not(.lx-inline) body, .typing.pictured:not(.lx-inline) body { background: none; }
+  .android.pictured:not(.lx-inline) body::before, .typing.pictured:not(.lx-inline) body::before { content: ''; position: fixed; z-index: -1; top: 0; right: 0; bottom: auto; left: 0; height: var(--ground, 100%); pointer-events: none; background: var(--picture, none) center / cover; }
+  .android #motion, .typing #motion { bottom: auto !important; height: var(--ground, 100%); }
   #motion { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; will-change: transform; }
   #motion > * { display: block; width: 100%; height: 100%; object-fit: cover; }
   #motion::after { content: ''; position: absolute; inset: 0; background: var(--bg-canvas); opacity: var(--dim); }
@@ -1775,12 +1780,11 @@ function drawPage(){
           ${atLocal()&&pluginOn('library.local-folder')?`<button class="btn" onclick="addLocal()">添加…</button>`:''}
           ${snap.tracks.length&&!/^(native|local):/.test(snap.active_playlist_id)?`<button class="btn" onclick="sendCmd(listsCmd('keep'))">收藏为歌单</button>`:''}
           ${!large&&snap.tracks.length&&canRemove()?`<button class="btn" onclick="pickSongs([])">选择</button>`:''}
-          ${playsHere()?`<button class="btn list-more list-now" title="定位到正在播放的歌曲" aria-label="定位到正在播放的歌曲" onclick="locate()">${NOW_ICON}</button>`:''}
           <button class="btn list-more" title="更多" aria-label="更多" onclick="libraryMenu()">${ICONS.more}</button>
         </div>
       </div>
       ${snap.status_message&&!/^(已打开歌单|已加载「)/.test(snap.status_message)&&!cardSays(snap.status_message)&&(snap.tracks.length||snap.active_playlist_id)?`<div style="font-size:12px;color:var(--text-muted);margin-bottom:10px">${html(snap.status_message)}</div>`:''}
-      ${trackRowsHtml(snap.tracks)}`);
+      <div class="list-rows">${trackRowsHtml(snap.tracks)}${playsHere()&&!picking()?`<button class="list-now" title="定位到正在播放的歌曲" aria-label="定位到正在播放的歌曲" onclick="locate()">${NOW_ICON}</button>`:''}</div>`);
   }
 }
 

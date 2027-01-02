@@ -3131,6 +3131,7 @@ unsafe extern "system" fn wndproc(
         }
         WM_TIMER => {
             let snap = STATE.with(|cell| canvas::tick(hwnd, cell.try_borrow_mut().ok()?.as_mut()?));
+            system::bright(hwnd, snap.as_ref());
             if let Some(snap) = snap {
                 system::follow(hwnd, &snap);
                 let reach = tray::enabled(&snap, instance::ID);

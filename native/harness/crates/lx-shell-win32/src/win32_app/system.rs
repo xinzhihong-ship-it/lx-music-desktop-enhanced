@@ -21,6 +21,18 @@ use windows::{
     },
 };
 
+/// Keeps the screen on while somebody reads along, if the user wants that. Only what is seen counts.
+pub(super) unsafe fn bright(h: HWND, snap: Option<&KernelSnapshot>) {
+    use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED};
+    thread_local! { static ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+    let Some(snap) = snap else { return };
+    let reads = || STATE.with(|c| c.try_borrow().is_ok_and(|g| g.as_ref().is_some_and(|st| st.page == "lyrics")));
+    let on = snap.options.lyric_awake && snap.playback.playing && IsIconic(h) == 0 && IsWindowVisible(h) != 0 && reads();
+    if on != ON.replace(on) {
+        SetThreadExecutionState(if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS });
+    }
+}
+
 type Done<T = ()> = windows::core::Result<T>;
 /// The media card asks for something: a button in `wparam`, or `SEEK` with milliseconds in `lparam`.
 pub(super) const EVENT: u32 = WM_APP + 6;

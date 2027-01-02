@@ -40,7 +40,11 @@ pub(super) unsafe fn around(mut p: Pane, snap: &KernelSnapshot, head: i32, foot:
         draw(&mut p, end, true);
         let r = rc(p.area.left, top + head + p.px(8), p.width(), p.px(28));
         p.text(SMALL, r, label, &th.text_secondary, LEFT);
-        return p.end_scroll();
+        p.end_scroll();
+        if way::floats(&p, snap) {
+            way::float(&mut p);
+        }
+        return;
     }
     let row_h = p.px((snap.layout.row_height as i32).clamp(40, 64));
     // Results of a search go on below the last row.
@@ -50,7 +54,9 @@ pub(super) unsafe fn around(mut p: Pane, snap: &KernelSnapshot, head: i32, foot:
     let count = snap.tracks.len() as i32;
     p.st.picked.follow(snap);
     let picking = p.st.picked.active();
-    let end = if tail { p.px(44) } else { p.px(8) } + if picking { p.px(picked::BAR) } else { 0 };
+    let floats = !picking && way::floats(&p, snap);
+    // The last song can be scrolled clear of the button.
+    let end = if tail { p.px(44) } else { p.px(8) } + if picking { p.px(picked::BAR) } else if floats { p.px(way::FLOAT + 10) } else { 0 };
     if std::mem::take(&mut p.st.locate) {
         if let Some(at) = snap.playback.current_track.as_ref().and_then(|now| snap.tracks.iter().position(|t| t.id == now.id)) {
             (p.st.scroll_y, p.st.glide) = (head + at as i32 * row_h - (p.area.bottom - p.area.top - row_h) / 2, None);
@@ -84,6 +90,8 @@ pub(super) unsafe fn around(mut p: Pane, snap: &KernelSnapshot, head: i32, foot:
     p.end_scroll();
     if picking {
         picked::bar(&mut p, snap);
+    } else if floats {
+        way::float(&mut p);
     }
 }
 

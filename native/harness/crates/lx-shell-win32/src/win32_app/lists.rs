@@ -339,11 +339,6 @@ unsafe fn with_cover(p: kit::Pane, snap: &KernelSnapshot) {
         let size = p.px(15) as f32;
         round(p, r, "更多", false, HitAction::Later(PostAction::LibraryMenu), |g, x, y, c| draw_apple_icon(g, x, y, size, AppleIcon::More, c));
         x = r.right + p.px(10);
-        if way::plays_here(snap) {
-            let r = rc(x, line + p.px(4), p.px(40), p.px(40));
-            round(p, r, "定位到正在播放的歌曲", false, HitAction::Later(PostAction::Locate), |g, x, y, c| draw_apple_icon(g, x, y, size, AppleIcon::Aim, c));
-            x = r.right + p.px(10);
-        }
         if !snap.active_playlist_id.is_empty() && !snap.active_playlist_id.starts_with("native:") && !local(snap) && !snap.tracks.is_empty() {
             let w = p.chip_width("收藏为歌单");
             p.button(rc(x, line + p.px(10), w, p.px(28)), "收藏为歌单", Tone::Plain, Some(lists(ListsAction::Keep { name: String::new() })));
@@ -387,11 +382,7 @@ pub(super) unsafe fn render(mut p: kit::Pane, snap: &KernelSnapshot) {
     let top = head.top + p.px(3);
     let more = rc(head.right - p.px(34), head.top, p.px(34), p.px(34));
     p.icon(more, AppleIcon::More, false, HitAction::Later(PostAction::LibraryMenu));
-    let mut tools = more.left;
-    if way::plays_here(snap) {
-        tools -= p.px(34);
-        p.icon(rc(tools, more.top, p.px(34), p.px(34)), AppleIcon::Aim, false, HitAction::Later(PostAction::Locate));
-    }
+    let tools = more.left;
     let w = (p.width() / 4).clamp(p.px(112), p.px(200));
     let r = rc(tools - p.px(8) - w, head.top, w, p.px(34));
     find::field(&mut p, r, find::Where::List, &snap.playlist_filter);

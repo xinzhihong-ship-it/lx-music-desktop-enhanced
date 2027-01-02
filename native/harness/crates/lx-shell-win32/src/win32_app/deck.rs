@@ -78,14 +78,12 @@ pub(super) unsafe fn place(p: &mut Pane, snap: &KernelSnapshot, r: RECT, ink: [u
     let middle = strip.bottom + p.px(26);
     let center = (r.left + r.right) / 2;
     let gap = ((r.right - r.left) / 5).clamp(p.px(28), p.px(62));
-    let kept = t.liked || pb.kept_in.iter().any(|id| id != "native:default");
-    let open = p.st.queue.open;
     let keys = [
-        (-2, 34, if kept { "已收藏" } else { "喜欢" }, HitAction::Later(PostAction::Collect)),
+        (-2, 34, if t.liked { "取消喜欢" } else { "喜欢" }, HitAction::ToggleLike(t.id.clone())),
         (-1, 40, "上一首", HitAction::PrevTrack),
         (0, 40, if pb.playing { "暂停" } else { "播放" }, HitAction::TogglePlay),
         (1, 40, "下一首", HitAction::NextTrack),
-        (2, 34, "播放列表", HitAction::QueuePanel(!open)),
+        (2, 34, "添加到歌单", HitAction::Later(PostAction::Collect)),
     ];
     for (at, size, name, action) in keys {
         let side = p.px(size).min(if gap >= p.px(40) { p.px(40) } else if gap >= p.px(34) { p.px(34) } else { p.px(28) });
@@ -96,12 +94,12 @@ pub(super) unsafe fn place(p: &mut Pane, snap: &KernelSnapshot, r: RECT, ink: [u
         if p.over(&b) {
             p.fill(b, 99, Some(argb(&shade(1.), 36)), None);
         }
-        let color = argb(&shade(if at.abs() == 2 && !(at == -2 && kept || at == 2 && open) { 0.72 } else { 1. }), 255);
+        let color = argb(&shade(if at.abs() == 2 && !(at == -2 && t.liked) { 0.72 } else { 1. }), 255);
         if !p.g.is_null() {
             let (x, y) = ((b.left + b.right) as f32 / 2., middle as f32);
             match at {
-                -2 => draw_apple_icon(p.g, x, y, p.px(16) as f32, if kept { AppleIcon::HeartFull } else { AppleIcon::Heart }, color),
-                2 => draw_apple_icon(p.g, x, y, p.px(16) as f32, AppleIcon::Queue, color),
+                -2 => draw_apple_icon(p.g, x, y, p.px(16) as f32, if t.liked { AppleIcon::HeartFull } else { AppleIcon::Heart }, color),
+                2 => draw_apple_icon(p.g, x, y, p.px(16) as f32, AppleIcon::AddTo, color),
                 -1 => draw_transport_icon(p.g, x, y, p.px(16) as f32, 2, color),
                 1 => draw_transport_icon(p.g, x, y, p.px(16) as f32, 3, color),
                 _ => draw_transport_icon(p.g, x, y, p.px(23) as f32, if pb.playing { 1 } else { 0 }, color),

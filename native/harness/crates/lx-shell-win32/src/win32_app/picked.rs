@@ -261,12 +261,15 @@ pub(super) unsafe fn relocate(h: HWND, id: String) {
 
 /// The lists songs can go to.
 fn targets(snap: &KernelSnapshot, ids: &[String], take: bool) -> Option<Vec<Item>> {
+    targets_but(snap, ids, take, snap.active_playlist_id.trim_start_matches("doubles:").trim_start_matches("native:"))
+}
+/// The same without the list `here`, which has the songs already. Empty for songs that are not of the list on screen.
+pub(super) fn targets_but(snap: &KernelSnapshot, ids: &[String], take: bool, here: &str) -> Option<Vec<Item>> {
     if !tray::enabled(snap, "library.native-sqlite") {
         return None;
     }
     let add = |list_id: &str| lists(ListsAction::Add { list_id: list_id.into(), track_ids: ids.to_vec(), take, new_list: String::new() });
     let mut items = vec![Item::Do("新建歌单…".into(), HitAction::Later(PostAction::NewListOf(ids.to_vec(), take))), Item::Line];
-    let here = snap.active_playlist_id.trim_start_matches("doubles:").trim_start_matches("native:");
     for list in snap.playlists.iter().filter(|l| l.id.starts_with("native:") && !["native:history", "native:queue"].contains(&l.id.as_str())) {
         if !list.id.ends_with(here) || here.is_empty() {
             items.push(Item::List(list.name.clone(), add(&list.id)));
@@ -279,7 +282,7 @@ pub(super) unsafe fn collect(h: HWND) {
     let Some(snap) = state() else { return };
     let p = &snap.playback;
     let Some(t) = &p.current_track else { return };
-    let mut items = vec![Item::Head(t.title.clone(), language::say("收藏到").into_owned(), t.cover.clone(), 0)];
+    let mut items = vec![Item::Head(t.title.clone(), language::say("添加到歌单").into_owned(), t.cover.clone(), 0)];
     if tray::enabled(&snap, "library.native-sqlite") {
         for l in snap.playlists.iter().filter(|l| l.id.starts_with("native:") && !["native:history", "native:queue"].contains(&l.id.as_str())) {
             let on = p.kept_in.contains(&l.id);

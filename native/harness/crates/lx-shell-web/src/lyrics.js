@@ -87,6 +87,7 @@ const POPS = {
     return popRow('播放速度', `<div class="seg pop-seg">${[75, 100, 125, 150, 200].map(v => pill((v / 100).toFixed(2).replace(/0$/, '') + 'x', v === p.speed_percent, `setSpeedWebAware(${v})`)).join('')}${pill('其他', ![75, 100, 125, 150, 200].includes(p.speed_percent), `menu('播放速度',speedItems())`)}</div>`, 'tall')
       + popRow(rest == null ? '定时停止' : `定时停止<small>${rest ? `还有 ${Math.ceil(rest / 60)} 分钟` : '播完这首就停'}</small>`, `<div class="seg pop-seg">${[15, 30, 60, 90].map(n => pill(n + ' 分', false, `setSleep(${n})`)).join('')}${pill('其他', false, 'setSleep(-1)')}${rest == null ? '' : pill('关闭', true, 'setSleep(0)')}</div>`, 'tall')
       + (soundBar(s.sound) ? popRow('音效', `<div class="pop-sound">${soundBar(s.sound)}</div>`, 'tall') : '')
+      + (p.current_track ? popRow('添加到歌单', `<button class="btn" onclick="pop.name='';drawPop();collect()">选择…</button>`) : '')
       + (hasDesk() ? popRow('桌面歌词', toggle(p.desktop_lyrics_open, { cmd: 'toggle-desktop-lyrics' }, 'on')) : '')
       + `<button class="link-btn pop-all" onclick="pop.name='';setPage('effects')">全部音效 ›</button>`
   },

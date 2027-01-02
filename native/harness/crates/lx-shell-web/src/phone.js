@@ -26,7 +26,9 @@ function typing(on) {
   // The app tells of the keyboard, see `phoneEdges`. Some browsers only make the page lower. A finger on a button takes
   // the focus before it presses, and nothing may move under it: so the bars wait a little before they come back.
   const tall = {}, room = () => tall[innerWidth] = Math.max(tall[innerWidth] || 0, innerHeight), was = () => html0.classList.contains('typing')
-  room()
+  // A picture behind the page keeps its size while the keyboard is open, see `.typing` in the styles.
+  const ground = () => html0.style.setProperty('--ground', room() + 'px')
+  ground(); addEventListener('resize', ground)
   addEventListener('resize', () => typing(byFinger ? was() : room() - innerHeight > 120 && (was() || textField(document.activeElement) && matchMedia('(hover: none)').matches)))
   if (!byFinger) addEventListener('focusout', () => setTimeout(() => { if (was() && !textField(document.activeElement)) typing(false) }, 600))
 }
@@ -136,6 +138,7 @@ function playingMenu() {
   const s = snap, t = s.playback.current_track, talk = s.comments, find = s.lyric_finder, picture = filmOn(s)
   menu('', [
     ...(compact() ? [['音质', levelItems()], ['播放速度', speedItems()], ['定时停止', sleepItems()], ['音效', () => { toggleLyricsStage(); setPage('effects') }], null] : []),
+    t && ['添加到歌单…', () => collect()],
     t && find.enabled && ['换歌词…', () => openFinder()],
     s.lyrics_lines.length > 0 && ['导出歌词…', () => saveFile('what=lyrics')],
     t && talk.enabled && ['歌曲评论', () => sendCmd({ cmd: 'comments', action: { op: talk.open ? 'close' : 'open' } }), talk.open || undefined],

@@ -197,6 +197,8 @@ public final class MainActivity extends Activity implements Core.Listener {
     @SuppressLint("SetJavaScriptEnabled")
     private void load() {
         ready = false;
+        reads = false;
+        bright();
         try {
             page = new WebView(this);
         } catch (RuntimeException e) {
@@ -306,7 +308,10 @@ public final class MainActivity extends Activity implements Core.Listener {
             if (chosen != null) chosen.onReceiveValue(null);
             chosen = done;
             // Endings such as `.js` or `.lxmc` mean nothing to Android, so everything can be chosen.
-            Intent pick = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            // Pictures have a kind of their own, for which the system shows what is in the gallery.
+            boolean pictures = p.getAcceptTypes().length > 0;
+            for (String kind : p.getAcceptTypes()) pictures &= kind.startsWith("image/");
+            Intent pick = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType(pictures ? "image/*" : "*/*");
             pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
             try {
                 startActivityForResult(pick, FILES);
@@ -360,7 +365,15 @@ public final class MainActivity extends Activity implements Core.Listener {
         int hidden = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
         View d = getWindow().getDecorView();
         d.setSystemUiVisibility(on ? d.getSystemUiVisibility() | hidden : d.getSystemUiVisibility() & ~hidden);
-        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        watches = on;
+        bright();
+    }
+
+    /** What keeps the screen on: a video over the whole screen, the road, and the lyrics page if the user wants that. */
+    private boolean watches, drives, reads;
+
+    private void bright() {
+        if (watches || drives || reads) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
@@ -421,8 +434,8 @@ public final class MainActivity extends Activity implements Core.Listener {
         boolean on = car.equals("on") || car.equals("auto") && isCarOnce();
         if (!String.valueOf(on).equals(look)) {
             look = String.valueOf(on);
-            if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            drives = on;
+            bright();
         }
         JSONArray all = s.optJSONArray("asked");
         for (int i = 0; all != null && i < all.length(); i++) wish(all.optString(i));
@@ -455,6 +468,9 @@ public final class MainActivity extends Activity implements Core.Listener {
         else if (what.startsWith("bars-")) {
             darkPage = what.equals("bars-theme") ? null : (Boolean) what.equals("bars-dark");
             tone();
+        } else if (what.startsWith("bright-")) {
+            reads = what.equals("bright-on");
+            bright();
         } else if (what.equals("install-update")) install();
         else if (what.equals("open-update")) openPackage();
         else if (what.equals("save-update")) savePackage();
