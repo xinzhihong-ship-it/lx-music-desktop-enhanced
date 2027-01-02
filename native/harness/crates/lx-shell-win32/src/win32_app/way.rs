@@ -134,7 +134,7 @@ pub(super) fn plays_here(snap: &KernelSnapshot) -> bool {
     pb.current_track.as_ref().is_some_and(|t| !snap.playlist_filter.is_empty() && pb.list.id == snap.active_playlist_id || snap.tracks.iter().any(|x| x.id == t.id))
 }
 /// Size of the button that finds it.
-pub(super) const FLOAT: i32 = 44;
+pub(super) const FLOAT: i32 = 40;
 /// Whether that button lies over the rows: on the page of a list, not where songs of another page are drawn.
 pub(super) fn floats(p: &Pane, snap: &KernelSnapshot) -> bool {
     p.st.page == "library" && plays_here(snap)

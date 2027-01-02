@@ -33,7 +33,7 @@ function png(w, h, rgb) {
 const child = spawn(exe, ['--headless', '--web', '--bind', '127.0.0.1:0', '--plugins-dir', join(root, 'plugins')], { env: { ...process.env, LX_NATIVE_DATA_DIR: root, APPDATA: root, HOME: root, LX_NULL_AUDIO: '1' }, windowsHide: true })
 const web = String((await once(child.stdout, 'data', { signal: AbortSignal.timeout(15000) }))[0]).match(/http:\/\/127\.0\.0\.1:\d+/)[0]
 let browser; const failed = []
-const point = async (what, test) => { try { await test(); console.log('ok   ' + what) } catch (e) { failed.push(what); console.log('FAIL ' + what + ': ' + String(e.message).split('\n')[0].slice(0, 220)) } }
+const point = async (what, test) => { try { await test(); console.log('ok   ' + what) } catch (e) { failed.push(what); console.log('FAIL ' + what + ': ' + String(e.message).replace(/\s+/g, ' ').slice(0, 500)) } }
 try {
   const state = async () => (await fetch(web + '/api/snapshot')).json()
   const ask = async (cmd, args = {}) => (await fetch(web + '/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd, ...args }) })).json()
@@ -87,7 +87,7 @@ try {
     await run(`return openPlaylist('local:all')`); await until('the songs', 'return page === "library" && snap.tracks.length', COUNT); await run(`document.getElementById('stage').scrollTop = 0`); await sleep(300)
     const PLACE = `const b = document.querySelector('#stage .list-now').getBoundingClientRect(), v = document.getElementById('stage').getBoundingClientRect(), f = null?.getBoundingClientRect(); return [Math.round(v.right - b.right), Math.round(Math.min(v.bottom, f ? f.top : 1e9) - b.bottom), Math.round(b.width)]`
     await shot('float'); const top = await run(PLACE)
-    assert.ok(top[0] >= 0 && top[0] < 60 && top[1] >= 0 && top[1] < 60 && top[2] >= 44, 'at the top of the list: ' + top)
+    assert.ok(top[0] >= 0 && top[0] < 60 && top[1] >= 0 && top[1] < 60 && top[2] === 40, 'at the top of the list: ' + top)
     await run(`document.getElementById('stage').scrollTop = 900`); await sleep(200)
     assert.deepEqual(await run(PLACE), top, 'it stays there')
     await run(`document.querySelector('#stage .list-now').click()`)
@@ -157,6 +157,10 @@ try {
     await size(390, 800, true); await run(`document.getElementById('typed').remove(); phoneEdges(0, 0, 0, 0, 0)`); await sleep(300); assert.ok(near(before, await colour()), 'after it')
   })
   await point('the phone has the heart and the button too', async () => {
+    // A finger needs more room than a mouse, and a car still more.
+    await run(`return openPlaylist('local:all')`); await ok('open-playlist', { playlist_id: 'local:all' }); await ok('play-track', { track_id: of(5) })
+    const WIDE = `return document.querySelector('#stage .list-now')?.offsetWidth`; await until('the locate button', WIDE, 44)
+    await run(`document.documentElement.classList.add('drive', 'car')`); assert.equal(await run(WIDE), 60); await run(`document.documentElement.classList.remove('drive', 'car')`)
     await run(`if (page !== 'lyrics') toggleLyricsStage()`); await until('lyrics', 'return page', 'lyrics'); await sleep(300); await shot('phone')
     await until('the button', `return !!${KEY('添加到歌单')}`); await until('the heart', `return !!(${KEY('喜欢')} || ${KEY('取消喜欢')})`)
   })
@@ -164,8 +168,8 @@ try {
     await ok('open-playlist', { playlist_id: 'local:all' }); await ok('play-track', { track_id: of(3) }); await soon('it plays', s => s.playback.playing)
     // The app is told with `/api/window?do=bright-on`, a browser has a lock of its own.
     // The app is told with `/api/window?do=bright-on`, a browser has a lock of its own, which takes a while to come.
-    await run(`window.held = 0; Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => { await new Promise(r => setTimeout(r, 250)); held++; let on = true; return { release: async () => { if (on) { on = false; held-- } } } } } })`)
-    const settled = async (what, want) => { await until(what, 'return held', want); await sleep(500); assert.equal(await run('return held'), want, what) }
+    await run(`window.testLocks = 0; Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => { await new Promise(r => setTimeout(r, 250)); testLocks++; let on = true; return { release: async () => { if (on) { on = false; testLocks-- } } } } } })`)
+    const settled = async (what, want) => { await until(what, 'return testLocks', want); await sleep(500); assert.equal(await run('return testLocks'), want, what) }
     assert.equal((await state()).options.lyric_awake, false, 'off at first')
     await ok('options', { action: { op: 'set', settings: { lyric_awake: true } } }); await settled('on', 1)
     await ok('toggle-play'); await settled('off with the pause', 0)
@@ -178,7 +182,7 @@ try {
     await ok('toggle-play'); await settled('off although a field is in use', 0)
     await run(`document.getElementById('busy')?.remove()`); await ok('toggle-play'); await settled('on once more', 1)
   })
-  await point('no errors in the page', async () => assert.deepEqual(errors, []))
+  await point('no errors in the page', async () => assert.equal(errors.join(' | '), ''))
   assert.deepEqual(failed, [])
   console.log('handy ok')
 } finally {
