@@ -148,10 +148,72 @@ function playingMenu() {
 }
 
 // The key or gesture that goes back closes what is open, then goes through the pages. `false` at the beginning.
+// Lists count as places of their own. A new search takes the place of the one before.
 const visited = []
-function phoneVisit() {
-  if (page !== 'lyrics' && visited.at(-1) !== page) { visited.push(page); if (visited.length > 40) visited.shift() }
+let leaving = 0, trip = 0
+const placeHere = () => {
+  if (page === 'lyrics') return null
+  if (page !== 'library' && page !== 'search') return { page, list: '' }
+  const list = snap.active_playlist_id || ''
+  if (page === 'search') return { page, list: list.startsWith('search:') ? list : '' }
+  // A list on its way has no name yet.
+  return list ? { page, list, title: snap.active_playlist_title } : null
 }
+const samePlace = (a, b) => !!a && !!b && a.page === b.page && a.list === b.list
+function phoneVisit() {
+  const now = leaving ? null : placeHere(), last = visited[visited.length - 1]
+  if (!now) return
+  if (samePlace(last, now) || last && last.page === 'search' && now.page === 'search') visited[visited.length - 1] = now
+  else {
+    // There is only one box with the words of a search, so only the last one is kept.
+    if (now.page === 'search') for (let i = visited.length; i--;) if (visited[i].page === 'search') visited.splice(i, 1)
+    visited.push(now)
+    if (visited.length > 40) visited.shift()
+  }
+}
+/** Which of them back leads to. Lists that were deleted since are passed over. */
+function cameFrom() {
+  const now = placeHere()
+  let at = visited.length - 1
+  while (at >= 0 && (samePlace(visited[at], now) || visited[at].list.startsWith('native:') && !snap.playlists.some(l => l.id === visited[at].list))) at--
+  return at
+}
+function goBack() {
+  const at = cameFrom(), to = visited[at]
+  if (!to && page === 'home') return false
+  visited.length = Math.max(at, 0)
+  backTo(to || { page: 'home', list: '' })
+  return true
+}
+async function backTo(to) {
+  const mine = ++trip, from = page
+  if (to.list && to.list !== snap.active_playlist_id) {
+    leaving++
+    const r = await sendCmd({ cmd: 'open-playlist', playlist_id: to.list })
+    leaving--
+    // Whoever went elsewhere meanwhile stays there.
+    if (trip !== mine || page !== from) return phoneVisit()
+    // It cannot be shown any more: on to the one before it.
+    if (!r.ok) return goBack()
+  }
+  setPage(to.page)
+}
+const BACK_NAMES = { home: '主页', shelf: '我的曲库', search: '搜索结果', accounts: '平台音乐', charts: '排行榜', songlist: '歌单广场' }
+/** The way back from a list, with the name of where it leads. */
+function backButton() {
+  const to = visited[cameFrom()]
+  if (!to) return ''
+  const own = to.page === 'library' && (!to.list.startsWith('native:') || to.list.startsWith('native:user-'))
+  const name = to.page === 'library' ? to.title : BACK_NAMES[to.page] || (snap.layout.sidebar_items.find(i => i.id === to.page) || {}).label || '上一页'
+  return `<button class="back-btn" title="返回" onclick="goBack()">‹ <span ${own ? 'data-raw' : ''}>${html(name)}</span></button>`
+}
+// The button at the side of a mouse, and the keys of a browser. The page itself stays open.
+for (const kind of ['mousedown', 'mouseup']) addEventListener(kind, e => { if (e.button === 3) { e.preventDefault(); if (kind === 'mouseup' && snap && !desk.on) phoneBack() } })
+addEventListener('keydown', e => {
+  const key = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowLeft' || e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey && e.key === '['
+  if (!key || e.defaultPrevented || !snap || desk.on || e.target.closest?.('input, textarea, select, [contenteditable]')) return
+  e.preventDefault(); phoneBack()
+})
 function phoneBack() {
   const box = [...document.querySelectorAll('dialog[open]')].at(-1), click = el => el && (el.click(), true)
   if (box) { if (box.dispatchEvent(new Event('cancel', { cancelable: true }))) box.close(); return true }
@@ -163,11 +225,7 @@ function phoneBack() {
   if (keyPop.on) { showKey(false); return true }
   if (page === 'lyrics') { toggleLyricsStage(); return true }
   if (click(document.querySelector('#stage [data-own-back], #stage [data-back]'))) return true
-  visited.pop()
-  const to = visited.pop() || (page === 'home' ? null : 'home')
-  if (!to) return false
-  setPage(to)
-  return true
+  return goBack()
 }
 
 /** Lyrics above other apps. What only a computer has is left out. */

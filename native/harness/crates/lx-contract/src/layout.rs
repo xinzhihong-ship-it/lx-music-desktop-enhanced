@@ -72,6 +72,12 @@ pub enum LayoutAction {
 impl LayoutTokens {
     /// Version of the defaults for omitted parts, independent of the plugin author's version.
     pub const VERSION: u64 = 1;
+    pub fn lyric_look(&self) -> crate::LyricLook {
+        crate::LyricLook { lyric_back: self.lyric_back.clone(), lyric_ink: self.lyric_ink.clone(), lyric_clear: self.lyric_clear, lyric_blur: self.lyric_blur }
+    }
+    pub fn wear(&mut self, look: crate::LyricLook) {
+        (self.lyric_back, self.lyric_ink, self.lyric_clear, self.lyric_blur) = (look.lyric_back, look.lyric_ink, look.lyric_clear, look.lyric_blur);
+    }
     /// Whether the picture behind the window shows through the colour of the lyrics page.
     pub fn lyric_through(&self, theme: &crate::ThemeTokens) -> bool {
         !self.lyric_back.is_empty() && self.lyric_clear > 0 && !theme.picture.is_empty()

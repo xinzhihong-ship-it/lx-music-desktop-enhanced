@@ -15,7 +15,7 @@ const WIDE: i32 = 344;
 pub(super) struct Queue {
     pub open: bool,
     area: RECT,
-    scroll: i32,
+    pub(super) scroll: i32,
     /// How many songs stood before the list in the last picture.
     later: usize,
     extra: bool,
@@ -228,7 +228,9 @@ unsafe fn finds(mut p: Pane, snap: &KernelSnapshot, body: RECT, words: &str) {
     p.area = body;
     p.st.queue.rows.clear();
     let page = std::mem::replace(&mut p.st.scroll_y, p.st.queue.scroll);
+    p.st.scrolls = slide::Scrolled::Queue;
     let mut y = p.scroll(whole);
+    p.st.scrolls = slide::Scrolled::Page;
     p.st.queue.scroll = std::mem::replace(&mut p.st.scroll_y, page);
     let wide = body.right - body.left;
     let mark = if pb.playing { "▶" } else { "❚❚" };
@@ -329,7 +331,9 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
 
     p.area = body;
     let page = std::mem::replace(&mut p.st.scroll_y, p.st.queue.scroll);
+    p.st.scrolls = slide::Scrolled::Queue;
     let mut y = p.scroll(whole);
+    p.st.scrolls = slide::Scrolled::Page;
     p.st.scroll_y = page;
     let wide = body.right - body.left;
     let mark = if pb.playing { "▶" } else { "❚❚" };

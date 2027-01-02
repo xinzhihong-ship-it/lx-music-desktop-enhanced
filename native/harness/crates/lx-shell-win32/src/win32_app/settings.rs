@@ -523,6 +523,7 @@ fn theme_editor(snap: &KernelSnapshot) -> Option<Group> {
         part("侧栏颜色", "bg_sidebar", "theme.bg_sidebar", &th.bg_sidebar),
         part("文字颜色", "text_primary", "theme.text_primary", &th.text_primary),
     ];
+    lines.push(line("自带歌词页颜色", Control::Switch(e["lyric"].is_object(), run(themes::edit(json!({ "lyric": !e["lyric"].is_object() }))))).note("打开后，「设置 › 歌词」里的背景、文字颜色、透明度和模糊存进这个主题，换主题时一起换"));
     let mut picture = vec![("选择…".to_string(), HitAction::Later(PostAction::ThemePicture))];
     if now.picture {
         picture.push(("移除".into(), run(themes::act(Picture { path: String::new() }))));
@@ -586,6 +587,7 @@ fn covered(snap: &KernelSnapshot) -> Group {
         line("封面颜色", Control::Choice(tints.iter().map(|(n, name)| (name.to_string(), *n == l.cover_tint, set("cover_tint", json!(n)))).collect())).note("主页和歌单的顶部带上封面的颜色。车机上不显示，避免滑动变慢"),
         line("歌单顶部", Control::Choice([("cover", "大封面"), ("plain", "一行标题")].map(|(id, name)| (name.to_string(), l.list_header == id, set("list_header", json!(id)))).into())),
         line("图标颜色", Control::Choice(inks)),
+        line("收起侧边栏", Control::Switch(l.sidebar_hidden, set("sidebar_hidden", json!(!l.sidebar_hidden)))).note("点页面边上的小箭头也可以收起和展开"),
         line("侧边栏显示歌单封面", Control::Switch(l.list_covers, set("list_covers", json!(!l.list_covers)))),
         line("歌曲行显示", Control::Choice(parts.collect())),
         flag("显示歌曲的平台", "show_platform", snap.options.show_platform).note("在歌曲列表里标出来自哪个平台"),
@@ -636,6 +638,9 @@ fn lyrics(snap: &KernelSnapshot) -> Vec<Group> {
     let start = if l.lyric_back.is_empty() { "#FFFFFF" } else { lx_contract::ink_on(&l.lyric_back) };
     colours.push(line("文字颜色", pick("lyric_ink", &l.lyric_ink, "自动", "自定义", start)).note("自动会按背景选白字或黑字。其他句和译文比正在唱的一句淡"));
     colours.extend(tones(true, &l.lyric_ink));
+    if snap.appearance.edited["lyric"].is_object() {
+        colours.insert(0, line("颜色存在主题里", Control::Nothing).note("下面的颜色只属于正在使用的主题，换主题时一起换"));
+    }
     if !(l.lyric_back.is_empty() && l.lyric_ink.is_empty()) {
         // Above the sliders: below them it would lie outside a small window.
         colours.insert(0, line("", Control::Sample(Box::new(snap.clone()))));

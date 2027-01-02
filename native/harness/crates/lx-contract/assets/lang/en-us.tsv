@@ -233,9 +233,7 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 · 待确认	· not certain
 · 无法凭文件确认	· can't be told from the file
 · 正在更新…	· updating…
-‹ 平台音乐	‹ Accounts
 ‹ 我的曲库	‹ My library
-‹ 搜索结果	‹ Results
 ● MCP 就绪	● MCP ready
 ✓ 保持展开	✓ Keep open
 ⠿ 拖动侧边栏	⠿ Drag the sidebar
@@ -1727,8 +1725,6 @@ macOS 不允许打开这个文件夹，可以在「系统设置 › 隐私与安
 柔和	Soft
 查找字体	Find a font
 查找插件	Find plugins
-查找插件…	Find plugins…
-查找插件，留空显示全部	Find plugins, empty for all
 查找重复歌曲	Find doubles
 查看	Open
 查看全部 ›	See all ›
@@ -3910,3 +3906,15 @@ Windows 规定默认程序只能由你自己选：在打开的页面里把歌曲
 待播清单已经变了，请再试一次	Up Next has changed. Try again.
 同一文件已在曲库中，无法撤销。请查看本地音乐。	Can't undo because this file is already in your library. Check Local music.
 曲库已变化，未撤销。请重试。	The library changed. Nothing was restored. Try again.
+定位到正在播放的歌曲	Go to the song that is playing
+收起侧边栏	Hide the sidebar
+展开侧边栏	Show the sidebar
+点页面边上的小箭头也可以收起和展开	The small arrow at the edge of the page does the same
+返回	Back
+上一页	Back
+搜索结果	Results
+提供这个歌单的插件已停用，请在插件中心启用	The plugin this playlist comes from is off. Turn it on in the plugin centre
+自带歌词页颜色	Its own lyrics page colors
+打开后，「设置 › 歌词」里的背景、文字颜色、透明度和模糊存进这个主题，换主题时一起换	Keeps the background, text color, transparency and blur from Settings › Lyrics in this theme, so they change along with it
+颜色存在主题里	Kept in the theme
+下面的颜色只属于正在使用的主题，换主题时一起换	The colors below belong to the theme in use and change along with it

@@ -363,6 +363,9 @@ pub struct ThemeTokens {
     /// How much of it the background colour covers, in percent.
     #[serde(default)]
     pub dim: u8,
+    /// How the lyrics page looks with this theme. Without it the layout says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lyric: Option<LyricLook>,
 }
 
 impl Default for ThemeTokens {
@@ -388,6 +391,7 @@ impl Default for ThemeTokens {
             font: String::new(),
             picture: String::new(),
             dim: 0,
+            lyric: None,
         }
     }
 }
@@ -510,6 +514,9 @@ pub struct LayoutTokens {
     pub show_platform_tabs: bool,
     #[serde(default = "default_true")]
     pub show_sidebar_playlists: bool,
+    /// The sidebar is folded away, which leaves its room to the page. Not on narrow screens and in cars, where it is no part of the page.
+    #[serde(default)]
+    pub sidebar_hidden: bool,
     /// How far the lists in the sidebar are below (or above, less than 0) their usual place.
     #[serde(default)]
     pub lists_shift: i32,
@@ -586,6 +593,7 @@ impl Default for LayoutTokens {
             show_charts_shelf: true,
             show_platform_tabs: true,
             show_sidebar_playlists: true,
+            sidebar_hidden: false,
             lists_shift: 0,
             cover_tint: 0,
             icons: String::new(),
@@ -1061,6 +1069,7 @@ pub enum KernelCommand {
         #[serde(default)]
         rename_sidebar_item: Option<(String, String)>,
     },
+    /// Of the library, or one that was on screen lately: an album, a chart, what was found.
     OpenPlaylist { playlist_id: String },
     CreatePlaylist { name: String },
     RenamePlaylist { playlist_id: String, new_name: String },

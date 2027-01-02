@@ -1,4 +1,4 @@
-//! Fields in the page that find while one types: one for the list on the page, one for the player's list. A real box
+//! Fields in the page that find while one types: one for the list on the page, one for the player's list, one for the plugins. A real box
 //! for text lies over the one that is typed into, so there is only ever one.
 use super::*;
 use kit::{Pane, BODY, LEFT, SMALL};
@@ -15,6 +15,7 @@ pub(super) enum Where {
     List,
     Queue,
     Settings,
+    Plugins,
 }
 #[derive(Default)]
 pub(super) struct Find {
@@ -35,6 +36,7 @@ fn label(to: Where) -> &'static str {
         Where::List => "筛选歌曲",
         Where::Queue => "搜索播放列表",
         Where::Settings => "搜索设置",
+        Where::Plugins => "查找插件",
     }
 }
 /// `words` are what is looked for now.
@@ -132,6 +134,7 @@ pub(super) unsafe fn open(h: HWND, to: Where, all: bool) {
             Where::List => st.kernel.lock().unwrap().snapshot("").playlist_filter.clone(),
             Where::Queue => st.queue.find.clone(),
             Where::Settings => st.settings_find.clone(),
+            Where::Plugins => st.plugin_query.clone(),
         }
     });
     let Some(words) = words else { return };
@@ -194,6 +197,8 @@ pub(super) unsafe fn look(h: HWND) {
                 (st.settings_find, st.scroll_y) = (words, 0);
             }
         }
+        Some(Where::Plugins) if st.plugin_query != words => (st.plugin_query, st.scroll_y) = (words, 0),
+        Some(Where::Plugins) => {}
         None => {}
     });
     InvalidateRect(h, null(), 0);

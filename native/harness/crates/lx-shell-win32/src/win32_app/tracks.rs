@@ -51,6 +51,11 @@ pub(super) unsafe fn around(mut p: Pane, snap: &KernelSnapshot, head: i32, foot:
     p.st.picked.follow(snap);
     let picking = p.st.picked.active();
     let end = if tail { p.px(44) } else { p.px(8) } + if picking { p.px(picked::BAR) } else { 0 };
+    if std::mem::take(&mut p.st.locate) {
+        if let Some(at) = snap.playback.current_track.as_ref().and_then(|now| snap.tracks.iter().position(|t| t.id == now.id)) {
+            (p.st.scroll_y, p.st.glide) = (head + at as i32 * row_h - (p.area.bottom - p.area.top - row_h) / 2, None);
+        }
+    }
     let start = p.scroll(head + count * row_h + end + foot);
     draw(&mut p, start, false);
     let top = start + head;

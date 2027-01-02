@@ -249,6 +249,8 @@ pub(super) unsafe fn card(p: &mut Pane, snap: &KernelSnapshot, above: bool) {
     let view = RECT { left: r.left + p.px(20), top: r.top + p.px(12), right: r.right - p.px(20), bottom: r.bottom - p.px(10) };
     let page = std::mem::replace(&mut p.st.scroll_y, p.st.key_scroll);
     let shade = |level: f32| if level > 0.7 { th.text_primary.clone() } else { th.text_muted.clone() };
+    p.st.scrolls = slide::Scrolled::Key;
     render(p, snap, view, &Look { shade: &shade, card: Some((&th.accent, &th.accent_text, th.dark)) });
+    p.st.scrolls = slide::Scrolled::Page;
     p.st.key_scroll = std::mem::replace(&mut p.st.scroll_y, page);
 }

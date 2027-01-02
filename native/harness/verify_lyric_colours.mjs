@@ -148,6 +148,42 @@ try {
   // One step back to how it was.
   await run(`[...document.querySelectorAll('.stage .s-row')].find(r => r.textContent.startsWith('歌词页的颜色')).querySelector('button').click()`); await sleep(500)
   assert.deepEqual([await colours(), await rows()], [['', '', 0, 40], ['背景', '文字颜色']])
+
+  // A theme of one's own takes the colours along.
+  await open(1200, 1000)
+  const use = id => send('appearance', { op: 'use', id }), edit = theme => send('appearance', { op: 'edit', theme })
+  const mine = (await state()).appearance.active, file = async () => (await state()).plugins.find(p => p.manifest.id === mine).manifest.config.lyric
+  await set({ lyric_back: '#112233', lyric_blur: 10 })
+  await run(`setPage('settings'); await load()`); await sleep(200)
+  await run(`[...document.querySelectorAll('.plaza-bar .seg button')].find(b => /'look'|外观/.test(b.getAttribute('onclick') + b.textContent)).click()`); await sleep(300)
+  await run(`const r = [...document.querySelectorAll('.stage .s-row')].find(r => r.textContent.includes('自带歌词页颜色')); r.scrollIntoView({ block: 'center' }); (r.querySelector('input') || r.querySelector('button')).click()`); await sleep(500)
+  assert.deepEqual(await file(), { lyric_back: '#112233', lyric_ink: '', lyric_clear: 0, lyric_blur: 10 }, 'it begins with what is on screen')
+  await shot('theme-switch')
+  await set({ lyric_back: '#445566', lyric_ink: '#FFEEDD', lyric_clear: 25 })
+  assert.deepEqual([await colours(), (await file()).lyric_back], [['#445566', '#FFEEDD', 25, 10], '#445566'])
+  await settings(); assert.ok(await run(`return [...document.querySelectorAll('.stage .s-row')].some(r => r.textContent.startsWith('颜色存在主题里'))`))
+  await shot('theme-lyrics')
+  await use('theme.apple-dark'); assert.deepEqual(await colours(), ['#112233', '', 0, 10], 'another theme leaves it to the layout')
+  await set({ lyric_back: '#665544' })
+  await use(mine); assert.deepEqual(await colours(), ['#445566', '#FFEEDD', 25, 10], 'and back')
+  // What else is set goes into the layout, without the colours of the theme.
+  await set({ row_height: 60, lyric_ink: '' }); assert.deepEqual([await colours(), (await state()).layout.row_height], [['#445566', '', 25, 10], 60])
+  const wrong = await (await fetch(web + '/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: 'layout', action: { op: 'set', layout: { lyric_back: '#000000', lyric_ink: 'red' } } }) })).json()
+  assert.deepEqual([wrong.ok, await colours()], [false, ['#445566', '', 25, 10]], 'a mistake changes nothing')
+  await send('layout', { op: 'move', part: 'songs', zone: 'hidden' })
+  // A copy has them too, and goes its own way.
+  await send('appearance', { op: 'new', name: '第二个' }); await set({ lyric_back: '#010203' })
+  await use(mine); assert.equal((await colours())[0], '#445566')
+  // A browser that follows its own system shows the half it is in.
+  await send('appearance', { op: 'follow', on: true })
+  for (const half of ['dark', 'light']) {
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: half }] }); await open(1200, 1000)
+    // Old ones know nothing of it and stay light.
+    const shown = await run(`return systemDark.matches ? 'dark' : 'light'`), want = (await state()).appearance[shown] === mine ? '#445566' : '#665544'
+    await until(`return snap.layout.lyric_back`, v => v === want)
+  }
+  await send('appearance', { op: 'follow', on: false }); await use(mine)
+  await edit({ lyric: false }); assert.deepEqual([await file() ?? null, await colours()], [null, ['#665544', '', 0, 10]], 'off: the layout as it was all the time')
   assert.deepEqual(errors, [])
   console.log('lyric colours: sliders, codes, the example, the picture through them, blur')
 } finally {

@@ -304,10 +304,10 @@ impl Kernel {
             self.old_look = false;
             return self.write_choices();
         }
-        let look = self.active_layout().with_covers();
+        let look = self.kept_layout().with_covers();
         self.activate_plugin(COVERS);
         let same = |a: &LayoutTokens, b: &LayoutTokens| serde_json::to_value(a).ok() == serde_json::to_value(b).ok();
-        if !same(&look, &self.active_layout()) {
+        if !same(&look, &self.kept_layout()) {
             if let Err(e) = self.write_layout(&look) {
                 // Nothing the user has set may be lost: the old look stays, and the next start tries it again.
                 self.log(format!("布局未能保存：{e}"));
@@ -1188,7 +1188,7 @@ impl Kernel {
                 move_sidebar_item_up,
                 rename_sidebar_item,
             } => {
-                let mut layout = self.active_layout();
+                let mut layout = self.kept_layout();
                 if let Some(size)=font_size{layout.font_size=size.clamp(15,18);}
                 if let Some(w) = sidebar_width {
                     layout.sidebar_width = w.clamp(180, 320);
@@ -1497,7 +1497,17 @@ impl Kernel {
     fn active_layout_id(&self) -> String {
         self.records.values().find(|r| r.manifest.group == PluginGroup::Layout && r.active).map_or_else(|| COVERS.into(), |r| r.manifest.id.clone())
     }
+    /// What is on screen: the layout, and the colours of the lyrics page that the theme brings along.
     pub fn active_layout(&self) -> LayoutTokens {
+        let mut tokens = self.kept_layout();
+        if let Some(look) = self.theme_lyric() {
+            tokens.wear(look);
+            tokens.settle();
+        }
+        tokens
+    }
+    /// The layout as its file has it. Only this may be written back.
+    fn kept_layout(&self) -> LayoutTokens {
         let used = self.records.values().find(|r| r.manifest.group == PluginGroup::Layout && r.active).map(|r| &r.manifest);
         let mut tokens = used.and_then(|m| serde_json::from_value::<LayoutTokens>(m.config.clone()).ok()).unwrap_or_default();
         // Pages added by an update also appear in layouts saved before it.
@@ -1538,9 +1548,22 @@ impl Kernel {
     }
     fn change_layout(&mut self, action: lx_contract::LayoutAction) -> Result<String, String> {
         use lx_contract::LayoutAction::*;
-        let mut layout = self.active_layout();
+        let mut layout = self.kept_layout();
         match action {
-            Set { layout: change } => {
+            Set { layout: mut change } => {
+                if self.theme_lyric().is_some() {
+                    // The theme keeps these. The rest is checked first, so that a mistake changes nothing at all.
+                    let new = self.active_layout().with(&change)?;
+                    let all = change.as_object_mut().ok_or("布局应为 JSON 对象")?;
+                    let before = all.len();
+                    all.retain(|key, _| !lx_contract::is_lyric_look(key));
+                    if all.len() < before {
+                        self.keep_theme_lyric(new.lyric_look())?;
+                    }
+                    if all.is_empty() {
+                        return Ok("ok".into());
+                    }
+                }
                 self.write_layout(&layout.with(&change)?)?;
                 Ok("ok".into())
             }

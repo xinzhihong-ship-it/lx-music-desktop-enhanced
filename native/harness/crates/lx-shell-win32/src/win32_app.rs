@@ -5,6 +5,7 @@ mod parts;
 mod queue;
 mod reorder;
 mod typography;
+mod way;
 mod tray;
 mod popup;
 mod system;
@@ -161,7 +162,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetTimer, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, SetWindowTextW,
     ShowWindow, SystemParametersInfoW, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
     WINDOWPLACEMENT, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE,
-    WM_COMMAND, WM_COPYDATA, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC,
+    WM_APPCOMMAND, WM_COMMAND, WM_COPYDATA, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC,
     WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DRAWITEM, WM_DROPFILES,
     WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY,
     WM_IME_STARTCOMPOSITION, WM_INITDIALOG, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
@@ -320,7 +321,10 @@ enum PostAction {
     RenameNav(String),
     /// How to write plugins.
     PluginGuide,
-    FindPlugin,
+    /// To the page or list before.
+    Back,
+    /// To the song that plays, in its list.
+    Locate,
     Market(market::Do),
     SleepTime,
     RecordKey(lx_contract::HotkeyScope, String),
@@ -489,6 +493,10 @@ struct UiState {
     still: bool,
     /// How far each page and list was scrolled, and which one was drawn last.
     places: (String, std::collections::HashMap<String, i32>),
+    /// What was looked at before, the page on screen at the end.
+    been: Vec<way::Place>,
+    /// The song that plays comes into view with the next picture.
+    locate: bool,
     picked: picked::Picked,
     list_region:RECT,
     split: split::Split,
@@ -501,6 +509,8 @@ struct UiState {
     effects_vst: bool,
     /// The slider held with the mouse.
     drag: Option<slide::Drag>,
+    /// What the bars drawn at the moment belong to.
+    scrolls: slide::Scrolled,
     /// Listen to the microphone instead of the computer.
     recognize_mic: bool,
     /// Milliseconds between two looks at the state.
@@ -975,6 +985,10 @@ enum AppleIcon {
     Compass,
     Tools,
     AddTo,
+    Left,
+    Right,
+    /// Where something is.
+    Aim,
 }
 
 /// A row of the sidebar: a page, or the name of a group.
@@ -1072,6 +1086,9 @@ fn svg_of(kind: AppleIcon) -> &'static str {
         AppleIcon::Plus => r#"<path d="M12 5v14M5 12h14"/>"#,
         AppleIcon::Down => r#"<path d="m7 10 5 5 5-5"/>"#,
         AppleIcon::Up => r#"<path d="m7 14 5-5 5 5"/>"#,
+        AppleIcon::Left => r#"<path d="m14.500 6-5 6 5 6"/>"#,
+        AppleIcon::Right => r#"<path d="m9.500 6 5 6-5 6"/>"#,
+        AppleIcon::Aim => r#"<circle cx="12" cy="12" r="6.500"/><circle cx="12" cy="12" r="1.500" fill="currentColor"/><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3"/>"#,
     }
 }
 
@@ -1288,6 +1305,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         kernel.snapshot("Windows Native · Apple & LX Full Plugins")
     };
     arrange::begin(st, &mut snap, (width, height));
+    way::visit(st, &snap);
     st.hints.clear();
     embedded::begin();
     embedded::film::music(snap.playback.playing);
@@ -1329,15 +1347,18 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     let tinted = lay.cover_tint > 0;
     let tone = tone::of(st, &snap);
     let sidebar_w = s(lay.sidebar_width as i32, dpi).clamp(s(186, dpi), s(310, dpi));
-    let sidebar_right = lay.sidebar_position == "right";
+    // Folded away it is out of sight, except while parts are moved. The page then has the whole window.
+    let side_off = lay.sidebar_hidden && !st.arrange.on;
+    let whole = full || side_off;
+    let sidebar_right = lay.sidebar_position == "right" && !side_off;
     let transport_bottom = lay.transport_position == "bottom" || full;
     let transport_h = if transport_bottom { s(62, dpi) } else { s(54, dpi) };
 
     // On the whole screen the sidebar is out of sight.
-    let side_x = if full { -sidebar_w } else if sidebar_right { width - sidebar_w } else { 0 };
+    let side_x = if whole { -sidebar_w } else if sidebar_right { width - sidebar_w } else { 0 };
     let side_h = height;
-    let main_x = if sidebar_right || full { 0 } else { sidebar_w };
-    let main_w = if full { width } else { (width - sidebar_w).max(320) };
+    let main_x = if sidebar_right || whole { 0 } else { sidebar_w };
+    let main_w = if whole { width } else { (width - sidebar_w).max(320) };
     // Without parts there is no room for it either, except to put some there.
     let quick = |zone| lay.zone(zone).iter().any(|id| parts::visible(id, &snap, st.arrange.on));
     let show_subbar = (st.arrange.on || lay.show_audio_bar && (quick("quick-left") || quick("quick-right")))
@@ -1448,7 +1469,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     }
     let bottom_nav = own::nav("foot", bottom_nav, &st.page);
     let foot = side_h - s(14 + 34 * bottom_nav.len() as i32, dpi);
-    let parts_h = parts::side_height(st, &snap);
+    let parts_h = parts::side_height(&mut kit::Pane::new(dc, g, st, &snap, rc(side_x, 0, sidebar_w, side_h)), &snap, sidebar_w - s(24, dpi));
     let bottom_util_y = foot - parts_h;
     let items = group_nav(own::nav("side", items, &st.page), grouped);
     let (nav_y, below_nav) = (ny, bottom_util_y - s(8, dpi));
@@ -1749,6 +1770,10 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
         parts::floating(&mut kit::Pane::new(dc, g, st, &snap, stage_r), &snap, width, height);
         let lift = if st.picked.active() && ["library", "search", "home"].contains(&st.page.as_str()) { s(picked::BAR, dpi) } else { 0 };
         jobs::render(&mut kit::Pane::new(dc, g, st, &snap, stage_r), &snap, stage_r, lift);
+        if !st.arrange.on {
+            let right = lay.sidebar_position == "right";
+            way::handle(&mut kit::Pane::new(dc, g, st, &snap, stage_r), side_off, right, if right { main_x + main_w } else { main_x }, height);
+        }
     }
 
     // === 3b. Notice, gone after a few seconds ===
@@ -2661,7 +2686,8 @@ fn run_post_action(hwnd: HWND, action: PostAction) {
         PostAction::RenameCategory(id) => unsafe { hub::rename_category(hwnd, id) },
         PostAction::PickPlugins(id) => unsafe { hub::picking(hwnd, &id) },
         PostAction::PluginGuide => unsafe { hub::guide(hwnd) },
-        PostAction::FindPlugin => unsafe { hub::find(hwnd) },
+        PostAction::Back => unsafe { way::back(hwnd) },
+        PostAction::Locate => unsafe { way::locate(hwnd) },
         PostAction::Market(what) => unsafe { market::act(hwnd, what) },
         PostAction::LayoutPresets => unsafe { arrange::presets(hwnd) },
         PostAction::SaveLayout => unsafe { arrange::save(hwnd) },
@@ -3131,6 +3157,15 @@ unsafe extern "system" fn wndproc(
             0
         }
         WM_SYSKEYDOWN if hotkeys::key(hwnd, wparam as u16, lparam & (1<<30) != 0) => 0,
+        // Alt with the arrow, as in a browser, and the button at the side of a mouse.
+        WM_SYSKEYDOWN if wparam == 0x25 => {
+            way::back(hwnd);
+            0
+        }
+        WM_APPCOMMAND if lparam >> 16 & 0xfff == 1 => {
+            way::back(hwnd);
+            1
+        }
         // Alt with a letter beeps otherwise. Alt with space is the window menu.
         WM_SYSCHAR if wparam != 32 => 0,
         WM_KILLFOCUS => {
@@ -3257,6 +3292,7 @@ unsafe extern "system" fn wndproc(
                         if let Some(st) = guard.as_ref() {
                             if let Some((hx, hy)) = st.hover_pt {
                                 return match st.hits.iter().rev().find(|hb| pt_in(&hb.rect, hx, hy)) {
+                                    Some(HitBox { action: HitAction::Slide(_, slide::Slide::Bar(..)), .. }) => Some(false),
                                     Some(HitBox { action: HitAction::Picture, .. }) => if st.screen.controls() { Some(false) } else { None },
                                     hit => Some(hit.is_some()),
                                 };
@@ -3385,6 +3421,7 @@ unsafe extern "system" fn wndproc(
                             repaint = true;
                             match act {
                                 HitAction::Run(KernelCommand::Queue { action: lx_contract::QueueAction::Play { ref track_id, .. } | lx_contract::QueueAction::PlayLater { ref track_id } }) if !aimed(st, track_id, x, y) => {}
+                                HitAction::Run(KernelCommand::Lists { action: lx_contract::ListsAction::Play { ref track_id, .. } }) if !track_id.is_empty() && !aimed(st, track_id, x, y) => {}
                                 HitAction::Run(cmd) => {
                                     if matches!(cmd, KernelCommand::LyricFinder { action: lx_contract::LyricFinderAction::Open }) {
                                         st.popover = ActivePopover::None;
@@ -4094,6 +4131,7 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
                 effect_typing: false,
                 effects_vst: false,
                 drag: None,
+                scrolls: Default::default(),
                 recognize_mic: false,
                 pace: 0,
                 focus_search: false,
@@ -4103,6 +4141,8 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
                 glide: None,
                 still: false,
                 places: Default::default(),
+                been: Vec::new(),
+                locate: false,
                 picked: Default::default(),
                 hits: Vec::new(),
                 font_size:16,

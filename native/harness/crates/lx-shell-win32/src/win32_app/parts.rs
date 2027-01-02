@@ -220,6 +220,9 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, id: &str, all: RECT) {
             }
             for (label, on, room) in all_pills {
                 let w = p.chip_width(&label).min(all.right - x);
+                if w < h {
+                    break;
+                }
                 let r = rc(x, mid - h / 2, w, h);
                 let fill = if on { argb(&th.accent_soft, 255) } else { p.tint(p.over(&r)) };
                 p.fill(r, 99, Some(fill), None);
@@ -362,23 +365,49 @@ pub(super) unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, r: RECT, zones: &[
 }
 
 const LINE: i32 = 38;
+/// Puts things side by side, and in a new row where there is no room left: left end and width of each, in rows.
+/// What has no width of its own takes a whole row.
+fn rows<T>(all: impl IntoIterator<Item = (T, Option<i32>)>, room: i32, gap: i32) -> Vec<Vec<(T, i32, i32)>> {
+    let mut rows: Vec<Vec<(T, i32, i32)>> = vec![];
+    let mut x = room + 1;
+    for (thing, wide) in all {
+        let w = wide.map_or(room, |w| w.min(room));
+        if x + w > room {
+            rows.push(vec![]);
+            x = 0;
+        }
+        rows.last_mut().unwrap().push((thing, x, w));
+        x += w + gap;
+    }
+    rows
+}
+unsafe fn side_rows<'a>(p: &Pane, snap: &'a KernelSnapshot, room: i32) -> Vec<(i32, Vec<(&'a str, i32, i32)>)> {
+    let all = snap.layout.zone("side").iter()
+        .filter(|id| visible(id, snap, p.st.arrange.on))
+        .map(|id| (id.as_str(), (id != "now").then(|| width(p, snap, id))))
+        .filter(|(_, w)| *w != Some(0));
+    rows(all, room, p.px(GAP)).into_iter().map(|row| (p.px(if row[0].0 == "now" { 48 } else { LINE }), row)).collect()
+}
 /// Room the parts in the sidebar need.
-pub(super) fn side_height(st: &UiState, snap: &KernelSnapshot) -> i32 {
-    let tall = |id: &String| s(if id == "now" { 48 } else { LINE }, st.dpi);
-    let used: i32 = snap.layout.zone("side").iter().filter(|id| visible(id, snap, st.arrange.on)).map(tall).sum();
-    if st.arrange.on { used.max(s(LINE, st.dpi)) + s(8, st.dpi) } else { used }
+pub(super) unsafe fn side_height(p: &mut Pane, snap: &KernelSnapshot, room: i32) -> i32 {
+    let used: i32 = side_rows(p, snap, room).iter().map(|row| row.0).sum();
+    if p.st.arrange.on { used.max(p.px(LINE)) + p.px(8) } else { used }
 }
 pub(super) unsafe fn side(p: &mut Pane, snap: &KernelSnapshot, r: RECT) {
     p.st.arrange.zone("side", RECT { bottom: r.bottom - p.px(6), ..r });
     let mut y = r.top;
-    for id in snap.layout.zone("side") {
-        if !visible(id, snap, p.st.arrange.on) {
-            continue;
+    for (h, row) in side_rows(p, snap, r.right - r.left) {
+        for (id, x, w) in row {
+            put(p, snap, id, rc(r.left + x, y, w, h - p.px(4)));
         }
-        let h = p.px(if id == "now" { 48 } else { LINE });
-        put(p, snap, id, rc(r.left, y, r.right - r.left, h - p.px(4)));
         y += h;
     }
+}
+#[test]
+fn parts_in_the_sidebar_lie_side_by_side() {
+    let all = [("a", Some(34)), ("b", Some(50)), ("now", None), ("c", Some(100)), ("d", Some(60)), ("e", Some(900))];
+    assert_eq!(rows(all, 162, 4), [vec![("a", 0, 34), ("b", 38, 50)], vec![("now", 0, 162)], vec![("c", 0, 100)], vec![("d", 0, 60)], vec![("e", 0, 162)]]);
+    assert_eq!(rows([("c", Some(100)), ("d", Some(58))], 162, 4), [vec![("c", 0, 100), ("d", 104, 58)]], "just fits");
 }
 
 /// Parts above everything else, each on a card of its own.
