@@ -395,7 +395,18 @@ pub(super) unsafe fn clicked(h: HWND, msg: u32) {
     }
 }
 pub(super) unsafe fn track_menu(h: HWND, x: i32, y: i32) {
-    if queue::menu(h, x, y) || hub::right_click(h, x, y) {
+    if queue::menu(h, x, y) || hub::right_click(h, x, y) || stage::right_click(h, x, y) {
+        return;
+    }
+    let modes = STATE.with(|c| {
+        let mut c = c.try_borrow_mut().ok()?;
+        let st = c.as_mut()?;
+        st.popover_anchor = st.hits.iter().rev().find_map(|hit| if let HitAction::NextMode(r) = hit.action { pt_in(&r, x, y).then_some(r) } else { None })?;
+        st.popover = ActivePopover::Mode;
+        Some(())
+    });
+    if modes.is_some() {
+        InvalidateRect(h, null(), 0);
         return;
     }
     let list = STATE.with(|c| {

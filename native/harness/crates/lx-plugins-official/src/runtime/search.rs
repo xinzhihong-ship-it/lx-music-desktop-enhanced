@@ -28,13 +28,8 @@ impl Quest {
     }
     fn ask(self) -> BgResult {
         let answer = if self.lists {
-            let ask = || catalog::find_lists(&self.sources, &self.text, self.page);
-            // The servers refuse now and then, more so when page follows page.
-            let again = |_| {
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                ask()
-            };
-            ask().or_else(again).or_else(again).map(|(cards, more)| (Vec::new(), songlist_cards(cards), more, ""))
+            catalog::find_lists(&self.sources, &self.text, self.page)
+                .map(|(cards, more)| (Vec::new(), songlist_cards(cards), more, ""))
         } else {
             catalog::find_songs(&self.sources, &self.text, self.page).map(|(songs, more, note)| (songs, Vec::new(), more, note))
         };
@@ -43,11 +38,8 @@ impl Quest {
             Err(e) => Found { quest: self, songs: Vec::new(), cards: Vec::new(), more: false, note: "", error: e.to_string() },
         })
     }
-    pub fn start(self, to: std::sync::mpsc::Sender<BgResult>) {
-        std::thread::spawn(move || {
-            let _ = to.send(self.ask());
-            lx_runtime::pulse::wake();
-        });
+    pub fn start(self, to: super::screens::Answer) {
+        to.run(move || self.ask());
     }
 }
 pub(super) struct Found {
@@ -117,15 +109,24 @@ impl Words {
 
 impl Search {
     pub fn begin(&mut self, quest: Quest) {
-        self.request = Default::default();
+        self.request.cancel();
         self.quest = quest;
         self.more = false;
         self.error.clear();
         self.shelf.clear();
         self.aim();
     }
-    pub fn restore(order: Option<&str>) -> Self {
-        let search = Self::default();
+    pub fn leave(&mut self) {
+        self.request.cancel();
+        self.shelf.leave();
+    }
+    pub fn resume(&mut self) {
+        if self.quest.lists && self.quest.page != 0 {
+            self.shelf.resume();
+        }
+    }
+    pub fn restore(order: Option<&str>, loads: &super::screens::Loads) -> Self {
+        let search = Self { request: CatalogRequest::new(loads), ..Self::default() };
         let _ = search.shelf.set_order(order.unwrap_or(""));
         search
     }
@@ -137,7 +138,7 @@ impl Search {
     /// Playlists of a page have come, or did not come. Asks for the next one while there are too few to compare.
     pub fn go_on(&mut self) {
         let few = self.quest.page < self.goal.0 && self.shelf.len() < self.goal.1;
-        if self.more && self.error.is_empty() && few && self.request.0.is_none() {
+        if self.more && self.error.is_empty() && few && !self.request.waiting() {
             let quest = Quest { page: self.quest.page + 1, ..self.quest.clone() };
             quest.start(self.request.begin());
         }
@@ -168,7 +169,7 @@ impl Search {
                     state.asking += 1;
                     let shared = self.words.clone();
                     std::thread::spawn(move || {
-                        let found = words::hot(source).or_else(|_| words::hot(source));
+                        let found = words::hot(source);
                         let mut state = lock(&shared);
                         state.asking -= 1;
                         // Without popular words the page still has the history. Asked again on the next visit.
@@ -209,7 +210,7 @@ impl Search {
                 });
             }
             SearchAction::More => {
-                if self.request.0.is_some() || !(self.more || !self.error.is_empty() && self.quest.page > 0) {
+                if self.request.waiting() || !(self.more || !self.error.is_empty() && self.quest.page > 0) {
                     return Ok(());
                 }
                 if !self.quest.lists && open != self.quest.list_id() {
@@ -243,7 +244,7 @@ impl Search {
             tips_for: if tips { state.tips_for.clone() } else { String::new() },
             tips: if tips { state.tips.clone() } else { Vec::new() },
             more: self.more && (self.quest.lists || open == self.quest.list_id()),
-            loading_more: self.request.0.is_some(),
+            loading_more: self.request.waiting(),
             error: self.error.clone(),
             orders: shelf::orders(),
             order: self.shelf.order().into(),

@@ -55,8 +55,29 @@ pub enum ListsAction {
     },
     /// One song into a list of the library or out of it, whatever is on screen.
     Put { list_id: String, track_id: String, on: bool },
-    /// Out of the list on screen, which then no longer follows its platform.
-    Remove { track_ids: Vec<String> },
+    /// Out of the list on screen or of `list_id`, which then no longer follows its platform. Out of 本地音乐 they leave
+    /// every list. Files stay where they are.
+    Remove {
+        track_ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        list_id: String,
+        /// The same screen's single-use AskRemove receipt, required for local:all.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        confirmation: String,
+    },
+    /// A local preview issues a receipt even when no list needs a warning.
+    AskRemove {
+        track_ids: Vec<String>,
+        /// As in `Remove`.
+        #[serde(default)]
+        list_id: String,
+    },
+    /// Brings back what was removed last, while the card for it is there.
+    Undo { operation_id: String },
+    /// Takes away the card about a song that does not play.
+    Dismiss,
+    /// A local song whose file is elsewhere now: the file, or a folder with it.
+    Relocate { track_id: String, path: String },
     /// Plays a list from a song on, or from its first, without showing it.
     Play {
         list_id: String,

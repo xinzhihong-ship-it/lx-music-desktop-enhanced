@@ -82,7 +82,7 @@ pub use moving::*;
 pub use hotkeys::*;
 pub use lyric_finder::*;
 pub use sing::*;
-pub use jobs::JobDto;
+pub use jobs::{told_by_card, JobDto, TROUBLE, TROUBLE_FILE, TROUBLE_SOURCE, UNDO};
 pub use mpv::*;
 pub use lines::*;
 pub use market::*;
@@ -401,6 +401,15 @@ pub struct SidebarNavItem {
     pub visible: bool,
 }
 
+/// What stands together in the sidebar: `find` music, `mine`, and the `tools` behind one entry at the bottom.
+pub fn nav_group(id: &str) -> &'static str {
+    match id {
+        "home" | "discover" | "songlist" | "charts" => "find",
+        "effects" | "recognize" | "sync" | "lyrics" => "tools",
+        _ => "mine",
+    }
+}
+/// `discover` is the charts and the playlists of the platforms under one name. Both can also have an entry of their own.
 pub fn default_sidebar_items() -> Vec<SidebarNavItem> {
     vec![
         SidebarNavItem {
@@ -409,14 +418,19 @@ pub fn default_sidebar_items() -> Vec<SidebarNavItem> {
             visible: true,
         },
         SidebarNavItem {
+            id: "discover".into(),
+            label: "发现".into(),
+            visible: true,
+        },
+        SidebarNavItem {
             id: "songlist".into(),
             label: "歌单广场".into(),
-            visible: true,
+            visible: false,
         },
         SidebarNavItem {
             id: "charts".into(),
             label: "排行榜".into(),
-            visible: true,
+            visible: false,
         },
         SidebarNavItem {
             id: "library".into(),
@@ -531,6 +545,9 @@ pub struct LayoutTokens {
     pub density: String,
     #[serde(default = "default_sidebar_items")]
     pub sidebar_items: Vec<SidebarNavItem>,
+    /// The entries of the sidebar stand in groups, see `nav_group`. Otherwise it is one row of all.
+    #[serde(default = "default_true")]
+    pub nav_groups: bool,
     /// Which parts stand in which zone, see `layout`.
     #[serde(default)]
     pub slots: BTreeMap<String, Vec<String>>,
@@ -582,6 +599,7 @@ impl Default for LayoutTokens {
             transport_position: "top".into(),
             density: "apple".into(),
             sidebar_items: default_sidebar_items(),
+            nav_groups: true,
             slots: BTreeMap::new(),
             free: BTreeMap::new(),
         }
@@ -613,6 +631,9 @@ pub struct Track {
     pub liked: bool,
     #[serde(default)]
     pub playable_hint: String,
+    /// A local song whose file is not there any more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
     /// Picture address, or `file:` and a path for local songs.
     #[serde(default)]
     pub cover: String,
@@ -770,6 +791,9 @@ pub struct PlaybackSnapshot {
 pub struct BrowserSoundDto {
     /// Asked for at `/api/audio?sound=`. Zero while nothing plays.
     pub sound: u64,
+    /// Monotonic play/pause decision. Older servers omit it.
+    #[serde(default)]
+    pub intent: u64,
     /// Grows whenever they have to go to the position of the player.
     pub jump: u32,
     pub heard: bool,
@@ -779,6 +803,7 @@ pub struct BrowserSoundDto {
 #[serde(default)]
 pub struct HeardDto {
     pub sound: u64,
+    pub intent: u64,
     pub jump: u32,
     /// Seconds.
     pub position: f64,
@@ -878,6 +903,9 @@ pub struct KernelSnapshot {
     /// Official plugins the user uninstalled. The market offers them.
     #[serde(default)]
     pub uninstalled: Shared<PluginRecord>,
+    /// How many songs of this computer there are. 0 without the plugin for them.
+    #[serde(default)]
+    pub local_songs: usize,
     pub playlists: Shared<PlaylistSummary>,
     pub active_playlist_id: String,
     pub active_playlist_title: String,
@@ -1171,6 +1199,7 @@ pub struct RuntimeProjection {
     /// The platforms of plugins.
     pub platforms: Vec<SourcePlatformDto>,
     pub playlists: Shared<PlaylistSummary>,
+    pub local_songs: usize,
     pub active_playlist_id: String,
     pub active_playlist_title: String,
     pub playlist_filter: String,
@@ -1303,6 +1332,29 @@ pub trait CapabilityRuntime: Send {
     fn configure(&mut self, _plugin: &str, _changes: &serde_json::Map<String, serde_json::Value>, _gate: &dyn PluginGate) -> Result<(), String> {
         Ok(())
     }
+    /// From here on the lists, the search and the playlists of the platforms are those this device looks at. Empty is the
+    /// window of this computer, `None` whoever gave the last command.
+    fn look_as(&mut self, _screen: Option<&str>) {}
+    /// Update background subscriptions only for the device selected by look_as.
+    fn catalog_view(&mut self, _view: CatalogView) {}
+    /// The device it is now.
+    fn screen(&self) -> String {
+        String::new()
+    }
+    /// Existing devices only. A read must not implicitly create a command target.
+    fn screen_ids(&self) -> Vec<String> {
+        vec![self.screen()]
+    }
+    /// Read immediately after a local AskRemove, under the same kernel lock.
+    fn removal_confirmation(&self) -> Option<String> {
+        None
+    }
+    /// An HTTP or MCP caller may wait for its own file search after releasing the kernel lock.
+    fn pending_relocation(&mut self) -> Option<std::sync::mpsc::Receiver<Result<String, String>>> {
+        None
+    }
+    /// It gives a command.
+    fn screen_used(&mut self) {}
     /// Whether a plugin takes this command. `turn` is 0 for the user, or that of an order.
     fn take_over(&mut self, _cmd: &KernelCommand, _turn: u64) -> bool {
         false
@@ -1312,6 +1364,11 @@ pub trait CapabilityRuntime: Send {
         Vec::new()
     }
     fn finish_order(&mut self, _turn: u64, _result: Result<Option<String>, String>) {}
+    /// Yield local sound to another player. Confirm on the audio thread, without a toggle
+    /// or a public command. Leave browser output alone if this screen is only a remote.
+    fn pause_local(&self, _browser: bool, _current: Box<dyn Fn() -> bool + Send>) -> Option<std::sync::mpsc::Receiver<()>> {
+        None
+    }
     /// Save state and stop helper processes before the application exits.
     fn shutdown(&mut self) {}
     /// Downloaded custom sources that the plugin host should install, once.

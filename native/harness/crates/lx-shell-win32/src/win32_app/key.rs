@@ -27,7 +27,7 @@ pub(super) unsafe fn label(p: &mut Pane, snap: &KernelSnapshot, r: RECT, shade: 
     let w = language::width(p.dc, p.st.fonts[CAPTION], &text) + p.px(20);
     let r = RECT { left: r.right - w, ..r };
     let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
-    p.fill(r, 11, Some(argb(&shade(1.), if d.open { 230 } else if hover { 56 } else { 30 })), None);
+    p.fill(r, 12, Some(argb(&shade(1.), if d.open { 230 } else if hover { 56 } else { 30 })), None);
     p.text(CAPTION, r, &text, &if d.open { stage::over(&shade(1.)).to_string() } else { shade(0.9) }, CENTER);
     p.hit(r, set(if d.open { Action::Close } else { Action::Open }));
     w + p.px(10)
@@ -46,20 +46,20 @@ pub(super) unsafe fn in_bar(p: &mut Pane, snap: &KernelSnapshot, r: RECT) -> i32
         let now = d.at(snap.playback.position_ms).map(|i| d.segments[i].name.split(' ').next().unwrap_or_default());
         let text = now.unwrap_or(if d.busy { "识别中" } else { "调性" });
         let w = language::width(p.dc, p.st.fonts[CAPTION], text) + p.px(16);
-        let b = rc(left - w - p.px(3), top + p.px(4), w, p.px(20));
+        let b = rc(left - w - p.px(3), top, w, side);
         let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&b, x, y));
         let quiet = p.hairline();
-        p.fill(b, 10, Some(if now.is_some() { argb(&th.accent, if hover { 64 } else { 36 }) } else { quiet }), None);
+        p.fill(b, 12, Some(if now.is_some() { argb(&th.accent, if hover { 64 } else { 36 }) } else { quiet }), None);
         p.text(CAPTION, b, text, if now.is_some() { &th.accent } else { &th.text_muted }, CENTER);
         p.hit(b, HitAction::OpenDropdown(ActivePopover::Key, b));
         left = b.left;
     }
     if snap.video.ready && snap.video.available && r.right - r.left > p.px(270) {
         let w = language::width(p.dc, p.st.fonts[CAPTION], "视频") + p.px(16);
-        let b = rc(left - w - p.px(5), top + p.px(4), w, p.px(20));
+        let b = rc(left - w - p.px(5), top, w, side);
         let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&b, x, y));
         let quiet = p.hairline();
-        p.fill(b, 10, Some(if snap.video.on { argb(&th.accent, if hover { 64 } else { 36 }) } else { quiet }), None);
+        p.fill(b, 12, Some(if snap.video.on { argb(&th.accent, if hover { 64 } else { 36 }) } else { quiet }), None);
         p.text(CAPTION, b, "视频", if snap.video.on { &th.accent } else { &th.text_muted }, CENTER);
         p.hit(b, HitAction::Later(PostAction::Film));
         left = b.left;
@@ -83,7 +83,7 @@ unsafe fn chip(p: &mut Pane, r: RECT, label: &str, on: bool, look: &Look, action
             (argb_rgb(base, base, base, if hover { 40 } else { 20 }), (look.shade)(0.95))
         }
     };
-    p.fill(r, 13, Some(fill), None);
+    p.fill(r, 12, Some(fill), None);
     p.text(CAPTION, r, label, &ink, CENTER);
     p.hit(r, action);
 }
@@ -96,10 +96,10 @@ unsafe fn chips(p: &mut Pane, view: RECT, top: i32, look: &Look, all: Vec<(Strin
             x = view.left;
             y += p.px(34);
         }
-        chip(p, rc(x, y, w, p.px(26)), &label, on, look, action);
+        chip(p, rc(x, y, w, p.px(28)), &label, on, look, action);
         x += w + p.px(8);
     }
-    y + p.px(26)
+    y + p.px(28)
 }
 
 pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, look: &Look) {
@@ -108,7 +108,7 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, loo
     let outer = std::mem::replace(&mut p.area, view);
     let width = p.width();
     p.text(HEADING, rc(view.left, view.top, width, p.px(30)), "歌曲调性", &strong, LEFT);
-    let shut = rc(view.right - p.px(52), view.top, p.px(52), p.px(30));
+    let shut = rc(view.right - p.px(52), view.top, p.px(52), p.px(34));
     p.text(CAPTION, shut, "完成", &soft, RIGHT);
     p.hit(shut, if look.card.is_some() { HitAction::ClosePopover } else { set(Action::Close) });
 
@@ -175,7 +175,7 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, loo
     y += p.px(26);
     // The notes of the recording, six in a row, then major and minor.
     let (note, minor) = picked.map_or((None, false), |s| (Some(s.note), s.minor));
-    let (gap, high) = (p.px(8), p.px(32));
+    let (gap, high) = (p.px(8), p.px(34));
     let cell = (width.min(p.px(460)) - gap * 5) / 6;
     for (i, name) in NOTES.iter().enumerate() {
         let r = rc(view.left + (cell + gap) * (i as i32 % 6), y + (high + gap) * (i as i32 / 6), cell, high);

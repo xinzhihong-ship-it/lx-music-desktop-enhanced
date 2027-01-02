@@ -68,7 +68,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     }
     let list: Vec<_> = snap.downloads.iter().filter(|t| belongs(tab, &t.state)).collect();
     if list.is_empty() {
-        return nothing(&mut p, "这里还没有歌曲", "点歌曲右侧的下载按钮，或在歌曲菜单里选择音质");
+        return nothing(&mut p, "这里还没有歌曲", "在歌曲的「更多」菜单里点「下载」，歌曲会出现在这里");
     }
     let top = p.scroll(p.px(ROW * list.len() as i32 + 16));
     for (i, t) in list.into_iter().enumerate() {
@@ -97,7 +97,7 @@ unsafe fn frame(p: &mut Pane, r: RECT, name: &str, note: &str, state: &str, perc
     let side = p.px(38);
     let mark = rc(r.left + p.px(8), (r.top + r.bottom - side) / 2, side, side);
     let failed = state == "failed";
-    p.fill(mark, 10, Some(argb(if failed { &th.bg_surface_hover } else { &th.accent_soft }, 255)), None);
+    p.fill(mark, 12, Some(argb(if failed { &th.bg_surface_hover } else { &th.accent_soft }, 255)), None);
     let color = if failed { &th.text_muted } else { &th.accent };
     if state == "running" {
         p.text(CAPTION, mark, &format!("{percent}%"), color, CENTER);

@@ -111,8 +111,9 @@ pub(super) unsafe fn bar(p: &mut Pane, snap: &KernelSnapshot) {
     }
 }
 
-fn own_list(snap: &KernelSnapshot) -> bool {
-    snap.active_playlist_id.starts_with("native:") || snap.active_playlist_id.starts_with("doubles:")
+/// Songs can be taken out of the list on screen.
+pub(super) fn own_list(snap: &KernelSnapshot) -> bool {
+    snap.active_playlist_id.starts_with("native:") || snap.active_playlist_id.starts_with("doubles:") || lists::local(snap)
 }
 fn lists(action: ListsAction) -> HitAction {
     HitAction::Run(KernelCommand::Lists { action })
@@ -126,7 +127,18 @@ pub(super) fn state() -> Option<KernelSnapshot> {
 
 pub(super) unsafe fn act(h: HWND, op: &str) {
     let Some(snap) = state() else { return };
-    let ids = STATE.with(|c| c.borrow().as_ref().map(|st| st.picked.sorted(&snap)).unwrap_or_default());
+    let Some((list, ids)) = STATE.with(|c| {
+        let state = c.borrow();
+        let picked = &state.as_ref()?.picked;
+        Some((picked.list.clone(), picked.sorted(&snap)))
+    }) else { return };
+    if op == "remove" && list != snap.active_playlist_id {
+        if let Some(kernel) = tray::kernel() {
+            kernel.lock().unwrap_or_else(|e| e.into_inner()).set_notice(CHANGED);
+            InvalidateRect(h, null(), 0);
+        }
+        return;
+    }
     match op {
         "all" => {
             STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() {
@@ -146,7 +158,7 @@ pub(super) unsafe fn act(h: HWND, op: &str) {
         }
         "download" => run_post_action(h, PostAction::DownloadAs(ids)),
         "remove" => {
-            if !remove(h, &snap, ids, true) {
+            if !remove_songs(h, &list, ids) {
                 return;
             }
         }
@@ -161,18 +173,90 @@ pub(super) unsafe fn act(h: HWND, op: &str) {
     STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() { st.picked.clear() });
     InvalidateRect(h, null(), 0);
 }
-/// `asks`: even about one song.
-unsafe fn remove(h: HWND, snap: &KernelSnapshot, ids: Vec<String>, asks: bool) -> bool {
-    let text = match accounts::editable(snap) {
-        Some(list) => format!("把 {} 首歌曲从平台歌单「{}」中移除？手机等其他设备上也会一起移除。", ids.len(), list.name),
-        None if asks || ids.len() > 1 => format!("从歌单移除 {} 首歌曲？音乐文件会保留。", ids.len()),
-        None => String::new(),
-    };
-    if !text.is_empty() && form::show(h, "移除歌曲", &text, "移除", Vec::new(), &|_| Result::Ok(())).is_none() {
-        return false;
+const CHANGED: &str = "歌单已变化，未移除歌曲。请重新选择。";
+const UNCHECKED: &str = "没能查清哪些歌单会受影响，未移除歌曲。请稍后重试。";
+
+/// Even “ok” needs a confirmation: another device can add a song to a list before the write.
+fn local_question(
+    list: &str,
+    ids: &[String],
+    ask: impl FnOnce(ListsAction) -> Result<(String, Option<String>), String>,
+) -> Result<(Option<String>, String), &'static str> {
+    let (text, confirmation) = ask(ListsAction::AskRemove { track_ids: ids.to_vec(), list_id: list.into() }).map_err(|_| UNCHECKED)?;
+    let confirmation = confirmation.filter(|v| !v.trim().is_empty()).ok_or(UNCHECKED)?;
+    if text.trim().is_empty() {
+        return Err(UNCHECKED);
     }
-    tray::act(h, lists(ListsAction::Remove { track_ids: ids }));
-    true
+    let question = (text != "ok").then(|| format!("从本地音乐移除 {} 首？{text}", ids.len()));
+    Ok((question, confirmation))
+}
+
+fn platform_question(snap: &KernelSnapshot, ids: &[String]) -> Result<String, &'static str> {
+    let platform = accounts::editable(snap).ok_or(CHANGED)?;
+    Ok(match ids {
+        [id] => {
+            let song = snap.tracks.iter().find(|t| &t.id == id).ok_or(CHANGED)?;
+            format!("把「{}」从平台歌单「{}」中移除？手机等其他设备上也会一起移除。", song.title, platform.name)
+        }
+        _ => format!("把 {} 首歌曲从平台歌单「{}」中移除？手机等其他设备上也会一起移除。", ids.len(), platform.name),
+    })
+}
+
+/// The dialog runs its own message loop. Check the screen again afterwards, but keep the original
+/// confirmation for the transaction that checks which lists would lose songs.
+pub(super) unsafe fn remove_songs(h: HWND, list: &str, ids: Vec<String>) -> bool {
+    let Some(kernel) = tray::kernel() else { return false };
+    let page = || STATE.with(|c| c.try_borrow().ok()?.as_ref().map(|st| st.page.clone()));
+    let result = (|| {
+        let from = page().ok_or(CHANGED)?;
+        let mut k = kernel.lock().unwrap_or_else(|e| e.into_inner());
+        let snap = k.snapshot("Win32");
+        if ids.is_empty() || snap.active_playlist_id != list || !matches!(from.as_str(), "library" | "search") {
+            return Err(CHANGED);
+        }
+        let (list_id, question, confirmation) = if list == "local:all" {
+            let (question, confirmation) = local_question(list, &ids, |action| {
+                let text = k.execute(KernelCommand::Lists { action })?;
+                Ok((text, k.removal_confirmation()))
+            })?;
+            (list.to_owned(), question, confirmation)
+        } else if let Some(id) = list.strip_prefix("doubles:") {
+            (format!("native:{id}"), None, String::new())
+        } else if list.starts_with("native:") {
+            (list.to_owned(), None, String::new())
+        } else {
+            (String::new(), Some(platform_question(&snap, &ids)?), String::new())
+        };
+        if let Some(text) = question {
+            drop(snap);
+            drop(k);
+            if form::show(h, "移除歌曲", &text, "移除", Vec::new(), &|_| Ok(())).is_none() {
+                return Ok(false);
+            }
+            if page().as_ref() != Some(&from) {
+                return Err(CHANGED);
+            }
+            k = kernel.lock().unwrap_or_else(|e| e.into_inner());
+            let now = k.snapshot("Win32");
+            if now.active_playlist_id != list || (list_id.is_empty() && platform_question(&now, &ids)? != text) {
+                return Err(CHANGED);
+            }
+        }
+        let action = ListsAction::Remove { track_ids: ids, list_id, confirmation };
+        Ok(k.execute(KernelCommand::Lists { action }).is_ok())
+    })();
+    if let Err(reason) = result {
+        kernel.lock().unwrap_or_else(|e| e.into_inner()).set_notice(reason);
+    }
+    InvalidateRect(h, null(), 0);
+    result.unwrap_or(false)
+}
+/// A local song whose file is somewhere else now.
+pub(super) unsafe fn relocate(h: HWND, id: String) {
+    let filter = "音频文件\0*.mp3;*.flac;*.wav;*.m4a;*.ogg;*.aac;*.ape;*.wma;*.opus;*.aiff;*.aif;*.dsf;*.dff\0所有文件 (*.*)\0*.*\0\0";
+    if let Some(path) = pick_single_file(h, "这首歌现在在哪里", filter, false, "") {
+        tray::act(h, lists(ListsAction::Relocate { track_id: id, path }));
+    }
 }
 
 /// The lists songs can go to.
@@ -254,7 +338,9 @@ pub(super) fn menu(snap: &KernelSnapshot, ids: Vec<String>) -> Vec<Item> {
     let run = HitAction::Run;
     let later = HitAction::Later;
     let library = tray::enabled(snap, "library.native-sqlite");
-    let mut items = Vec::new();
+    let local = songs.iter().all(|t| t.platform == "local");
+    // First what is wanted every day, in the same order as on the web page. Everything else is one step further.
+    let (mut items, mut rest) = (Vec::new(), Vec::new());
     if one {
         let seed = snap.tracks.iter().position(|t| t.id == first.id).unwrap_or(0);
         items.push(Head(first.title.clone(), first.artist.clone(), first.cover.clone(), seed));
@@ -265,15 +351,23 @@ pub(super) fn menu(snap: &KernelSnapshot, ids: Vec<String>) -> Vec<Item> {
         if one {
             items.push(Do((if first.liked { "取消喜欢" } else { "喜欢" }).into(), run(KernelCommand::ToggleLike { track_id: id() })));
         }
-        items.push(Line);
         items.extend(targets(snap, &ids, false).map(|t| Sub("添加到歌单".into(), t)));
-        if own_list(snap) {
-            items.extend(targets(snap, &ids, true).map(|t| Sub("移动到歌单".into(), t)));
-        }
     }
-    if one && snap.song_key.enabled && snap.playback.current_track.as_ref().is_some_and(|t| t.id == first.id) {
-        items.push(Line);
-        items.push(Do("歌曲调性…".into(), later(PostAction::Key)));
+    if !local && tray::enabled(snap, "integration.downloader") {
+        items.push(Do("下载…".into(), later(PostAction::DownloadAs(ids.clone()))));
+    }
+    if one && first.missing {
+        items.push(Do("重新定位…".into(), later(PostAction::Relocate(id()))));
+    }
+    if own_list(snap) || accounts::editable(snap).is_some() {
+        items.push(Do(if lists::local(snap) { "从本地音乐移除" } else { "从歌单移除" }.into(), later(PostAction::RemoveSongs(snap.active_playlist_id.clone(), ids.clone()))));
+    }
+    if one {
+        items.push(Do("选择多首".into(), later(PostAction::PickSongs(ids.clone()))));
+    }
+
+    if library && own_list(snap) && !lists::local(snap) {
+        rest.extend(targets(snap, &ids, true).map(|t| Sub("移动到歌单".into(), t)));
     }
     let same = songs.iter().all(|t| t.platform == first.platform);
     let mut platform = Vec::new();
@@ -284,51 +378,54 @@ pub(super) fn menu(snap: &KernelSnapshot, ids: Vec<String>) -> Vec<Item> {
         }
     }
     if !platform.is_empty() {
-        items.push(Sub("加入平台歌单".into(), platform));
-    }
-    if own_list(snap) || accounts::editable(snap).is_some() {
-        items.push(Do("从歌单移除".into(), later(PostAction::RemoveSongs(ids.clone()))));
+        rest.push(Sub("加入平台歌单".into(), platform));
     }
     if library && snap.active_playlist_id.starts_with("native:") && snap.active_playlist_id != "native:history" {
-        items.push(Do("调整位置…".into(), later(PostAction::PlaceSongs(ids.clone()))));
-    }
-    items.push(Line);
-    let local = songs.iter().all(|t| t.platform == "local");
-    if local && one && tray::enabled(snap, "dsp.wav-converter") {
-        items.push(Do("转换格式…".into(), later(PostAction::ConvertTrack(id()))));
-    }
-    if !local && tray::enabled(snap, "integration.downloader") {
-        items.push(Do("下载…".into(), later(PostAction::DownloadAs(ids.clone()))));
+        rest.push(Do("调整位置…".into(), later(PostAction::PlaceSongs(ids.clone()))));
     }
     if one {
-        let name = if first.artist.is_empty() { first.title.clone() } else { format!("{} - {}", first.title, first.artist) };
-        items.push(Do("复制歌名".into(), later(PostAction::CopyText(name))));
-        if !first.page.is_empty() {
-            items.push(Do("在网页中打开".into(), later(PostAction::OpenUrl(first.page.clone()))));
-        }
-        items.push(Line);
+        rest.push(Line);
         let query = format!("{} {}", first.title, first.artist);
-        items.push(Do("搜索这首歌".into(), HitAction::RunOn(KernelCommand::SearchOnline { query, source: "all".into(), search_lists: false }, "search")));
-        items.push(Do("同歌手作品".into(), HitAction::RunOn(KernelCommand::LoadRelated { track_id: id(), artist_only: true }, "library")));
+        rest.push(Do("搜索这首歌".into(), HitAction::RunOn(KernelCommand::SearchOnline { query, source: "all".into(), search_lists: false }, "search")));
+        rest.push(Do("同歌手作品".into(), HitAction::RunOn(KernelCommand::LoadRelated { track_id: id(), artist_only: true }, "library")));
         // These name no album, or it leads nowhere.
         if first.has_album() {
-            items.push(Do("查看专辑".into(), HitAction::RunOn(KernelCommand::LoadAlbum { track_id: id() }, "library")));
+            rest.push(Do("查看专辑".into(), HitAction::RunOn(KernelCommand::LoadAlbum { track_id: id() }, "library")));
         }
-        items.push(Do("相似歌曲".into(), HitAction::RunOn(KernelCommand::LoadRelated { track_id: id(), artist_only: false }, "library")));
-        items.push(Line);
-        items.push(Do("选择多首".into(), later(PostAction::PickSongs(ids.clone()))));
+        rest.push(Do("相似歌曲".into(), HitAction::RunOn(KernelCommand::LoadRelated { track_id: id(), artist_only: false }, "library")));
+        rest.push(Line);
+        if snap.song_key.enabled && snap.playback.current_track.as_ref().is_some_and(|t| t.id == first.id) {
+            rest.push(Do("歌曲调性…".into(), later(PostAction::Key)));
+        }
+        if local && tray::enabled(snap, "dsp.wav-converter") {
+            rest.push(Do("转换格式…".into(), later(PostAction::ConvertTrack(id()))));
+        }
+        let name = if first.artist.is_empty() { first.title.clone() } else { format!("{} - {}", first.title, first.artist) };
+        rest.push(Do("复制歌名".into(), later(PostAction::CopyText(name))));
+        if !first.page.is_empty() {
+            rest.push(Do("在网页中打开".into(), later(PostAction::OpenUrl(first.page.clone()))));
+        }
     }
     if tray::enabled(snap, "library.dislike-list") {
-        items.push(Do("不喜欢，以后跳过".into(), match one {
+        rest.push(Line);
+        rest.push(Do("不喜欢，以后跳过".into(), match one {
             true => run(KernelCommand::ToggleDislike { track_id: id() }),
             false => lists(ListsAction::Dislike { track_ids: ids }),
         }));
     }
+    while matches!(rest.first(), Some(Line)) {
+        rest.remove(0);
+    }
+    if !rest.is_empty() {
+        items.push(Line);
+        items.push(Sub("更多".into(), rest));
+    }
     items
 }
-pub(super) unsafe fn remove_songs(h: HWND, ids: Vec<String>) {
-    if let Some(snap) = state() {
-        remove(h, &snap, ids, false);
+/// The button of a row that puts its song into a list.
+pub(super) unsafe fn add_to(h: HWND, ids: Vec<String>) {
+    if let Some(items) = state().and_then(|snap| targets(&snap, &ids, false)) {
+        tray::choose(h, items);
     }
 }
 pub(super) unsafe fn pick(h: HWND, ids: Vec<String>) {
@@ -339,4 +436,26 @@ pub(super) unsafe fn pick(h: HWND, ids: Vec<String>) {
 /// Songs the right mouse button was pressed on: all chosen ones when it is among them.
 pub(super) fn under(id: &str, snap: &KernelSnapshot) -> Vec<String> {
     STATE.with(|c| c.borrow().as_ref().filter(|st| st.picked.has(id)).map(|st| st.picked.sorted(snap))).unwrap_or_else(|| vec![id.into()])
+}
+
+#[test]
+fn local_preflight_requires_a_reply_for_the_original_list() {
+    let ids = vec!["file-1".to_owned()];
+    let check = |answer| local_question("local:all", &ids, |action| {
+        assert!(matches!(action, ListsAction::AskRemove { list_id, track_ids } if list_id == "local:all" && track_ids == ids));
+        answer
+    });
+    assert_eq!(check(Err("failed".into())), Err(UNCHECKED));
+    let confirmation = "original".to_owned();
+    for text in ["", "  "] {
+        assert_eq!(check(Ok((text.into(), Some(confirmation.clone())))), Err(UNCHECKED));
+    }
+    for text in ["ok", "歌单「春天」"] {
+        for missing in [None, Some(String::new()), Some("  ".into())] {
+            assert_eq!(check(Ok((text.into(), missing))), Err(UNCHECKED));
+        }
+    }
+    assert_eq!(check(Ok(("ok".into(), Some(confirmation.clone())))), Ok((None, confirmation.clone())));
+    let long = "「很长的歌单」".repeat(6000);
+    assert_eq!(check(Ok((long.clone(), Some(confirmation.clone())))), Ok((Some(format!("从本地音乐移除 1 首？{long}")), confirmation)));
 }

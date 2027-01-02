@@ -137,6 +137,8 @@ try {
   // The album from the menu of a song.
   await run(`const row = [...document.querySelectorAll('#stage .track-row')].find(r => r.textContent.includes('降落')), r = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 200, clientY: r.top + 10 }))`)
   const ENTRY = `[...document.querySelectorAll('button, .menu-item, [role=menuitem]')].find(b => b.offsetWidth && b.textContent.trim() === '查看专辑')`
+  const MORE = `[...document.querySelectorAll('.menu-pane button')].find(b => b.offsetWidth && b.textContent.trim().startsWith('更多'))`
+  await until('the rest of the menu', `return !!${MORE}`); await click(MORE)
   await until('the entry', `return !!${ENTRY}`); await shot('menu'); await click(ENTRY)
   await until('the album', LIST, ['起飞', '云层', '降落'])
   assert.deepEqual(await run(`return [...document.querySelectorAll('#customSidebarNav .active')].map(e => e.dataset.nav)`), ['library'])

@@ -1,6 +1,6 @@
 // Where every part of the page stands, moving the parts with the pointer, and the list that plays.
 // Places and rules are those of lx-contract/src/layout.rs; the program answers with the layout it kept.
-const PART_NAMES = { controls: '播放控制', mode: '播放模式', speed: '播放速度', now: '正在播放', quality: '音质', lyrics: '桌面歌词', volume: '音量', queue: '播放列表', layout: '布局', sound: '音效', sleep: '定时停止', output: '播放位置', mcp: 'MCP', recent: '最近播放', charts: '排行榜', songs: '歌曲', lists: '我的歌单' }
+const PART_NAMES = { controls: '播放控制', mode: '播放模式', more: '更多控制', speed: '播放速度', now: '正在播放', quality: '音质', lyrics: '桌面歌词', volume: '音量', queue: '播放列表', layout: '布局', sound: '音效', sleep: '定时停止', output: '播放位置', mcp: 'MCP', recent: '最近播放', charts: '排行榜', songs: '歌曲', lists: '我的歌单' }
 const ZONE_NAMES = { left: '播放栏左侧', center: '播放栏中间', right: '播放栏右侧', 'quick-left': '快捷栏左侧', 'quick-right': '快捷栏右侧', side: '侧边栏底部', hidden: '收起来' }
 const HOME_PARTS = ['recent', 'charts', 'songs', 'lists']
 const arrangeCmd = (op, args = {}) => ({ cmd: 'layout', action: { op, ...args } })
@@ -10,7 +10,7 @@ const zoneOf = name => document.querySelector(`.zone[data-zone="${name}"]`)
 const pieces = Object.fromEntries([...document.querySelectorAll('.part[data-part]')].map(p => [p.dataset.part, p]))
 const partOf = id => pieces[id]
 // The desktop lyrics are a window of the computer that runs the program.
-const partFits = id => id !== 'lyrics' || hasOverlay()
+const partFits = id => id === 'output' ? showSoundPlace() : id !== 'lyrics' || hasOverlay()
 const layoutNow = () => snap.plugins.find(p => p.manifest.group === 'layout' && p.active)
 
 /** Puts every part where the layout wants it. Elements only move when their place changed. */
@@ -32,7 +32,7 @@ function placeParts() {
     if (p.parentElement !== free) free.append(p)
     floatAt(p, x, y)
   }
-  for (const p of [...free.children]) if (!loose[p.dataset.part]) store.append(p)
+  for (const p of [...free.children]) if (!loose[p.dataset.part] || !partFits(p.dataset.part)) store.append(p)
   for (const p of Object.values(pieces)) if (!p.isConnected || p.parentElement.id === 'deskTray') store.append(p)
   document.querySelectorAll('.zone .part').forEach(p => p.removeAttribute('style'))
   const tray = document.getElementById('deskTray'), away = (l.slots.hidden || []).filter(partFits)
@@ -289,6 +289,9 @@ function drawParts() {
   partHtml('sleep', iconSelect(line('<circle cx="12" cy="13" r="7.500"/><path d="M12 9v4l2.500 2M9.500 2.500h5"/>'), `<select class="tb-select" title="定时停止播放" onchange="setSleep(+this.value);this.value=''"><option value="" selected hidden>定时停止</option>${off ? `<option value="0">${off}</option>` : ''}
     ${[15, 30, 60, 90].map(n => `<option value="${n}">${n} 分钟后暂停</option>`).join('')}<option value="-1">其他时间…</option></select>`, !!off, rest ? `${Math.ceil(rest / 60)} 分` : ''))
   partHtml('output', soundPlace())
+  const extra = pb.speed_percent !== 100 || rest != null
+  partHtml('more', `<button class="btn icon-btn ${extra ? 'on' : ''}" data-pop="bar" title="播放速度、定时停止、音效" aria-label="更多控制" onclick="showPop('bar',event)">${line('<path d="M5 7.500h8M17 7.500h2M5 16.500h2M11 16.500h8"/><circle cx="15" cy="7.500" r="2"/><circle cx="9" cy="16.500" r="2"/>')}</button>`)
+  partHtml('mode', `<button class="btn icon-btn ${[2, 3].includes(pb.active_mode_idx) ? 'on' : ''}" ${modeKey()}</button>`)
   partHtml('mcp', `<button class="pill-btn ${s.mcp_enabled ? 'pill-mcp' : ''}" onclick="settingsTab='link';setPage('settings')">${s.mcp_enabled ? '● MCP 就绪' : 'MCP 停用'}</button>`)
   partHtml('lyrics', `<button class="btn ${pb.desktop_lyrics_open ? 'on' : ''}" title="在电脑桌面上显示歌词" onclick="sendCmd({cmd:'toggle-desktop-lyrics'})">${LYRICS_ICON}<span>桌面词</span></button>`)
   partHtml('queue', `<button class="btn list-btn ${queueBox.open ? 'on' : ''}" title="正在播放的列表" aria-expanded="${queueBox.open}" onclick="showQueue(!queueBox.open)">${LIST_ICON}<span>播放列表</span>${pb.queue_count ? `<b>${pb.queue_count}</b>` : ''}</button>`)
@@ -320,9 +323,9 @@ async function drawQueue() {
   const box = document.getElementById('queuePanel'), list = box.querySelector('.q-list'), top = list?.scrollTop || 0
   const playing = p.current_track?.id
   const line = (t, i, cmd, away, now) => `<div class="q-row ${now ? 'cur' : ''}" data-id="${html(t.id)}" data-place="${cmd.action.place ?? i - 1}" ${cmd.action.op === 'play' ? '' : 'data-later'} data-cmd="${html(JSON.stringify(cmd))}"><span class="q-no">${GRIP_ICON}<b>${now ? (p.playing ? '▶' : '❚❚') : i}</b></span><div class="p-main"><strong data-raw>${html(t.title)}</strong><small data-raw>${html(t.artist)}</small></div>
-    <span class="t-time">${t.duration_sec ? fmtSec(t.duration_sec) : ''}</span><button class="icon-mini" title="从播放列表移除" data-cmd="${html(JSON.stringify(away))}">${ICONS.remove}</button></div>`
+    <span class="t-time">${t.duration_sec ? fmtSec(t.duration_sec) : ''}</span><button class="icon-mini" title="从播放列表移除" aria-label="从播放列表移除" data-cmd="${html(JSON.stringify(away))}">${ICONS.remove}</button></div>`
   const end = q.first + q.songs.length, finds = queueBox.find, placeOf = i => q.places ? q.places[i] : q.first + i
-  const head = `<div class="q-head"><div class="p-main"><strong>播放列表</strong><small>${q.total} 首 · ${html(snap.playback_modes[p.active_mode_idx] || '')}</small></div><button class="icon-mini" title="关闭" onclick="showQueue(false)">${ICONS.remove}</button></div>${finds || q.total + q.later.length > 1 ? `<div class="q-find">${findBox('queue', finds, '搜索播放列表')}</div>` : ''}`
+  const head = `<div class="q-head"><div class="p-main"><strong>播放列表</strong><small>${q.total} 首 · ${html(snap.playback_modes[p.active_mode_idx] || '')}</small></div><button class="icon-mini" title="关闭" aria-label="关闭" onclick="showQueue(false)">${ICONS.remove}</button></div>${finds || q.total + q.later.length > 1 ? `<div class="q-find">${findBox('queue', finds, '搜索播放列表')}</div>` : ''}`
   const body = `<div class="q-list ${finds ? 'finds' : ''}">
     ${!finds && q.now === null && p.current_track ? `<div class="q-sec">正在播放</div><div class="q-row cur"><span class="q-no">${p.playing ? '▶' : '❚❚'}</span><div class="p-main"><strong data-raw>${html(p.current_track.title)}</strong><small data-raw>${html(p.current_track.artist)}</small></div></div>` : ''}
     ${q.later.length ? `<div class="q-sec"><span>下一首播放</span><button class="link-btn" onclick="clearList('native:queue',${q.later.length})">清空</button></div>${q.later.map((t, i) => line(t, i + 1, queueCmd('play-later', { track_id: t.id }), queueCmd('remove-later', { track_id: t.id }), false)).join('')}` : ''}
@@ -532,11 +535,6 @@ const MODE_ICONS = [modeIcon('<path d="M4 7h16M4 12h16M4 17h10M17 14.500l3 2.500
   modeIcon(LOOP + '<path d="M11 10.500l1.500-1v5"/>'), modeIcon('<path d="M4 7h16M4 12h9M4 17h9"/><rect x="16" y="13" width="5" height="5" rx="1.200"/>')]
 /** A list to choose from that shows as one picture. */
 const iconSelect = (icon, select, on = false, words = '') => `<span class="tb-icon ${on ? 'on' : ''}">${icon}${words ? `<b>${html(words)}</b>` : ''}${select}</span>`
-const drawMode = i => {
-  const at = document.getElementById('modeIcon'), icon = (MODE_ICONS[i] || MODE_ICONS[1])()
-  if (at.shown === icon) return
-  at.shown = icon; at.innerHTML = icon; at.parentElement.classList.toggle('on', i === 2 || i === 3)
-}
 /** Sliders show how far they are. */
 const paintRange = r => {
   const at = (r.value - r.min) / ((r.max || 100) - r.min || 1) * 100 + '%'

@@ -68,14 +68,35 @@ try {
 
   // What the user had set comes along, and the old file is not touched.
   const own = old('layout.apple-music', { sidebar_width: 280, font_size: 18, font_weight: 500, transport_position: 'bottom', lists_shift: 40, free: { volume: [0.5, 0.5] }, slots: { side: ['sleep'], home: ['songs', 'recent', 'charts'] } })
-  await player({ 'active-plugins.json': { preset: 'preset.apple-light', changes: {} }, 'overrides/layout-apple-music.plugin.json': own }, start => start(async ({ state, ok, plugins }) => {
+  const full = old('layout.apple-music', { ...own.config, slots: { left: ['controls', 'mode', 'speed'], center: ['now'], right: ['quality', 'lyrics', 'queue', 'layout'], 'quick-left': ['sound'], 'quick-right': ['output', 'mcp'], side: ['sleep'], home: ['songs', 'recent', 'charts'], hidden: [] } })
+  for (const saved of [own, full]) await player({ 'active-plugins.json': { preset: 'preset.apple-light', changes: {} }, 'overrides/layout-apple-music.plugin.json': saved }, start => start(async ({ state, ok, plugins }) => {
     const s = await state(), l = s.layout
     assert.deepEqual([used(s), l.cover_tint, l.sidebar_width, l.font_size, l.font_weight, l.transport_position, l.lists_shift], ['layout.cover', 60, 280, 18, 500, 'bottom', 40])
     assert.deepEqual([l.slots.side, l.slots.home, l.free, l.slots['quick-left'], l.slots['quick-right']], [['sleep'], ['songs', 'recent', 'charts', 'lists'], { volume: [0.5, 0.5] }, [], []])
-    assert.equal(l.slots.right.at(-1), 'output')
-    assert.deepEqual(JSON.parse(await readFile(join(plugins, 'overrides', 'layout-apple-music.plugin.json'), 'utf8')), own)
+    assert.deepEqual(l.slots.left, ['controls', 'mode', 'speed'])
+    assert.deepEqual(l.slots.right, ['quality', 'lyrics', 'queue', 'layout', 'output'])
+    assert.equal(JSON.parse(await readFile(join(plugins, 'overrides', 'layout-cover.plugin.json'), 'utf8')).config.layout_version, 1)
+    assert.deepEqual(JSON.parse(await readFile(join(plugins, 'overrides', 'layout-apple-music.plugin.json'), 'utf8')), saved)
     const back = (await ok('activate-plugin', { plugin_id: 'layout.apple-music' })).layout
-    assert.deepEqual([back.sidebar_width, back.cover_tint, back.slots.side, back.slots.hidden], [280, 0, ['sleep'], ['lists']])
+    assert.deepEqual([back.sidebar_width, back.cover_tint, back.slots.side, back.slots.hidden], [280, 0, ['sleep'], ['more', 'lists']])
+    assert.deepEqual([back.slots.left, back.slots.right, back.slots['quick-left'], back.slots['quick-right']], [full.config.slots.left, full.config.slots.right, ['sound'], ['output', 'mcp']])
+  }))
+
+  // Cover overrides from before the shorter bar: only the untouched bar becomes shorter.
+  const cover = config => ({ 'active-plugins.json': { preset: 'preset.official-original', look: 1, changes: {} }, 'overrides/layout-cover.plugin.json': old('layout.cover', config) })
+  const originalBar = { right: ['quality', 'lyrics', 'sleep', 'output', 'volume', 'queue', 'layout'], hidden: ['sound', 'mcp'] }
+  await player(cover({ slots: originalBar }), start => start(async ({ state }) => {
+    const { slots } = (await state()).layout
+    assert.deepEqual([slots.left, slots.right], [['controls', 'mode'], ['quality', 'output', 'volume', 'queue', 'more']])
+  }))
+  await player(cover(own.config), async start => {
+    const check = l => assert.deepEqual([l.slots.left, l.slots.right, l.slots.side, l.free], [full.config.slots.left, full.config.slots.right, ['sleep'], own.config.free])
+    await start(async ({ state, set }) => { check((await state()).layout); check((await set({ font_size: 17 })).layout) })
+    await start(async ({ state }) => check((await state()).layout))
+  })
+  await player(cover({ ...own.config, layout_version: 1 }), start => start(async ({ state }) => {
+    const { slots } = (await state()).layout
+    assert.deepEqual([slots.left, slots.right, slots.side], [['controls', 'mode'], ['quality', 'output', 'queue', 'more'], ['sleep']])
   }))
 
   // Where the new layout cannot be saved the old look stays, with all that was set, and the next start tries again.

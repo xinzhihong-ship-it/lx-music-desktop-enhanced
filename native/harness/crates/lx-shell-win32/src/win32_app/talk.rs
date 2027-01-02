@@ -119,6 +119,10 @@ pub(super) unsafe fn render(p: &mut Pane, talk: &mut Talk, d: &CommentsDto, view
     let shades = Shades { strong: shade(0.95), soft: shade(0.62), faint: shade(0.42), full: shade(1.) };
     let outer = std::mem::replace(&mut p.area, view);
     let width = p.width();
+    let done_w = p.chip_width("完成");
+    let done = rc(view.right - done_w, view.top, done_w, p.px(34));
+    p.text(CAPTION, done, "完成", &shades.strong, RIGHT);
+    p.hit(done, HitAction::Run(command(CommentAction::Close)));
     let middle = rc(view.left, (view.top + view.bottom) / 2 - p.px(20), width, p.px(40));
     if !d.available {
         let text = if d.platform.is_empty() { "本地歌曲没有评论".to_string() } else { format!("{}没有提供歌曲评论", d.platform) };
@@ -126,17 +130,19 @@ pub(super) unsafe fn render(p: &mut Pane, talk: &mut Talk, d: &CommentsDto, view
         p.area = outer;
         return;
     }
+    let refresh_w = p.chip_width("刷新");
+    let again = rc(done.left - refresh_w, view.top, refresh_w, p.px(34));
     let mut x = view.left;
+    let tab = ((again.left - x) / 2 - p.px(6)).max(0);
     for (newest, label, part) in [(false, "热门", &d.hot), (true, "最新", &d.new)] {
         let label = if part.total > 0 { format!("{label} {}", count(part.total)) } else { label.to_string() };
         let on = talk.newest == newest;
-        let w = p.px(label.chars().map(|c| if c.is_ascii() { 11 } else { 20 }).sum::<i32>() + 8);
-        let r = rc(x, view.top, w, p.px(30));
+        let w = (language::width(p.dc, p.st.fonts[HEADING], &label) + p.px(8)).min(tab);
+        let r = rc(x, view.top, w, p.px(34));
         p.text(HEADING, r, &label, if on { &shades.strong } else { &shades.faint }, LEFT);
         p.hit(r, HitAction::CommentTab(newest));
-        x = r.right + p.px(14);
+        x = r.right + p.px(12);
     }
-    let again = rc(view.right - p.px(52), view.top, p.px(52), p.px(30));
     p.text(CAPTION, again, "刷新", &shades.soft, RIGHT);
     p.hit(again, HitAction::Run(command(CommentAction::Refresh)));
 
@@ -187,7 +193,7 @@ pub(super) unsafe fn render(p: &mut Pane, talk: &mut Talk, d: &CommentsDto, view
         if !item.replies.is_empty() {
             y += p.px(8);
             let bottom = top + item.top + item.height;
-            p.fill(RECT { left: x, top: y, right: view.right - p.px(10), bottom }, 10, Some(argb(&shades.full, 18)), None);
+            p.fill(RECT { left: x, top: y, right: view.right - p.px(10), bottom }, 12, Some(argb(&shades.full, 18)), None);
             y += p.px(8);
             for (reply, rows) in c.replies.iter().zip(&item.replies) {
                 let line = rc(x + p.px(12), y, width - inner - p.px(34), p.px(22));

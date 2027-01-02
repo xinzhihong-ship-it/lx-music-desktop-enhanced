@@ -24,9 +24,9 @@ unsafe fn pill(p: &mut Pane, x: i32, y: i32, label: &str, on: bool, shade: &dyn 
         return x;
     }
     let w = language::width(p.dc, p.st.fonts[CAPTION], label) + p.px(24);
-    let r = rc(x, y, w, p.px(26));
+    let r = rc(x, y, w, p.px(28));
     let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
-    p.fill(r, 13, Some(argb(&shade(1.), if on { 230 } else if hover { 56 } else { 30 })), None);
+    p.fill(r, 12, Some(argb(&shade(1.), if on { 230 } else if hover { 56 } else { 30 })), None);
     p.text(CAPTION, r, label, &if on { stage::over(&shade(1.)).to_string() } else { shade(0.95) }, CENTER);
     p.hit(r, action);
     r.right + p.px(8)
@@ -38,18 +38,18 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, sha
     let outer = std::mem::replace(&mut p.area, view);
     let width = p.width();
     p.text(HEADING, rc(view.left, view.top, width, p.px(30)), "选择歌词", &strong, LEFT);
-    let shut = rc(view.right - p.px(52), view.top, p.px(52), p.px(30));
+    let shut = rc(view.right - p.px(52), view.top, p.px(52), p.px(34));
     p.text(CAPTION, shut, "完成", &soft, RIGHT);
     p.hit(shut, HitAction::Run(command(Action::Close)));
 
     // The words, then the platforms.
     let mut y = view.top + p.px(42);
     let label = "导入本地歌词…";
-    let own = rc(view.right - language::width(p.dc, p.st.fonts[CAPTION], label) - p.px(24), y + p.px(5), 0, 0);
+    let own = rc(view.right - language::width(p.dc, p.st.fonts[CAPTION], label) - p.px(24), y + p.px(3), 0, 0);
     pill(p, own.left, own.top, label, false, shade, HitAction::Later(PostAction::LyricFile));
-    let field = rc(view.left, y, own.left - p.px(10) - view.left, p.px(36));
+    let field = rc(view.left, y, own.left - p.px(10) - view.left, p.px(34));
     let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&field, x, y));
-    p.fill(field, 10, Some(argb(&shade(1.), if hover { 44 } else { 28 })), None);
+    p.fill(field, 12, Some(argb(&shade(1.), if hover { 44 } else { 28 })), None);
     p.text(BODY, RECT { left: field.left + p.px(14), right: field.right - p.px(60), ..field }, &d.text, &strong, LEFT);
     p.text(CAPTION, RECT { right: field.right - p.px(14), ..field }, "修改", &soft, RIGHT);
     p.hit(field, HitAction::Later(PostAction::LyricWords));
@@ -66,7 +66,7 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, sha
     y += p.px(38);
     if !d.chosen.is_empty() {
         p.text(CAPTION, rc(view.left, y, width - p.px(110), p.px(24)), &format!("现在使用：{}", d.chosen), &soft, LEFT);
-        let back = rc(view.right - p.px(100), y, p.px(100), p.px(24));
+        let back = rc(view.right - p.px(100), y, p.px(100), p.px(28));
         p.text(CAPTION, back, "恢复自动歌词", &strong, RIGHT);
         p.hit(back, HitAction::Run(command(Action::Restore)));
         y += p.px(30);
@@ -111,7 +111,7 @@ pub(super) unsafe fn render(p: &mut Pane, snap: &KernelSnapshot, view: RECT, sha
         let row = RECT { bottom: all.top + p.px(ROW - 4), ..all };
         let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&row, x, y));
         if on || hover {
-            p.fill(all, 10, Some(argb(&shade(1.), if on { 30 } else { 16 })), None);
+            p.fill(all, 12, Some(argb(&shade(1.), if on { 30 } else { 16 })), None);
         }
         let (name, note) = if f.doubtful { (&soft, &faint) } else { (&strong, &soft) };
         let left = row.left + p.px(12);

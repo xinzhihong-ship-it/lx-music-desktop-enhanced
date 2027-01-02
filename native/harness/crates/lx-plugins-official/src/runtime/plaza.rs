@@ -2,7 +2,7 @@
 use super::{platform_plugin, shelf::{self, PAGES}, songlist_cards};
 use lx_contract::{memo::Shared, platform_name, PlazaAction, PlazaDto, PlazaGroupDto, PlazaTagDto, PluginGate, SonglistCardDto};
 use lx_runtime::catalog::plaza::{self, sources};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub(super) const PREF: &str = "plaza";
@@ -14,6 +14,10 @@ struct Tags {
 }
 #[derive(Default)]
 struct State {
+    hidden: bool,
+    dates: Option<shelf::Subscription>,
+    loads: super::screens::Loads,
+    request: Option<lx_runtime::catalog::Request>,
     source: String,
     sort: String,
     tag: PlazaTagDto,
@@ -47,8 +51,16 @@ fn enabled(gate: &dyn PluginGate, source: &str) -> bool {
 }
 
 impl State {
-    fn clear(&mut self) {
+    fn leave(&mut self) {
         self.round += 1;
+        self.dates = None;
+        if let Some(request) = self.request.take() {
+            request.cancel();
+        }
+        self.loading = false;
+    }
+    fn clear(&mut self) {
+        self.leave();
         self.lists.clear();
         self.shown = Default::default();
         (self.page, self.goal, self.more, self.loading) = (0, 0, false, false);
@@ -65,21 +77,49 @@ impl State {
 }
 
 /// Asks for the dates that the pages of some platforms leave out.
-fn look_up(shared: &Arc<Mutex<State>>, state: &State) {
-    let (shared, round) = (shared.clone(), state.round);
-    shelf::look_up(&state.lists, move |some| {
-        let mut state = lock(&shared);
-        if state.round == round && some {
-            state.arrange();
+fn look_up(shared: &Arc<Mutex<State>>, state: &mut State) {
+    if state.hidden {
+        state.arrange();
+        return;
+    }
+    let (owner, round) = (Arc::downgrade(shared), state.round);
+    state.dates = None;
+    state.dates = Some(shelf::look_up(&state.lists, move || {
+        let Some(owner) = owner.upgrade() else { return false };
+        let mut state = lock(&owner);
+        if state.hidden || state.round != round {
+            return false;
         }
-        state.round == round
-    });
+        state.arrange();
+        true
+    }));
+    state.arrange();
+}
+
+impl Drop for Plaza {
+    fn drop(&mut self) {
+        self.leave();
+    }
 }
 
 impl Plaza {
+    pub fn leave(&self) {
+        lock(&self.0).leave();
+    }
+    pub fn set_visible(&self, visible: bool) {
+        let mut state = lock(&self.0);
+        state.hidden = !visible;
+        if !visible {
+            // Keep the running foreground page, but not its date lookups.
+            state.dates = None;
+        } else if state.dates.is_none() && !state.lists.is_empty() {
+            look_up(&self.0, &mut state);
+        }
+    }
+
     /// `saved` is `source,sort;order,tag,tag name`.
-    pub fn restore(saved: Option<&str>) -> Self {
-        let mut state = State::default();
+    pub fn restore(saved: Option<&str>, loads: &super::screens::Loads) -> Self {
+        let mut state = State { loads: loads.clone(), ..Default::default() };
         if let Some([source, sort, id, name]) = saved.map(|s| s.splitn(4, ',').collect::<Vec<_>>()).as_deref() {
             // Those of plugins are not there yet at the start.
             if !source.is_empty() {
@@ -125,44 +165,73 @@ impl Plaza {
         state.loading = true;
         state.error.clear();
         let (source, sort, tag, page, round) = (state.source.clone(), state.sort.clone(), state.tag.id.clone(), state.page + 1, state.round);
+        let end = plaza::batch_end(&source, &sort, &tag, page, state.goal);
         let shared = shared.clone();
-        std::thread::spawn(move || {
-            // The servers refuse now and then, the original asks three times too.
-            let mut answer = plaza::lists(&source, &sort, &tag, page);
-            for _ in 0..2 {
-                if answer.is_ok() {
-                    break;
+        let request = lx_runtime::catalog::Request::default();
+        state.request = Some(request.clone());
+        let started = state.loads.submit(move || {
+            let fetch = |n| {
+                if request.cancelled() {
+                    return Err("目录加载中断".into());
                 }
-                std::thread::sleep(std::time::Duration::from_millis(400));
-                answer = plaza::lists(&source, &sort, &tag, page);
-            }
-            let mut state = lock(&shared);
-            if state.round != round {
-                return;
-            }
-            state.loading = false;
-            match answer {
-                Ok(found) => {
-                    let before = state.lists.len();
-                    // Pages overlap when something new came in between.
-                    let new: Vec<_> = songlist_cards(found.items).into_iter().filter(|new| !state.lists.iter().any(|old| old.id == new.id)).collect();
-                    state.lists.extend(new);
-                    state.more = found.more && state.lists.len() > before;
-                    state.page = page;
-                    state.arrange();
-                    look_up(&shared, &state);
-                    if state.more && page < state.goal {
+                request.run(|| plaza::lists(&source, &sort, &tag, n)).map_err(|e| e.to_string())
+            };
+            if request.cancelled() { return; }
+            std::thread::scope(|scope| {
+                // The first page is displayed as soon as it arrives. Later
+                // pages may finish first, but cannot overtake it or fill a gap.
+                let mut jobs = (page + 1..=end).take_while(|_| !request.cancelled()).map(|n| {
+                    let fetch = &fetch;
+                    scope.spawn(move || fetch(n))
+                });
+                let mut running: VecDeque<_> = jobs.by_ref().take(2).collect();
+                let first = fetch(page);
+                // At most three requests. Do not wait for a whole group to
+                // finish before using the slot freed by the previous page.
+                let replies = std::iter::once(first).chain(std::iter::from_fn(|| {
+                    if let Some(task) = jobs.next() {
+                        running.push_back(task);
+                    }
+                    let task = running.pop_front()?;
+                    Some(task.join().unwrap_or_else(|_| Err("咪咕暂未返回歌单".into())))
+                }));
+                for (n, answer) in (page..=end).zip(replies) {
+                    let mut state = lock(&shared);
+                    if state.round != round {
+                        return;
+                    }
+                    match answer {
+                        Ok(found) => {
+                            let before = state.lists.len();
+                            let new: Vec<_> = songlist_cards(found.items).into_iter().filter(|new| !state.lists.iter().any(|old| old.id == new.id)).collect();
+                            state.lists.extend(new);
+                            state.more = found.more && state.lists.len() > before;
+                            state.page = n;
+                        }
+                        Err(e) => state.error = e,
+                    }
+                    look_up(&shared, &mut state);
+                    let next = state.error.is_empty() && state.more && n < state.goal;
+                    state.loading = next && n < end;
+                    if !state.loading {
+                        request.cancel();
+                        state.request = None;
+                    }
+                    if next && n == end {
                         Self::next(&shared, &mut state);
                     }
+                    drop(state);
+                    lx_runtime::pulse::wake();
+                    if !next {
+                        return;
+                    }
                 }
-                Err(e) => {
-                    state.error = e.to_string();
-                    look_up(&shared, &state);
-                }
-            }
-            drop(state);
-            lx_runtime::pulse::wake();
+            });
         });
+        if started.is_err() {
+            state.leave();
+            state.error = "目录加载中断".into();
+        }
     }
     /// Returns what to remember for the next start.
     pub fn apply(&self, action: &PlazaAction, gate: &dyn PluginGate) -> Result<Option<String>, String> {
@@ -218,6 +287,9 @@ impl Plaza {
                 if changed {
                     state.clear();
                 }
+                if !state.lists.is_empty() && state.dates.is_none() {
+                    look_up(&self.0, &mut state);
+                }
                 if changed || (state.lists.is_empty() && !state.loading) {
                     self.load(&mut state);
                 } else if ordered {
@@ -228,9 +300,15 @@ impl Plaza {
                         Self::next(&self.0, &mut state);
                     }
                 }
+                if !state.loading && state.more && state.error.is_empty() && state.page < state.goal {
+                    Self::next(&self.0, &mut state);
+                }
                 Ok((changed || ordered).then(|| format!("{},{};{},{},{}", state.source, state.sort, state.order, state.tag.id, state.tag.name)))
             }
             PlazaAction::More => {
+                if !state.lists.is_empty() && state.dates.is_none() {
+                    look_up(&self.0, &mut state);
+                }
                 if state.more || !state.error.is_empty() {
                     self.load(&mut state);
                 }
@@ -268,4 +346,43 @@ impl Plaza {
             error: state.error.clone(),
         }
     }
+}
+
+#[test]
+fn playlist_square_leave_cancels_loading_without_discarding_the_page() {
+    let plaza = Plaza::restore(None, &Default::default());
+    let request = lx_runtime::catalog::Request::default();
+    {
+        let mut state = lock(&plaza.0);
+        state.request = Some(request.clone());
+        state.loading = true;
+        state.page = 2;
+        state.order = "new".into();
+        state.lists.push(SonglistCardDto { id: 42, created: 3, ..Default::default() });
+        look_up(&plaza.0, &mut state);
+    }
+    plaza.leave();
+    let state = lock(&plaza.0);
+    assert!(request.cancelled() && !state.loading && state.dates.is_none());
+    assert_eq!((state.page, state.order.as_str(), state.shown[0].id), (2, "new", 42));
+}
+
+#[test]
+fn playlist_square_hidden_page_ignores_late_date_requests_until_visible() {
+    let square = Plaza::restore(None, &super::screens::Loads::default());
+    square.set_visible(false);
+    {
+        let mut state = lock(&square.0);
+        state.order = "songs".into();
+        state.lists.push(SonglistCardDto { source: "mg".into(), id: 8, created: 1, ..Default::default() });
+        look_up(&square.0, &mut state);
+        assert!(state.dates.is_none());
+        assert_eq!(state.shown[0].id, 8);
+    }
+    square.set_visible(true);
+    assert!(lock(&square.0).dates.is_some());
+    square.set_visible(false);
+    let state = lock(&square.0);
+    assert!(state.dates.is_none());
+    assert_eq!((state.order.as_str(), state.shown[0].id), ("songs", 8));
 }

@@ -3,18 +3,24 @@
 // Pictures of the entries, by how they begin. The window of Windows draws the same ones.
 const MENU_ICONS = MENU_TABLE.trim().split('\n').map(l => l.split('\t')).map(([names, body]) => [names.split(','), body])
 const SONGS_ICON = MENU_ICONS[0][1]
-const RISKY = /^(删除|清空|从歌单移除|从播放列表移除)/
+const RISKY = /^(删除|清空|从歌单移除|从本地音乐移除|从播放列表移除)/
 
 // Where the mouse went down last, or the button that was pressed with a key: menus open there.
 let pressed = { x: innerWidth / 2, y: innerHeight / 3 }
 const pressedAt = e => {
+  // Older WebViews report a long press as a MouseEvent without pointerType.
+  const touch = e.pointerType === 'touch' || !e.pointerType && e.type === 'contextmenu' && pressed.touch
   const on = e.type === 'contextmenu' ? null : e.target.closest?.('button, select, .part, .nav-more, .nav-item, .btn')
   const r = on?.getBoundingClientRect()
   pressed = r?.width ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : { x: e.clientX, y: e.clientY }
-  pressed.touch = e.pointerType === 'touch'
+  pressed.touch = touch
 }
 document.addEventListener('pointerdown', pressedAt, true)
-document.addEventListener('contextmenu', pressedAt, true)
+document.addEventListener('contextmenu', e => {
+  // In the car only explicit controls open menus, including those on rows and in the sidebar.
+  if (snap && carWanted()) { e.preventDefault(); e.stopImmediatePropagation(); return }
+  pressedAt(e)
+}, true)
 document.addEventListener('keydown', e => { if (['Enter', ' '].includes(e.key) && !e.target.closest?.('.menu, input, textarea')) pressedAt(e) }, true)
 
 const small = () => innerWidth <= 760
@@ -148,6 +154,7 @@ document.addEventListener('mousedown', e => {
 // The same for a finger, instead of the list of the system. One that moves is scrolling.
 let tapped = null
 document.addEventListener('touchstart', e => {
+  pressed.touch = true
   const box = e.touches.length === 1 && e.target.closest?.('select'), t = e.touches[0]
   tapped = box && !box.disabled ? { box, x: t.clientX, y: t.clientY } : null
 }, { capture: true, passive: true })
@@ -183,7 +190,7 @@ const askAll = (title, note, fields, yes = '保存') => question(`<strong>${html
 const sure = text => {
   // The question stands out, what follows from it is smaller.
   const [, head, note] = text.match(/^([^？]*？)?([^]*)$/), risky = /^(删除|清空|从)/.test(text)
-  return question(`<strong>${html(head || note)}</strong>${head && note ? `<p class="p-note">${html(note)}</p>` : ''}${ends(risky ? text.match(/^删除|^清空/)?.[0] || '移除' : '确定', risky)}`, () => true).then(Boolean)
+  return question(`<strong>${html(head || note)}</strong>${head && note ? `<p class="p-note ask-note" tabindex="0">${html(note)}</p>` : ''}${ends(risky ? text.match(/^删除|^清空/)?.[0] || '移除' : '确定', risky)}`, () => true).then(Boolean)
 }
 /** Lets the user choose a file. The field stays in the page for that time: one outside of it goes away when the browser
     tidies its memory while the chooser is open, and what was chosen is lost without a word. */
@@ -210,8 +217,8 @@ function choosePath(title, start = '', want = '', yes = '选择此文件夹') {
       <div class="pick-end"><button class="btn" data-new>新建文件夹</button><span style="flex:1"></span><button class="btn" data-no>取消</button><button class="btn btn-accent" data-yes>${html(yes)}</button></div>`
     const part = s => box.querySelector(s), field = part('input'), list = part('.find-list'), go = part('[data-yes]')
     const join = name => now.path.endsWith(now.slash) ? now.path + name : now.path + now.slash + name
-    const one = ['picture', 'mpv'].includes(want)
-    const ready = () => { go.textContent = on.size && want === 'music' ? `导入选中的 ${on.size} 首` : yes; go.disabled = !now || one && !on.size; if (typeof sayAll === 'function' && words) sayAll(go) }
+    const one = ['picture', 'mpv', 'song'].includes(want)
+    const ready = () => { go.textContent = on.size && want === 'music' ? `导入选中的 ${on.size} 首` : on.size && want === 'song' ? '就是这个文件' : yes; go.disabled = !now || one && want !== 'song' && !on.size; if (typeof sayAll === 'function' && words) sayAll(go) }
     async function show(path, strict = false) {
       const mine = ++busy
       const d = await fetch(`/api/folders?want=${want}&strict=${strict ? 1 : ''}&path=${encodeURIComponent(path)}`).then(r => r.json()).catch(() => ({ error: '无法连接播放器' }))
@@ -222,7 +229,7 @@ function choosePath(title, start = '', want = '', yes = '选择此文件夹') {
       else {
         now = d; field.value = d.path
         list.innerHTML = d.folders.map(n => `<button data-in="${html(n)}">${FOLDER_ICON}<span data-raw>${html(n)}</span></button>`).join('')
-          + d.files.map(n => `<button data-file="${html(n)}">${line(want === 'music' ? '<path d="M9 17.500V6l10-2v11.500"/><circle cx="6.500" cy="17.500" r="2.500"/><circle cx="16.500" cy="15.500" r="2.500"/>' : '<rect x="4" y="5" width="16" height="14" rx="2.500"/><path d="m5 17 4.500-5 3.500 3.500 2.500-2.500L19 17"/>')}<span data-raw>${html(n)}</span></button>`).join('')
+          + d.files.map(n => `<button data-file="${html(n)}">${line(['music', 'song'].includes(want) ? '<path d="M9 17.500V6l10-2v11.500"/><circle cx="6.500" cy="17.500" r="2.500"/><circle cx="16.500" cy="15.500" r="2.500"/>' : '<rect x="4" y="5" width="16" height="14" rx="2.500"/><path d="m5 17 4.500-5 3.500 3.500 2.500-2.500L19 17"/>')}<span data-raw>${html(n)}</span></button>`).join('')
           + (d.more ? '<p class="p-note">内容太多，只显示一部分。可以直接输入路径。</p>' : '') || `<p class="p-note">${want ? '这里没有文件夹和可用的文件' : '这里没有别的文件夹'}</p>`
         list.scrollTop = 0
       }

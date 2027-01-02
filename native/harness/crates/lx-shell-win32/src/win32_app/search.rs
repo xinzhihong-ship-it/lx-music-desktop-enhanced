@@ -31,6 +31,26 @@ fn short(id: &str) -> &'static str {
     }
 }
 
+// Match the content drawn below. Typing (or clearing the edit on another
+// page) must not change which search results the window is showing.
+pub(super) fn catalog_view(page: &str, query: &str, lists: bool) -> lx_contract::CatalogView {
+    if page == "search" && (query.is_empty() || !lists) {
+        lx_contract::CatalogView::Other
+    } else {
+        lx_contract::CatalogView::from_page(page)
+    }
+}
+
+#[test]
+fn catalog_view_only_resumes_visible_playlist_results() {
+    use lx_contract::CatalogView::{Other, Plaza, Search};
+    assert_eq!(catalog_view("search", "", true), Other);
+    assert_eq!(catalog_view("search", "songs", false), Other);
+    assert_eq!(catalog_view("home", "old", true), Other);
+    assert_eq!(catalog_view("search", "old", true), Search);
+    assert_eq!(catalog_view("songlist", "", false), Plaza);
+}
+
 pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     let query = p.st.last_query.clone();
     let lists = p.st.search_lists;
@@ -190,7 +210,7 @@ unsafe fn words(p: &mut Pane, snap: &KernelSnapshot) {
             }
             if p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
                 let fill = p.tint(false);
-                p.fill(r, 10, Some(fill), None);
+                p.fill(r, 12, Some(fill), None);
             }
             let rank = from + k + 1;
             p.text(BOLD, rc(x, r.top, p.px(24), line), &rank.to_string(), if rank <= 3 { &th.accent } else { &th.text_muted }, LEFT);
@@ -349,7 +369,7 @@ pub(super) unsafe fn tips(mut p: Pane, snap: &KernelSnapshot, below: RECT) {
         let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&line, x, y));
         if p.st.search_box.pick == Some(i) || hover {
             let fill = p.tint(false);
-            p.fill(line, 10, Some(fill), None);
+            p.fill(line, 12, Some(fill), None);
         }
         if !p.g.is_null() {
             draw_apple_icon(p.g, (line.left + p.px(14)) as f32, (line.top + row / 2) as f32, p.px(10) as f32, AppleIcon::Search, argb(&th.text_muted, 230));

@@ -270,7 +270,7 @@ pub(super) unsafe fn finish(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
         gp_soft_shadow(p.g, r, p.px(14) as f32, th.dark);
     }
     let line = p.hairline();
-    p.fill(r, 14, Some(argb(&th.bg_surface, 252)), Some(line));
+    p.fill(r, 16, Some(argb(&th.bg_surface, 252)), Some(line));
     p.st.arrange.spot(Grip::Wall, r);
     let mut x = r.right - p.px(14);
     let preset = active(snap).map_or("", |p| &p.manifest.name);
@@ -296,7 +296,7 @@ pub(super) unsafe fn finish(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
 
     let tray = rc(r.left + p.px(12), r.top + p.px(54), w - p.px(24), p.px(40));
     p.st.arrange.zone("hidden", r);
-    p.fill(tray, 9, Some(argb(&th.bg_canvas, 160)), Some(line));
+    p.fill(tray, 8, Some(argb(&th.bg_canvas, 160)), Some(line));
     let away = snap.layout.zone("hidden");
     let mut x = tray.left + p.px(8);
     if away.is_empty() {
@@ -330,7 +330,7 @@ pub(super) unsafe fn finish(mut p: Pane, snap: &KernelSnapshot, stage: RECT) {
         if !p.g.is_null() {
             gp_soft_shadow(p.g, r, p.px(9) as f32, th.dark);
         }
-        p.fill(r, 9, Some(argb(&th.accent, 240)), None);
+        p.fill(r, 8, Some(argb(&th.accent, 240)), None);
         p.text(CAPTION, r, label, &th.accent_text, CENTER);
     }
 }

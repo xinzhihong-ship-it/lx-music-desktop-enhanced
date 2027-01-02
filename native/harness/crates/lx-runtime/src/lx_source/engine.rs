@@ -4,7 +4,7 @@ use super::codec;
 use crate::{net, process, Result};
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     ffi::{c_char, c_int, c_void, CString},
     sync::{atomic::{AtomicBool, Ordering}, Arc},
     time::{Duration, Instant},
@@ -58,7 +58,7 @@ enum Given {
 struct Host {
     events: VecDeque<Value>,
     timers: Vec<(Instant, u64)>,
-    requests: HashSet<u64>,
+    requests: HashMap<u64, Arc<net::RequestStop>>,
     slice: Instant,
     closing: Arc<AtomicBool>,
     /// The only servers it may ask, with those below them. `None` for any.
@@ -105,20 +105,21 @@ impl Host {
                 if self.requests.len() >= REQUESTS {
                     return Err("too many requests".into());
                 }
-                self.requests.insert(id);
+                let stop = Arc::new(net::RequestStop::default());
+                self.requests.insert(id, stop.clone());
                 if let Err(error) = self.allowed(ask["url"].as_str().unwrap_or_default()) {
                     (self.respond)()(Response { id, result: Err(error.to_string()) });
                     return nothing();
                 }
                 let (body, respond) = (bytes.to_vec(), (self.respond)());
                 std::thread::Builder::new().name("lx-source-net".into()).spawn(move || {
-                    let result = fetch(&ask, &body).map_err(|e| e.to_string());
+                    let result = fetch(&ask, &body, &stop).map_err(|e| e.to_string());
                     respond(Response { id, result });
                 })?;
                 nothing()
             }
             4 => {
-                self.requests.remove(&text.parse()?);
+                if let Some(stop) = self.requests.remove(&text.parse::<u64>()?) { stop.cancel(); }
                 nothing()
             }
             5 => {
@@ -150,6 +151,14 @@ impl Host {
                 let (name, text) = text.split_once(':').ok_or("bad text")?;
                 Ok(Given::Bytes(codec::from_text(name, text)?))
             }
+            // The bytes are borrowed only for this call. Never put them on the ordinary event queue.
+            #[cfg(any(target_os = "ios", test))]
+            14 => {
+                if let Some((session, url)) = text.split_once('\n') {
+                    crate::inline_video::answer(&self.closing, session, url, bytes);
+                }
+                nothing()
+            }
             _ => Err("unknown call".into()),
         }
     }
@@ -174,7 +183,7 @@ extern "C" fn host_stop(user: *mut c_void) -> c_int {
     (host.closing.load(Ordering::Relaxed) || Instant::now() > host.slice) as c_int
 }
 
-fn fetch(ask: &Value, body: &[u8]) -> Result<net::Answer> {
+fn fetch(ask: &Value, body: &[u8], stop: &net::RequestStop) -> Result<net::Answer> {
     let mut headers = String::new();
     for pair in ask["headers"].as_array().into_iter().flatten() {
         let (Some(name), Some(value)) = (pair[0].as_str(), pair[1].as_str()) else { continue };
@@ -191,7 +200,7 @@ fn fetch(ask: &Value, body: &[u8]) -> Result<net::Answer> {
     let url = ask["url"].as_str().unwrap_or_default().trim();
     let url = url.chars().map(|c| if c.is_ascii_graphic() && c != '\\' { c.to_string() } else { net::encode(&c.to_string()) }).collect::<String>();
     let timeout = ask["timeout"].as_u64().unwrap_or(60_000);
-    let mut answer = net::ask_any(&url, &method, &headers, body, timeout as u32, ANSWER)?;
+    let mut answer = net::ask_any(&url, &method, &headers, body, timeout as u32, ANSWER, stop)?;
     let packed = answer.headers.iter().find(|(name, _)| name == "content-encoding").map(|h| h.1.to_ascii_lowercase());
     if matches!(packed.as_deref(), Some("gzip" | "x-gzip" | "deflate")) {
         answer.body = codec::inflate(&answer.body)?;
@@ -206,6 +215,7 @@ pub(crate) struct Engine {
 }
 impl Drop for Engine {
     fn drop(&mut self) {
+        for stop in self.host.requests.values() { stop.cancel(); }
         unsafe { lx_js_free(self.js) }
     }
 }
@@ -217,7 +227,7 @@ impl Engine {
         let mut host = Box::new(Host {
             events: VecDeque::new(),
             timers: Vec::new(),
-            requests: HashSet::new(),
+            requests: HashMap::new(),
             slice: Instant::now() + SLICE,
             closing,
             domains: None,
@@ -276,7 +286,7 @@ impl Engine {
         self.deliver(c"ask", &ask.to_string(), None)
     }
     pub fn respond(&mut self, response: Response) -> Result<()> {
-        if !self.host.requests.remove(&response.id) {
+        if self.host.requests.remove(&response.id).is_none() {
             return Ok(());
         }
         match response.result {

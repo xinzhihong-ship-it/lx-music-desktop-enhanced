@@ -289,7 +289,7 @@ fn migu(v: &Value, hot: bool, page: u64, token: &str) -> Result<Page> {
     let part = if hot { format!("queryType=2&hotCommentStart={}", (page - 1) * SIZE) } else { format!("queryType=1&commentId={}", net::encode(token)) };
     let url = format!("https://app.c.nf.migu.cn/MIGUM3.0/user/comment/stack/v1.0?pageSize={SIZE}&resourceId={}&resourceType=2&{part}", net::encode(&id));
     let head = "User-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 13_2_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.0.3 Mobile/15E148 Safari/604.1\r\n";
-    let reply: Value = serde_json::from_slice(&net::catalog_fetch(&url, "GET", head, &[], LIMIT)?)?;
+    let reply: Value = serde_json::from_slice(&net::catalog_get_compressed(&url, head, LIMIT)?)?;
     if text(&reply["code"]) != "000000" {
         return Err(NONE.into());
     }

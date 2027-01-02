@@ -13,6 +13,7 @@ struct Part {
 }
 #[derive(Default)]
 struct State {
+    request: lx_runtime::catalog::Request,
     song: Option<Song>,
     /// Grows whenever older answers become useless.
     round: u64,
@@ -38,6 +39,12 @@ fn dto(c: comments::Comment) -> CommentDto {
     }
 }
 
+impl Drop for Comments {
+    fn drop(&mut self) {
+        self.state().request.cancel();
+    }
+}
+
 impl Comments {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
@@ -46,6 +53,7 @@ impl Comments {
         let mut state = self.state();
         let Some(song) = state.song.clone() else { return };
         let round = state.round;
+        let request = state.request.clone();
         let part = &mut state.parts[usize::from(hot)];
         if part.shown.loading {
             return;
@@ -56,15 +64,7 @@ impl Comments {
         drop(state);
         let shared = self.state.clone();
         std::thread::spawn(move || {
-            // The servers refuse now and then, the original asks three times too.
-            let mut answer = comments::page(&song, hot, page, &token);
-            for _ in 0..2 {
-                if answer.is_ok() {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(400));
-                answer = comments::page(&song, hot, page, &token);
-            }
+            let answer = request.run(|| comments::page(&song, hot, page, &token));
             let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
             if state.round != round {
                 return;
@@ -91,6 +91,7 @@ impl Comments {
         let mut state = self.state();
         let round = state.round + 1;
         let ask = comments::available(&song);
+        state.request.cancel();
         *state = State { song: Some(song), round, ..Default::default() };
         drop(state);
         if ask {
@@ -102,6 +103,7 @@ impl Comments {
         self.follow = false;
         let mut state = self.state();
         let round = state.round + 1;
+        state.request.cancel();
         *state = State { round, ..Default::default() };
     }
     /// Moves on with the playing song.

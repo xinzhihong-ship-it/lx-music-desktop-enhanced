@@ -2,6 +2,24 @@
 use crate::{memo::Shared, PlazaTagDto};
 use serde::{Deserialize, Serialize};
 
+/// Which list needs background date lookups on this device. Page visibility
+/// is a hint from the shell, not a command or a change of playback target.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CatalogView {
+    Search,
+    Plaza,
+    Other,
+}
+impl CatalogView {
+    pub fn from_page(page: &str) -> Self {
+        match page {
+            "search" => Self::Search,
+            "songlist" => Self::Plaza,
+            _ => Self::Other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HotWordsDto {
     pub source: String,

@@ -243,9 +243,10 @@
 | `controls` `mode` `speed` `now` | 播放控制、播放模式、播放速度、正在播放 |
 | `quality` `lyrics` `volume` `queue` `layout` | 音质、桌面歌词、音量、播放列表、布局 |
 | `sound` `sleep` `output` `mcp` | 音效、定时停止、播放位置、MCP |
+| `more` | 更多控制：速度、定时停止、音效、桌面歌词 |
 | `charts` `lists` `recent` `songs` | 主页的排行榜、我的歌单、最近播放、歌曲，只能放在主页或收起来。没有写到 `lists` 时它收着 |
 
-侧边栏的菜单写在 `sidebar_items` 里，每一项有 `id`、`label` 和 `visible`。`local` 是「本地音乐」，没有写到的内置项目会自动补在平常的位置。
+侧边栏的菜单写在 `sidebar_items` 里，每一项有 `id`、`label` 和 `visible`。`local` 是「本地音乐」，`discover` 是「发现」，里面有排行榜和歌单广场，想分开显示就把 `songlist`、`charts` 的 `visible` 打开。条目分组显示，音效、听歌识曲和设备同步收在「工具」里；`nav_groups` 写 `false` 就不分组，每项单独一行。没有写到的内置项目会自动补在平常的位置。
 
 ## 界面语言
 
@@ -536,6 +537,67 @@ lx.page({ id: 'watch', name: '看视频', show: async ({ series }) => {
 - 离开页面、停用插件时停止下载，把看到的位置存进 `lx.store`。
 - 只放自己有权播放的内容。
 
+## 内嵌原生视频
+
+自绘 `{ html }` 页面可选用这条路径。iOS 客户端把视频画在已有网页下方，按钮、字幕、选集和自动连播由插件决定。普通视频块仍按「视频」一节使用。只播放有权播放的内容。
+
+**先查两边是否支持。** QuickJS 中先检查 `typeof lx.nativeVideo === 'function'`。沙箱里检查 `lx.nativeVideo` 再调用 `capabilities()`。没有接口、`available` 为假，或本次需要加密而 `protected` 为假，都走插件原来的播放方式。不要将加密源改标为明文。当前发行源码没有捆绑授权内核。
+
+**取源只在 QuickJS 里做。** 在插件初始化时注册一次。下面的 `lookup` 由插件自己实现，按不含秘密的编号向已授权服务获取本次播放所需的材料，返回 `{ url }` 或 `{ url, key }`。后者的 `key` 是非空的 Uint8Array，最多 64 KiB，格式由供应方确定。不要把结果放到 `html`、`data`、`lx.send`、`lx.store`、日志、异常文本、命令或 MCP 里。
+
+```js
+if (typeof lx.nativeVideo === 'function') {
+  lx.nativeVideo(async (ref, onCancel, options) => {
+    const job = lookup(ref, options.protected)
+    onCancel(() => job.cancel())
+    return await job.result
+  })
+}
+```
+
+`onCancel(fn)` 登记一个可重复安全调用的清理函数，后登记的取代前一个。取源成功、失败、换源、停止或超时都清理剩余任务，旧回答会丢弃。用 `lx.request` 取源时，把它返回的取消函数交给 `onCancel`。并行请求要登记一个能全部中止的函数，不能在清理时撤销已交给播放器的播放权。`lx.fetch` 没有取消句柄。注册原生取源后，宿主会隐藏未捕获回调异常的详情。插件仍应在异步回调中捕获异常并拒绝对应的 Promise，避免取源一直等到超时。不要主动打印私密参数。
+
+原生层负责媒体读取、解码和出声。只接受清单 `net-domains` 明确列出的 HTTPS 域及其子域，通配所有网站的 `*` 不生效。初始请求、每次跳转和最终响应都受限制。仅允许 443 端口，不带用户信息、片段或自定义请求头。媒体须支持精确的 HTTP Range 和 206 响应。
+
+**在沙箱里留出透明容器。** 一页同时显示一个画面。使用第一个带 `data-lx-native-video` 的元素，容器和要透出画面的祖先保持透明，控件放在容器内部。保持 HTML 字符串不变，以免销毁页面。布局、滚动和可见裁剪由宿主跟踪，插件无需传坐标。
+
+```html
+<div data-lx-native-video style="height:260px">
+  <button id="start">播放</button><button id="expand">全屏</button>
+</div>
+<script>
+  const video = lx.nativeVideo
+  if (video) {
+    video.onState?.(s => {
+      // 用 s.position、s.duration、s.buffered 更新控制条。
+      // 只在本会话收到 ended 时按插件选项决定是否换到下一集。
+    })
+    document.getElementById('start').onclick = async () => {
+      const c = await video.capabilities()
+      if (c.available) await video.open('episode-1', { paused: false })
+      // 不支持时由插件接回原来的播放器。
+    }
+    document.getElementById('expand').onclick = () => video.fullscreen?.(!video.isFullscreen)
+  }
+</script>
+```
+
+| 沙箱方法 | 含义 |
+| --- | --- |
+| `capabilities()` | 异步返回 `{available, protected, prefetch}`。首版不预取，`prefetch` 为假 |
+| `open(ref, options)`、`switch(ref, options)` | 都新建会话并结束旧会话。编号仅用英文字母、数字、点、短横线、下划线，1～128 个字符，不能传网址。可选参数默认是 `{protected:false, at:0, paused:false, rate:1, volume:1, muted:false}`。换画质时主动传上次的进度和选择 |
+| `play()`、`pause()`、`seek(seconds)` | 加载期间也可调用。播放意图和目标时间分别取最后一次，允许 0～86400 秒，超过片长时取片尾 |
+| `rate(n)`、`volume(n)`、`muted(on)` | 0.5～2 倍、0～1、布尔值。音量只作用于当前视频 |
+| `onState(fn)`、`state()` | 前者订阅并返回取消函数，后者要求立即报告。用回调中的 `session` 区分会话 |
+| `fullscreen(on)`、`onFullscreen(fn)`、`isFullscreen` | 在真实点击处理器内直接请求进入页面内全屏。退出随时可用。订阅返回取消函数，属性反映全屏状态 |
+| `stop()` | 立即撤销本会话并释放资源。退出页面或停用插件时宿主也会停止 |
+
+除订阅和能力探测外，方法返回 `Promise<boolean>`，只表示命令是否受理。真正开始播放要等 `playing`。状态事件含 `session`、`state`（`loading / playing / paused / ended / error / stopped`）、`position`、`duration`（未知时 0）、`buffered`（从当前位置起连续缓冲的秒数）、`paused`（暂停意图）、`rate`、`volume`、`muted` 和 `error`。终止事件至少有会话和状态。离开前台、来电或拔掉耳机时暂停，恢复时重新读状态，等待用户再点播放。
+
+出错只传固定原因。取源失败为 `sourceFailed`，域名或跳转不允许为 `domainDenied`，地址或容器不合要求为 `badSource`，服务器不支持分段为 `rangeUnsupported`，网络故障为 `network`，加载超时为 `timeout`，内核不可用为 `decoderUnavailable`，无法解码为 `decode`，拖动失败为 `seekFailed`，声音故障为 `audio` 或 `audioReset`，内存或请求超限为 `resourceLimit`。出错后用新会话重试，别把错误当成播完。
+
+MCP 可用 `lx_plugin_dev` 的 `op=guide, section=内嵌原生视频` 读本节，也可以检查清单和页面。私有取源、受保护画面和声音只对设备上的前台页面开放，MCP 不能代为传送凭据或验证画面。
+
 ## 改原来的界面
 
 `lx.change(名称, 改法)`，名称就是界面上看到的中文，不管界面现在是哪种语言。前面加上所在的地方可以说得更准，`*` 代表任意文字。
@@ -575,6 +637,10 @@ lx.command('next-track', async (cmd, usual) => {
 
 带有密码、Cookie 和连接码的操作不会交给插件。启用、停用、修改插件只能由用户自己来，不能接管。
 
+如果插件接管 `lists` 命令，转发移除时保留原来的 `list_id`、`track_ids`。从 `local:all` 移除还必须原样保留首次 `ask-remove` 返回的 `confirmation`。该凭据属于当次预检的发起设备，两分钟内只能提交一次。预检没有影响其他歌单时也要携带。若范围已变化，交给用户重新确认。不要在移除时自动重做预检，也不要把凭据保存到公开状态。
+
+转发撤销命令时保留 `operation_id`。撤销编号来自发起设备上 `state` 为 `undo` 的卡片，只对这次移除有效。没有编号或设备不匹配时，宿主会拒绝撤销。自定义 MCP 工具的参数仍由插件定义。
+
 ## 换掉或新增内容来源
 
 `lx.provide(名称, 函数, { when })` 接管一种内容，`when` 限定条件，例如只接管一个平台。
@@ -606,6 +672,8 @@ lx.provide('lyrics', async ({ source, song }, usual) => {
 | `command:命令名` | 执行任何一条播放器命令 | 命令本身 | 提示文字，可以没有 |
 | `mcp` | 让 AI 助手调用的工具 | 工具的参数 | 任何内容 |
 | `menu` | 歌曲右键菜单里的一项 | `{ songs }` | 提示文字，可以没有 |
+
+「songlist」和「open」返回完整歌单。可以沿用只返回 songs 的写法。如果提供 total 或 totalCount，应当等于返回的歌曲条数。若标明 more 或 hasMore 为 true、总数与曲目不符、重复整段曲目或大量曲目标识重复，宿主会拒绝这份不完整的结果，保留用户原来的收藏，不缓存该结果，也不回退到其他来源。少量重叠按曲目标识去重，保留第一次出现的顺序。平台分多页返回时，请先在插件里取齐再返回。
 
 新的音乐平台用 `lx.platform`，它会出现在搜索、歌单广场和排行榜里。写了哪些函数，就有哪些功能：
 
@@ -685,6 +753,10 @@ lx.playing({ ended: true })                  // 放完了，播放器接着放�
 ```
 
 `lx.playing` 还能写 `paused` 和 `error`。清单的 `group` 写 `audio-engine`。在线歌曲会先下载完整，再把文件交给引擎。均衡器、升降调和 VST3 只作用于内置的引擎，自己的引擎要自己处理声音。
+
+异步回报时，在 `load({ turn })` 中留住这首歌的编号，回调使用 `lx.playing({ turn, ended: true })` 等写法，避免上一首的迟到回报被记到当前歌曲。
+
+内嵌视频请求接管声音时，`pause(true, confirm)` 的第二个参数是本次请求专用的确认函数。音频引擎确认设备已停止出声后再调用 `confirm?.()`。异步操作要保留这次调用的函数，不能混用到下一首歌。普通暂停不传第二个参数。单独发送 `lx.playing({ paused: true })` 仍能更新播放状态，不能代替这次确认。没有确认时视频会返回 `audio`，可切换到内置音频引擎后重试。
 
 ## 新增视频引擎
 

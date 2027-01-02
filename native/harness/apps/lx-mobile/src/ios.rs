@@ -1,5 +1,6 @@
 //! What the Swift part calls, see `ios/LXMusic/Core.h`. Texts that are given out go back to `lx_free`.
 use crate::Places;
+use lx_runtime::inline_video::{self, Reply};
 use std::ffi::{c_char, CStr, CString};
 use std::panic::catch_unwind;
 use std::path::PathBuf;
@@ -82,4 +83,56 @@ unsafe extern "C" fn lx_say(locale: *const c_char, texts: *const c_char) -> *mut
 #[no_mangle]
 extern "C" fn lx_stop() {
     let _ = catch_unwind(crate::stop);
+}
+
+// Session material never goes through lx_act, the app log or the web API.
+type VideoReply = extern "C" fn(*const c_char, *const c_char, *const u8, usize, bool);
+
+// Wait off the main thread, with no kernel lock held. Only the player thread may
+// acknowledge a pause. A stale request must not pause a later song.
+#[no_mangle]
+unsafe extern "C" fn lx_inline_pause_music(session: *const c_char, browser: bool) -> bool {
+    let id = text(session);
+    catch_unwind(|| {
+        let Ok(phone) = crate::phone() else { return false; };
+        let limit = Duration::from_secs(1);
+        let until = std::time::Instant::now() + limit;
+        let ack = crate::hold(&phone.kernel).pause_local(browser, move || {
+            std::time::Instant::now() < until && inline_video::current(&id)
+        });
+        ack.is_some_and(|rx| {
+            rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())).is_ok()
+                && std::time::Instant::now() < until
+        })
+    }).unwrap_or(false)
+}
+
+#[no_mangle]
+unsafe extern "C" fn lx_inline_available(page: *const c_char) -> bool {
+    catch_unwind(|| inline_video::available(&text(page))).unwrap_or(false)
+}
+
+#[no_mangle]
+unsafe extern "C" fn lx_inline_open(page: *const c_char, session: *const c_char, reference: *const c_char, protected: bool, reply: VideoReply) -> bool {
+    catch_unwind(|| {
+        inline_video::open(&text(page), &text(session), &text(reference), protected, move |id, result| {
+            let Ok(id) = CString::new(id) else { return };
+            if let Reply::Source(url, key) = result {
+                if let Ok(url) = CString::new(url) {
+                    return reply(id.as_ptr(), url.as_ptr(), key.as_ptr(), key.len(), false);
+                }
+            }
+            reply(id.as_ptr(), std::ptr::null(), std::ptr::null(), 0, matches!(result, Reply::Revoked));
+        })
+    }).unwrap_or(false)
+}
+
+#[no_mangle]
+unsafe extern "C" fn lx_inline_allows(session: *const c_char, host: *const c_char) -> bool {
+    catch_unwind(|| inline_video::allows(&text(session), &text(host))).unwrap_or(false)
+}
+
+#[no_mangle]
+unsafe extern "C" fn lx_inline_close(session: *const c_char) {
+    let _ = catch_unwind(|| inline_video::close(&text(session)));
 }

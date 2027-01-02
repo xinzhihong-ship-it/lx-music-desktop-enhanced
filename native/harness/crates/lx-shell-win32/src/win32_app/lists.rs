@@ -198,7 +198,12 @@ pub(super) unsafe fn shelf(mut p: kit::Pane, snap: &KernelSnapshot) {
         p.button(rc(right - w, head.top + p.px(3), w, p.px(28)), label, Tone::Plain, Some(action));
         right -= w + p.px(8);
     }
-    let base: Vec<_> = snap.playlists.iter().filter(|l| !l.removable).collect();
+    // The songs of this computer are no list, and are looked for right here.
+    let here = PlaylistSummary { id: "local:all".into(), name: "本地音乐".into(), count: snap.local_songs, ..Default::default() };
+    let mut base: Vec<_> = snap.playlists.iter().filter(|l| !l.removable).collect();
+    if tray::enabled(snap, LOCAL_PLUGIN) {
+        base.insert(1.min(base.len()), &here);
+    }
     let (kept, own): (Vec<_>, Vec<_>) = snap.playlists.iter().filter(|l| l.removable).partition(|l| !l.platform.is_empty());
     const ROW: i32 = 70;
     let gap = p.px(12);
@@ -358,13 +363,13 @@ unsafe fn with_cover(p: kit::Pane, snap: &KernelSnapshot) {
             x += w + p.px(10);
         }
         let w = (p.area.right - x).clamp(p.px(96), p.px(200));
-        find::field(p, rc(p.area.right - w, line + p.px(9), w, p.px(30)), find::Where::List, &snap.playlist_filter);
+        find::field(p, rc(p.area.right - w, line + p.px(7), w, p.px(34)), find::Where::List, &snap.playlist_filter);
     });
 }
 
 /// Whether the name comes from the user or a platform. Those are the same in every language.
 pub(super) fn named_by_user(l: &lx_contract::PlaylistSummary) -> bool {
-    l.id.starts_with("native:user-") || !l.id.starts_with("native:")
+    l.id.starts_with("native:user-") || !l.id.starts_with("native:") && l.id != "local:all"
 }
 /// The name of a list. What the user has called one is not translated.
 pub(super) unsafe fn name(p: &mut kit::Pane, r: RECT, l: &lx_contract::PlaylistSummary) {
@@ -389,10 +394,10 @@ pub(super) unsafe fn render(mut p: kit::Pane, snap: &KernelSnapshot) {
     let head = p.header("", "");
     let th = p.th;
     let top = head.top + p.px(3);
-    let more = rc(head.right - p.px(32), top - p.px(1), p.px(32), p.px(30));
+    let more = rc(head.right - p.px(34), head.top, p.px(34), p.px(34));
     p.icon(more, AppleIcon::More, false, HitAction::Later(PostAction::LibraryMenu));
     let w = (p.width() / 4).clamp(p.px(112), p.px(200));
-    let r = rc(more.left - p.px(8) - w, top - p.px(1), w, p.px(30));
+    let r = rc(more.left - p.px(8) - w, head.top, w, p.px(34));
     find::field(&mut p, r, find::Where::List, &snap.playlist_filter);
     let mut end = r.left;
     if local(snap) && tray::enabled(snap, LOCAL_PLUGIN) {
@@ -400,8 +405,7 @@ pub(super) unsafe fn render(mut p: kit::Pane, snap: &KernelSnapshot) {
         end -= w + p.px(8);
         p.button(rc(end, top, w, p.px(28)), "添加…", Tone::Plain, Some(HitAction::Later(PostAction::PickLocalAudio)));
     }
-    let own = snap.active_playlist_id.starts_with("native:") || snap.active_playlist_id.starts_with("doubles:");
-    if own && !snap.tracks.is_empty() {
+    if picked::own_list(snap) && !snap.tracks.is_empty() {
         let w = p.chip_width("选择");
         end -= w + p.px(8);
         p.button(rc(end, top, w, p.px(28)), "选择", Tone::Plain, Some(HitAction::Later(PostAction::PickSongs(vec![]))));

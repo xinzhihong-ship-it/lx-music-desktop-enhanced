@@ -251,19 +251,84 @@ pub(crate) fn exchange(url: &str, method: &str, headers: &str, body: &[u8], limi
     Ok(Reply { status, body: out, cookies, location: location.unwrap_or_default() })
 }
 
+/// One script request, including its retries. On the portable client each connection belongs
+/// to one request, so closing its socket wakes even a blocking TLS read.
+#[derive(Default)]
+pub(crate) struct RequestStop {
+    stopped: std::sync::atomic::AtomicBool,
+    #[cfg(any(not(windows), feature = "portable-net"))]
+    socket: std::sync::Mutex<Option<std::net::TcpStream>>,
+}
+impl RequestStop {
+    pub(crate) fn cancel(&self) {
+        self.stopped.store(true, std::sync::atomic::Ordering::Release);
+        #[cfg(any(not(windows), feature = "portable-net"))]
+        if let Some(socket) = self.socket.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+    }
+    fn check(&self) -> io::Result<()> {
+        if self.stopped.load(std::sync::atomic::Ordering::Acquire) {
+            Err(io::Error::new(io::ErrorKind::ConnectionAborted, "请求已取消"))
+        } else { Ok(()) }
+    }
+}
+
 /// A request of a custom source: any server, plain http too, no redirects.
-pub(crate) fn ask_any(url: &str, method: &str, headers: &str, body: &[u8], patience: u32, limit: usize) -> Result<Answer> {
+pub(crate) fn ask_any(url: &str, method: &str, headers: &str, body: &[u8], patience: u32, limit: usize, stop: &RequestStop) -> Result<Answer> {
     // Proxies drop a connection now and then, sometimes in the middle of an answer. A song should not fail for that.
     patiently(method, &[300, 1000, 2000], || {
-        let r = attempt(url, method, headers, body, true, patience.clamp(1000, 60_000) as i32)?;
-        let (status, reason, headers) = (r.status, r.reason.clone(), r.headers.clone());
-        let mut out = Vec::new();
-        r.take(limit as u64 + 1).read_to_end(&mut out)?;
-        if out.len() > limit {
-            return Err("响应过大".into());
-        }
-        Ok(Answer { status, reason, headers, body: out })
+        stop.check()?;
+        let timeout = patience.clamp(1000, 60_000) as i32;
+        let result = (|| -> Result<Answer> {
+            #[cfg(any(not(windows), feature = "portable-net"))]
+            let r = platform::with_stop(url, method, headers, body, true, timeout, Some(stop))?;
+            #[cfg(all(windows, not(feature = "portable-net")))]
+            let r = attempt(url, method, headers, body, true, timeout)?;
+            let (status, reason, headers) = (r.status, r.reason.clone(), r.headers.clone());
+            let mut out = Vec::new();
+            r.take(limit as u64 + 1).read_to_end(&mut out)?;
+            if out.len() > limit {
+                return Err("响应过大".into());
+            }
+            Ok(Answer { status, reason, headers, body: out })
+        })();
+        #[cfg(any(not(windows), feature = "portable-net"))]
+        stop.socket.lock().unwrap_or_else(|e| e.into_inner()).take();
+        stop.check()?;
+        result
     })
+}
+
+#[cfg(all(test, any(not(windows), feature = "portable-net")))]
+#[test]
+fn cancelling_a_script_request_disconnects_a_blocked_read() -> Result<()> {
+    use std::{io::{BufRead, BufReader, Write}, net::TcpListener, sync::Arc, time::Duration};
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}/", listener.local_addr()?);
+    let stop = Arc::new(RequestStop::default());
+    let task = stop.clone();
+    let reader = std::thread::spawn(move || {
+        let result = ask_any(&url, "GET", "", &[], 15000, 100, &task);
+        assert!(result.is_err());
+    });
+    let (mut socket, _) = listener.accept()?;
+    socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let headers = BufReader::new(&socket).lines().map_while(|l| l.ok()).take_while(|l| !l.is_empty()).count();
+    assert!(headers > 0);
+    socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\none")?;
+    stop.cancel();
+    stop.cancel();
+    // The server never finishes the response. The client must close without waiting 15 seconds.
+    match socket.read(&mut [0]) {
+        Ok(0) => {}
+        Err(e) if e.kind() == io::ErrorKind::ConnectionReset => {}
+        result => panic!("connection was left open: {result:?}"),
+    }
+    reader.join().unwrap();
+    listener.set_nonblocking(true)?;
+    assert!(listener.accept().is_err());
+    Ok(())
 }
 
 pub(crate) fn catalog_fetch(
@@ -280,15 +345,95 @@ pub(crate) fn catalog_fetch(
         || url.starts_with("http://kbangserver.kuwo.cn/");
     let mut hdrs = String::from("Accept: application/json, text/plain, */*\r\n");
     hdrs.push_str(extra_headers);
-    let resp = request_ex(url, method, &hdrs, body, allow_http)?;
-    if resp.status != 200 || resp.len().is_some_and(|n| n > limit as u64) {
-        return Err(format!("平台接口返回 HTTP {}", resp.status).into());
+    catalog_request(method, || attempt(url, method, &hdrs, body, allow_http, 12000), limit)
+}
+
+/// A read-only catalogue request. A connection can fail *after* a successful
+/// header. Retry the whole GET once in that case, never append to a partial page.
+pub(crate) fn catalog_get_compressed(url: &str, headers: &str, limit: usize) -> Result<Vec<u8>> {
+    let headers = format!("Accept: application/json, text/plain, */*\r\nAccept-Encoding: gzip\r\n{headers}");
+    catalog_request("GET", || attempt(url, "GET", &headers, &[], false, 12000), limit)
+}
+
+/// Classify a response while the status and the I/O error are still typed.
+/// Do not repeat an entire search, plugin call, or JSON parse on a bad page.
+fn catalog_request(method: &str, open: impl Fn() -> Result<Response>, limit: usize) -> Result<Vec<u8>> {
+    retry_catalog(method, || {
+        let response = open()?;
+        crate::catalog::check_request()?;
+        catalog_body(response, limit)
+    })
+}
+
+#[derive(Debug)]
+struct HttpStatus(u16);
+impl std::fmt::Display for HttpStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "平台接口返回 HTTP {}", self.0)
     }
-    let mut out = Vec::new();
-    resp.take(limit as u64 + 1).read_to_end(&mut out)?;
-    if out.len() > limit {
+}
+impl std::error::Error for HttpStatus {}
+
+fn retry_catalog<T>(method: &str, get: impl Fn() -> Result<T>) -> Result<T> {
+    crate::catalog::check_request()?;
+    let error = match get() {
+        Ok(body) => return Ok(body),
+        Err(error) => error,
+    };
+    let transient = error.downcast_ref::<HttpStatus>().is_some_and(|e| (500..600).contains(&e.0))
+        || error.downcast_ref::<io::Error>().is_some_and(|e| matches!(e.kind(),
+            io::ErrorKind::ConnectionReset | io::ErrorKind::TimedOut | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::WouldBlock | io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionRefused
+        ));
+    if method != "GET" || !transient {
+        return Err(error);
+    }
+    for _ in 0..10 {
+        crate::catalog::check_request()?;
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    crate::catalog::check_request()?;
+    if !crate::catalog::Request::may_retry() {
+        return Err(error);
+    }
+    get()
+}
+
+fn catalog_body(resp: Response, limit: usize) -> Result<Vec<u8>> {
+    if resp.status != 200 {
+        return Err(HttpStatus(resp.status).into());
+    }
+    if resp.len().is_some_and(|n| n > limit as u64) {
         return Err("平台响应过大".into());
     }
+    let encoding = resp.header("content-encoding").unwrap_or_default();
+    read_catalog(resp, &encoding, limit)
+}
+
+/// Limit the transfer and decompressed JSON separately, even without Content-Length.
+fn read_catalog(reader: impl Read, encoding: &str, limit: usize) -> Result<Vec<u8>> {
+    struct Checked<R>(R);
+    impl<R: Read> Read for Checked<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            crate::catalog::check_request()?;
+            self.0.read(buf)
+        }
+    }
+    let mut wire = Checked(reader).take(limit as u64 + 1);
+    let mut out = Vec::new();
+    let result = if encoding.eq_ignore_ascii_case("gzip") {
+        flate2::read::MultiGzDecoder::new(&mut wire).take(limit as u64 + 1).read_to_end(&mut out)
+    } else if encoding.is_empty() || encoding.eq_ignore_ascii_case("identity") {
+        wire.read_to_end(&mut out)
+    } else {
+        return Err("平台返回的资料格式无法读取".into());
+    };
+    // The wire cap itself can make the decoder observe EOF. That is a
+    // permanent size error, not a broken connection to retry.
+    if wire.limit() == 0 || out.len() > limit {
+        return Err("平台响应过大".into());
+    }
+    result?;
     Ok(out)
 }
 pub(crate) fn get_media(url: &str, resume: Option<(u64, &str)>, allow_http: bool) -> Result<Response> {
@@ -441,6 +586,94 @@ fn url_safety() {
     assert_eq!(encode("甲 &?"), "%E7%94%B2%20%26%3F");
 }
 
+#[test]
+fn compressed_catalog_limits_and_validates_complete_pages() -> Result<()> {
+    use flate2::{write::GzEncoder, Compression};
+    use std::io::Write;
+    let data = vec![b'a'; 1024];
+    let compress = |plain: &[u8]| -> io::Result<Vec<u8>> {
+        let mut writer = GzEncoder::new(Vec::new(), Compression::fast());
+        writer.write_all(plain)?;
+        writer.finish()
+    };
+    let zipped = compress(&data)?;
+    assert!(zipped.len() < data.len());
+    assert_eq!(read_catalog(&zipped[..], "GZiP", 1024)?, data);
+    assert_eq!(read_catalog(&data[..], "", 1024)?, data);
+    assert_eq!(read_catalog(&data[..], "identity", 1024)?, data);
+    assert!(read_catalog(&data[..], "", 1023).is_err());
+    assert!(read_catalog(&zipped[..], "gzip", 1023).is_err());
+    assert!(read_catalog(&zipped[..zipped.len()-1], "gzip", 1024).is_err());
+    assert!(read_catalog(&compress(b"ok")?[..], "gzip", 2).is_err());
+    assert!(read_catalog(&[zipped.clone(), zipped].concat()[..], "gzip", 1024).is_err());
+    assert!(read_catalog(&data[..], "br", 1024).is_err());
+    Ok(())
+}
+
+#[test]
+fn catalog_retries_only_transient_reads_and_cancellation_skips_retry() {
+    use std::cell::Cell;
+    for code in [400, 403, 404, 500, 503] {
+        let calls = Cell::new(0);
+        let result = retry_catalog("GET", || -> Result<()> {
+            calls.set(calls.get() + 1);
+            Err(HttpStatus(code).into())
+        });
+        assert_eq!(result.unwrap_err().to_string(), format!("平台接口返回 HTTP {code}"));
+        assert_eq!(calls.get(), if code >= 500 { 2 } else { 1 });
+    }
+    for fail in ["平台响应过大", "平台返回的资料格式无法读取", "咪咕音乐返回格式无法解析"] {
+        let tried = Cell::new(false);
+        assert!(retry_catalog("GET", || -> Result<()> {
+            assert!(!tried.replace(true));
+            Err(fail.into())
+        }).is_err());
+    }
+    let closed = crate::catalog::Request::default().retry_while(|| false);
+    let tried = Cell::new(false);
+    assert!(closed.run(|| retry_catalog("GET", || -> Result<()> {
+        assert!(!tried.replace(true));
+        Err(HttpStatus(503).into())
+    })).is_err());
+    assert!(tried.get());
+    let request = crate::catalog::Request::default();
+    let tried = Cell::new(false);
+    assert!(request.run(|| retry_catalog("GET", || -> Result<()> {
+        assert!(!tried.replace(true));
+        request.cancel();
+        Err(io::Error::from(io::ErrorKind::TimedOut).into())
+    })).is_err());
+    assert!(tried.get());
+    let tried = Cell::new(false);
+    assert!(retry_catalog("POST", || -> Result<()> {
+        assert!(!tried.replace(true));
+        Err(HttpStatus(503).into())
+    }).is_err());
+}
+
+#[test]
+fn compressed_catalog_restarts_interrupted_pages_but_not_http_errors() -> Result<()> {
+    use std::{io::{BufRead, Write}, net::TcpListener};
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}/", listener.local_addr()?);
+    let server = std::thread::spawn(move || {
+        for reply in [
+            "HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\npart",
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        ] {
+            let (mut conn, _) = listener.accept().unwrap();
+            let lines: Vec<_> = io::BufReader::new(&conn).lines().map_while(|s| s.ok()).take_while(|s| !s.is_empty()).collect();
+            assert!(lines.iter().any(|h| h.eq_ignore_ascii_case("Accept-Encoding: gzip")));
+            write!(conn, "{reply}").unwrap();
+        }
+    });
+    assert_eq!(catalog_get_compressed(&url, "", 20)?, b"ok");
+    assert!(catalog_get_compressed(&url, "", 20).unwrap_err().to_string().contains("403"));
+    server.join().unwrap();
+    Ok(())
+}
+
 #[cfg(test)]
 #[test]
 fn a_dropped_connection_is_tried_again() -> Result<()> {
@@ -459,8 +692,8 @@ fn a_dropped_connection_is_tried_again() -> Result<()> {
         std::thread::sleep(std::time::Duration::from_millis(700));
         assert!(listener.accept().is_err(), "a POST was sent twice");
     });
-    assert_eq!(ask_any(&url, "GET", "", &[], 5000, 64)?.body, b"ok");
-    let e = ask_any(&url, "POST", "", &[], 5000, 64).err().unwrap().to_string();
+    assert_eq!(ask_any(&url, "GET", "", &[], 5000, 64, &RequestStop::default())?.body, b"ok");
+    let e = ask_any(&url, "POST", "", &[], 5000, 64, &RequestStop::default()).err().unwrap().to_string();
     assert!(e.contains("服务器没有正常回应"), "{e}");
     server.join().unwrap();
     Ok(())

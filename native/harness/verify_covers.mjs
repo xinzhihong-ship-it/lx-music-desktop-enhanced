@@ -101,8 +101,8 @@ try {
         assert.ok(Math.abs(v.bar.left - v.side.right) <= 1 && Math.abs(v.bar.right - width) <= 1 && v.bar.height <= 66, 'one line beside the sidebar: ' + what)
         assert.ok(v.over <= 0 && v.parts.every((p, i) => (!i || p.left >= v.parts[i - 1].right - 1) && p.right <= width), 'nothing lies on something else: ' + what)
         const now = v.parts.find(p => p.id === 'now'); assert.ok(now.right - now.left >= 165 && v.parts.some(p => p.id === 'controls'), what)
-        // Only Windows has desktop lyrics, and a button for them. The timer and the output device are in the bar as well.
-        if (width === 1500) assert.equal(v.parts.length, process.platform === 'win32' ? 11 : 10, what)
+        // What one needs all the time. The place of the sound is there only where there is a choice.
+        if (width === 1500) assert.deepEqual(v.parts.map(p => p.id).filter(id => id !== 'output'), ['controls', 'mode', 'now', 'quality', 'volume', 'queue', 'more'], what)
       }
     }
     assert.deepEqual(wrong, [])

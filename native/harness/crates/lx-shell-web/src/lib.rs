@@ -21,7 +21,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-const PAGES: &str = concat!(include_str!("lang.js"), include_str!("stage.js"), include_str!("sing.js"), include_str!("sound-out.js"), include_str!("film.js"), include_str!("desk.js"), include_str!("pages.js"), "const EFFECT_KINDS = `", include_str!("../../lx-contract/assets/effect-kinds.tsv"), "`\n", include_str!("fuzzy.js"), "const MENU_TABLE = `", include_str!("../../lx-contract/assets/menu-icons.tsv"), "`\nconst STARTERS = `", include_str!("../../lx-contract/assets/starters.tsv"), "`\n", include_str!("menu.js"), include_str!("market.js"), include_str!("join.js"), include_str!("../../../assets/hevc/bridge.js"), "\n", include_str!("../../../assets/hevc/ios-frame.js"), "\n", include_str!("own.js"), include_str!("phone.js"));
+const PAGES: &str = concat!(include_str!("lang.js"), include_str!("stage.js"), include_str!("sing.js"), include_str!("sound-out.js"), include_str!("film.js"), include_str!("desk.js"), include_str!("pages.js"), include_str!("lyrics.js"), "const EFFECT_KINDS = `", include_str!("../../lx-contract/assets/effect-kinds.tsv"), "`\n", include_str!("fuzzy.js"), "const MENU_TABLE = `", include_str!("../../lx-contract/assets/menu-icons.tsv"), "`\nconst ADVANCED_TABLE = `", include_str!("../../lx-contract/assets/settings-advanced.tsv"), "`\nconst SAME_WORDS = `", include_str!("../../lx-contract/assets/settings-words.tsv"), "`\nconst STARTERS = `", include_str!("../../lx-contract/assets/starters.tsv"), "`\n", include_str!("menu.js"), include_str!("market.js"), include_str!("join.js"), include_str!("../../../assets/hevc/bridge.js"), "\n", include_str!("../../../assets/hevc/ios-frame.js"), "\n", include_str!("inline-video.js"), "\n", include_str!("own.js"), include_str!("phone.js"));
 const ICON: &[u8] = include_bytes!("../../../assets/icons/app.png");
 const TOUCH: &[u8] = include_bytes!("../../../assets/icons/full.png");
 /// Browsers keep the icon of an address for weeks, whatever the answer says. A new icon has a new address.
@@ -262,6 +262,9 @@ fn handle_client(
         reader.read_exact(&mut body)?;
     }
 
+    // The device that asks, which has its own lists. Programs that name none are where the last command came from.
+    let who = extract_query_param(query, "who").filter(|w| w.len() <= 32 && w.bytes().all(|b| b.is_ascii_alphanumeric()));
+    let who = who.as_deref();
     match (method, path) {
         ("GET", "/api/export-list") => {
             let id = extract_query_param(query, "id").unwrap_or_default();
@@ -272,7 +275,7 @@ fn handle_client(
                 _ => extract_query_param(query, "kind").filter(|k| ["json", "txt", "csv"].contains(&k.as_str())).unwrap_or_else(|| "lxmc".into()),
             };
             let file = passing_file(&kind);
-            let mut guard = kernel.lock().unwrap();
+            let mut guard = lx_kernel::seen(&kernel, who);
             let snap = guard.snapshot(platform_label);
             let name = match what.as_str() {
                 "settings" => "LX Music 设置".to_owned(),
@@ -303,12 +306,12 @@ fn handle_client(
         ("POST", "/api/import-list") => {
             let file = passing_file("lxmc");
             let done = match std::fs::write(&file, &body) {
-                Ok(()) => kernel.lock().unwrap().execute(KernelCommand::Moving { action: lx_contract::MovingAction::File { path: file.to_string_lossy().into_owned() } }),
+                Ok(()) => lx_kernel::seen(&kernel, who).execute(KernelCommand::Moving { action: lx_contract::MovingAction::File { path: file.to_string_lossy().into_owned() } }),
                 Err(e) => Err(format!("保存上传文件失败: {e}")),
             };
             let _ = std::fs::remove_file(&file);
-            let snap = kernel.lock().unwrap().snapshot(platform_label);
-            let payload = outcome(done, snap, &extract_query_param(query, "have").unwrap_or_default());
+            let snap = lean::capture(&mut lx_kernel::seen(&kernel, who), platform_label);
+            let payload = outcome(done, snap, &extract_query_param(query, "have").unwrap_or_default(), who.unwrap_or_default());
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &payload)
         }
         ("GET", "/") | ("GET", "/index.html") if is_old(&browser) => {
@@ -352,7 +355,7 @@ fn handle_client(
         ("GET", "/touch.png") => write_response(&mut stream, "200 OK", "image/png", TOUCH),
         // What the tab of a page says that nobody looks at.
         ("GET", "/api/title") => {
-            let snap = kernel.lock().unwrap().snapshot(platform_label);
+            let snap = lx_kernel::seen(&kernel, who).snapshot(platform_label);
             let track = snap.playback.current_track.as_ref();
             let json = serde_json::json!({ "title": track.map(|t| &t.title), "artist": track.map(|t| &t.artist) });
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", json.to_string().as_bytes())
@@ -361,15 +364,43 @@ fn handle_client(
             let text = r##"{"name":"LX Music","short_name":"LX Music","start_url":"/","display":"standalone","background_color":"#1C1C1E","theme_color":"#1C1C1E","icons":[{"src":"/icon.png","sizes":"512x512","type":"image/png"},{"src":"/touch.png","sizes":"192x192","type":"image/png","purpose":"maskable"}]}"##;
             write_response(&mut stream, "200 OK", "application/manifest+json; charset=utf-8", with_icons(text).as_bytes())
         }
+        // Visibility is per device, never the device of the last command.
+        // It needs neither an expensive snapshot nor a playback command.
+        ("POST", "/api/catalog-view") => {
+            let page = extract_query_param(query, "page");
+            let (Some(id), Some(name @ ("search" | "songlist" | "other"))) = (who, page.as_deref()) else {
+                return write_response(&mut stream, "400 Bad Request", "text/plain", b"Invalid view");
+            };
+            {
+                let mut guard = lx_kernel::seen(&kernel, Some(id));
+                let current = match lean::catalog_order(who, query) {
+                    Ok(Some((epoch, seq))) => guard.accept_catalog_view(epoch, seq),
+                    Ok(None) => true,
+                    Err(()) => false,
+                };
+                if current {
+                    guard.catalog_view(lx_contract::CatalogView::from_page(name));
+                }
+            }
+            write_response(&mut stream, "204 No Content", "text/plain", b"")
+        }
         ("GET", "/api/snapshot") => {
-            let snap = kernel.lock().unwrap().snapshot(platform_label);
+            let init = who.is_some() && extract_query_param(query, "init").as_deref() == Some("1");
+            let snap = {
+                let mut guard = lx_kernel::seen(&kernel, who);
+                let snap = lean::capture(&mut guard, platform_label);
+                if init {
+                    guard.advance_catalog_epoch(snap.web_seq);
+                }
+                snap
+            };
             let have = extract_query_param(query, "have").unwrap_or_default();
-            let json = if have.is_empty() { serde_json::to_vec(&snap).unwrap_or_default() } else { lean::state(snap, &have) };
+            let json = if have.is_empty() { serde_json::to_vec(&snap).unwrap_or_default() } else { lean::state(snap, &have, who.unwrap_or_default()) };
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &json)
         }
         ("GET", "/live") => write_response(&mut stream, "200 OK", "text/html; charset=utf-8", live::PAGE.as_bytes()),
         ("GET", "/api/live") => {
-            let snap = kernel.lock().unwrap().snapshot(platform_label);
+            let snap = lx_kernel::seen(&kernel, who).snapshot(platform_label);
             let all = live::state(&snap, &extract_query_param(query, "have").unwrap_or_default(), &extract_query_param(query, "locale").unwrap_or_default());
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", all.to_string().as_bytes())
         }
@@ -425,7 +456,7 @@ fn handle_client(
         }
         ("GET", "/api/cover") => {
             let of = extract_query_param(query, "of").unwrap_or_default();
-            let snap = kernel.lock().unwrap().snapshot(platform_label);
+            let snap = lx_kernel::seen(&kernel, who).snapshot(platform_label);
             if !of.is_empty() {
                 let listed = lean::listed(&snap, &of);
                 let ask = if listed { kernel.lock().unwrap().song_picture() } else { None };
@@ -446,11 +477,11 @@ fn handle_client(
             let found = if cover.is_empty() {
                 // The song may have changed since the page asked.
                 let song = extract_query_param(query, "song").unwrap_or_default();
-                let snap = kernel.lock().unwrap().snapshot(platform_label);
+                let snap = lx_kernel::seen(&kernel, who).snapshot(platform_label);
                 let same = song.is_empty() || snap.playback.current_track.as_ref().is_some_and(|t| t.id == song);
                 snap.artwork.filter(|_| same).map(|a| lx_contract::tones(&a))
             } else {
-                let mut guard = kernel.lock().unwrap();
+                let mut guard = lx_kernel::seen(&kernel, who);
                 let ask = if !cover.starts_with("file:") || lean::listed(&guard.snapshot(platform_label), &cover) { guard.tones() } else { None };
                 drop(guard);
                 ask.and_then(|ask| ask(&cover))
@@ -536,7 +567,31 @@ fn handle_client(
             let parsed = serde_json::from_slice::<KernelCommand>(&body);
             match parsed {
                 Ok(cmd) => {
-                    let mut guard = kernel.lock().unwrap();
+                    let mut guard = lx_kernel::seen(&kernel, who);
+                    // A later view changes visibility, not the user's query. A later
+                    // search or document must win before plugins or history see it.
+                    let search_view = if let KernelCommand::SearchOnline { search_lists, .. } = &cmd {
+                        use lx_kernel::CatalogSearch;
+                        let order = match lean::catalog_order(who, query) {
+                            Ok(Some((epoch, seq))) => guard.accept_catalog_search(epoch, seq),
+                            Ok(None) => CatalogSearch::KeepView,
+                            Err(()) => CatalogSearch::Superseded,
+                        };
+                        match order {
+                            CatalogSearch::Superseded => {
+                                drop(guard);
+                                return write_response(&mut stream, "200 OK", "application/json; charset=utf-8", br#"{"ok":false,"superseded":true}"#);
+                            }
+                            CatalogSearch::KeepView => None,
+                            CatalogSearch::UpdateView => Some(if *search_lists {
+                                lx_contract::CatalogView::Search
+                            } else {
+                                lx_contract::CatalogView::Other
+                            }),
+                        }
+                    } else {
+                        None
+                    };
                     // The page in the window of the app on this computer may do what the window may.
                     let near = caller.in_app && WINDOW.get().is_some() && stream.peer_addr().is_ok_and(|a| a.ip().to_canonical().is_loopback());
                     let refused = match &cmd {
@@ -552,10 +607,28 @@ fn handle_client(
                         }
                         _ => Ok(()),
                     };
-                    let exec_res = refused.and_then(|()| guard.execute(cmd));
-                    let snap = guard.snapshot(platform_label);
+                    // Directory scans can block on a network drive. Only this request
+                    // waits for the answer. Capture its snapshot after the worker commits.
+                    let asking = matches!(&cmd, KernelCommand::Lists { action: lx_contract::ListsAction::AskRemove { .. } });
+                    let relocating = matches!(&cmd, KernelCommand::Lists { action: lx_contract::ListsAction::Relocate { .. } });
+                    if relocating { drop(guard.pending_relocation()); }
+                    let mut exec_res = refused.and_then(|()| guard.execute(cmd));
+                    // Only show the shelf after begin() clears the old cards.
+                    // When hidden, clear() deliberately preserves that state.
+                    if let (Ok(_), Some(view)) = (&exec_res, search_view) {
+                        guard.catalog_view(view);
+                    }
+                    let confirmation = if asking && exec_res.is_ok() { guard.removal_confirmation() } else { None };
+                    if relocating && exec_res.is_ok() {
+                        if let Some(receipt) = guard.pending_relocation() {
+                            drop(guard);
+                            exec_res = receipt.recv().unwrap_or_else(|_| Err("文件查找已中断".into()));
+                            guard = lx_kernel::seen(&kernel, who);
+                        }
+                    }
+                    let snap = lean::capture(&mut guard, platform_label);
                     drop(guard);
-                    let payload = outcome(exec_res, snap, &extract_query_param(query, "have").unwrap_or_default());
+                    let payload = command_outcome(exec_res, confirmation, snap, &extract_query_param(query, "have").unwrap_or_default(), who.unwrap_or_default());
                     write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &payload)
                 }
                 Err(e) => {
@@ -623,12 +696,12 @@ fn handle_client(
             let ending = ["ttf", "otf", "ttc"].into_iter().find(|e| name.ends_with(&format!(".{e}"))).unwrap_or("bin");
             let path = std::env::temp_dir().join(format!("lx-font-{}-{:p}.{ending}", std::process::id(), &body));
             let written = std::fs::write(&path, &body).map_err(|e| format!("保存字体失败：{e}"));
-            let mut guard = kernel.lock().unwrap();
+            let mut guard = lx_kernel::seen(&kernel, who);
             let done = written.and_then(|()| guard.execute(KernelCommand::Font { action: lx_contract::FontAction::Import { path: path.to_string_lossy().into_owned(), apply: extract_query_param(query, "apply").as_deref() != Some("0") } }));
-            let snap = guard.snapshot(platform_label);
+            let snap = lean::capture(&mut guard, platform_label);
             drop(guard);
             let _ = std::fs::remove_file(&path);
-            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &outcome(done, snap, &extract_query_param(query, "have").unwrap_or_default()))
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &outcome(done, snap, &extract_query_param(query, "have").unwrap_or_default(), who.unwrap_or_default()))
         }
         // What a code to scan says, in a photo or a picture of the camera.
         ("POST", "/api/read-code") => {
@@ -640,11 +713,11 @@ fn handle_client(
         }
         ("POST", "/api/upload-plugin") => {
             let name = extract_query_param(query, "name").unwrap_or_default();
-            let mut guard = kernel.lock().unwrap();
+            let mut guard = lx_kernel::seen(&kernel, who);
             let done = guard.take_package(&body, &name);
-            let snap = guard.snapshot(platform_label);
+            let snap = lean::capture(&mut guard, platform_label);
             drop(guard);
-            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &outcome(done, snap, &extract_query_param(query, "have").unwrap_or_default()))
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &outcome(done, snap, &extract_query_param(query, "have").unwrap_or_default(), who.unwrap_or_default()))
         }
         ("GET", "/api/plugin-check") => {
             let checked = kernel.lock().unwrap().check_plugin(&extract_query_param(query, "id").unwrap_or_default());
@@ -709,14 +782,14 @@ fn handle_client(
             let tmp_path = tmp_dir.join(&fname);
             match std::fs::write(&tmp_path, &body) {
                 Ok(()) => {
-                    let mut guard = kernel.lock().unwrap();
+                    let mut guard = lx_kernel::seen(&kernel, who);
                     let exec_res = guard.execute(KernelCommand::ImportLxSourceScript {
                         path: tmp_path.to_string_lossy().into_owned(),
                     });
                     let _ = std::fs::remove_file(&tmp_path);
-                    let snap = guard.snapshot(platform_label);
+                    let snap = lean::capture(&mut guard, platform_label);
                     drop(guard);
-                    let payload = outcome(exec_res, snap, &extract_query_param(query, "have").unwrap_or_default());
+                    let payload = outcome(exec_res, snap, &extract_query_param(query, "have").unwrap_or_default(), who.unwrap_or_default());
                     write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &payload)
                 }
                 Err(e) => {
@@ -760,15 +833,20 @@ fn passing_file(kind: &str) -> std::path::PathBuf {
 }
 
 /// What a command did, with the state after it.
-fn outcome(done: Result<String, String>, snap: lx_contract::KernelSnapshot, have: &str) -> Vec<u8> {
+fn outcome(done: Result<String, String>, snap: lean::Snapshot, have: &str, who: &str) -> Vec<u8> {
+    command_outcome(done, None, snap, have, who)
+}
+
+fn command_outcome(done: Result<String, String>, confirmation: Option<String>, snap: lean::Snapshot, have: &str, who: &str) -> Vec<u8> {
     let head = match done {
+        Ok(message) if confirmation.is_some() => serde_json::json!({ "ok": true, "message": message, "confirmation": confirmation }),
         Ok(message) => serde_json::json!({ "ok": true, "message": message }),
         Err(error) => serde_json::json!({ "ok": false, "error": error }),
     };
     let mut out = head.to_string().into_bytes();
     out.pop();
     out.extend(b",\"snapshot\":");
-    out.extend(if have.is_empty() { serde_json::to_vec(&snap).unwrap_or_default() } else { lean::state(snap, have) });
+    out.extend(if have.is_empty() { serde_json::to_vec(&snap).unwrap_or_default() } else { lean::state(snap, have, who) });
     out.push(b'}');
     out
 }

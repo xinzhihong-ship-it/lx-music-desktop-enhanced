@@ -70,7 +70,7 @@ unsafe fn script(p: &mut Pane, r: RECT, i: usize, count: usize, s: &SourceScript
             break;
         }
         let fill = p.tint(false);
-        p.fill(chip, 11, Some(fill), None);
+        p.fill(chip, 12, Some(fill), None);
         p.text(CAPTION, rc(chip.left + p.px(10), y, a, p.px(22)), &label, &th.text_secondary, LEFT);
         p.text(CAPTION, rc(chip.left + p.px(6) + a, y, b, p.px(22)), &best, if s.enabled { &th.accent } else { &th.text_muted }, LEFT);
         cx = chip.right + p.px(6);

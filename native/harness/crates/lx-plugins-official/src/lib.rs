@@ -10,7 +10,7 @@ use lx_contract::{
     Permission, PluginGroup, PluginManifest, PluginRuntime,
 };
 use lx_kernel::PluginBundle;
-use serde_json::json;
+use serde_json::{json, Value};
 
 /// Chinese is spoken until another is chosen.
 fn languages(platforms: &[String]) -> impl Iterator<Item = PluginManifest> + '_ {
@@ -62,6 +62,17 @@ pub struct OfficialPresetBundle;
 
 impl PluginBundle for OfficialPresetBundle {
     fn manifests(&self) -> Vec<PluginManifest> {
+        // The bar and the line below it as they were before 「更多控制」. The older layouts keep them.
+        let old_bar = json!({
+            "left": ["controls", "mode", "speed"],
+            "right": ["quality", "lyrics", "volume", "queue", "layout"],
+            "quick-left": ["sound"],
+            "quick-right": ["sleep", "output", "mcp"]
+        });
+        // Their sidebar too: every page with an entry of its own, in one row.
+        let old_nav: Vec<Value> = [("home", "主页"), ("songlist", "歌单广场"), ("charts", "排行榜"), ("library", "我的曲库"), ("local", "本地音乐"), ("accounts", "平台音乐"), ("downloads", "下载管理"), ("effects", "音效"), ("recognize", "听歌识曲"), ("sync", "设备同步"), ("discover", "发现"), ("lyrics", "歌词舞台")]
+            .map(|(id, label)| json!({ "id": id, "label": label, "visible": !["discover", "lyrics"].contains(&id) }))
+            .into();
         let all_platforms: Vec<String> = ["windows", "macos", "linux", "web", "docker", "android", "ios"]
             .into_iter()
             .map(String::from)
@@ -168,9 +179,7 @@ impl PluginBundle for OfficialPresetBundle {
                     "list_covers": true,
                     "row_parts": ["album", "like", "quality", "time"],
                     "slots": {
-                        "right": ["quality", "lyrics", "sleep", "output", "volume", "queue", "layout"],
-                        "home": ["charts", "lists", "recent", "songs"],
-                        "hidden": ["sound", "mcp"]
+                        "home": ["charts", "lists", "recent", "songs"]
                     }
                 }),
             },
@@ -189,6 +198,9 @@ impl PluginBundle for OfficialPresetBundle {
                 editable: true,
                 source_path: None,
                 config: json!({
+                    "slots": old_bar,
+                    "nav_groups": false,
+                    "sidebar_items": old_nav,
                     "sidebar_width": 224,
                     "sidebar_position": "left",
                     "footer_height": 56,
@@ -218,6 +230,9 @@ impl PluginBundle for OfficialPresetBundle {
                 editable: true,
                 source_path: None,
                 config: json!({
+                    "slots": old_bar,
+                    "nav_groups": false,
+                    "sidebar_items": old_nav,
                     "sidebar_width": 224,
                     "sidebar_position": "left",
                     "footer_height": 64,
@@ -247,6 +262,9 @@ impl PluginBundle for OfficialPresetBundle {
                 editable: true,
                 source_path: None,
                 config: json!({
+                    "slots": old_bar,
+                    "nav_groups": false,
+                    "sidebar_items": old_nav,
                     "sidebar_width": 200,
                     "sidebar_position": "left",
                     "footer_height": 52,

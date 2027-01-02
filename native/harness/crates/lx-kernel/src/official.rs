@@ -161,6 +161,25 @@ mod tests {
         }
     }
     #[test]
+    fn one_entry_takes_the_place_of_charts_and_playlists() {
+        for (shown, want) in [([true, false], true), ([false, true], true), ([false, false], false)] {
+            let items = serde_json::json!([{ "id": "library", "label": "曲库", "visible": true }, { "id": "home", "label": "主页", "visible": true },
+                { "id": "songlist", "label": "歌单广场", "visible": shown[0] }, { "id": "charts", "label": "排行榜", "visible": shown[1] }]);
+            let (dir, start) = older("found", &[]);
+            let mut k = start();
+            k.activate_plugin("layout.apple-music");
+            let mut config = serde_json::to_value(lx_contract::LayoutTokens::default()).unwrap();
+            config["sidebar_items"] = items;
+            k.records.get_mut("layout.apple-music").unwrap().manifest.config = config;
+            let sides = k.active_layout().sidebar_items;
+            let of = |id: &str| sides.iter().position(|i| i.id == id).unwrap();
+            // Right after the first page, wherever that stands, and the two are no entries of their own any more.
+            assert_eq!((of("library"), of("discover"), sides[of("discover")].visible), (0, of("home") + 1, want));
+            assert!(!sides[of("songlist")].visible && !sides[of("charts")].visible);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+    #[test]
     fn a_layout_that_is_no_longer_the_usual_one_does_not_say_so() {
         let named = |name: &str| {
             let mut m = Looks.manifests().swap_remove(1);

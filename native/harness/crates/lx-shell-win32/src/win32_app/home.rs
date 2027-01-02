@@ -56,10 +56,10 @@ unsafe fn card(p: &mut Pane, r: RECT, seed: usize, c: &ChartItem, quiet: bool) {
     let radius = p.px(14);
     draw_apple_art(p.g, p.dc, p.st.fonts[HEADING], r, seed, "", radius as f32);
     if quiet {
-        p.fill(r, 14, Some(argb_rgb(28, 28, 30, 87)), None);
+        p.fill(r, 16, Some(argb_rgb(28, 28, 30, 87)), None);
     }
     if p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y) && pt_in(&p.area, x, y)) {
-        p.fill(r, 14, Some(argb_rgb(0, 0, 0, 30)), None);
+        p.fill(r, 16, Some(argb_rgb(0, 0, 0, 30)), None);
     }
     let w = r.right - r.left - p.px(28);
     p.text(CAPTION, rc(r.left + p.px(14), r.top + p.px(12), w, p.px(18)), lx_contract::platform_name(&c.source), "#FFFFFF", LEFT);
@@ -185,8 +185,33 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     });
 }
 
+/// The top of both sides of 「发现」, or the name of the one page where both have an entry of their own. Returns where the
+/// room at its right begins.
+pub(super) unsafe fn find_head(p: &mut Pane, snap: &KernelSnapshot, at: &str) -> i32 {
+    let sides = [("charts", "排行榜"), ("songlist", "歌单广场")];
+    if !snap.layout.sidebar_items.iter().any(|i| i.id == "discover" && i.visible) {
+        let name = sides.iter().find(|s| s.0 == at).map_or("", |s| s.1);
+        let row = p.header(name, "");
+        return p.after(&row, name);
+    }
+    let items: Vec<_> = sides.map(|(id, name)| (name.to_string(), id == at, HitAction::SwitchPage(id.into()))).into();
+    let x = p.area.left;
+    let w = p.tabs(x, p.area.top, &items);
+    p.area.top += p.px(50);
+    x + w
+}
+/// The pages behind 「工具」: id and name.
+pub(super) fn tool_items(snap: &KernelSnapshot) -> Vec<(String, String)> {
+    snap.layout.sidebar_items.iter().filter(|i| i.visible && lx_contract::nav_group(&i.id) == "tools").map(|i| (i.id.clone(), i.label.clone())).collect()
+}
+pub(super) unsafe fn tools(h: HWND) {
+    let Some(snap) = picked::state() else { return };
+    let mut items: Vec<_> = tool_items(&snap).into_iter().map(|(id, name)| tray::Item::Do(name, HitAction::SwitchPage(id))).collect();
+    items.push(tray::Item::Do("音源".into(), HitAction::SwitchPage("sources".into())));
+    tray::choose(h, items);
+}
 pub(super) unsafe fn charts(mut p: Pane, snap: &KernelSnapshot) {
-    p.header("排行榜", "");
+    find_head(&mut p, snap, "charts");
     let th = p.th;
     if snap.charts.is_empty() {
         return p.disabled("各平台的歌单和榜单插件都已停用", "source.netease-public");

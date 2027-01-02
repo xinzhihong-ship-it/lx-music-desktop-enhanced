@@ -50,12 +50,7 @@ fn qq(request: Value) -> Result<Value> {
     )
 }
 fn migu(path: &str) -> Result<Value> {
-    // Its codes are texts such as "000000".
-    let v = json_url_with(&format!("{MIGU}{path}"), "Referer: https://m.music.migu.cn/\r\n")?;
-    if v["code"] != "000000" {
-        return Err("咪咕暂未返回歌单".into());
-    }
-    Ok(v)
+    migu_json(&format!("{MIGU}{path}"))
 }
 
 /// Identifiers are texts or numbers, depending on the platform.
@@ -208,12 +203,37 @@ pub fn detail(source: &str, id: u64) -> Result<Detail> {
         let v = &v["playlist"];
         return Ok(Detail { created: moment(&v["createTime"]), updated: moment(&v["updateTime"]), plays: plays(&v["playCount"]), tracks: number(&v["trackCount"]).unwrap_or(0), author: string(&v["creator"]["nickname"]) });
     }
-    let v = json_url_with(&format!("https://c.musicapp.migu.cn/MIGUM3.0/resource/playlist/v2.0?playlistId={id}"), "Referer: https://m.music.migu.cn/\r\n")?;
+    let v = migu_json(&format!("https://c.musicapp.migu.cn/MIGUM3.0/resource/playlist/v2.0?playlistId={id}"))?;
     let v = &v["data"];
-    Ok(Detail { created: moment(&v["publishTime"]), updated: 0, plays: plays(&v["opNumItem"]["playNum"]), tracks: number(&v["musicNum"]).unwrap_or(0), author: string(&v["ownerName"]) })
+    let published = moment(&v["publishTime"]);
+    let created = if published == 0 { moment(&v["createTime"]) } else { published };
+    Ok(Detail { created, updated: 0, plays: plays(&v["opNumItem"]["playNum"]), tracks: number(&v["musicNum"]).unwrap_or(0), author: string(&v["ownerName"]) })
 }
 
 const SIZE: u64 = 36;
+/// Last page eligible for a rolling window when local sorting needs several
+/// numbered pages. User-provided catalogues retain their sequential calls.
+pub fn batch_end(source: &str, sort: &str, tag: &str, page: u64, goal: u64) -> u64 {
+    if source != "mg" || goal <= page {
+        return page;
+    }
+    let end = goal.min(page.saturating_add(4));
+    if (page..=end).any(|n| bus::takes("plaza", &json!({"source":source, "sort":sort, "tag":tag, "page":n}))) {
+        return page;
+    }
+    end
+}
+
+#[test]
+fn migu_groups_only_the_pages_requested_for_sorting() {
+    assert_eq!(batch_end("mg", "recommend", "", 1, 0), 1);
+    assert_eq!(batch_end("mg", "recommend", "", 1, 5), 5);
+    assert_eq!(batch_end("mg", "recommend", "", 1, 12), 5);
+    assert_eq!(batch_end("mg", "recommend", "", 4, 5), 5);
+    assert_eq!(batch_end("mg", "recommend", "", 5, 5), 5);
+    assert_eq!(batch_end("wy", "hot", "", 1, 5), 1);
+}
+
 /// A page of playlists. An empty `tag` means all of them.
 pub fn lists(source: &str, sort: &str, tag: &str, page: u64) -> Result<Lists> {
     let page = page.clamp(1, 1000);

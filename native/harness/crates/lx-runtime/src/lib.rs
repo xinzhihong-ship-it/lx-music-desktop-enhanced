@@ -40,9 +40,12 @@ pub mod lists;
 pub mod lx_source;
 pub mod lyrics;
 pub mod media;
+pub mod missing;
 pub mod mpv;
 pub mod program;
 pub mod foreign;
+#[cfg(any(target_os = "ios", test))]
+pub mod inline_video;
 pub mod net;
 pub mod online;
 pub mod player;

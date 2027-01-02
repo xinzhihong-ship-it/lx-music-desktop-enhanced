@@ -9,8 +9,19 @@ pub struct JobDto {
     /// How much is there, how fast it goes and how long it takes. Or why it failed.
     pub detail: String,
     pub percent: u8,
-    /// `running`, `failed` or `done`. `ask`: the user may have it or not, which the shells offer by `id`.
+    /// `running`, `failed` or `done`. `ask`: the user may have it or not, which the shells offer by `id`. `undo`: what
+    /// was just removed can come back.
     pub state: String,
+}
+/// The card for `ListsAction::Undo`.
+pub const UNDO: &str = "undo";
+/// The chosen song does not play. The second has no source for it, the third is a file that is gone.
+pub const TROUBLE: &str = "trouble";
+pub const TROUBLE_SOURCE: &str = "trouble-source";
+pub const TROUBLE_FILE: &str = "trouble-file";
+/// A notice that repeats what a card in the corner says is not shown.
+pub fn told_by_card(jobs: &[JobDto], notice: &str) -> bool {
+    jobs.iter().any(|j| notice == j.title || notice.strip_prefix(&j.title).and_then(|rest| rest.strip_prefix('：')) == Some(&j.detail))
 }
 
 /// Bytes the way people read them: `12.3 MB`.
@@ -34,4 +45,11 @@ fn progress_in_words() {
     assert_eq!(progress(12_300_000, 47_900_000, 3_100_000), "12.3 / 47.9 MB · 3.1 MB/s · 还要 12 秒");
     assert_eq!(progress(0, 47_900_000, 0), "0.0 / 47.9 MB");
     assert_eq!(progress(0, 47_900_000, 200_000), "0.0 / 47.9 MB · 200 KB/s · 还要 4 分钟");
+}
+#[test]
+fn a_card_and_a_notice_do_not_say_the_same() {
+    let card = |title: &str, detail: &str| JobDto { title: title.into(), detail: detail.into(), ..Default::default() };
+    let all = [card("「歌」放不了", "没有网络"), card("已移除 3 首", "")];
+    assert!(told_by_card(&all, "「歌」放不了：没有网络") && told_by_card(&all, "已移除 3 首"));
+    assert!(!told_by_card(&all, "「歌」放不了：找不到") && !told_by_card(&all, "已撤销"));
 }

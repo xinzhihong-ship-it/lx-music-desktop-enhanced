@@ -166,7 +166,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
         let on = p.st.plugin_group == market::GROUP;
         if on || p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
             let fill = if on { argb(&th.accent_soft, 255) } else { p.tint(false) };
-            p.fill(r, 10, Some(fill), None);
+            p.fill(r, 12, Some(fill), None);
         }
         p.text(if on { BOLD } else { BODY }, rc(r.left + p.px(12), y, p.px(SIDE - 76), p.px(32)), "插件市场", if on { &th.accent } else { &th.text_secondary }, LEFT);
         if snap.market.updates > 0 {
@@ -181,7 +181,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
         let hover = p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y));
         if on || hover {
             let fill = if on { argb(&th.accent_soft, 255) } else { p.tint(false) };
-            p.fill(r, 10, Some(fill), None);
+            p.fill(r, 12, Some(fill), None);
         }
         let color = if on { &th.accent } else { &th.text_secondary };
         let (font, at) = (if on { BOLD } else { BODY }, rc(r.left + p.px(12), y, p.px(SIDE - 76), p.px(32)));
@@ -197,7 +197,7 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
         let r = rc(all.left + p.px(10), y, p.px(SIDE - 20), p.px(32));
         if p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
             let fill = p.tint(false);
-            p.fill(r, 10, Some(fill), None);
+            p.fill(r, 12, Some(fill), None);
         }
         p.text(BODY, rc(r.left + p.px(12), y, p.px(SIDE - 40), p.px(32)), label, &th.accent, LEFT);
         p.hit(r, HitAction::Later(action));
@@ -297,7 +297,7 @@ unsafe fn pick(mut p: Pane, snap: &KernelSnapshot, group: &lx_contract::SidebarG
         let on = group.plugins.contains(&m.id);
         if on || p.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
             let fill = if on { argb(&th.accent_soft, 255) } else { p.tint(false) };
-            p.fill(r, 10, Some(fill), None);
+            p.fill(r, 12, Some(fill), None);
         }
         if on {
             p.text(BOLD, rc(r.left + p.px(10), r.top, p.px(22), p.px(40)), "✓", &th.accent, LEFT);

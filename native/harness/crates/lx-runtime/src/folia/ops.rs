@@ -609,6 +609,33 @@ mod tests {
         assert_eq!((plays(100_000_001), plays(12_345), plays(9)), ("1亿".into(), "1.2万".into(), "9".into()));
     }
     #[test]
+    fn catalog_failed_load_never_enters_the_five_minute_cache() {
+        let hub = Hub::default();
+        let shared = &hub.shared;
+        let desk = Desk { shared, access: shared.board().access.clone() };
+        let key = "mg__incomplete";
+        let partial: Vec<_> = (0..52).map(|id| song(&id.to_string())).collect();
+        let failed = desk.cached(key, || crate::bus::shared_in(&json!({
+            "songs": partial, "totalCount": 101
+        }), "mg"));
+        assert!(failed.is_err());
+        assert!(shared.lists.lock().unwrap().is_empty());
+        let repeated: Vec<_> = (1..=50).chain(1..=51).map(|id| song(&id.to_string())).collect();
+        let failed = desk.cached(key, || crate::bus::shared_in(&json!({
+            "songs": repeated, "totalCount": 101
+        }), "wy"));
+        assert!(failed.is_err());
+        assert!(shared.lists.lock().unwrap().is_empty());
+        let complete = desk.cached(key, || Ok(catalog::Shared {
+            name: "complete".into(),
+            songs: vec![Song::from_info(song("1"))?],
+            ..Default::default()
+        })).ok().unwrap();
+        let reused = desk.cached(key, || panic!("cache missed")).ok().unwrap();
+        assert!(Arc::ptr_eq(&complete, &reused));
+    }
+
+    #[test]
     fn lists_and_playback_orders() {
         let dir = std::env::temp_dir().join(format!("lx-folia-ops-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

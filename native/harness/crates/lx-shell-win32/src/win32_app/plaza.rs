@@ -1,7 +1,7 @@
 //! The playlist square: platforms, orders and categories above a wall of playlists.
 use super::*;
 use kit::{Pane, Tone, CAPTION, CENTER, LEFT, SMALL};
-use lx_contract::{PlazaAction, PlazaDto};
+use lx_contract::{PlazaAction, PlazaDto, PlazaTagDto};
 
 pub(super) fn command(source: Option<&str>, sort: Option<&str>, tag: Option<&str>) -> KernelCommand {
     let own = |v: Option<&str>| v.map(str::to_owned);
@@ -13,36 +13,94 @@ pub(super) fn open(st: &mut UiState) {
     let _ = st.kernel.lock().unwrap().execute(command(None, None, None));
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Choice {
+    Source,
+    Sort,
+    Order,
+}
+impl Choice {
+    fn options(self, v: &PlazaDto) -> (&[PlazaTagDto], &str) {
+        match self {
+            Self::Source => (&v.sources, &v.source),
+            Self::Sort => (&v.sorts, &v.sort),
+            Self::Order => (&v.orders, &v.order),
+        }
+    }
+    fn select(self, id: &str) -> KernelCommand {
+        match self {
+            Self::Source => command(Some(id), None, None),
+            Self::Sort => command(None, Some(id), None),
+            Self::Order => KernelCommand::Plaza { action: PlazaAction::Open { source: None, sort: None, order: Some(id.into()), tag: None } },
+        }
+    }
+}
+
+/// Half the first row for the title and two equal spaces beside it. The second row has three groups.
+fn slots(width: i32, gap: i32) -> (i32, i32) {
+    let usable = (width - 2 * gap).max(0);
+    (usable / 4, usable / 3)
+}
+
+/// Fit each group into its row. The compact button opens the same choices, including the active one.
+unsafe fn choices(p: &mut Pane, v: &PlazaDto, choice: Choice, end: i32, top: i32, room: i32) -> i32 {
+    let (items, active) = choice.options(v);
+    let short = |s: &PlazaTagDto| if matches!(choice, Choice::Source) { s.name.replace(" 音乐", "").replace("音乐", "") } else { s.name.clone() };
+    if !matches!(choice, Choice::Order) {
+        let tabs: Vec<_> = items.iter().map(|s| (short(s), s.id == active, HitAction::PickCategory(choice.select(&s.id)))).collect();
+        let wide = p.segments_width(&tabs);
+        if wide <= room {
+            p.segments(end - wide, top, &tabs);
+            return end - wide;
+        }
+    }
+    let name = items.iter().find(|s| s.id == active).or_else(|| items.first()).map(short).unwrap_or_else(|| "排序".into());
+    let label = format!("{name}  ▾");
+    let w = p.chip_width(&label).min(room);
+    let r = rc(end - w, top + p.px(3), w, p.px(28));
+    let on = matches!(choice, Choice::Order) && !active.is_empty();
+    p.button(r, &label, if on { Tone::Soft } else { Tone::Plain }, Some(HitAction::Later(PostAction::PlazaMenu(choice))));
+    p.hint(r, &name);
+    r.left
+}
+
 pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     let v = &snap.plaza;
-    let title = p.header("歌单广场", "");
-    let r = rc(title.right - p.px(190), title.top + p.px(3), p.px(190), p.px(28));
-    p.button(r, "打开搜索框里的链接", Tone::Soft, Some(HitAction::ImportPlaylistFromSearch));
+    let top = p.area.top;
+    let (left, right, gap) = (p.area.left, p.area.right, p.px(8));
+    let (slot, third) = slots(p.width(), gap);
+    let w = p.chip_width("打开链接…").min(slot);
+    let link = rc(right - w, top + p.px(6), w, p.px(28));
+    // Reserve a platform picker before measuring the title, even with large translated tabs.
+    p.area.right = link.left - gap - if v.sources.is_empty() { 0 } else { slot.min(p.px(100)) + gap };
+    let used = home::find_head(&mut p, snap, "songlist").min(p.area.right);
+    p.area.right = right;
+    p.button(link, "打开链接…", Tone::Plain, Some(HitAction::Later(PostAction::OpenListLink)));
+    p.hint(link, "打开链接…");
     if v.sources.is_empty() {
         return p.disabled("请先启用一个音乐平台", "source.netease-public");
     }
-    let (left, right) = (p.area.left, p.area.right);
+    let source_y = top + p.px(3);
+    choices(&mut p, v, Choice::Source, link.left - gap, source_y, link.left - used - gap * 2);
     let y = p.area.top;
-    let platforms: Vec<_> = v.sources.iter().map(|s| (s.name.replace(" 音乐", "").replace("音乐", ""), s.id == v.source, HitAction::PickCategory(command(Some(&s.id), None, None)))).collect();
-    p.segments(left, y, &platforms);
-    let name = v.orders.iter().find(|o| o.id == v.order).map_or("", |o| o.name.as_str());
-    let name = format!("{}  ▾", language::say(name));
-    let wide = p.chip_width(&name);
-    p.chip(right - wide, y, &name, !v.order.is_empty(), HitAction::Later(PostAction::PlazaMenu));
-    if v.sorts.len() > 1 {
-        let sorts: Vec<_> = v.sorts.iter().map(|s| (s.name.clone(), s.id == v.sort, HitAction::PickCategory(command(None, Some(&s.id), None)))).collect();
-        let x = right - wide - p.px(10) - p.segments_width(&sorts);
-        p.segments(x, y, &sorts);
-    }
 
     // The chosen category is always in sight, also when it is not a popular one.
-    let y = y + p.px(40);
     let all = p.st.categories;
     let label = if v.tag.name.is_empty() || all { "全部分类".to_string() } else { v.tag.name.clone() };
-    let mut x = left + p.chip(left, y, &format!("{label}  {}", if all { "▴" } else { "▾" }), all || !v.tag.id.is_empty(), HitAction::Categories) + p.px(8);
+    let toggle = format!("{label}  {}", if all { "▴" } else { "▾" });
+    let category = p.chip_width(&toggle).min(third);
+    let mut end = choices(&mut p, v, Choice::Order, right, y, third);
+    if v.sorts.len() > 1 {
+        end = choices(&mut p, v, Choice::Sort, end - gap, y, end - left - category - gap * 2);
+    }
+    let y = y + p.px(3);
+    let r = rc(left, y, category, p.px(28));
+    p.button(r, &toggle, if all || !v.tag.id.is_empty() { Tone::Soft } else { Tone::Plain }, Some(HitAction::Categories));
+    p.hint(r, &label);
+    let mut x = r.right + gap;
     for tag in v.hot.iter().filter(|t| t.id != v.tag.id || all) {
         let w = p.chip_width(&tag.name);
-        if x + w > right {
+        if x + w > end - p.px(12) {
             break;
         }
         x += p.chip(x, y, &tag.name, false, HitAction::PickCategory(command(None, None, Some(&tag.id)))) + p.px(6);
@@ -55,15 +113,23 @@ pub(super) unsafe fn render(mut p: Pane, snap: &KernelSnapshot) {
     }
 }
 
-/// The orders of the playlists that are here.
-pub(super) unsafe fn menu(h: HWND) {
+pub(super) unsafe fn open_link(h: HWND) {
+    if let Some(input) = form::ask(h, "粘贴歌单链接", "").filter(|t| !t.trim().is_empty()) {
+        tray::run(h, KernelCommand::ImportOnlinePlaylist { input });
+        tray::act(h, HitAction::SwitchPage("library".into()));
+    }
+}
+pub(super) unsafe fn menu(h: HWND, choice: Choice) {
     let Some(snap) = picked::state() else { return };
-    let v = &snap.plaza;
-    let item = |o: &lx_contract::PlazaTagDto| {
-        let action = PlazaAction::Open { source: None, sort: None, order: Some(o.id.clone()), tag: None };
-        tray::Item::Mark(o.name.clone(), o.id == v.order, HitAction::Run(KernelCommand::Plaza { action }))
-    };
-    tray::choose(h, v.orders.iter().map(item).collect());
+    let (items, active) = choice.options(&snap.plaza);
+    let item = |o: &PlazaTagDto| tray::Item::Mark(o.name.clone(), o.id == active, HitAction::Run(choice.select(&o.id)));
+    if tray::choose(h, items.iter().map(item).collect()) {
+        STATE.with(|c| if let Some(st) = c.borrow_mut().as_mut() {
+            st.categories = false;
+            st.scroll_y = 0;
+        });
+        InvalidateRect(h, null(), 0);
+    }
 }
 /// The day a playlist was changed, or else made.
 pub(super) fn day(list: &lx_contract::SonglistCardDto) -> String {
@@ -149,7 +215,7 @@ unsafe fn lists(p: &mut Pane, v: &PlazaDto) {
         }
         p.play_over(r, (r.right, r.top + r.right - r.left), open(true));
     }
-    let end = rc(p.area.left, y + grid.height, p.width(), p.px(36));
+    let end = rc(p.area.left, y + grid.height, p.width(), p.px(34));
     let more = KernelCommand::Plaza { action: PlazaAction::More };
     if p.visible(&end) {
         let text = match (v.loading, v.error.is_empty(), v.more) {
@@ -167,6 +233,25 @@ unsafe fn lists(p: &mut Pane, v: &PlazaDto) {
         let _ = p.st.kernel.lock().unwrap().execute(more);
     }
     p.end_scroll();
+}
+
+#[test]
+fn narrow_plaza_keeps_both_rows_and_all_three_choices() {
+    for dpi in [96, 120, 144, 192] {
+        let gap = s(8, dpi);
+        for width in [272, 375, 480, 704] {
+            let width = s(width, dpi);
+            let (slot, third) = slots(width, gap);
+            assert!(slot >= s(40, dpi) && width - 2 * slot - 2 * gap >= slot * 2);
+            assert!(third >= s(40, dpi) && width - 2 * third - 2 * gap >= third);
+        }
+    }
+    for (i, picker) in [Choice::Source, Choice::Sort, Choice::Order].into_iter().enumerate() {
+        let KernelCommand::Plaza { action: PlazaAction::Open { source, sort, order, tag } } = picker.select("selected") else { panic!() };
+        let fields = [source, sort, order, tag];
+        assert_eq!(fields[i].as_deref(), Some("selected"));
+        assert_eq!(fields.iter().flatten().count(), 1);
+    }
 }
 
 #[test]

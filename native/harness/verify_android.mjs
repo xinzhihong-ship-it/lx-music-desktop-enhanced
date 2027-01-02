@@ -138,7 +138,7 @@ try {
   await until('the list of the player', () => run(`return document.querySelectorAll('.menu button').length>5`)); await sleep(400); await shot('quality')
   await finger(`[...document.querySelectorAll('.menu button')].find(b=>b.innerText.includes('FLAC'))`)
   await when('the quality', s => s.playback.preferred_quality === 'flac'); await until('the list is gone', () => run(`return !document.querySelector('.menu')`))
-  await finger(`document.querySelector('.lyr-icon:last-of-type')`); await until('the other entries', () => run(`return !!document.querySelector('.menu')`)); await sleep(400); await shot('more')
+  await finger(`document.querySelector('.lyr-more')`); await until('the other entries', () => run(`return !!document.querySelector('.menu')`)); await sleep(400); await shot('more')
   await sh('input keyevent BACK'); await until('closed', () => run(`return !document.querySelector('.menu')&&page==='lyrics'`))
   await finger(`document.querySelector('.lyr-icon')`); await until('the page before', () => run(`return page!=='lyrics'`))
   await cmd('set-preferred-quality', { quality: '320k' }); await cmd('play-track', { track_id: one.id }); await when('plays on', s => s.playback.playing && s.playback.position_ms > 500)
@@ -146,7 +146,7 @@ try {
 
   // A menu lies over the lyrics, and they go on behind it.
   await cmd('seek-ms', { position_ms: 1000 }); await run(`page!=='lyrics'&&toggleLyricsStage()`); await sleep(700)
-  await finger(`document.querySelector('.lyr-icon:last-of-type')`); await until('a menu', () => run(`return !!document.querySelector('.menu')`))
+  await finger(`document.querySelector('.lyr-more')`); await until('a menu', () => run(`return !!document.querySelector('.menu')`))
   const began = await run('return songTime()'); await sleep(5000)
   assert.ok(await run('return songTime()') - began > 4000, 'the song goes on behind a menu'); assert.equal(await run(`return !!document.querySelector('.menu')`), true)
   await sh('input keyevent BACK'); await until('closed', () => run(`return !document.querySelector('.menu')`))

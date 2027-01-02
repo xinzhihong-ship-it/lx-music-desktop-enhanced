@@ -147,6 +147,9 @@ pub(super) unsafe fn tick(hwnd: HWND, st: &mut UiState) -> Option<KernelSnapshot
         st.canvas = Canvas::default();
     }
     // The bar moves a pixel at a time, the clock once a second.
+    if now / 1000 != st.drawn_ms / 1000 {
+        deck::step(hwnd, st, &snap);
+    }
     if now.abs_diff(st.drawn_ms) >= 500 || now / 1000 != st.drawn_ms / 1000 {
         st.drawn_ms = now;
         InvalidateRect(hwnd, &st.now, 0);

@@ -29,7 +29,7 @@ const call = (method, params = {}) => new Promise(r => { waits.set(++id, r); wir
 const run = async code => { const r = await call('Runtime.evaluate', { expression: `(async()=>{${code}})()`, awaitPromise: true, returnByValue: true }); assert.ok(!r.exceptionDetails, JSON.stringify(r.exceptionDetails)); return r.result && r.result.value }
 async function start() {
   if (wire) wire.close()
-  await sh(`am force-stop ${APP}; am start -W -n ${APP}/.MainActivity`)
+  await sh(`am force-stop ${APP}; sleep 1; am start -W -n ${APP}/.MainActivity`)
   const pid = await until('the app runs', async () => (await sh(`pidof ${APP} || true`)).trim())
   await until('the page can be reached', async () => (await sh('cat /proc/net/unix')).includes(`webview_devtools_remote_${pid}`), 30)
   const port = (await adb('forward', 'tcp:0', `localabstract:webview_devtools_remote_${pid}`)).toString().trim()
@@ -49,9 +49,9 @@ async function tap(what, find) {
     if(!spot())e.scrollIntoView({block:'center'});return spot()`))
   await sh(`input tap ${Math.round(at[0])} ${Math.round(at[1])}`)
 }
-const item = name => `[...document.querySelectorAll('.sidebar .nav-item')].find(e=>e.querySelector('.nav-left').textContent.trim()===${JSON.stringify(name)})`
+const item = name => `[...document.querySelectorAll('.sidebar .nav-item')].find(e=>e.querySelector('.nav-left')&&e.querySelector('.nav-left').textContent.trim()===${JSON.stringify(name)})`
 const button = (name, within = '#stage') => `[...document.querySelectorAll(${JSON.stringify(within + ' button')})].find(e=>e.textContent.trim()===${JSON.stringify(name)})`
-const PAGES = [['主页', 'home'], ['歌单广场', 'songlist'], ['排行榜', 'charts'], ['我的曲库', 'shelf'], ['平台音乐', 'accounts'], ['下载管理', 'downloads'], ['音效', 'effects'], ['听歌识曲', 'recognize'], ['设备同步', 'sync'], ['我喜欢', 'library'], ['插件中心', 'plugins'], ['设置', 'settings']]
+const PAGES = [['主页', 'home'], ['发现', 'charts'], ['歌单广场', 'songlist'], ['排行榜', 'charts'], ['我的曲库', 'shelf'], ['平台音乐', 'accounts'], ['下载管理', 'downloads'], ['音效', 'effects'], ['听歌识曲', 'recognize'], ['设备同步', 'sync'], ['我喜欢', 'library'], ['插件中心', 'plugins'], ['设置', 'settings']]
 const more = () => run(`const t=document.querySelector('.tabs');return !!t.getClientRects().length`)
 
 const density = (await sh('wm density')).match(/(\d+)\s*$/)[1]
@@ -67,14 +67,30 @@ try {
   await start()
   await run(`await sendCmd({cmd:'import-local-paths',paths:['/storage/emulated/0/Music/lxtaps']})`); await until('the songs are there', () => run('return snap.tracks.length===2'))
   await run(`await sendCmd({cmd:'set-volume',volume:0})`)
+  // Imports stay out of the audition list. Start a local song by touch so the
+  // transport and queue below exercise a real selection, even after visiting an empty list.
+  await run("await goTo('local')")
+  await until('local rows', () => run("return page==='library' && snap.active_playlist_id==='local:all' && document.querySelectorAll('#stage .track-row').length===2"))
+  await tap('本地音乐第一首', "document.querySelector('#stage .track-row .t-name')")
+  await until('first play', () => run('return snap.playback.playing'))
+  await run("await sendCmd({cmd:'toggle-play'});if(page==='lyrics')toggleLyricsStage()")
+  await until('paused', () => run("return !snap.playback.playing && page!=='lyrics'"))
   console.log('android', (await sh('getprop ro.build.version.release')).trim(), await run('return navigator.userAgent.match(/Chrome.[0-9.]+/)[0]'))
   for (const [look, car, dpi] of [['tablet', 'off', density], ['car', 'on', density], ['car-big', 'on', String(Math.round(density * 1.5))]]) {
     if (dpi !== density) { await sh(`wm density ${dpi}`); await sleep(1500); await start() }
     await run(`await sendCmd({cmd:'options',action:{op:'set',settings:{car:${JSON.stringify(car)}}}})`)
     await until('the look', () => run(`return document.documentElement.classList.contains('drive')===${car === 'on'}`)); await sleep(500)
     for (const [name, page] of PAGES) {
-      if (await more()) { await tap('更多', `document.querySelector('.tabs button:last-child')`); await sleep(350) }
-      await tap(name, item(name))
+      if (['歌单广场', '排行榜'].includes(name)) {
+        await tap(name, button(name, '.page-seg'))
+      } else {
+        if (await more()) { await tap('更多', `document.querySelector('.tabs button:last-child')`); await sleep(350) }
+        // The compact drawer lists the tools directly.
+        if (['effects', 'recognize', 'sync'].includes(page) && await run("return !!document.getElementById('navTools').offsetWidth")) {
+          await tap('工具', "document.getElementById('navTools')")
+          await tap(name, button(name, 'dialog.menu[open]'))
+        } else await tap(name, item(name))
+      }
       await until(`${look}: ${name} opens`, () => run(`return page===${JSON.stringify(page)}&&document.getElementById('stage').innerText.trim().length>12&&!document.querySelector('#shellRoot.nav-open')`))
     }
     await shot(`${look}-settings`)

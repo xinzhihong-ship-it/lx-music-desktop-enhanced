@@ -54,7 +54,7 @@ try {
   await until(`typeof snap === 'object' && !!snap?.playback?.playing`, 'plays')
   await ev(`showFilm(true)`); await until(`film.v?.readyState > 2`, 'picture')
 
-  const FULL = '.lyr-top .btn:last-child'
+  const FULL = '.lyr-top [aria-label$="全屏"]'
   await click(FULL); await until(`full.on && !!document.fullscreenElement && !fullBar().hidden`, 'whole screen')
   assert.deepEqual(await ev(`(()=>{const f=document.querySelector('video.film').getBoundingClientRect();return [f.left,f.top,f.width===innerWidth,f.height===innerHeight]})()`), [0, 0, true, true])
   assert.deepEqual(await ev(`['.full-seek','.full-volume','.full-play .main'].map(q=>{const r=document.querySelector(q).getBoundingClientRect(),e=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!e?.closest(q)})`), [true, true, true], 'nothing covers the bar')
@@ -86,11 +86,11 @@ try {
   await click([640, 300], 2); await until(`!full.on && !document.fullscreenElement && page === 'lyrics' && !film.wide && fullBar().hidden`, 'two clicks leave')
   assert.equal(await ev(`snap.playback.playing`), true)
   await sleep(300); await click(FULL); await until(`full.on`, 'again')
-  await click('.lyr-top .btn'); await until(`!full.on && !document.fullscreenElement && page !== 'lyrics'`, 'closing the page leaves too')
+  await click('.lyr-top [aria-label="收起"]'); await until(`!full.on && !document.fullscreenElement && page !== 'lyrics'`, 'closing the page leaves too')
   // Nor does a field that keeps the focus: what plays is shown, and so is that it stopped.
-  await ev(`document.getElementById('modeSelect').focus()`)
-  await cmd('toggle-play'); await until(`document.activeElement.id === 'modeSelect' && document.getElementById('playBtn').innerHTML.includes('M8 5v14')`, 'stopped')
-  await cmd('toggle-play'); await until(`document.activeElement.id === 'modeSelect' && !document.getElementById('playBtn').innerHTML.includes('M8 5v14')`, 'plays')
+  await ev(`document.querySelector('[data-part=quality] select').focus()`)
+  await cmd('toggle-play'); await until(`document.activeElement.matches('[data-part=quality] select') && document.getElementById('playBtn').innerHTML.includes('M8 5v14')`, 'stopped')
+  await cmd('toggle-play'); await until(`document.activeElement.matches('[data-part=quality] select') && !document.getElementById('playBtn').innerHTML.includes('M8 5v14')`, 'plays')
   assert.deepEqual(errors, [])
   console.log('whole screen: position, speed, volume, keys, clicks, hiding, way back')
 } finally {

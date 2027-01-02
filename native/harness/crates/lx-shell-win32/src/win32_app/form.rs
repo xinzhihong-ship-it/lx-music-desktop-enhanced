@@ -5,6 +5,7 @@ use windows_sys::Win32::UI::Controls::{
     DRAWITEMSTRUCT, EM_SETLIMITTEXT, EM_SETSEL, ODS_FOCUS, ODS_SELECTED,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::UI::WindowsAndMessaging::{ES_READONLY, WS_VSCROLL};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
@@ -109,10 +110,23 @@ pub(super) unsafe fn ask(owner: HWND, title: &str, initial: &str) -> Option<Stri
     show(owner, title, "", "确定", fields, &|_| Result::Ok(()))?.pop()
 }
 
+/// Leave the title and both buttons on screen even on a small, scaled display.
+fn note_limit(work_height: i32, top: i32, dpi: i32) -> i32 {
+    (work_height - top - s(18 + 34 + 20 + 40, dpi)).clamp(s(40, dpi), s(300, dpi))
+}
+
 unsafe fn create(h: HWND, form: &mut Form<'_>) {
     let dpi = GetDpiForWindow(h).max(96) as i32;
     let px = |v| s(v, dpi);
     let (left, inner) = (px(PAD), px(WIDTH - PAD * 2));
+    let owner = GetParent(h);
+    let mut monitor: MONITORINFO = std::mem::zeroed();
+    monitor.cbSize = size_of::<MONITORINFO>() as u32;
+    let work = if GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &mut monitor) != 0 {
+        monitor.rcWork
+    } else {
+        rc(0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN))
+    };
     // The name of the form stands where a title bar would be.
     let mut y = px(HEAD);
     let mut first: HWND = null_mut();
@@ -145,7 +159,7 @@ unsafe fn create(h: HWND, form: &mut Form<'_>) {
             y += px(24);
         }
         let lines = field.kind == Kind::Lines;
-        let r = rc(left, y, inner, px(if lines { 104 } else { 36 }));
+        let r = rc(left, y, inner, px(if lines { 104 } else { 34 }));
         let style = match field.kind {
             Kind::Secret => ES_AUTOHSCROLL | ES_PASSWORD,
             Kind::Lines => ES_MULTILINE | ES_AUTOVSCROLL,
@@ -157,9 +171,9 @@ unsafe fn create(h: HWND, form: &mut Form<'_>) {
             wide(&field.value).as_ptr(),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
             r.left + px(11),
-            r.top + px(8),
+            r.top + px(7),
             r.right - r.left - px(22),
-            r.bottom - r.top - px(if lines { 14 } else { 14 }),
+            r.bottom - r.top - px(14),
             h,
             id,
             module,
@@ -182,8 +196,32 @@ unsafe fn create(h: HWND, form: &mut Form<'_>) {
         DrawTextW(dc, text.as_ptr(), -1, &mut r, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
         SelectObject(dc, old);
         ReleaseDC(h, dc);
-        r.right = left + inner;
-        form.note_rect = r;
+        let limit = note_limit(work.bottom - work.top, y, dpi);
+        if form.fields.is_empty() && (r.bottom - y > limit || r.right - left > inner || text.len() > 4096) {
+            // A list name can be one long word. A read-only multiline edit wraps it and permits
+            // scrolling, selection and copying without making the confirmation itself taller.
+            let edit = CreateWindowExW(
+                0, wide("EDIT").as_ptr(), null(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY) as u32,
+                left, y, inner, limit, h, 3 as HMENU, GetModuleHandleW(null()), null(),
+            );
+            if edit.is_null() {
+                EndDialog(h, 0);
+                return;
+            }
+            SendMessageW(edit, WM_SETFONT, form.fonts[kit::CAPTION] as usize, 0);
+            SendMessageW(edit, EM_SETLIMITTEXT, text.len(), 0);
+            if SetWindowTextW(edit, text.as_ptr()) == 0 || GetWindowTextLengthW(edit) as usize + 1 < text.len() {
+                // Do not offer confirmation if Windows could not show all affected lists.
+                EndDialog(h, 0);
+                return;
+            }
+            first = edit;
+            r.bottom = y + limit;
+        } else {
+            r.right = left + inner;
+            form.note_rect = r;
+        }
         y = r.bottom + px(18);
     } else {
         form.note_rect = rc(left, y - px(8), inner, px(20));
@@ -213,12 +251,12 @@ unsafe fn create(h: HWND, form: &mut Form<'_>) {
     AdjustWindowRectEx(&mut frame, GetWindowLongPtrW(h, GWL_STYLE) as u32, 0, 0);
     let (w, height) = (frame.right - frame.left, frame.bottom);
     let mut parent = RECT::default();
-    GetWindowRect(GetParent(h), &mut parent);
+    GetWindowRect(owner, &mut parent);
     SetWindowPos(
         h,
         null_mut(),
-        (parent.left + parent.right - w) / 2,
-        ((parent.top + parent.bottom - height) / 2).max(0),
+        ((parent.left + parent.right - w) / 2).clamp(work.left, (work.right - w).max(work.left)),
+        ((parent.top + parent.bottom - height) / 2).clamp(work.top, (work.bottom - height).max(work.top)),
         w,
         height,
         SWP_NOZORDER | SWP_FRAMECHANGED,
@@ -233,7 +271,7 @@ unsafe fn create(h: HWND, form: &mut Form<'_>) {
     SetWindowTextW(h, wide(&language::say(form.title)).as_ptr());
     if !first.is_null() {
         SetFocus(first);
-        SendMessageW(first, EM_SETSEL, 0, -1);
+        SendMessageW(first, EM_SETSEL, 0, if form.fields.is_empty() { 0 } else { -1 });
     }
 }
 
@@ -269,13 +307,23 @@ unsafe fn paint(h: HWND, dc: HDC, form: &Form<'_>) {
     } else {
         (form.error.as_str(), &th.accent)
     };
-    if !text.is_empty() {
+    if !text.is_empty() && form.note_rect.bottom > form.note_rect.top {
         let old = SelectObject(dc, form.fonts[kit::CAPTION] as HGDIOBJ);
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextColor(dc, colorref(color));
         let mut r = form.note_rect;
         DrawTextW(dc, wide(&language::say(text)).as_ptr(), -1, &mut r, DT_WORDBREAK | DT_NOPREFIX);
         SelectObject(dc, old);
+    }
+}
+
+#[test]
+fn long_questions_leave_room_for_confirmation_on_scaled_displays() {
+    for (dpi, work) in [(96, 720), (144, 720), (192, 768), (288, 900)] {
+        let top = s(HEAD, dpi);
+        let limit = note_limit(work, top, dpi);
+        assert!(limit >= s(40, dpi));
+        assert!(top + limit + s(18 + 34 + 20, dpi) <= work);
     }
 }
 
@@ -296,7 +344,7 @@ unsafe fn paint_button(item: &DRAWITEMSTRUCT, form: &Form<'_>, dpi: i32) {
         let on = !field.value.is_empty();
         let track = rc(1, 1, s(38, dpi), s(22, dpi));
         let fill = if on { argb(&th.accent, 255) } else { argb_rgb(120, 120, 128, 90) };
-        gp_round_rect(g, track, s(11, dpi) as f32, Some(fill), ring);
+        gp_round_rect(g, track, s(12, dpi) as f32, Some(fill), ring);
         let cx = if on { track.right - s(11, dpi) } else { track.left + s(11, dpi) };
         gp_circle(g, cx as f32, 1. + s(11, dpi) as f32, s(9, dpi) as f32, argb_rgb(255, 255, 255, 255));
     } else {

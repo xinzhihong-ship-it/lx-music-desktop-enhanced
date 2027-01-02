@@ -274,8 +274,6 @@ fn command(action: &HitAction) -> Option<Value> {
         HitAction::TogglePlay => KernelCommand::TogglePlay,
         HitAction::PrevTrack => KernelCommand::PrevTrack,
         HitAction::NextTrack => KernelCommand::NextTrack,
-        HitAction::ToggleLyricTrans => KernelCommand::ToggleLyricTranslation,
-        HitAction::ToggleLyricRoman => KernelCommand::ToggleLyricRoman,
         HitAction::ToggleDesktopLyrics => KernelCommand::ToggleDesktopLyrics,
         HitAction::TogglePlugin(id) => KernelCommand::TogglePlugin { plugin_id: id.clone() },
         HitAction::ToggleLike(id) => KernelCommand::ToggleLike { track_id: id.clone() },

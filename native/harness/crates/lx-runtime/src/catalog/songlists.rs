@@ -164,6 +164,7 @@ fn netease_tracks(list: &Value, fetch: impl Fn(&[u64]) -> Result<Value>) -> Resu
         .filter(|id| !tracks.contains_key(id))
         .collect::<Vec<_>>();
     for batch in missing.chunks(200) {
+        check_request()?;
         let extra = fetch(batch)?;
         for row in extra["songs"].as_array().ok_or("无法获取歌单曲目信息")? {
             if let (Some(id), Some(song)) = (number(&row["id"]), wy(row)) {
@@ -177,17 +178,144 @@ fn netease_tracks(list: &Value, fetch: impl Fn(&[u64]) -> Result<Value>) -> Resu
         .collect())
 }
 
+const MIGU_PAGE: u64 = 50;
+
+pub(crate) const INCOMPLETE: &str = "平台返回的歌单不完整，请稍后重试";
+
+/// A structurally incomplete answer must not be replaced by a different
+/// provider's response, even if the latter is reachable.
+#[derive(Debug)]
+pub(crate) struct IncompletePlaylist;
+impl std::fmt::Display for IncompletePlaylist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(INCOMPLETE)
+    }
+}
+impl std::error::Error for IncompletePlaylist {}
+
+/// Use the same identity as the library. Count overlaps *before* discarding
+/// repeated entries, including across pages in an already flattened reply.
+#[derive(Default)]
+pub(crate) struct PlaylistTracks {
+    seen: std::collections::HashSet<String>,
+    songs: Vec<Song>,
+    duplicates: usize,
+    consecutive: usize,
+}
+impl PlaylistTracks {
+    pub(crate) fn append(&mut self, page: Vec<Song>) -> Result<()> {
+        let start = self.songs.len();
+        let count = page.len();
+        for song in page {
+            if self.seen.insert(song.key()) {
+                self.consecutive = 0;
+                self.songs.push(song);
+            } else {
+                self.duplicates += 1;
+                self.consecutive += 1;
+                // A run of eight old IDs is a repeated block, even in a
+                // very long list where a whole page is a small fraction.
+                if self.consecutive >= 8 {
+                    return Err(IncompletePlaylist.into());
+                }
+            }
+        }
+        if count > 1 && (self.songs.len() - start) * 2 < count {
+            return Err(IncompletePlaylist.into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> Result<Vec<Song>> {
+        // Also reject dispersed repetitions over one fifth of the rows.
+        // A couple of boundary overlaps are normal even on short lists.
+        if self.duplicates > 2 && self.duplicates > (self.songs.len() + self.duplicates) / 5 {
+            return Err(IncompletePlaylist.into());
+        }
+        Ok(self.songs)
+    }
+}
+
+/// Validate the wire page before filtering. A removed song can leave a
+/// placeholder and two pages can overlap, but neither explains a missing page.
+fn migu_page(data: &Value, page: u64, expected: Option<u64>) -> Result<(u64, Vec<Song>)> {
+    let total = number(&data["totalCount"]).filter(|n| *n <= 200 * MIGU_PAGE).ok_or(INCOMPLETE)?;
+    let rows = data["songList"].as_array().ok_or(INCOMPLETE)?;
+    if total == 0 && rows.is_empty() && page == 1 {
+        return Err("歌单为空或曲目未公开".into());
+    }
+    let required = total.saturating_sub((page - 1) * MIGU_PAGE).min(MIGU_PAGE);
+    if expected.is_some_and(|n| n != total) || required == 0 || rows.len() as u64 != required
+        || data.get("pageNo").is_some_and(|n| number(n) != Some(page))
+        || data["hasMore"].as_bool().is_some_and(|more| more != (page * MIGU_PAGE < total))
+    {
+        return Err(INCOMPLETE.into());
+    }
+    // A downlisted track may still have its id, but arbitrary malformed
+    // rows are not evidence that the server really sent the entire list.
+    let mut songs = Vec::with_capacity(rows.len());
+    for row in rows {
+        if let Some(song) = mg_song(row) {
+            songs.push(song);
+        } else if string(&row["songId"]).trim().is_empty() && string(&row["copyrightId"]).trim().is_empty() {
+            return Err(INCOMPLETE.into());
+        }
+    }
+    if songs.is_empty() || rows.len() - songs.len() > 1 {
+        return Err(INCOMPLETE.into());
+    }
+    Ok((total, songs))
+}
+
+/// Count pages from the raw total. Never publish a prefix, including at
+/// the safety limit. Validate all pages before handing songs to cache/store.
+fn migu_tracks(fetch: impl Fn(u64) -> Result<Value> + Sync) -> Result<Vec<Song>> {
+    let read = |page, expected| -> Result<_> {
+        check_request()?;
+        let reply = fetch(page)?;
+        check_request()?;
+        migu_page(&reply["data"], page, expected)
+    };
+    let (total, first) = read(1, None)?;
+    let pages = total.div_ceil(MIGU_PAGE);
+    let mut tracks = PlaylistTracks::default();
+    tracks.append(first)?;
+    for page in (2..=pages).step_by(4) {
+        check_request()?;
+        std::thread::scope(|scope| -> Result<()> {
+            let read = &read;
+            let later: Vec<_> = (page + 1..=(page + 3).min(pages)).map(|n| {
+                let request = Request::current();
+                std::thread::Builder::new().spawn_scoped(scope, move || {
+                    request.run(|| read(n, Some(total)).map_err(|e| e.to_string()))
+                })
+            }).collect::<std::io::Result<_>>()?;
+            tracks.append(read(page, Some(total))?.1)?;
+            for job in later {
+                let (_, next) = job.join().map_err(|_| INCOMPLETE)??;
+                check_request()?;
+                tracks.append(next)?;
+            }
+            Ok(())
+        })?;
+    }
+    tracks.finish()
+}
+
 pub fn open_songlist(source: &str, id: u64) -> Result<Vec<Song>> {
-    Ok(read(source, id)?.songs)
+    Ok(load(source, id, false)?.songs)
 }
 /// A playlist by its number, with all its songs.
 pub(crate) fn read(source: &str, id: u64) -> Result<Shared> {
+    load(source, id, true)
+}
+fn load(source: &str, id: u64, description: bool) -> Result<Shared> {
     if id == 0 {
         return Err("歌单 ID 无效".into());
     }
-    bus::or("songlist", || json!({ "source": source, "id": bus::list_text(source, id) }), |v| bus::shared_in(&v, source), || read_here(source, id))
+    bus::or("songlist", || json!({ "source": source, "id": bus::list_text(source, id) }), |v| bus::shared_in(&v, source), || read_here(source, id, description))
 }
-fn read_here(source: &str, id: u64) -> Result<Shared> {
+fn read_here(source: &str, id: u64, description: bool) -> Result<Shared> {
     if source == crate::soda::ID {
         return crate::soda::playlist(id);
     }
@@ -216,9 +344,16 @@ fn read_here(source: &str, id: u64) -> Result<Shared> {
     // Two platforms describe a list apart from its songs. Songs matter more than that.
     match source {
         "mg" => {
-            if let Ok(v) = json_url(&format!("https://c.musicapp.migu.cn/MIGUM3.0/resource/playlist/v2.0?playlistId={id}")) {
-                describe(&v["data"], ["/title", "/imgItem/img", "/summary", "/ownerName", "/opNumItem/playNum"]);
+            // Opening from the square or search already has a title. Only shared links need the description.
+            if description {
+                if let Ok(v) = migu_json(&format!("https://c.musicapp.migu.cn/MIGUM3.0/resource/playlist/v2.0?playlistId={id}")) {
+                    describe(&v["data"], ["/title", "/imgItem/img", "/summary", "/ownerName", "/opNumItem/playNum"]);
+                }
             }
+            out.songs = migu_tracks(|page| {
+                migu_json(&format!("https://app.c.nf.migu.cn/MIGUM3.0/resource/playlist/song/v2.0?pageNo={page}&pageSize={MIGU_PAGE}&playlistId={id}"))
+            })?;
+            return Ok(out);
         }
         "kg" => {
             if let Ok(v) = json_url(&format!("https://mobiles.kugou.com/api/v3/special/info?specialid={id}")) {
@@ -230,11 +365,11 @@ fn read_here(source: &str, id: u64) -> Result<Shared> {
     let mut songs = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for page in 1..=200 {
+        check_request()?;
         let (v, path, total, parse): (Value, &str, &str, fn(&Value) -> Option<Song>) = match source {
             "tx" => (qq_json(&format!("https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&new_format=1&disstid={id}&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0"))?, "/cdlist/0/songlist", "", tx_song),
             "kg" => (json_url(&format!("https://mobiles.kugou.com/api/v3/special/song?specialid={id}&page={page}&pagesize=500"))?, "/data/info", "/data/total", kg_song),
             "kw" => (json_url(&format!("https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid={id}&pn={}&rn=500&encode=utf-8&keyset=pl2012&identity=kuwo&vipver=MUSIC_9.1.1.2_BCS2&newver=1",page-1))?, "/musiclist", "/total", kw),
-            "mg" => (json_url(&format!("https://app.c.nf.migu.cn/MIGUM3.0/resource/playlist/song/v2.0?pageNo={page}&pageSize=50&playlistId={id}"))?, "/data/songList", "/data/totalCount", mg_song),
             _ => return Err("不支持该歌单平台".into()),
         };
         if page == 1 {
@@ -270,6 +405,105 @@ fn read_here(source: &str, id: u64) -> Result<Shared> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migu_pages_keep_order_and_do_not_publish_a_partial_playlist() {
+        use std::sync::Mutex;
+        let calls = Mutex::new(Vec::new());
+        let track = |n: u64| json!({"songId": n.to_string(), "copyrightId": format!("C{n}"), "name": "N"});
+        let page = |n| {
+            calls.lock().unwrap().push(n);
+            let rows: Vec<_> = (1..=50).map(|i| track((n - 1) * 50 + i)).collect();
+            json!({"code": "000000", "data": {"totalCount": "250", "songList": rows}})
+        };
+        let songs = migu_tracks(|n| {
+            let mut v = page(n);
+            if n == 2 {
+                v["data"]["songList"][0] = track(50);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(v)
+        }).unwrap();
+        let mut called = calls.into_inner().unwrap();
+        called.sort_unstable();
+        assert_eq!(called, [1, 2, 3, 4, 5]);
+        assert_eq!(songs.iter().map(Song::key).collect::<Vec<_>>(),
+            (1..=250).filter(|&i| i != 51).map(|i| format!("id:mg_{i}")).collect::<Vec<_>>());
+        let response = || json!({"data": {"totalCount": 101, "songList": [track(1)]}});
+        assert!(migu_tracks(|n| if n == 2 { Err("lost page".into()) } else { Ok(response()) }).is_err());
+        assert!(migu_tracks(|n| if n == 2 { Ok(json!({"data":{"songList":[]}})) } else { Ok(response()) }).is_err());
+        assert!(migu_tracks(|_| Ok(Value::Null)).is_err());
+        let songs = migu_tracks(|n| {
+            assert_eq!(n, 1);
+            Ok(json!({"data": {"totalCount": "1", "songList": [track(2)]}}))
+        }).unwrap();
+        assert_eq!(songs.len(), 1);
+    }
+
+    fn page_data(n: u64, total: u64) -> Value {
+        let start = (n - 1) * MIGU_PAGE;
+        let rows: Vec<_> = (start + 1..=total.min(start + MIGU_PAGE)).map(|i| {
+            json!({ "songId": i.to_string(), "copyrightId": format!("C{i}"), "name": "N" })
+        }).collect();
+        json!({"data": {"pageNo": n, "totalCount": total, "songList": rows}})
+    }
+
+    #[test]
+    fn migu_requires_complete_wire_pages_before_deduplication() {
+        for total in [1, 49, 50, 51, 101, 120, 233] {
+            let tracks = migu_tracks(|n| Ok(page_data(n, total))).unwrap();
+            let order: Vec<_> = (1..=total).map(|n| format!("id:mg_{n}")).collect();
+            assert_eq!(tracks.into_iter().map(|t| t.key()).collect::<Vec<_>>(), order);
+        }
+        // Duplicate at a boundary and an identifiable downlisted item.
+        let songs = migu_tracks(|n| {
+            let mut v = page_data(n, 120);
+            if n == 2 {
+                v["data"]["songList"][0] = page_data(1, 50)["data"]["songList"][49].take();
+                v["data"]["songList"][2] = json!({"songId": "53"});
+            }
+            Ok(v)
+        }).unwrap();
+        assert_eq!(songs.len(), 118);
+        for case in 0..14 {
+            let result = migu_tracks(|n| {
+                let mut data = page_data(n, 101);
+                let v = &mut data["data"];
+                match (case, n) {
+                    (0, 1) | (1, 2) | (2, 3) => v["songList"] = json!([]),
+                    (3, 2) => v["songList"].as_array_mut().unwrap().truncate(1),
+                    (4, 1) | (5, 2) => { v.as_object_mut().unwrap().remove("totalCount"); }
+                    (6, 2) => v["totalCount"] = json!(102),
+                    (7, 1) => v["totalCount"] = json!(10_001),
+                    (8, 3) => v["pageNo"] = json!(2),
+                    (9, 2) => v["songList"] = page_data(1, 101)["data"]["songList"].take(),
+                    (10, 1) => v["songList"][1] = Value::Null,
+                    (11, 1) => v["totalCount"] = json!("invalid"),
+                    (12, 3) => v["songList"] = page_data(1, 101)["data"]["songList"].take(),
+                    (13, 3) => v["hasMore"] = json!(true),
+                    _ => {}
+                }
+                Ok(data)
+            });
+            assert_eq!(result.err().unwrap().to_string(), INCOMPLETE, "case {case}");
+        }
+    }
+
+    #[test]
+    fn migu_cancelled_page_stops_before_next_batch_and_restores_scope() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let request = Request::default();
+        let last = AtomicU64::new(0);
+        let result = request.run(|| migu_tracks(|n| {
+            last.fetch_max(n, Ordering::Relaxed);
+            if n == 2 { request.cancel(); }
+            Ok(page_data(n, 500))
+        }));
+        assert!(result.is_err());
+        assert!((2..=5).contains(&last.load(Ordering::Relaxed)));
+        assert!(check_request().is_ok());
+        assert_eq!(migu_tracks(|n| Ok(page_data(n, 1))).unwrap().len(), 1);
+    }
 
     #[test]
     fn netease_fills_missing_tracks_in_playlist_order() {

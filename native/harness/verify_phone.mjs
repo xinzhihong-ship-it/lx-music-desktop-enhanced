@@ -74,6 +74,12 @@ try {
 
     // The first page has its own songs, whatever list was opened. Rows, menus and choosing work there.
     await open('LXMusicApp/0.1.0', 390, 844)
+    // Songs of this computer are in no list. Who has nothing else finds them on the first page.
+    await run(`setPage('home')`); await sleep(200)
+    assert.deepEqual(await run(`return [snap.home.list_id,snap.home.title,snap.home.tracks.length>0,snap.playlists.find(l=>l.id==='native:default').count]`), ['local:all', '本地音乐', true, 0])
+    await run(`document.querySelector('.home-part[data-part=songs] .track-row').click()`); await sleep(400)
+    assert.equal(await run(`return snap.playback.current_track.id===snap.home.tracks[0].id`), true)
+    await run(`await sendCmd(listsCmd('add-files',{list_id:'native:default',paths:[${JSON.stringify(music)}]}))`)
     await run(`await sendCmd({cmd:'open-playlist',playlist_id:'native:history'}); setPage('home')`); await sleep(200)
     const homeRows = () => run(`return [...document.querySelectorAll('.home-part[data-part=songs] .track-row')].length`)
     const songsAt = await run(`return [snap.active_playlist_id,snap.home.list_id,snap.home.tracks.length,document.querySelector('.home-part[data-part=songs] .sec-h2').textContent]`)
@@ -81,7 +87,7 @@ try {
     await run(`document.querySelector('.home-part[data-part=songs] .track-row').click()`); await sleep(400)
     assert.deepEqual(await run(`return [snap.playback.current_track.id===snap.home.tracks[0].id,snap.active_playlist_id,page]`), [true, 'native:history', 'home'])
     await run(`songMenu([snap.home.tracks[0].id])`); await sleep(150)
-    const homeMenu = await run(`return document.querySelector('.menu').innerText`); assert.match(homeMenu, /下一首播放/); assert.doesNotMatch(homeMenu, /从歌单移除|调整位置|移动到歌单/); await run('phoneBack()')
+    const homeMenu = await run(`return document.querySelector('.menu').innerText`); assert.match(homeMenu, /下一首播放/); assert.match(homeMenu, /从歌单移除/); assert.doesNotMatch(homeMenu, /调整位置|移动到歌单/); await run('phoneBack()')
     await run(`pickSongs(onScreen().map(t=>t.id))`); assert.match(await run(`return document.querySelector('.pick-bar').innerText`), new RegExp('已选 ' + songsAt[2] + ' 首'))
     // Chrome 61 draws what sticks to the lower edge without counting the padding there, see `.stage` in ui.html.
     assert.deepEqual(await run(`phoneEdges(24,0,48,0); document.querySelector('.home-part[data-part=songs]').scrollIntoView(); await new Promise(r=>setTimeout(r,100)); const e=document.querySelector('.pick-bar'), up=Math.min(...[...document.querySelectorAll('.tabs, .topbar')].map(b=>b.getBoundingClientRect().top)), r=[getComputedStyle(document.getElementById('stage')).paddingBottom, e.getBoundingClientRect().bottom<=up, parseFloat(getComputedStyle(e).bottom)>=48]; phoneEdges(0,0,0,0); document.getElementById('stage').scrollTop=0; return r`), ['0px', true, true], 'the bar for chosen songs is free')
@@ -130,9 +136,9 @@ try {
     assert.ok(await run(`return [...document.querySelectorAll('.menu button')].some(b=>b.innerText.includes('FLAC'))`), 'the list of the player')
     await touch([await run(`const r=[...document.querySelectorAll('.menu button')].find(b=>b.innerText.includes('FLAC')).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]`)]); await sleep(300)
     assert.deepEqual(await run(`return [snap.playback.preferred_quality,!!document.querySelector('.menu')]`), ['flac', false])
-    await touch([await middle('.lyr-icon:last-of-type')]); await sleep(300)
+    await touch([await middle('.lyr-more')]); await sleep(300)
     const menuText = await run(`return document.querySelector('.menu').innerText`)
-    for (const word of ['音质', '播放速度', '定时停止', '显示方式', '译文', '罗马音', '歌词时间', '音效']) assert.ok(menuText.includes(word), word)
+    for (const word of ['音质', '播放速度', '定时停止', '音效', '歌曲评论', '全部歌词设置']) assert.ok(menuText.includes(word), word)
     assert.equal(await run('return phoneBack()'), true)
     await touch([await middle('.lyr-icon')]); await sleep(200); assert.notEqual(await run('return page'), 'lyrics')
     // A finger that moves over a chooser is scrolling.

@@ -86,6 +86,15 @@ try {
     assert.ok(s.playback.position_ms >= 5000 && s.playback.position_ms < 7500, String(s.playback.position_ms))
     s = await ok(keys('press', { action: 'seek-back' }))
     assert.ok(s.playback.position_ms < 2500, String(s.playback.position_ms))
+    // Back-to-back seeks can finish on the audio thread after the next key
+    // was pressed. An older report cannot change the next key's starting point.
+    for (let round = 0; round < 12; round++) {
+      await ok(command('seek-ms', { position_ms: 300 }))
+      s = await ok(keys('press', { action: 'seek-forward' }))
+      assert.ok(s.playback.position_ms >= 5000 && s.playback.position_ms < 7500, 'forward ' + s.playback.position_ms)
+      s = await ok(keys('press', { action: 'seek-back' }))
+      assert.ok(s.playback.position_ms < 2500, 'back ' + s.playback.position_ms)
+    }
     await ok(keys('press', { action: 'love' }))
     s = await ok(keys('press', { action: 'love' }))
     const liked = () => s.playlists.find(l => l.name === '我喜欢').count

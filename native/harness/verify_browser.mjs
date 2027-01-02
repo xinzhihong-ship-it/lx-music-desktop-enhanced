@@ -71,9 +71,16 @@ try {
   const ask = (sound, range, method = 'GET') => fetch(`${web}/api/audio?sound=${sound}`, { method, headers: range ? { Range: range } : {} })
 
   let s = await state()
-  assert.deepEqual(s.playback.browser, { sound: 0, jump: 0, heard: false }, 'a server starts with the browser')
-  const ours = s.playlists.find(l => l.count === 3).id
-  s = await cmd('open-playlist', { playlist_id: ours })
+  assert.deepEqual(s.playback.browser, { sound: 0, intent: 0, jump: 0, heard: false }, 'a server starts with the browser')
+  const idle = s
+  assert.ok(Number.isSafeInteger(idle.web_run) && idle.web_run > 0)
+  assert.ok(Number.isSafeInteger(idle.web_seq) && idle.web_seq > 0)
+  const lean = await (await fetch(web + '/api/snapshot?have=x:0')).json()
+  assert.equal(lean.web_run, idle.web_run)
+  assert.ok(lean.web_seq > idle.web_seq)
+  s = await cmd('open-playlist', { playlist_id: 'local:all' })
+  assert.equal(s.web_run, idle.web_run)
+  assert.ok(s.web_seq > lean.web_seq)
   const id = name => s.tracks.find(t => t.title.includes(name) || t.artist.includes(name)).id
   const [a, b, c] = ['甲', '乙', '丙'].map(id)
   const play = async track => { const old = (await state()).playback.browser.sound; await cmd('play-track', { track_id: track }); return until('song', s => s.playback.browser.sound > old && s.playback.current_track?.id === track) }
@@ -104,10 +111,21 @@ try {
   await heard({ sound, jump: 0, position: 6, duration: 20, sounding: true })
   await sleep(200)
   assert.ok((await state()).playback.position_ms >= 12000, 'a late report changes nothing')
+  const playing = s.playback.browser.intent
+  assert.ok(playing > 0)
   await cmd('toggle-play')
   s = await until('pause', s => !s.playback.playing)
+  const paused = s.playback.browser.intent
+  assert.ok(paused > playing)
+  assert.equal(s.playback.browser.sound, sound)
   await cmd('toggle-play')
-  await until('on', s => s.playback.playing)
+  s = await until('on', s => s.playback.playing)
+  assert.ok(s.playback.browser.intent > paused)
+  assert.equal(s.playback.browser.sound, sound)
+  await heard({ sound, intent: playing, jump: 1, position: 20, duration: 20, ended: true })
+  await sleep(200)
+  assert.equal((await state()).playback.browser.sound, sound, 'a late end from before the pause cannot skip')
+  // A previous release that sends no intent can still report the real end.
   await heard({ sound, jump: 1, position: 20, duration: 20, ended: true })
   s = await until('next song by itself', s => s.playback.browser.sound > sound)
   assert.notEqual(s.playback.current_track.id, a)
@@ -150,14 +168,14 @@ try {
     console.log('NOT CHECKED: no browser on this computer')
   } else {
     // An ALAC file, which Chrome cannot read.
-    s = await cmd('open-playlist', { playlist_id: ours })
+    s = await cmd('open-playlist', { playlist_id: 'local:all' })
     const alac = s.transfers.formats.find(f => f.id === 'alac')?.usable
     if (alac) {
       await cmd('download', { action: { op: 'convert', files: [join(music, '三 - 丙.wav')], format: 'alac', folder: join(root, 'alac') } })
       await until('conversion', s => s.transfers.conversions[0]?.state === 'done')
     }
     await cmd('stop').catch(() => {})
-    browser = spawn(chrome, ['--headless=new', '--use-mock-keychain', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'chrome')}`, '--no-first-run', 'about:blank'])
+    browser = spawn(chrome, ['--headless=new', '--incognito', '--use-mock-keychain', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'chrome')}`, '--no-first-run', 'about:blank'])
     const address = await new Promise(done => { let t = ''; browser.stderr.on('data', d => { t += d; const m = t.match(/ws:\/\/\S+/); if (m) done(m[0]) }) })
     const tab = (await (await fetch(`http://127.0.0.1:${new URL(address).port}/json/list`)).json()).find(t => t.type === 'page')
     const socket = new WebSocket(tab.webSocketDebuggerUrl)
@@ -257,6 +275,48 @@ try {
     await key('Escape')
     assert.equal(await choice(), was)
     console.log('menus open, nest and close')
+
+    // A corrupt local file should get the same actionable explanation
+    // through a real browser as through native output, even after a retry.
+    const damaged = '音频文件可能已损坏或不完整，请重新导入完整文件'
+    const card = s => s.jobs.find(j => j.id === 'trouble')
+    const broken = async (track, label) => {
+      const stopped = await until(label, s => s.playback.current_track?.id === track && card(s) && !s.playback.loading)
+      assert.equal(stopped.playback.playing, false)
+      assert.equal(card(stopped).detail, damaged, label + ': ' + card(stopped).detail)
+      assert.ok(stopped.playback.browser && !stopped.playback.browser.heard)
+      console.log(label, card(stopped).detail)
+    }
+    await cmd('open-playlist', { playlist_id: 'local:all' })
+    const sizes = [44, 16044, 12, 36, 43, 4]
+    const paths = sizes.map(n => join(root, 'broken-' + n + '.wav'))
+    for (const [i, size] of sizes.entries()) await writeFile(paths[i], first.subarray(0, size))
+    const imported = await cmd('import-local-paths', { paths })
+    for (const [i, size] of sizes.entries()) {
+      const track = imported.tracks.find(t => t.id === 'path:' + paths[i]).id
+      await cmd('play-track', { track_id: track })
+      await broken(track, 'local WAV ' + size)
+      if (size !== 4) continue
+      await cmd('toggle-play')
+      await broken(track, 'retry WAV ' + size)
+      await cmd('play-track', { track_id: a })
+      await until('browser recovers after error', s => s.playback.current_track?.id === a && s.playback.browser.heard && !card(s))
+      await cmd('lists', { action: { op: 'queue', track_ids: [track] } })
+      await cmd('queue', { action: { op: 'play-later', track_id: track } })
+      await broken(track, 'waiting WAV ' + size)
+    }
+    for (const [language, expected] of [
+      ['zh-cn', damaged],
+      ['zh-tw', '音訊檔可能已損壞或不完整，請重新匯入完整檔案'],
+      ['en-us', 'The audio file may be damaged or incomplete. Import a complete copy.'],
+    ]) {
+      await cmd('activate-plugin', { plugin_id: 'language.' + language })
+      const visible = () => js('document.body.innerText.includes(' + JSON.stringify(expected) + ')')
+      for (let i = 0; i < 70 && !await visible(); i++) await sleep(100)
+      assert.equal(await visible(), true, language + ' damaged WAV message visible on page')
+      console.log(language, 'damaged WAV message visible')
+    }
+    await cmd('activate-plugin', { plugin_id: 'language.zh-cn' })
     assert.deepEqual(errors, [])
     await cmd('activate-plugin', { plugin_id: 'audio.rust-native' })
     assert.equal((await until('back', s => !s.playback.browser)).playback.browser, null)

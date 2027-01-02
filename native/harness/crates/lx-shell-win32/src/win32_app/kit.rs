@@ -122,7 +122,7 @@ impl<'a> Pane<'a> {
         let art = rc(r.left, r.top, side, side);
         self.art(art, cover, seed, 14);
         if self.st.hover_pt.is_some_and(|(x, y)| pt_in(&r, x, y)) {
-            self.fill(art, 14, Some(argb_rgb(0, 0, 0, 40)), None);
+            self.fill(art, 16, Some(argb_rgb(0, 0, 0, 40)), None);
         }
         self.plain(SMALL, rc(r.left, art.bottom + self.px(7), side, self.px(20)), name, &th.text_primary, LEFT);
         self.text(CAPTION, rc(r.left, art.bottom + self.px(27), side, self.px(18)), note, &th.text_muted, LEFT);
@@ -277,7 +277,7 @@ impl<'a> Pane<'a> {
             return 0;
         }
         let w = self.chip_width(label).min(self.area.right - x);
-        let r = rc(x, y, w, self.px(26));
+        let r = rc(x, y, w, self.px(28));
         let th = self.th;
         let fill = if on { argb(&th.accent_soft, 255) } else { self.tint(self.over(&r)) };
         self.fill(r, 99, Some(fill), None);
@@ -288,19 +288,41 @@ impl<'a> Pane<'a> {
     pub unsafe fn segments_width(&self, items: &[(String, bool, HitAction)]) -> i32 {
         items.iter().filter(|i| !own::hidden(&i.0)).map(|i| self.chip_width(&i.0)).sum::<i32>() + self.px(4)
     }
+    /// The sides of a page in place of its name, larger than `segments`. Returns how wide they are.
+    pub unsafe fn tabs(&mut self, x: i32, y: i32, items: &[(String, bool, HitAction)]) -> i32 {
+        let th = self.th;
+        let limit = (self.area.right - x - self.px(6)).max(0) / items.len().max(1) as i32;
+        let wide = |p: &Self, name: &str| (language::width(p.dc, p.st.fonts[HEADING], name) + p.px(36)).min(limit);
+        let all: i32 = items.iter().map(|i| wide(self, &i.0)).sum::<i32>() + self.px(6);
+        self.fill(rc(x, y, all, self.px(40)), 99, Some(self.tint(false)), None);
+        let mut at = x + self.px(3);
+        for (label, on, action) in items {
+            let r = rc(at, y + self.px(3), wide(self, label), self.px(34));
+            if *on {
+                if !th.dark {
+                    self.fill(RECT { top: r.top + 1, bottom: r.bottom + 1, ..r }, 99, Some(argb_rgb(0, 0, 0, 22)), None);
+                }
+                self.fill(r, 99, Some(argb_rgb(255, 255, 255, if th.dark { 46 } else { 255 })), None);
+            }
+            self.text(HEADING, r, label, if *on { &th.text_primary } else { &th.text_secondary }, CENTER);
+            self.hit(r, action.clone());
+            at = r.right;
+        }
+        all
+    }
     /// Choices that belong together, one of them raised.
     pub unsafe fn segments(&mut self, x: i32, y: i32, items: &[(String, bool, HitAction)]) {
         let th = self.th;
         if items.iter().all(|i| own::hidden(&i.0)) {
             return;
         }
-        let all = rc(x, y, self.segments_width(items), self.px(30));
+        let all = rc(x, y, self.segments_width(items), self.px(34));
         self.fill(all, 99, Some(self.tint(false)), None);
         let mut x = x + self.px(2);
         let mut items = items.to_vec();
         own::arrange(&mut items, |i| i.0.clone());
         for (label, on, action) in &items {
-            let r = rc(x, y + self.px(2), self.chip_width(label), self.px(26));
+            let r = rc(x, y + self.px(3), self.chip_width(label), self.px(28));
             if *on {
                 if !th.dark {
                     self.fill(RECT { top: r.top + 1, bottom: r.bottom + 1, ..r }, 99, Some(argb_rgb(0, 0, 0, 22)), None);
@@ -320,7 +342,7 @@ impl<'a> Pane<'a> {
         } else {
             argb_rgb(120, 120, 128, 60)
         };
-        self.fill(r, 11, Some(if on { argb(&self.th.accent, 255) } else { off }), None);
+        self.fill(r, 12, Some(if on { argb(&self.th.accent, 255) } else { off }), None);
         if !self.g.is_null() {
             let inset = self.px(11);
             let cx = if on { r.right - inset } else { r.left + inset };
@@ -332,7 +354,8 @@ impl<'a> Pane<'a> {
                 argb_rgb(255, 255, 255, 255),
             );
         }
-        self.hit(r, action);
+        let top = (r.top + r.bottom - self.px(28)) / 2;
+        self.hit(RECT { top, bottom: top + self.px(28), ..r }, action);
     }
     /// Where there is room beside the title of a page.
     pub unsafe fn after(&self, row: &RECT, title: &str) -> i32 {

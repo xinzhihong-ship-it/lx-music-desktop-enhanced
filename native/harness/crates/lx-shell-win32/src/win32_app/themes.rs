@@ -187,8 +187,8 @@ pub(super) unsafe fn tiles(p: &mut Pane, r: RECT, themes: &[ThemeCardDto], activ
         let view = rc(tile.left, tile.top, wide, p.px(64));
         if on {
             let ring = rc(view.left - p.px(3), view.top - p.px(3), wide + p.px(6), p.px(70));
-            p.fill(ring, 11, None, Some(argb(&th.accent, 255)));
-            p.fill(RECT { left: ring.left + 1, top: ring.top + 1, right: ring.right - 1, bottom: ring.bottom - 1 }, 10, None, Some(argb(&th.accent, 255)));
+            p.fill(ring, 12, None, Some(argb(&th.accent, 255)));
+            p.fill(RECT { left: ring.left + 1, top: ring.top + 1, right: ring.right - 1, bottom: ring.bottom - 1 }, 12, None, Some(argb(&th.accent, 255)));
         }
         // A window in small: sidebar, a few lines, a button.
         let line = p.hairline();

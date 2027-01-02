@@ -13,6 +13,8 @@ use std::{
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub sound: u64,
+    /// The play/pause decision that this page observed. Zero on older pages.
+    pub intent: u64,
     /// The last jump it made.
     pub jump: u32,
     pub position: f64,
@@ -28,6 +30,8 @@ pub struct Report {
 pub struct Task {
     /// Changes with every song. Zero while there is none.
     pub sound: u64,
+    /// Changes when the player pauses or resumes, without changing the stream.
+    pub intent: u64,
     /// Grows whenever they have to go to the position of the player.
     pub jump: u32,
     /// A page is playing it.

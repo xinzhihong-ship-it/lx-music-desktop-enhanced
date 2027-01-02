@@ -52,6 +52,7 @@ const carWanted = () => pluginOn('integration.car') && (snap.options.car === 'on
 const carView = () => html0.classList.contains('car')
 /** Little room: the sidebar comes in from the side, and the bar has the song and its buttons only. */
 const compact = () => narrow.matches || carView()
+const desktopLyrics = () => !compact() && !onPhone() && !apple && !inCar && !carWanted() && !/Android|Mobile/.test(navigator.userAgent)
 function phoneLook() {
   const drive = carWanted(), side = flat.matches && (drive || low.matches)
   html0.classList.toggle('on-phone', onPhone())
@@ -107,16 +108,19 @@ for (const kind of ['pointerup', 'pointercancel']) document.addEventListener(kin
 
 // The cover and the words lie side by side: a finger that goes across changes from one to the other, as the button does.
 {
-  let from = null
+  let from = null, down = false
   const still = 'input, select, .menu, dialog, .sing-keys, .find, .talk, .lyr-top'
   document.addEventListener('touchstart', e => {
     const t = e.touches[0]
     from = e.touches.length === 1 && page === 'lyrics' && narrow.matches && !carView() && e.target.closest?.('.lyr') && !e.target.closest(still) ? [t.clientX, t.clientY, Date.now()] : null
+    down = !!from && !e.target.closest('.lyr-lines, .lyr-play, .now')
   }, { passive: true })
   document.addEventListener('touchend', e => {
     if (!from || e.touches.length) return
     const t = e.changedTouches[0], x = t.clientX - from[0], y = t.clientY - from[1], quick = Date.now() - from[2] < 800
     from = null
+    // Down from the cover or the top: the page goes away, as it came.
+    if (quick && down && y > 90 && y > 2 * Math.abs(x)) return toggleLyricsStage()
     if (!quick || Math.abs(x) < 50 || Math.abs(x) < 2 * Math.abs(y) || phoneWords === x < 0 || snap.comments.open || snap.lyric_finder.open || snap.song_key.open) return
     phoneWords = x < 0; lyricShown = -1; render()
   }, { passive: true })
@@ -127,21 +131,19 @@ const sleepItems = () => {
   const off = sleepOff()
   return [...(off ? [[off, () => setSleep(0), true]] : []), ...[15, 30, 60, 90].map(n => [`${n} 分钟后暂停`, () => setSleep(n)]), ['其他时间…', () => setSleep(-1)]]
 }
+/** What is not needed every day. Where the page has no player bar, what that has is here as well. */
 function playingMenu() {
-  const p = snap.playback, t = p.current_track, talk = snap.comments, find = snap.lyric_finder, step = snap.options.lyric_step, at = p.lyric_offset_ms || 0
-  const picture = filmOn(snap)
+  const s = snap, t = s.playback.current_track, talk = s.comments, find = s.lyric_finder, picture = filmOn(s)
   menu('', [
-    ['音质', levelItems()], ['播放速度', speedItems()], ['定时停止', sleepItems()], null,
-    ['显示方式', views().map(([id, name]) => [name, () => sendCmd(options({ lyric_view: id })), id === viewNow()])],
-    ['译文', () => sendCmd({ cmd: 'toggle-lyric-translation' }), p.show_translation], ['罗马音', () => sendCmd({ cmd: 'toggle-lyric-roman' }), p.show_roman],
-    ['歌词时间', lyricTimes()],
-    t && snap.song_key.enabled && ['歌曲调性…', () => openKey()],
-    t && find.enabled && ['换歌词', () => { phoneWords = true; sendCmd(finderAct('open')) }], null,
-    t && talk.enabled && ['评论', () => sendCmd({ cmd: 'comments', action: { op: 'open' } })],
-    snap.video.enabled && snap.video.available && ['视频', () => showFilm(!picture), picture],
-    picture && snap.video.qualities.length > 1 && ['画质', () => filmQuality()],
-    ['音效', () => { toggleLyricsStage(); setPage('effects') }],
-    document.fullscreenEnabled && [full.on ? '退出全屏' : '全屏', () => fullLyrics()],
+    ...(compact() ? [['音质', levelItems()], ['播放速度', speedItems()], ['定时停止', sleepItems()], ['音效', () => { toggleLyricsStage(); setPage('effects') }], null] : []),
+    t && find.enabled && ['换歌词…', () => openFinder()],
+    s.lyrics_lines.length > 0 && ['导出歌词…', () => saveFile('what=lyrics')],
+    t && talk.enabled && ['歌曲评论', () => sendCmd({ cmd: 'comments', action: { op: talk.open ? 'close' : 'open' } }), talk.open || undefined],
+    s.video.enabled && s.video.available && [picture ? '只听声音' : '看视频', () => showFilm(!picture)],
+    picture && s.video.qualities.length > 1 && ['画质', ['auto', ...s.video.qualities].map(q => [q === 'auto' ? '自动' : q, () => sendCmd({ cmd: 'video', action: { op: 'quality', quality: q } }), q === s.video.wanted])],
+    t && s.song_key.enabled && ['歌曲调性…', () => openKey()], null,
+    ['全部歌词设置…', () => { toggleLyricsStage(); settingsTab = 'lyrics'; setPage('settings') }],
+    !desktopLyrics() && document.fullscreenEnabled && [full.on ? '退出全屏' : '全屏', () => fullLyrics()],
   ].filter(x => x !== false && x !== undefined), { plain: true, ...(t ? { head: { art: playingArt(t, 0), title: t.title, note: t.artist } } : {}) })
 }
 
@@ -153,6 +155,7 @@ function phoneVisit() {
 function phoneBack() {
   const box = [...document.querySelectorAll('dialog[open]')].at(-1), click = el => el && (el.click(), true)
   if (box) { if (box.dispatchEvent(new Event('cancel', { cancelable: true }))) box.close(); return true }
+  if (pop.name) { pop.name = ''; drawPop(); return true }
   if (document.fullscreenElement) { fullLyrics(); return true }
   if (document.getElementById('onlineSourceModal')?.classList.contains('open')) return click(document.querySelector('#onlineSourceModal')), document.getElementById('onlineSourceModal').classList.remove('open'), true
   if (queueBox.open) { showQueue(false); return true }

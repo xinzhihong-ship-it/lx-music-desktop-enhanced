@@ -21,8 +21,13 @@ pub const MODES: [(&str, &str); 5] = [
     ("singleLoop", "单曲循环"),
     ("none", "播完停止"),
 ];
+/// Optional plugin policy. The returned lease lasts for the selected
+/// song's actual load, independent of UI polling or listener snapshots.
+pub type LoadPriority = fn(&Song) -> Option<Box<dyn Send>>;
+
 #[derive(Clone)]
 pub struct Settings {
+    priority: Option<LoadPriority>,
     pub sound: crate::sound::Sound,
     pub device: String,
     pub volume: u8,
@@ -55,6 +60,7 @@ enum Ready {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            priority: None,
             volume: 70,
             speed: 100,
             mode: 0,
@@ -138,21 +144,69 @@ pub enum Command {
     /// Fetch the current online song again, after a change of the preferred quality.
     Reload,
     Play(View, usize, bool),
+    /// Restoring a position is one playback decision. No separate seek may
+    /// invalidate the result of opening the file.
+    PlayAt { view: View, index: usize, start_ms: u64 },
     /// Fetch the song that comes next.
     Prepare(Box<Song>),
     Toggle,
     Pause(bool),
+    PauseLocal { browser: bool, current: Box<dyn Fn() -> bool + Send>, done: Sender<()> },
     Next,
     Previous,
     Seek(f64),
     Volume(u8),
     Stop,
 }
+impl Command {
+    fn starts_song(&self) -> bool {
+        matches!(self, Command::Play(..) | Command::PlayAt { .. })
+    }
+    /// Only external playback decisions advance the version. Reports from
+    /// browsers, changes of volume and internal seeks during a reload do not.
+    fn changes_playback(&self) -> bool {
+        use Command::*;
+        self.starts_song() || matches!(self, Seek(_) | Pause(_) | Toggle | PauseLocal { .. } | Next | Previous | Stop)
+    }
+}
+
+/// One producer for playback commands. The worker counts the same commands
+/// in FIFO order, so an old finish cannot win a race with a new seek or pause.
+pub struct Controller {
+    commands: Sender<Command>,
+    version: std::cell::Cell<u64>,
+}
+impl Controller {
+    pub fn send(&self, command: Command) -> std::result::Result<(), mpsc::SendError<Command>> {
+        let change = command.changes_playback();
+        self.commands.send(command)?;
+        if change {
+            self.version.set(self.version() + 1);
+        }
+        Ok(())
+    }
+    pub fn version(&self) -> u64 {
+        self.version.get()
+    }
+    pub fn accepts(&self, report: &std::result::Result<Status, (u64, String)>) -> bool {
+        report.as_ref().map_or_else(|e| e.0, |s| s.version) == self.version()
+    }
+}
+// Existing effects, equalizer and voice plugins borrow the settings channel.
+impl std::ops::Deref for Controller {
+    type Target = Sender<Command>;
+    fn deref(&self) -> &Self::Target {
+        &self.commands
+    }
+}
+
 #[derive(Debug)]
 pub struct Status {
     pub song: Option<std::sync::Arc<Song>>,
     pub name: String,
     pub playing: bool,
+    /// Explicit pause wins over an outstanding load, including for system keys.
+    pub paused: bool,
     pub buffering: bool,
     pub index: Option<usize>,
     pub position: f64,
@@ -174,8 +228,8 @@ pub struct Status {
     pub moved: Option<Moved>,
     /// Set while browsers play instead of this computer.
     pub browser: Option<crate::browser::Task>,
-    /// How many songs had been asked for with `Play`. Errors carry the same number.
-    pub turn: u64,
+    /// Latest external playback decision processed by the worker.
+    pub version: u64,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Moved {
@@ -192,12 +246,18 @@ pub struct Video {
     /// Unknown until the first picture.
     pub size: (u32, u32),
 }
+impl Status {
+    pub fn loading(&self) -> bool {
+        !self.paused && (self.buffering || self.waiting)
+    }
+}
 impl Default for Status {
     fn default() -> Self {
         Self {
             name: String::new(),
             song: None,
             playing: false,
+            paused: false,
             buffering: false,
             index: None,
             position: 0.,
@@ -212,7 +272,7 @@ impl Default for Status {
             video_note: None,
             moved: None,
             browser: None,
-            turn: 0,
+            version: 0,
         }
     }
 }
@@ -386,12 +446,15 @@ impl AudioFile {
             online: None,
         }
     }
-    fn spec(&self) -> Option<crate::quality::Spec> {
-        if self.online.is_some() { return None }
-        let file = File::open(&self.path).ok()?;
-        let length = file.metadata().ok()?.len();
-        let length = self._buffer.as_ref().and_then(|b| b.flow.look().total).unwrap_or(length);
-        crate::quality::of_file(file, length)
+    fn spec(&self) -> Result<Option<crate::quality::Spec>> {
+        if self.online.is_some() { return Ok(None) }
+        let Ok(file) = File::open(&self.path) else { return Ok(None) };
+        let Ok(meta) = file.metadata() else { return Ok(None) };
+        if let Some(buffer) = &self._buffer {
+            let length = buffer.flow.look().total.unwrap_or(meta.len());
+            return Ok(crate::quality::of_file(file, length));
+        }
+        crate::quality::playback_spec(file, meta.len(), &self.path)
     }
     /// For a browser, complete or not.
     pub fn bytes(&self) -> Result<crate::browser::Sound> {
@@ -568,7 +631,8 @@ impl Web {
         *last
     }
     fn offer(&mut self) {
-        self.task = crate::browser::Task { sound: Self::number(), jump: 0, heard: false };
+        let sound = Self::number();
+        self.task = crate::browser::Task { sound, intent: sound, jump: 0, heard: false };
         crate::browser::offer(self.task.sound, &self.file, self.samples);
     }
     fn is_heard(&self) -> bool {
@@ -583,14 +647,32 @@ impl Web {
         self.position = to;
         self.heard = std::time::Instant::now();
         self.task.jump += 1;
+        self.task.heard = false;
+        // A matching end may already have arrived, before advance() ran.
+        self.ended = false;
     }
     fn pause(&mut self, on: bool) {
         self.position = self.position();
         self.heard = std::time::Instant::now();
+        if on != self.paused {
+            self.task.intent = Self::number();
+            self.task.heard = false;
+            self.ended = false;
+        }
         self.paused = on;
     }
     fn hear(&mut self, report: &crate::browser::Report) -> Result<()> {
-        if report.sound != self.task.sound || self.ended {
+        // A jump invalidates the whole report, including end, failure, clock
+        // and duration. Older pages omit intent but still acknowledge jumps.
+        if self.ended || report.sound != self.task.sound || report.jump != self.task.jump
+            || (report.intent != 0 && report.intent != self.task.intent)
+        {
+            return Ok(());
+        }
+        // pause() froze the clock and go() can still move it explicitly.
+        // A page can acknowledge this pause before its audio element has
+        // loaded, with currentTime still zero even for a nonzero seek.
+        if self.paused {
             return Ok(());
         }
         if report.failed {
@@ -605,8 +687,7 @@ impl Web {
         if report.duration.is_finite() && report.duration > 0. {
             self.duration = report.duration;
         }
-        // What was said before the jump is about another place.
-        if report.jump == self.task.jump && report.position.is_finite() {
+        if report.position.is_finite() {
             self.position = report.position.max(0.);
         }
         self.heard = std::time::Instant::now();
@@ -619,6 +700,13 @@ impl Drop for Web {
     fn drop(&mut self) {
         crate::browser::withdraw(self.task.sound);
     }
+}
+struct PendingPause {
+    ticket: u64,
+    done: Sender<()>,
+    // Check the original session and absolute deadline again when the engine
+    // replies. Waiting in the command queue does not extend the deadline.
+    current: Box<dyn Fn() -> bool + Send>,
 }
 /// A song that an engine of a plugin plays.
 struct Own {
@@ -634,6 +722,8 @@ struct Own {
     duration: f64,
     speed: f64,
     paused: bool,
+    // A plugin can act asynchronously. A command alone does not mean it fell silent.
+    quiet: Option<PendingPause>,
     /// Where it was when the plugin spoke last.
     position: f64,
     heard: std::time::Instant,
@@ -659,16 +749,28 @@ impl Own {
     fn pause(&mut self, on: bool) {
         self.at(self.position());
         self.paused = on;
+        if !on { self.quiet = None; }
         self.tell("pause", json!(on));
     }
     fn hear(&mut self) -> Result<()> {
         if crate::foreign::run_of(&self.plugin) != self.run {
             return Err("播放引擎插件已停止".into());
         }
+        let mut confirmed = false;
+        self.quiet.take_if(|q| !(q.current)());
         for report in crate::foreign::news(&self.plugin) {
             // Said about the song before.
             if report["turn"] != self.turn {
                 continue;
+            }
+            // Old engines can report a terminal event after a pause. Do not let
+            // it start the following song while a handoff is pending or complete.
+            if (self.paused || self.quiet.is_some()) && (report["ended"] == true || report["error"].is_string()) {
+                continue;
+            }
+            if let Some(ticket) = report["quiet"].as_u64() {
+                if !self.quiet.as_ref().is_some_and(|q| q.ticket == ticket && (q.current)()) { continue; }
+                confirmed = true;
             }
             if let Some(why) = report["error"].as_str() {
                 return Err(why.chars().take(200).collect::<String>().into());
@@ -681,9 +783,13 @@ impl Own {
             self.at(position);
             if let Some(on) = report["paused"].as_bool() {
                 self.paused = on;
+                if !on { confirmed = false; }
             }
             self.begun = true;
             self.ended |= report["ended"] == true;
+        }
+        if confirmed && self.paused {
+            if let Some(q) = self.quiet.take() { let _ = q.done.send(()); }
         }
         if !self.begun && self.heard.elapsed() > Self::PATIENCE {
             return Err("播放引擎插件没有回应".into());
@@ -709,6 +815,7 @@ enum Player<O> {
     Local(Box<Local<O>>),
     Remote(Bridge),
     Loading {
+        priority: Option<Box<dyn Send>>,
         request: Request,
         view: View,
         index: usize,
@@ -722,6 +829,7 @@ enum Player<O> {
 impl<O: Output> Player<O> {
     fn start(&mut self, view: View, index: usize, full: bool, settings: &Settings) -> Result<()> {
         let song = view.song(index)?;
+        let priority = settings.priority.and_then(|acquire| acquire(&song));
         if let Some(quality) = settings.video.as_ref().filter(|_| !full && !settings.web && crate::video::ready() && crate::video::available(&song)) {
             if let Self::Remote(b) = self {
                 b.control("pause", None)?
@@ -729,11 +837,21 @@ impl<O: Output> Player<O> {
             let (tx, result) = mpsc::channel();
             let (wanted, quality) = (song.clone(), quality.clone());
             std::thread::spawn(move || tx.send(crate::video::find(&wanted, &quality).map_err(|e| e.to_string())));
-            *self = Self::Loading { request: Request::Picture(result), view, index, song: Box::new(song), paused: false, seek: settings.from };
+            *self = Self::Loading { priority, request: Request::Picture(result), view, index, song: Box::new(song), paused: false, seek: settings.from };
             return Ok(());
         }
         if song.is_local() && !(full && matches!(song.source, Origin::List { .. })) {
-            let file = AudioFile::local(song.local_path()?);
+            let path = song.local_path()?;
+            // File systems on removable or network drives can block. Probe on
+            // the player thread, never in the kernel's status projection.
+            if let Origin::File(_) = &song.source {
+                let gone = !path.is_file();
+                crate::missing::note(&path, gone);
+                if gone {
+                    return Err("本地文件已移动或不存在".into());
+                }
+            }
+            let file = AudioFile::local(path);
             return self.play_file(view, index, song, file, settings);
         }
         if !full {
@@ -752,7 +870,7 @@ impl<O: Output> Player<O> {
                 let _ = tx.send(file.decoder().map(|decoder| (file, decoder)).map_err(|e| e.to_string()));
                 crate::pulse::wake();
             });
-            *self = Self::Loading { request: Request::Online(result), view, index, song: Box::new(song), paused: false, seek: settings.from };
+            *self = Self::Loading { priority, request: Request::Online(result), view, index, song: Box::new(song), paused: false, seek: settings.from };
             return Ok(());
         }
         let direct = matches!(&song.source,Origin::Online(v) if v["source"]=="https");
@@ -777,6 +895,7 @@ impl<O: Output> Player<O> {
                 None => crate::transfer::buffer(&song, settings.dav.clone(), !settings.whole())?,
             };
             *self = Self::Loading {
+                priority,
                 request: Request::Sound(request),
                 view,
                 index,
@@ -826,7 +945,7 @@ impl<O: Output> Player<O> {
         file: AudioFile,
         settings: &Settings,
     ) -> Result<()> {
-        let spec = file.spec();
+        let spec = file.spec()?;
         if settings.web {
             // The page knows the length later, and may read files that this program cannot.
             let clock = || song.length.split(':').try_fold(0., |sum, part| Some(sum * 60. + part.trim().parse::<f64>().ok()?));
@@ -868,7 +987,7 @@ impl<O: Output> Player<O> {
             }
             let turn = Web::number();
             let run = crate::foreign::run_of(&plugin);
-            let own = Own { plugin, run, turn, file, spec, view, index, song: std::sync::Arc::new(song), duration, speed: settings.speed as f64 / 100., paused: false, position: settings.from, heard: std::time::Instant::now(), begun: false, ended: false };
+            let own = Own { plugin, run, turn, file, spec, view, index, song: std::sync::Arc::new(song), duration, speed: settings.speed as f64 / 100., paused: false, quiet: None, position: settings.from, heard: std::time::Instant::now(), begun: false, ended: false };
             let song = json!({ "name": own.song.name, "singer": own.song.artist, "album": own.song.album });
             crate::foreign::tell(&own.plugin, json!({ "op": "load", "turn": turn, "path": path, "position": settings.from, "volume": settings.volume, "speed": own.speed, "device": settings.device, "paused": false, "duration": duration, "song": song }));
             *self = Self::Own(Box::new(own));
@@ -949,9 +1068,10 @@ impl<O: Output> Player<O> {
         }
         self.catch_up(at, cfg)
     }
-    /// The native decoder opens a file at its beginning, MPV where it is told to.
+    /// Native decoding and the remote bridge open at the beginning. The
+    /// other engines already receive the starting position on load.
     fn catch_up(&mut self, at: f64, cfg: &Settings) -> Result<()> {
-        if at > 0. && matches!(self, Self::Local(_)) {
+        if at > 0. && matches!(self, Self::Local(_) | Self::Remote(_)) {
             self.command(Command::Seek(at), &mut cfg.clone())?;
         }
         Ok(())
@@ -979,10 +1099,41 @@ impl<O: Output> Player<O> {
         if let Play(view, index, full) = cmd {
             return self.start(view, index, full, cfg);
         }
+        if let PlayAt { view, index, start_ms } = cmd {
+            return self.begin(view, index, start_ms as f64 / 1000., false, cfg);
+        }
         if let Volume(v) = cmd {
             cfg.volume = v.min(100)
         }
         match cmd {
+            PauseLocal { browser, current, done } => {
+                if !current() { return Ok(()); }
+                // A paused download can still be buffering. Inspect the actual player
+                // in command order, not a UI snapshot of the previous turn.
+                let local = match self {
+                    Self::Idle | Self::Remote(_) => false,
+                    Self::Web(p) => {
+                        if browser && p.ended { return Ok(()); }
+                        browser
+                    }
+                    Self::Own(p) => {
+                        let ticket = Web::number();
+                        p.quiet = Some(PendingPause { ticket, done, current });
+                        crate::foreign::tell(&p.plugin, json!({ "op":"pause", "turn":p.turn, "value":true, "quiet":ticket }));
+                        return Ok(());
+                    }
+                    // An engine that hasn't received its load cannot confirm a pause.
+                    Self::Loading { .. } if cfg.own.is_some() => return Ok(()),
+                    Self::Loading { .. } => !cfg.web || browser,
+                    _ => true,
+                };
+                if local {
+                    self.command(Pause(true), cfg)?;
+                    if self.status(cfg.volume)?.playing { return Ok(()); }
+                }
+                let _ = done.send(());
+                return Ok(());
+            }
             Dav(access)=>{cfg.dav=access;return Ok(());}
             Engine {mpv,own,folia,web} => {
                 if mpv != cfg.mpv || own != cfg.own || web != cfg.web || (!folia && matches!(self,Self::Remote(_))) {
@@ -1153,14 +1304,15 @@ impl<O: Output> Player<O> {
                 _=>{}
             },
             Self::Loading {
-                paused,
-                index,
-                view,
-                seek,
-                ..
+                priority, song, paused, index, view, seek, ..
             } => match cmd {
-                Toggle => *paused = !*paused,
-                Pause(on) => *paused = on,
+                Toggle | Pause(_) => {
+                    let pause = if let Pause(on) = cmd { on } else { !*paused };
+                    if pause != *paused {
+                        *paused = pause;
+                        *priority = if pause { None } else { cfg.priority.and_then(|acquire| acquire(song)) };
+                    }
+                }
                 Seek(t) if t.is_finite() => *seek = t.max(0.),
                 Previous | Next => {
                     let i = if matches!(cmd, Next) {
@@ -1217,6 +1369,7 @@ impl<O: Output> Player<O> {
             } => Status {
                 volume,
                 playing: !*paused,
+                paused: *paused,
                 buffering: true,
                 position: *seek,
                 index: Some(*index),
@@ -1242,6 +1395,7 @@ impl<O: Output> Player<O> {
                 song: Some(p.song.clone()),
                 index: Some(p.index),
                 playing: p.begun && !p.paused && !p.ended,
+                paused: p.paused,
                 buffering: !p.begun,
                 spec: p.spec,
                 file: p.file.whole(),
@@ -1256,6 +1410,7 @@ impl<O: Output> Player<O> {
                 song: Some(p.song.clone()),
                 index: Some(p.index),
                 playing: !p.paused,
+                paused: p.paused,
                 // Nobody hears it yet.
                 waiting: !p.paused && !p.is_heard() && p.heard.elapsed() > Duration::from_millis(1500),
                 spec: p.spec,
@@ -1273,6 +1428,7 @@ impl<O: Output> Player<O> {
                 index: Some(p.index),
                 song: Some(p.song.clone()),
                 playing: !p.paused && !p.sink.empty(),
+                paused: p.paused,
                 waiting: p.held,
                 spec: p.spec,
                 file: p.file.whole(),
@@ -1330,6 +1486,10 @@ impl<O: Output> Player<O> {
         self.begin(view, index, at, stopped, &Settings { video: None, ..cfg.clone() })
     }
     fn advance(&mut self, cfg: &Settings) -> Result<()> {
+        // Keep the result pending until an explicit resume. Consuming a failed
+        // load here would retry or skip a song after we confirmed silence.
+        // A successful one must not briefly start an output either.
+        if matches!(self, Self::Loading { paused: true, .. }) { return Ok(()); }
         if let Self::Loading { request, .. } = self {
             enum Arrived {
                 Sound(crate::transfer::Buffer),
@@ -1348,6 +1508,7 @@ impl<O: Output> Player<O> {
             };
             let picture = matches!(request, Request::Picture(_));
             let Self::Loading {
+                priority: _priority,
                 view,
                 index,
                 song,
@@ -1430,6 +1591,7 @@ impl<O: Output> Player<O> {
             }
         }
         if let Self::Local(p) = self {
+            if p.paused { return Ok(()); }
             if let Err(err) = p.supply() {
                 *self = Self::Idle;
                 return Err(err);
@@ -1456,18 +1618,29 @@ impl<O: Output> Player<O> {
 pub fn spawn(
     notify: impl Fn() + Send + 'static,
 ) -> (
-    Sender<Command>,
+    Controller,
     Receiver<std::result::Result<Status, (u64, String)>>,
 ) {
-    let (commands, rx) = mpsc::channel();
+    spawn_with_priority(notify, None)
+}
+
+pub fn spawn_with_priority(
+    notify: impl Fn() + Send + 'static,
+    priority: Option<LoadPriority>,
+) -> (
+    Controller,
+    Receiver<std::result::Result<Status, (u64, String)>>,
+) {
+    let (commands, rx) = mpsc::channel::<Command>();
     let (tx, events) = mpsc::channel();
     std::thread::spawn(move || {
         let mut player = Player::<Speaker>::Idle;
-        let mut cfg = Settings::default();
-        let mut turn = 0;
+        let mut cfg = Settings { priority, ..Settings::default() };
+        let mut version = 0;
         loop {
             let timeout = match player {
                 Player::Idle => Duration::from_secs(3600),
+                Player::Loading { paused: true, .. } => Duration::from_secs(3600),
                 Player::Loading { .. } => Duration::from_millis(80),
                 Player::Web(ref p) => if p.ended { Duration::ZERO } else { Duration::from_millis(1000) },
                 Player::Local(_) | Player::Mpv(_) | Player::Own(_) => Duration::from_millis(200),
@@ -1477,8 +1650,8 @@ pub fn spawn(
             let mut finished = false;
             let result = match rx.recv_timeout(timeout) {
                 Ok(cmd) => {
-                    starting = matches!(cmd, Command::Play(..));
-                    turn += starting as u64;
+                    starting = cmd.starts_song();
+                    version += cmd.changes_playback() as u64;
                     player.command(cmd, &mut cfg)
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -1497,27 +1670,27 @@ pub fn spawn(
                 if starting || matches!(&player,Player::Local(p) if p.sink.empty() || p.stuck) {
                     player = Player::Idle
                 }
-                if tx.send(Err((turn, e.to_string()))).is_err() {
+                if tx.send(Err((version, e.to_string()))).is_err() {
                     break;
                 }
             }
             let status = player.status(cfg.volume).map(|mut s| {
                 s.finished = finished;
                 s.moved = moved;
-                s.turn = turn;
+                s.version = version;
                 s.video_note = cfg.note.lock().unwrap_or_else(|e| e.into_inner()).take();
                 s
             });
             if status.is_err() {
                 player = Player::Idle
             }
-            if tx.send(status.map_err(|e| (turn, e.to_string()))).is_err() {
+            if tx.send(status.map_err(|e| (version, e.to_string()))).is_err() {
                 break;
             }
             notify();
         }
     });
-    (commands, events)
+    (Controller { commands, version: Default::default() }, events)
 }
 
 #[cfg(test)]
@@ -1530,6 +1703,273 @@ mod tests {
     // Exercise the production decoder, sink, queue and gain path without
     // requiring a speaker or writing samples to the system audio device.
     struct Offline(Mixer, MixerSource);
+
+    #[test]
+    fn playback_decisions_invalidate_queued_finishes_and_errors() {
+        let (controller, events) = spawn(|| {});
+        let (done, _confirmation) = mpsc::channel();
+        let receive = || events.recv_timeout(Duration::from_secs(3)).unwrap();
+        for command in [
+            Command::Seek(9.),
+            Command::Toggle,
+            Command::Pause(true),
+            Command::Pause(false),
+            Command::PauseLocal { browser: true, current: Box::new(|| true), done },
+            Command::Stop,
+        ] {
+            let version = controller.version();
+            let finished = Ok(Status { finished: true, version, ..Default::default() });
+            let failure = Err((version, "old error".into()));
+            assert!(controller.accepts(&finished) && controller.accepts(&failure));
+            controller.send(command).unwrap();
+            assert_eq!(controller.version(), version + 1);
+            assert!(!controller.accepts(&finished) && !controller.accepts(&failure));
+            assert!(controller.accepts(&receive()));
+        }
+        let before = controller.version();
+        for command in [Command::Volume(0), Command::Heard(Default::default())] {
+            controller.send(command).unwrap();
+            assert!(controller.accepts(&receive()));
+            assert_eq!(controller.version(), before);
+        }
+        // No file is opened. The real worker returns the failed start and its
+        // idle status, both stamped with the new play request.
+        let empty = Library::Songs(Arc::new(vec![])).search("").unwrap();
+        for cmd in [Command::Play(empty.clone(), 0, false), Command::PlayAt { view: empty, index: 0, start_ms: 4310 }] {
+            let previous = controller.version();
+            controller.send(cmd).unwrap();
+            let failed = receive();
+            assert_eq!(controller.version(), previous + 1);
+            assert!(failed.is_err() && controller.accepts(&failed));
+            assert!(controller.accepts(&receive()));
+            controller.send(Command::Seek(1.)).unwrap();
+            assert!(!controller.accepts(&failed));
+            assert!(controller.accepts(&receive()));
+        }
+    }
+
+    #[test]
+    fn browser_checks_the_whole_report_before_any_side_effect() {
+        use crate::browser::{Report, Task};
+        let song = Song::from_file("silence.wav".into());
+        let view = Library::Songs(Arc::new(vec![song.clone()])).search("").unwrap();
+        let mut web = Web {
+            file: Arc::new(AudioFile::local("silence.wav".into())),
+            view, index: 0, song: Arc::new(song), spec: None, samples: false,
+            duration: 30., speed: 1., position: 9., paused: false, ended: false,
+            task: Task { sound: 7, intent: 8, jump: 2, heard: false },
+            heard: std::time::Instant::now(),
+        };
+        let task = web.task;
+        let clock = web.heard;
+        let current = Report {
+            sound: task.sound, intent: task.intent, jump: task.jump, position: 20.,
+            duration: 42., sounding: true, ..Default::default()
+        };
+        for (sound, intent, jump) in [(6, 8, 2), (7, 7, 2), (7, 8, 1), (7, 0, 1), (7, 8, 3)] {
+            for (failed, ended) in [(false, false), (true, false), (false, true)] {
+                web.hear(&Report { sound, intent, jump, failed, ended, ..current.clone() }).unwrap();
+                assert_eq!((web.task, web.heard, web.position, web.duration), (task, clock, 9., 30.));
+                assert!(!web.ended && !web.samples);
+            }
+        }
+        web.hear(&current).unwrap();
+        assert_eq!((web.task.heard, web.position, web.duration), (true, 20., 42.));
+        web.hear(&Report { intent: 0, ended: true, ..current.clone() }).unwrap();
+        assert!(web.ended);
+        web.go(3.);
+        assert!(!web.ended && !web.task.heard);
+        web.hear(&Report { jump: web.task.jump, ended: true, ..current }).unwrap();
+        assert!(web.ended);
+        web.pause(true);
+        assert!(!web.ended && !web.task.heard);
+        web.go(9.);
+        let paused = web.task;
+        web.hear(&Report {
+            sound: paused.sound, intent: paused.intent, jump: paused.jump,
+            duration: 1., sounding: true, ..Default::default()
+        }).unwrap();
+        assert_eq!((web.position(), web.duration, web.task), (9., 42., paused));
+        web.pause(false);
+        web.hear(&Report {
+            sound: web.task.sound, intent: web.task.intent, jump: web.task.jump, position: 10.,
+            ..Default::default()
+        }).unwrap();
+        assert_eq!(web.position(), 10.);
+    }
+
+    #[test]
+    fn local_pause_needs_the_engines_report_for_this_song() {
+        let plugin = "test.pause-confirmation";
+        let (tx, commands) = mpsc::channel();
+        crate::foreign::add(plugin, Arc::new(move |v| { let _ = tx.send(v); }));
+        let song = Song::from_file(Default::default());
+        let view = Library::Songs(Arc::new(vec![song.clone()])).search("").unwrap();
+        let mut p = Player::<Offline>::Own(Box::new(Own {
+            plugin: plugin.into(), run: crate::foreign::run_of(plugin), turn: 28,
+            file: AudioFile::local(Default::default()), spec: None, view, index: 0, song: Arc::new(song),
+            duration: 90., speed: 1., paused: false, quiet: None,
+            position: 3., heard: std::time::Instant::now(), begun: true, ended: false,
+        }));
+        let mut cfg = Settings { own: Some(plugin.into()), ..Settings::default() };
+        let ask = || {
+            let (done, confirmation) = mpsc::channel();
+            (Command::PauseLocal { browser: false, current: Box::new(|| true), done }, confirmation)
+        };
+        let (command, confirmation) = ask();
+        p.command(command, &mut cfg).unwrap();
+        let request = commands.try_recv().unwrap();
+        let ticket = request["quiet"].as_u64().unwrap();
+        assert_eq!(request, json!({"op":"pause", "turn":28, "value":true, "quiet":ticket}));
+        assert_eq!(confirmation.try_recv(), Err(mpsc::TryRecvError::Empty));
+        crate::foreign::say(plugin, json!({"turn":27, "paused":true, "quiet":ticket}));
+        crate::foreign::say(plugin, json!({"turn":28, "ended":true}));
+        crate::foreign::say(plugin, json!({"turn":28, "error":"old"}));
+        crate::foreign::say(plugin, json!({"turn":28, "paused":true, "quiet":ticket - 1}));
+        crate::foreign::say(plugin, json!({"turn":28, "position":3.25}));
+        crate::foreign::say(plugin, json!({"turn":28, "paused":true}));
+        p.advance(&cfg).unwrap();
+        assert_eq!(confirmation.try_recv(), Err(mpsc::TryRecvError::Empty));
+        crate::foreign::say(plugin, json!({"turn":28, "paused":true, "quiet":ticket}));
+        p.advance(&cfg).unwrap();
+        confirmation.try_recv().unwrap();
+        crate::foreign::say(plugin, json!({"turn":28, "ended":true}));
+        crate::foreign::say(plugin, json!({"turn":28, "error":"late"}));
+        p.advance(&cfg).unwrap();
+        assert!(matches!(&p, Player::Own(own) if own.paused && !own.ended));
+        let (command, confirmed) = ask();
+        p.command(command, &mut cfg).unwrap();
+        let next = commands.try_recv().unwrap()["quiet"].as_u64().unwrap();
+        assert_ne!(ticket, next);
+        crate::foreign::say(plugin, json!({"turn":28, "paused":true, "quiet":ticket}));
+        p.advance(&cfg).unwrap();
+        assert_eq!(confirmed.try_recv(), Err(mpsc::TryRecvError::Empty));
+        crate::foreign::say(plugin, json!({"turn":28, "paused":true, "quiet":next}));
+        p.advance(&cfg).unwrap();
+        confirmed.try_recv().unwrap();
+        p.command(Command::Pause(false), &mut cfg).unwrap();
+        let (command, aborted) = ask();
+        p.command(command, &mut cfg).unwrap();
+        p.command(Command::Pause(false), &mut cfg).unwrap();
+        assert_eq!(aborted.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let pending = active.clone();
+        let current = Box::new(move || pending.load(std::sync::atomic::Ordering::Acquire));
+        let (done, expired) = mpsc::channel();
+        p.command(Command::PauseLocal { browser: false, current, done }, &mut cfg).unwrap();
+        let old = commands.try_iter().filter_map(|v| v["quiet"].as_u64()).last().unwrap();
+        active.store(false, std::sync::atomic::Ordering::Release);
+        crate::foreign::say(plugin, json!({"turn":28, "paused":true, "quiet":old}));
+        p.advance(&cfg).unwrap();
+        assert!(matches!(&p, Player::Own(own) if !own.paused));
+        assert_eq!(expired.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        crate::foreign::withdraw(plugin);
+    }
+    #[test]
+    fn local_pause_respects_browser_output_and_stale_turns() {
+        let mut p = Player::<Offline>::Idle;
+        let mut cfg = Settings { web: true, ..Settings::default() };
+        let song = crate::transfer::direct("https://example.invalid/movie.mp4").unwrap();
+        let view = Library::Songs(Arc::new(vec![song])).search("").unwrap();
+        p.command(Command::Play(view, 0, false), &mut cfg).unwrap();
+        let mut pause = |browser, valid| {
+            let (done, confirmation) = mpsc::channel();
+            let current = Box::new(move || valid);
+            p.command(Command::PauseLocal { browser, current, done }, &mut cfg).unwrap();
+            assert_eq!(confirmation.try_recv().is_ok(), valid);
+            p.status(cfg.volume).unwrap().playing
+        };
+        assert!(pause(false, true));
+        assert!(pause(true, false));
+        assert!(!pause(true, true));
+        assert!(!pause(true, true));
+        let Player::Web(web) = &mut p else { panic!("expected browser output") };
+        let mut report = crate::browser::Report { sound: web.task.sound, ended: true, ..Default::default() };
+        web.hear(&report).unwrap();
+        assert!(!web.ended);
+        report.ended = false;
+        report.failed = true;
+        web.hear(&report).unwrap();
+        assert!(!web.ended && web.paused);
+        let previous = web.task.intent;
+        assert!(previous > web.task.sound);
+        web.pause(true);
+        assert_eq!(web.task.intent, previous);
+        web.pause(false);
+        assert!(web.task.intent > previous);
+        report.ended = true;
+        report.failed = false;
+        report.intent = previous;
+        web.hear(&report).unwrap();
+        assert!(!web.ended);
+        report.intent = web.task.intent;
+        web.hear(&report).unwrap();
+        assert!(web.ended);
+    }
+    #[test]
+    fn catalog_priority_follows_the_actual_loading_session() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+        struct Ticket;
+        impl Drop for Ticket {
+            fn drop(&mut self) { ACTIVE.fetch_sub(1, SeqCst); }
+        }
+        let mut cfg = Settings { priority: Some(|_| {
+            ACTIVE.fetch_add(1, SeqCst);
+            Some(Box::new(Ticket))
+        }), ..Settings::default() };
+        let make = || crate::transfer::direct(&crate::transfer::tests::server(crate::transfer::tests::wave(), false)).unwrap();
+        let view = Library::Songs(Arc::new(vec![make(), make(), make()])).search("").unwrap();
+        let mut p = Player::<Offline>::Idle;
+        p.command(Command::Play(view.clone(), 0, false), &mut cfg).unwrap();
+        assert_eq!(ACTIVE.load(SeqCst), 1);
+        p.command(Command::Pause(true), &mut cfg).unwrap();
+        assert_eq!(ACTIVE.load(SeqCst), 0);
+        p.command(Command::Toggle, &mut cfg).unwrap();
+        assert_eq!(ACTIVE.load(SeqCst), 1);
+        p.command(Command::Play(view.clone(), 1, false), &mut cfg).unwrap();
+        assert_eq!(ACTIVE.load(SeqCst), 1);
+        let Player::Loading { request, .. } = &mut p else { panic!("expected a pending read") };
+        let (tx, rx) = mpsc::channel();
+        *request = Request::Online(rx);
+        tx.send(Err("failed".into())).unwrap();
+        assert!(p.advance(&cfg).is_err());
+        assert_eq!(ACTIVE.load(SeqCst), 0);
+        p.command(Command::Play(view, 2, false), &mut cfg).unwrap();
+        assert_eq!(ACTIVE.load(SeqCst), 1);
+        drop(p);
+        assert_eq!(ACTIVE.load(SeqCst), 0);
+    }
+
+    #[test]
+    fn repeated_local_pause_stays_paused_while_loading() {
+        let song = crate::transfer::direct(&crate::transfer::tests::server(crate::transfer::tests::wave(), false)).unwrap();
+        let view = Library::Songs(Arc::new(vec![song])).search("").unwrap();
+        let mut p = Player::<Offline>::Idle;
+        let mut cfg = Settings::default();
+        p.command(Command::Play(view, 0, false), &mut cfg).unwrap();
+        assert!(matches!(p, Player::Loading { .. }));
+        let before = p.status(cfg.volume).unwrap();
+        assert!(before.playing && before.loading());
+        for _ in 0..2 {
+            let (done, confirmation) = mpsc::channel();
+            p.command(Command::PauseLocal { browser: false, current: Box::new(|| true), done }, &mut cfg).unwrap();
+            confirmation.try_recv().unwrap();
+            let status = p.status(cfg.volume).unwrap();
+            assert!(status.buffering && !status.playing);
+            assert!(status.paused && !status.loading());
+        }
+        let (tx, rx) = mpsc::channel();
+        let Player::Loading { request, .. } = &mut p else { panic!("expected pending download") };
+        *request = Request::Online(rx);
+        tx.send(Err("late failure".into())).unwrap();
+        p.advance(&cfg).unwrap();
+        assert!(matches!(p, Player::Loading { paused: true, .. }));
+        p.command(Command::Pause(false), &mut cfg).unwrap();
+        let resumed = p.status(cfg.volume).unwrap();
+        assert!(!resumed.paused && resumed.playing && resumed.loading());
+        assert_eq!(p.advance(&cfg).unwrap_err().to_string(), "late failure");
+    }
     #[test]
     fn browser_does_not_prefetch_or_convert_a_direct_movie_to_a_file() {
         let mut player = Player::<Offline>::Idle;

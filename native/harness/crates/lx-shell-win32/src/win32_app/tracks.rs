@@ -57,14 +57,13 @@ pub(super) unsafe fn around(mut p: Pane, snap: &KernelSnapshot, head: i32, foot:
     let hidden = ((p.area.top - top) / row_h).max(0);
     let bar = if picking { p.px(picked::BAR) } else { 0 };
     reorder::begin(&mut p, snap, bar);
-    let platform = accounts::editable(snap);
-    let removable = platform.is_some() || snap.active_playlist_id.starts_with("native:") || snap.active_playlist_id.starts_with("doubles:");
+    let removable = accounts::editable(snap).is_some() || picked::own_list(snap);
     for (i, t) in snap.tracks.iter().enumerate().skip(hidden as usize) {
         let r = rc(p.area.left, top + i as i32 * row_h, p.width(), row_h);
         if r.top >= p.area.bottom {
             break;
         }
-        row(&mut p, snap, t, i, r, removable, platform.map(|l| l.name.as_str()));
+        row(&mut p, snap, t, i, r, removable);
         reorder::row(&mut p, r, &t.id);
     }
     reorder::finish(&mut p, snap, top, row_h);
@@ -105,7 +104,7 @@ pub(super) unsafe fn more(p: &mut Pane, snap: &KernelSnapshot, r: &RECT) -> &'st
     "正在加载更多…"
 }
 
-unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT, removable: bool, platform: Option<&str>) {
+unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT, removable: bool) {
     let th = p.th;
     let height = r.bottom - r.top;
     let current = snap.playback.current_track.as_ref().is_some_and(|c| c.id == t.id);
@@ -138,7 +137,6 @@ unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT,
         }
     }
 
-    let local = t.platform == "local";
     let button = p.px(ACTION);
     let clock = rc(r.right - p.px(56), r.top, p.px(46), height);
     let says = |part: &str| snap.layout.row_parts.iter().any(|p| p == part);
@@ -151,30 +149,17 @@ unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT,
     }
 
     // What can be done with the song appears where its quality stood.
-    let actions = 4 + i32::from(removable);
+    let actions = 3 + i32::from(removable);
     let tools = clock.left - button * actions;
     let place = |p: &Pane, n: i32| rc(tools + n * button, r.top + (height - p.px(28)) / 2, button, p.px(28));
     if hover && !p.st.picked.active() {
-        let c = HitAction::AddToQueue(t.id.clone());
         let at = place(p, 0);
-        p.icon(at, AppleIcon::Queue, false, c);
-        let at = place(p, 1);
         p.icon(at, if t.liked { AppleIcon::HeartFull } else { AppleIcon::Heart }, t.liked, HitAction::ToggleLike(t.id.clone()));
-        let at = place(p, 2);
-        if !local {
-            p.icon(at, AppleIcon::Downloads, false, HitAction::EnqueueDownload(t.id.clone()));
-        }
+        let at = place(p, 1);
+        p.icon(at, AppleIcon::AddTo, false, HitAction::Later(PostAction::AddSongs(vec![t.id.clone()])));
         if removable {
-            let at = place(p, 3);
-            let action = match platform {
-                None => HitAction::RemoveFromPlaylist(t.id.clone()),
-                Some(list) => HitAction::Later(PostAction::Confirm(Box::new(kit::Confirm {
-                    title: "从平台歌单移除",
-                    text: format!("把「{}」从平台歌单「{list}」中移除？手机等其他设备上也会一起移除。", t.title),
-                    button: "移除",
-                    command: KernelCommand::RemoveTrackFromPlaylist { track_id: t.id.clone() },
-                }))),
-            };
+            let at = place(p, 2);
+            let action = HitAction::Later(PostAction::RemoveSongs(snap.active_playlist_id.clone(), vec![t.id.clone()]));
             p.icon(at, AppleIcon::Remove, false, action);
         }
         let at = place(p, actions - 1);
@@ -196,21 +181,40 @@ unsafe fn row(p: &mut Pane, snap: &KernelSnapshot, t: &Track, i: usize, r: RECT,
     }
 
     // The columns stay where they are when the pointer comes.
-    let right = clock.left - button * (4 + i32::from(removable));
+    let right = clock.left - button * (3 + i32::from(removable));
     let left = thumb.right + p.px(12);
     let middle = if says("album") { left + (right - left) * 6 / 10 } else { right };
     let line = p.px(20);
     let y = r.top + (height - line * 2) / 2;
     let badge = language::width(p.dc, p.st.fonts[CAPTION], &t.platform_badge) + p.px(10);
     let title = typography::width(p.dc, p.st.fonts[BOLD], &t.title).min(middle - left - badge - p.px(18)).max(0);
-    p.plain(BOLD, rc(left, y, title + p.px(2), line), &t.title, if current { &th.accent } else { &th.text_primary }, LEFT);
+    let title_ink: &str = if t.missing {
+        if th.dark { "#FF929B" } else { "#AE1730" }
+    } else if current {
+        &th.accent
+    } else {
+        &th.text_primary
+    };
+    p.plain(BOLD, rc(left, y, title + p.px(2), line), &t.title, title_ink, LEFT);
     if !t.platform_badge.is_empty() && !own::hidden(&t.platform_badge) {
         let tag = rc(left + title + p.px(8), y + p.px(2), badge, p.px(16));
         let fill = p.tint(false);
         p.fill(tag, 5, Some(fill), None);
         p.text(CAPTION, tag, &t.platform_badge, &th.text_muted, CENTER);
     }
-    p.text(SMALL, rc(left, y + line, middle - left - p.px(12), line), &note(t), &th.text_muted, LEFT);
+    let mut words = rc(left, y + line, middle - left - p.px(12), line);
+    if t.missing {
+        // What helps stands right there.
+        let w = language::width(p.dc, p.st.fonts[SMALL], "重新定位");
+        let b = RECT { left: words.right - w, ..words };
+        if w * 2 < words.right - words.left {
+            words.right = (words.left + language::width(p.dc, p.st.fonts[SMALL], &note(t)) + p.px(4)).min(b.left - p.px(10));
+            let b = rc(words.right + p.px(10), b.top, w, line);
+            p.text(SMALL, b, "重新定位", &th.accent, LEFT);
+            p.hit(b, HitAction::Later(PostAction::Relocate(t.id.clone())));
+        }
+    }
+    p.text(SMALL, words, &note(t), &th.text_muted, LEFT);
     // A single is called like its song, which stands there already.
     if says("album") && t.album != t.title {
         p.plain(SMALL, rc(middle, r.top, right - middle - p.px(12), height), &t.album, &th.text_secondary, LEFT);
