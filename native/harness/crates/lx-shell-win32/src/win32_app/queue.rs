@@ -150,6 +150,9 @@ pub(super) unsafe fn menu(h: HWND, x: i32, y: i32) -> bool {
     if place < last && !fixed {
         items.push(Do("移到最后".into(), run(spot.send(last))));
     }
+    if let Some(lists) = picked::state().and_then(|snap| picked::targets_but(&snap, &[id()], false, "")) {
+        items.push(tray::Item::Sub("添加到歌单".into(), lists));
+    }
     items.extend([Line, Do("从播放列表移除".into(), run(if spot.later { QueueAction::RemoveLater { track_id: id() } } else { QueueAction::Remove { place, track_id: id() } }))]);
     tray::choose(h, items);
     true

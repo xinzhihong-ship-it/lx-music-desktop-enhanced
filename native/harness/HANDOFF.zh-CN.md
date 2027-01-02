@@ -59,7 +59,7 @@
 - 咪咕目录、搜索与评论用 net::catalog_get_compressed 请求压缩 JSON。传输和解压后分别限制大小。目录 GET 遇到连接中断、超时或 HTTP 5xx 时，从头再读一次。HTTP 4xx、超限和解析错误直接返回。搜索、广场和评论不再整批重试，也不重复执行第三方插件。账号和取流协议未改。
 - 排序在 `runtime/plaza.rs`：平台不支持时先取 `PAGES` 页再排。选择保存为 `平台,排序;顺序,分类,分类名`。
 - 播放栏里的调性和爱心：网页 `pages.js` 的 `lcdMore`，Windows `key.rs` 的 `in_bar`。位置不够时先收起调性，手机上两个都在播放页里。调性面板有两种外观：歌词页里的，和播放栏旁弹出的（网页 `showKey`，Windows `key::card`）；弹出时发 `look`，不动 `open`。
-- 收藏菜单：网页 `collect`，Windows `picked::collect`。`playback.kept_in` 是正在播放的歌所在的歌单，`lists` 的 `put` 放入或移出，不管屏幕上是哪个列表。平台歌单由 `accounts.rs` 的 `own_songs` 先换成该平台的同一首歌（`catalog::surely_same`）。
+- 爱心只管「我喜欢」：网页 `likeNow`，Windows `ToggleLike`。「添加到歌单」菜单：网页 `collect`，Windows `picked::collect`。播放列表里的歌不一定在屏幕上的列表里，由 `runtime.rs` 的 `queued_songs` 找到；只给「添加」用，移除、屏蔽、转换仍只认屏幕上的歌。`playback.kept_in` 是正在播放的歌所在的歌单，`lists` 的 `put` 放入或移出，不管屏幕上是哪个列表。平台歌单由 `accounts.rs` 的 `own_songs` 先换成该平台的同一首歌（`catalog::surely_same`）。
 - `SongKeyDto.whole` 是整首统一。整首的调从分段识别到的调里选最合适的一个，不会得出一个哪一段都没有的调。手动改过的歌保持自己的方式。
 - macOS 的系统代理由 `net/portable.rs` 的 `Chosen` 用 `scutil --proxy` 读取，15 秒内不重复读；环境变量优先，只支持 HTTP 代理，不支持自动代理脚本。
 - 后台任务的进度卡片：快照的 `jobs`（`lx-contract/src/jobs.rs`，由 `runtime/mpv.rs` 的 `jobs()` 汇总），网页是 `drawJobs`，每半秒单独更新，不受输入框和下拉框的焦点影响；Windows 是 `win32_app/jobs.rs`。
@@ -168,6 +168,10 @@
 
 - Windows 实测（1080p30，窗口 1200×780，发布版）：约单个核心的 22%，内存约 200 MB，主要是显卡驱动；暂停 8 秒后放掉解码器，降到约 90 MB。不用显卡时处理器和内存都更高。
 
+- 定位按钮浮在列表上：网页是歌曲行后面的 `.list-now`（`sticky`），直接放在 `#stage` 里，横屏手机上歌单头部占满一屏时也看得见；筛选时 `keepFinding` 会换掉头部以下的全部内容；Windows 是 `way::float`。
+- 托盘菜单用 `popup::show_outside`，只看鼠标在哪里；窗口里的菜单用 `popup::show`，会贴着刚按的按钮。
+- 歌词页常亮是 `options.lyric_awake`：网页 `keepBright`，应用里发 `/api/window?do=bright-on` 和 `bright-off`，浏览器用 `wakeLock`；Windows 是 `system::bright`。安卓和 iOS 各有一个 `bright()`，把行车、全屏视频和歌词页几种情况合在一起，不要在别处直接改常亮。
+- 手机选背景图片走 `/api/upload-picture`（内容直接放在请求里，最多 40 MB）。安卓键盘弹出时网页会变矮，所以背景画在 `body::before` 上，高度是 `--ground`（这个宽度下见过的最大高度）。
 - 主题的 `picture` 按扩展名判断会不会动（`lx-contract` 的 `moving`）。`/api/theme-picture` 支持分段读取，`still=1` 给第一帧。
 - 网页放在单独的一层 `#motion`，`restMotion` 决定停不停。
 - Windows 在 `win32_app/motion.rs`：解码在单独的线程，视频用 Media Foundation，能用显卡就用显卡。窗口内容只在变化时画，画两次（黑底和白底），相减得到每个点透过多少背景，新的一帧只垫在下面，不重画界面。窗口越大帧率越低，界面线程最多用一个核心的十分之一。
@@ -292,7 +296,7 @@ iPhone 上快点两下只来一个 `click` 和一个 `dblclick`，别的浏览�
 - **下载线路** `lx-contract/src/lines.rs`：内置镜像、用户的线路（设置项 `lines`、`lines_off`、`lines_first`），`Lines::to(网址, 上次连上的)` 给出要试的地址。市场、软件更新、MPV 安装共用。大文件用 `lx-runtime/src/mirror.rs` 下载：断点续传，断开、给错文件时换下一个地址，最后核对校验值。先用最早回答的那条；5 秒后预计还要 20 秒以上，就由最多 3 个线程各取其他线路的 2 MB 来比（开头 512 KB 不算，远的服务器刚连上时都慢）（`Race`），快 1.5 倍以上就换过去；没找到就隔 20 秒、1 分钟、3 分钟再比。连不上的线路不会让下载停下来等。jsDelivr 类线路只能给仓库里的文件，不能给 Release 附件。会变的小文件（市场的 `index.json`、`update.json`）用 `newest_of` 同时问所有线路，第一条答完再等 1.5 秒，取最新的一份：列表看 `made`（`market.py` 写的时间，没有就比插件版本），更新清单看 `release`。除了各条线路，还问 GitHub 的接口（`GITHUB_API`）：raw 留 5 分钟，接口只留 1 分钟，但每小时限 60 次，所以只是多一条路。插件包这类不变的文件仍用 `first_of`，一条不行再问下一条。
 - **定时停止**：快照的 `playback.sleep_timer_rem_sec` 没有值是没开，大于 0 是还剩几秒，等于 0 是时间到了、播完这首就停（`last_one`）。`SetSleepTimer` 给 0 分钟时，倒计时和「播完这首就停」一起取消。各界面只看这个值，不自己另记。网页的下拉框里，选中的必须是带 `hidden` 的那一项：再选一次已选中的项不会通知页面。
 - **软件更新** `lx-contract/src/update.rs`（`RELEASE` 是发布序号，每次发布必须加一）、`lx-runtime/src/update.rs`（验签、解包、试运行、替换、重启）、`lx-plugins-official/src/runtime/update.rs`（何时检查和下载）。清单 `update.json` 在市场仓库的根目录，用 `tools/update-index.mjs` 生成：RSA 签名，私钥不在仓库里，丢了旧版本就再也不能自动更新，泄露了别人就能给所有人推送程序。Windows 的包是 zip（`lx-harness.exe` 在最外层或一个文件夹里），Mac 的包是装着 `.app` 的 tar.gz，安卓是 apk。新程序放在程序旁边的 `.lx-update`，先用 `--help` 启动一次，再改名替换；旧文件留作 `.old`，新版本运行 40 秒后删除。不能换掉自己的平台（`kind` 为空：iOS、Docker、Linux、Mac 服务版）由 `by_hand()` 给出手动更新的步骤，放在快照的 `update.how`，提醒卡片、设置页和 MCP 都用它；发布方式变了要一起改。测试：`verify_update.mjs`（环境变量 `LX_UPDATE_KEY`、`LX_UPDATE_LIST`、`LX_UPDATE_SOON` 只为测试）。
-- **安卓装不上更新**：`Installed.java` 把原因用 `update` 的 `refused` 送回来，`UpdateDto.note` 有字时卡片和设置里多出「保存安装包」（`save-update`）和「用系统安装器打开」（`open-update`，由 `Package.java` 把安装包给系统安装器读）。4 秒内没有别的界面盖上来，就当作安装窗口被拦下了。安卓 13 及以下的 MIUI 会自己退回安装会话（`STATUS_FAILURE_ABORTED`，F-Droid 也遇到过：fdroidclient !1778），所以小米手机和退回过一次的手机，「安装」「重试」直接打开系统安装器（`Installed.bySystem`）；打不开再用会话。
+- **安卓装不上更新**：`Installed.java` 把原因用 `update` 的 `refused` 送回来，`UpdateDto.note` 有字时卡片和设置里多出「保存安装包」（`save-update`）和「用系统安装器打开」（`open-update`，由 `Package.java` 把安装包给系统安装器读；从相册选的图片也先由它存进缓存再交给页面，安卓 14 上 WebView 直接读系统相册给的文件，约 20 次有 1 次报 `NotReadableError`，重读也不行，原因没查明；存一份再读，约 60 次都成功）。4 秒内没有别的界面盖上来，就当作安装窗口被拦下了。安卓 13 及以下的 MIUI 会自己退回安装会话（`STATUS_FAILURE_ABORTED`，F-Droid 也遇到过：fdroidclient !1778），所以小米手机和退回过一次的手机，「安装」「重试」直接打开系统安装器（`Installed.bySystem`）；打不开再用会话。
 - **播放引擎** `lx-runtime/src/foreign.rs` 和 `player.rs` 的 `Player::Own`：每首歌有一个 `turn`，旧歌迟到的消息不算数。
 - **外部调用**：`/api/interfaces`、`/api/call`、MCP 的 `lx_call`，插件提供的 `mcp` 接口会成为单独的工具。调用时不能锁着内核，插件可能要用它。
 

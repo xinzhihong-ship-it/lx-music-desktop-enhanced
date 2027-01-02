@@ -105,6 +105,9 @@ fn more(snap: &KernelSnapshot) -> Vec<Row> {
     if !sound.is_empty() {
         rows.push(Row::Chips("音效".into(), sound));
     }
+    if p.current_track.is_some() {
+        rows.push(Row::Link("添加到歌单…", HitAction::Later(PostAction::Collect)));
+    }
     rows.push(Row::Switch("桌面歌词", p.desktop_lyrics_open, run(KernelCommand::ToggleDesktopLyrics)));
     rows.push(Row::Link("全部音效 ›", HitAction::SwitchPage("effects".into())));
     rows

@@ -118,7 +118,7 @@ static SCRIPTS: [Field; 7] = [
     field("strict_quality", Switch, O, "拿到的音质低于所选时算作失败"),
     field("source_update", One(&["auto", "tell", "off"]), O, "从网址导入的音源有新版本时：auto 自动更新；tell 只提醒；off 不检查"),
 ];
-static LYRICS: [Field; 12] = [
+static LYRICS: [Field; 13] = [
     field("translation", Switch, Own, "显示翻译"),
     field("roman", Switch, Own, "显示罗马音"),
     field("swap_lyrics", Switch, O, "罗马音放在翻译上面"),
@@ -131,6 +131,7 @@ static LYRICS: [Field; 12] = [
     field("sing_words", Number(60, 250), O, "K 歌和直播歌词下方那排字的大小（%）"),
     field("sing_band", Number(40, 200), O, "K 歌和直播歌词音高区的高度（%）"),
     field("lyric_align", One(SIDES), O, "歌词页的对齐方式"),
+    field("lyric_awake", Switch, O, "打开歌词页并且正在播放时，屏幕保持常亮"),
 ];
 static OVERLAY: [Field; 22] = [
     field("mode", One(LYRIC_MODES), D, "单行、双行、翻译、流动、阶梯、倾诉、直播"),

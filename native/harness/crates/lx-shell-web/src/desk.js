@@ -421,7 +421,7 @@ queuePanel.addEventListener('contextmenu', e => {
   const last = (later ? q.later.length : q.total) - 1, now = q.now, song = later ? q.later[place] : q.songs[q.places ? q.places.indexOf(place) : place - q.first], fixed = later && queueBox.find
   menu('', [['播放', () => sendCmd(later ? queueCmd('play-later', { track_id: id }) : queueCmd('play', { place, track_id: id }))],
     ...(!later && now !== null && place !== now && place !== now + 1 ? [['移到下一首', to(place < now ? now : now + 1)]] : []),
-    ...(place > 0 && !fixed ? [['移到最前', to(0)]] : []), ...(place < last && !fixed ? [['移到最后', to(last)]] : []), null,
+    ...(place > 0 && !fixed ? [['移到最前', to(0)]] : []), ...(place < last && !fixed ? [['移到最后', to(last)]] : []), ...(pluginOn('library.native-sqlite') ? [['添加到歌单', targets([id], false, '')]] : []), null,
     ['从播放列表移除', () => sendCmd(later ? queueCmd('remove-later', { track_id: id }) : queueCmd('remove', { place, track_id: id }))]],
   { head: song && { cover: song.cover, i: place, title: song.title, note: song.artist } })
 })

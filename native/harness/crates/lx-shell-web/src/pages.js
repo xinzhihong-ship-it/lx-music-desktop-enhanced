@@ -1067,9 +1067,9 @@ function openKey() {
 /** What the playing song has in the bar: its key and the heart. */
 const lcdMore = t => {
   if (!t) return ''
-  const d = snap.song_key, now = d.segments[keyNow(d)], kept = isKept(snap.playback)
+  const d = snap.song_key, now = d.segments[keyNow(d)], name = t.liked ? '取消喜欢' : '喜欢'
   return (filmHas(snap) ? `<button class="lcd-key ${snap.video.on && page === 'lyrics' ? '' : 'none'}" title="看这首歌的视频，声音不会断" onclick="showFilm(!(snap.video.on&&page==='lyrics'))">视频</button>` : '') + (d.enabled ? `<button class="lcd-key ${now ? '' : 'none'}" data-key title="歌曲调性，点击可以手动设置" onclick="compact()?openKey():showKey()">${now ? html(now.name.slice(0, -3)) : d.busy ? '识别中' : '调性'}</button>` : '')
-    + `<button class="icon-mini ${kept ? 'liked' : ''}" title="收藏到…" aria-label="收藏到…" aria-haspopup="menu" onclick="collect()"><svg width="17" height="17" viewBox="0 0 24 24" fill="${kept ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">${HEART}</svg></button>`
+    + `<button class="icon-mini ${t.liked ? 'liked' : ''}" title="${name}" aria-label="${name}" onclick="likeNow()"><svg width="17" height="17" viewBox="0 0 24 24" fill="${t.liked ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">${HEART}</svg></button>`
 }
 /** The settings of the key, below the button in the bar. On the page of the lyrics they have a place of their own. */
 const keyPop = { on: false, box: null }
@@ -1104,8 +1104,8 @@ document.addEventListener('pointerdown', e => { if (keyPop.on && !keyPop.box.con
 document.addEventListener('keydown', e => { if (keyPop.on && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); showKey(false) } }, true)
 addEventListener('resize', () => showKey(false))
 
-/** Kept by the user, not only among the songs that were tried. */
-const isKept = p => !!p.current_track?.liked || p.kept_in.some(id => id !== 'native:default')
+/** The heart is for the favourites alone. Every other list is a step further, see `collect`. */
+const likeNow = () => { const t = snap.playback.current_track; if (t) sendCmd({ cmd: 'toggle-like', track_id: t.id }) }
 /** Where the playing song is kept: any list of the library, and the lists of accounts. */
 function collect() {
   const p = snap.playback, t = p.current_track
@@ -1127,7 +1127,7 @@ function collect() {
     }
     if (!d.accounts.some(fits)) items.push(['登录平台账号，收藏到平台歌单…', () => setPage('accounts'), undefined, PLATFORM_ICON])
   }
-  menu('收藏到', items, { head: { art: playingArt(t, 0), title: t.title, note: '收藏到' } })
+  menu('添加到歌单', items, { head: { art: playingArt(t, 0), title: t.title, note: '添加到歌单' } })
 }
 const PLATFORM_ICON = '<circle cx="12" cy="8" r="4"/><path d="M4 20.500c1-4.200 4-6 8-6s7 1.800 8 6"/>'
 const NOTE_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
@@ -1336,6 +1336,11 @@ const toneRows = (key, now) => {
     ...['　色相', '　饱和度', '　明度'].map((name, i) => row(name, `<input type="range" class="tone" min="0" max="${i ? 100 : 359}" value="${Math.round(hsv[i])}" data-tune="${key}" data-part="${i}" style="--track:${toneTrack(hsv, i)}"><output>${Math.round(hsv[i])}${TONE_UNITS[i]}</output>`))]
 }
 const tuneRange = (key, now) => `<input type="range" min="0" max="100" value="${now}" data-tune="${key}"><output>${now}%</output>`
+/** A code with or without its sign, short or long. Anything else is left for the player to refuse. */
+const typedColor = text => {
+  const digits = text.trim().replace(/^[#＃]+/, ''), long = digits.length === 3 ? digits.replace(/./g, '$&$&') : digits
+  return /^[\da-f]{6}$/i.test(long) ? '#' + long.toUpperCase() : text.trim()
+}
 /** What a held slider makes of the layout, before the player hears of it. */
 let tuning = null
 document.addEventListener('input', event => {
@@ -1356,14 +1361,16 @@ document.addEventListener('input', event => {
   applyTheme()
 })
 document.addEventListener('change', async event => {
-  const { tune, code } = event.target.dataset || {}
+  const { tune, code, themeCode } = event.target.dataset || {}
+  if (themeCode) {
+    const text = event.target.value
+    event.target.blur()
+    if (!(await sendCmd(appearance('edit', { theme: { [themeCode]: typedColor(text) } })))?.ok) redraw()
+    return
+  }
   if (!tune && !code) return
   let layout = tuning
-  if (code) {
-    // With or without its sign, short or long.
-    const text = event.target.value.trim(), digits = text.replace(/^[#＃]+/, ''), long = digits.length === 3 ? digits.replace(/./g, '$&$&') : digits
-    layout = { [code]: /^[\da-f]{6}$/i.test(long) ? '#' + long.toUpperCase() : text }
-  }
+  if (code) layout = { [code]: typedColor(event.target.value) }
   event.target.blur()
   if (!layout) return
   const done = await sendCmd(arrangeCmd('set', { layout }))
@@ -1470,7 +1477,13 @@ function keepFinding(stage, body) {
     all.slice(0, at).forEach(n => tools.insertBefore(n, box))
     all.slice(at + 1).forEach(n => tools.appendChild(n))
   }
-  stage.lastElementChild.replaceWith(fresh.lastElementChild)
+  // All below the head: the songs, and the button over them, which lies beside them so that it can float over the head as well.
+  const head = (root, el) => { while (el && el.parentNode !== root) el = el.parentNode; return el }
+  const [old, made] = [head(stage, box), head(fresh, next)]
+  if (old && made) {
+    while (old.nextSibling) old.nextSibling.remove()
+    while (made.nextSibling) stage.appendChild(made.nextSibling)
+  } else stage.lastElementChild.replaceWith(fresh.lastElementChild)
   stage.lastPage = body
   return true
 }
@@ -1541,9 +1554,8 @@ function pickBar() {
     ? b('下一首播放', "withPicked(ids=>sendCmd(listsCmd('queue',{track_ids:ids})))") + b('添加到…', 'menu(\'添加到歌单\',targets(chosen(),false))')
       + (canRemove() ? b('移除', 'removeTracks(chosen())') : '') + b('更多…', 'songMenu(chosen())') : '') + b('完成', 'unpick()', 'btn-accent') + '</div>'
 }
-function targets(ids, move) {
+function targets(ids, move, here = listId().replace('doubles:', 'native:')) {
   const add = args => sendCmd(listsCmd('add', { track_ids: ids, move, ...args })).then(unpick)
-  const here = listId().replace('doubles:', 'native:')
   return [['新建歌单…', async () => { const name = await ask('歌单名称'); if (name?.trim()) add({ new_list: name.trim() }) }], null,
     ...snap.playlists.filter(l => l.id.startsWith('native:') && !['native:history', 'native:queue', here].includes(l.id)).map(l => [l.name, () => add({ list_id: l.id }), undefined, SONGS_ICON])]
 }
@@ -1828,7 +1840,7 @@ function themeSettings(s) {
   ])
   if (!now) return out
   const th = s.theme
-  const color = (name, key, value, auto = true) => row(name, `<input type="color" value="${value}" ${send(...set(key))}>` + (auto && e[key] ? button('自动', appearance('edit', { theme: { [key]: null } })) : ''))
+  const color = (name, key, value, auto = true) => row(name, `<input class="p-input tone-code" value="${html(value.toUpperCase())}" placeholder="#353535" aria-label="${name} · 颜色代码" spellcheck="false" autocapitalize="characters" data-theme-code="${key}"><input type="color" aria-label="${name}" value="${value}" ${send(...set(key))}>` + (auto && e[key] ? button('自动', appearance('edit', { theme: { [key]: null } })) : ''))
   return out + group('编辑主题', [
     row('名称', entry(now.name, '主题名称', appearance('rename'), 'action.name')),
     row('深色', toggle(now.dark, ...set('dark'))),
@@ -1837,6 +1849,7 @@ function themeSettings(s) {
     color('背景颜色', 'bg_canvas', th.bg_canvas), color('侧栏颜色', 'bg_sidebar', th.bg_sidebar), color('文字颜色', 'text_primary', th.text_primary),
     row('自带歌词页颜色', toggle(!!e.lyric, ...set('lyric')), '打开后，「设置 › 歌词」里的背景、文字颜色、透明度和模糊存进这个主题，换主题时一起换'),
     row('背景', pathField(entry('', '输入图片或视频的路径，回车使用', appearance('picture'), 'action.path'), '选择背景', 'picture') + (now.picture ? button('移除', appearance('picture', { path: '' })) : ''), '可以用图片、GIF 动图和视频。视频没有声音，看不见时自动暂停；关闭「动画」后停住不动'),
+    row('　从相册或本机选择', `<button class="btn" onclick="sendPicture()">选择…</button>`),
     now.picture && row('背景遮盖', range(th.dim, 0, 100, '%', ...set('dim')), '越高文字越清楚'),
     row('删除这个主题', button('删除', appearance('remove', { id: now.id }), { ask: `删除「${now.name}」？文件会保留在插件目录的 .removed 文件夹。` })),
   ])
@@ -1950,6 +1963,18 @@ const fontName = family => {
   return snap.appearance.fonts.find(f => f.family === family)?.name || fontNames?.[family] || family || '跟随主题'
 }
 const fontButton = (now, lyric = false) => `<button class="btn font-now" title="选择字体" onclick="pickFont(${lyric})"><span ${now ? 'data-raw' : ''} style="font-family:${html(now ? JSON.stringify(now) + ',' : '')}var(--font)">${html(fontName(now))}</span></button>`
+/** The picture behind the window from the device that shows this page: the chooser of the system, with small pictures. */
+const sendPicture = () => chooseFile('image/*', async file => {
+  if (file.size > 40 << 20) return toast('图片不能超过 40 MB')
+  toast('正在使用这张图片…')
+  // Read first: what the chooser of a phone hands over may still be on its way, and a connection may have died meanwhile.
+  const body = await file.arrayBuffer().catch(() => null)
+  if (!body) return toast('无法读取这张图片，请重新选择')
+  const send = () => fetch(`/api/upload-picture?have=${have()}${whose()}`, { method: 'POST', body }).then(r => r.json())
+  const r = await send().catch(() => new Promise(r => setTimeout(r, 400)).then(send)).catch(() => ({ error: '无法连接播放器' }))
+  if (r.snapshot) { ++revision; take(r.snapshot); applyTheme(); render() }
+  toast(r.ok ? '已更换背景' : r.error)
+})
 async function sendFont(file, lyric) {
   const have0 = snap.appearance.fonts.map(f => f.family)
   toast('正在导入字体…')
@@ -2056,6 +2081,7 @@ const SETTINGS = {
       flag('逐字点亮', 'lyric_words', '关闭后整行一起点亮'),
       flag('火花', 'lyric_sparks', '每个字唱出时向四周散开，滚动时不显示'),
       row('频谱', toggle(pluginOn('lyrics.visualizer'), { cmd: 'toggle-plugin', plugin_id: 'lyrics.visualizer' }, 'on'), '在歌词页随音乐起伏'),
+      flag('歌词页屏幕常亮', 'lyric_awake', '打开歌词页并且正在播放时，屏幕不自动关闭。会多用一些电'),
       hasDesk() && flag('启动时全屏显示歌词', 'start_full', '用应用窗口启动时'),
     ]) + group('歌词内容', [
       flag('显示繁体字', 'traditional'), flag('罗马音放在译文上方', 'swap_lyrics'),
@@ -2652,6 +2678,31 @@ function phoneBars() {
   barsNow = bars
   fetch('/api/window?do=bars-' + bars, { method: 'POST' }).catch(() => {})
 }
+/** Whoever reads along does not touch the screen. The app keeps it on, elsewhere the browser does where it can. Null: nothing
+ * was said yet. The app may still remember what the page before this one wanted, so it is always told once. */
+let brightNow = null, brightSaid = Promise.resolve(), brightLock = null, brightTurn = 0
+function keepBright() {
+  const on = page === 'lyrics' && !!snap?.options.lyric_awake && snap.playback.playing && !document.hidden
+  if (on === brightNow) return
+  if (inApp && onPhone()) {
+    brightNow = on
+    // One after the other, so that the last one counts.
+    brightSaid = brightSaid.then(() => phoneDoes(on ? 'bright-on' : 'bright-off')).catch(() => {})
+    return
+  }
+  brightNow = on
+  if (!navigator.wakeLock) return
+  const turn = ++brightTurn
+  brightLock?.release().catch(() => {}); brightLock = null
+  // A lock that comes when it is not wanted any more goes back at once. The browser itself takes it back with a hidden page.
+  // It also takes it back when the battery is low: then the next change asks again.
+  if (on) navigator.wakeLock.request('screen').then(lock => {
+    if (turn !== brightTurn) return lock.release()
+    brightLock = lock
+    lock.onrelease = () => { if (brightLock === lock) brightLock = brightNow = null }
+  }).catch(() => {})
+}
+document.addEventListener('visibilitychange', () => { if (snap) keepBright() })
 /** Tabs, and whether the player fills the screen. */
 function phoneParts() {
   restMotion(); fullDraw(); queueMicrotask(paintRanges)
@@ -2687,7 +2738,7 @@ const deckKeys = p => {
   const t = p.current_track, key = (name, icon, act, cls = '') => `<button class="${cls}" title="${name}" aria-label="${name}" ${t ? `onclick="${act}"` : 'disabled'}>${icon}</button>`
   return `<div class="now deck"><input type="range" min="0" max="1000" value="0" aria-label="播放进度" onchange="nowSeek(this.value/1000*snap.playback.duration_sec*1000);this.blur()">
     <div class="now-time"><span></span><em>${p.loading ? '正在加载…' : html(p.quality || '')}</em><span></span></div>
-    <div class="now-keys">${key(isKept(p) ? '已收藏' : '喜欢', isKept(p) ? NOW_ICONS.heart.replace('fill="none"', 'fill="currentColor"') : NOW_ICONS.heart, 'collect()', isKept(p) ? 'on' : 'dim')}${key('上一首', NOW_ICONS.prev, "sendCmd({cmd:'prev-track'})")}${key(p.playing ? '暂停' : '播放', p.playing ? NOW_ICONS.pause : NOW_ICONS.play, 'togglePlayWebAware()', 'main')}${key('下一首', NOW_ICONS.next, "sendCmd({cmd:'next-track'})")}${key('播放列表', LIST_ICON, 'showQueue(!queueBox.open)', queueBox.open ? 'on' : 'dim')}</div></div>`
+    <div class="now-keys">${key(t?.liked ? '取消喜欢' : '喜欢', t?.liked ? NOW_ICONS.heart.replace('fill="none"', 'fill="currentColor"') : NOW_ICONS.heart, 'likeNow()', t?.liked ? 'on' : 'dim')}${key('上一首', NOW_ICONS.prev, "sendCmd({cmd:'prev-track'})")}${key(p.playing ? '暂停' : '播放', p.playing ? NOW_ICONS.pause : NOW_ICONS.play, 'togglePlayWebAware()', 'main')}${key('下一首', NOW_ICONS.next, "sendCmd({cmd:'next-track'})")}${key('添加到歌单', ICONS.add, 'collect()', 'dim')}</div></div>`
 }
 const modeKey = (size = 16) => { const p = snap.playback, name = snap.playback_modes[p.active_mode_idx] || '播放模式'; return `title="${html(name)}，点一下换下一种，右键列出全部" aria-label="播放模式：${html(name)}" onclick="nextMode()" oncontextmenu="event.preventDefault();fullModes()">${(MODE_ICONS[p.active_mode_idx] || MODE_ICONS[1])(size)}` }
 const nowKeys = p => {
@@ -2696,8 +2747,8 @@ const nowKeys = p => {
     <div class="now-time"><span></span><em>${p.loading ? '正在加载…' : html(p.quality || '')}</em><span></span></div>
     <div class="now-keys"><button class="${phoneWords ? 'on' : 'dim'}" aria-label="歌词" onclick="phoneWords=!phoneWords;lyricShown=-1;render()">${NOW_ICONS.words}</button><button aria-label="上一首" onclick="sendCmd({cmd:'prev-track'})">${NOW_ICONS.prev}</button>
       <button aria-label="${p.playing ? '暂停' : '播放'}" onclick="togglePlayWebAware()">${p.playing ? NOW_ICONS.pause : NOW_ICONS.play}</button><button aria-label="下一首" onclick="sendCmd({cmd:'next-track'})">${NOW_ICONS.next}</button>
-      <button class="${isKept(p) ? 'on' : 'dim'}" aria-label="收藏到…" ${t ? 'onclick="collect()"' : ''}>${isKept(p) ? NOW_ICONS.heart.replace('fill="none"', 'fill="currentColor"') : NOW_ICONS.heart}</button></div>
-    <div class="now-more"><button class="tb-icon ${[2, 3].includes(p.active_mode_idx) ? 'on' : ''}" ${modeKey(24)}</button>${choose(p.preferred_quality || '320k', LEVELS, { cmd: 'set-preferred-quality' }, 'quality').replace('<select', '<select aria-label="音质"')}${soundPlace()}<button class="now-list" aria-label="播放列表" onclick="showQueue(true)">${LIST_ICON.replace('width="16" height="16"', 'width="24" height="24"')}</button></div></div>`
+      <button class="${t?.liked ? 'on' : 'dim'}" aria-label="${t?.liked ? '取消喜欢' : '喜欢'}" ${t ? 'onclick="likeNow()"' : ''}>${t?.liked ? NOW_ICONS.heart.replace('fill="none"', 'fill="currentColor"') : NOW_ICONS.heart}</button></div>
+    <div class="now-more"><button class="tb-icon ${[2, 3].includes(p.active_mode_idx) ? 'on' : ''}" ${modeKey(24)}</button>${choose(p.preferred_quality || '320k', LEVELS, { cmd: 'set-preferred-quality' }, 'quality').replace('<select', '<select aria-label="音质"')}${soundPlace()}<button class="now-list" aria-label="添加到歌单" ${t ? 'onclick="collect()"' : 'disabled'}>${ICONS.add}</button><button class="now-list" aria-label="播放列表" onclick="showQueue(true)">${LIST_ICON.replace('width="16" height="16"', 'width="24" height="24"')}</button></div></div>`
 }
 // Where the bar was put, until the player tells that it is there.
 let nowHeld = null

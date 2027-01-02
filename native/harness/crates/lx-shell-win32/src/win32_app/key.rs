@@ -39,8 +39,7 @@ pub(super) unsafe fn in_bar(p: &mut Pane, snap: &KernelSnapshot, r: RECT) -> i32
     let (th, side) = (p.th, p.px(28));
     let top = (r.top + r.bottom - side) / 2;
     let mut left = r.right - p.px(6) - side;
-    let kept = t.liked || snap.playback.kept_in.iter().any(|id| id != "native:default");
-    p.icon(rc(left, top, side, side), if kept { AppleIcon::HeartFull } else { AppleIcon::Heart }, kept, HitAction::Later(PostAction::Collect));
+    p.icon(rc(left, top, side, side), if t.liked { AppleIcon::HeartFull } else { AppleIcon::Heart }, t.liked, HitAction::ToggleLike(t.id.clone()));
     let d = &snap.song_key;
     if d.enabled && r.right - r.left > p.px(210) {
         let now = d.at(snap.playback.position_ms).map(|i| d.segments[i].name.split(' ').next().unwrap_or_default());

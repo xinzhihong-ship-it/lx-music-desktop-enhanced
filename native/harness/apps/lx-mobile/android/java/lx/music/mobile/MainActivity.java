@@ -63,6 +63,7 @@ public final class MainActivity extends Activity implements Core.Listener {
     private FilmView screen;
     private WebChromeClient.CustomViewCallback filmEnd;
     private ValueCallback<Uri[]> chosen;
+    private boolean picture;
     private PermissionRequest wanted;
     /** What the page waits for, by the number of the question. */
     private final String[] asked = new String[16];
@@ -197,6 +198,9 @@ public final class MainActivity extends Activity implements Core.Listener {
     @SuppressLint("SetJavaScriptEnabled")
     private void load() {
         ready = false;
+        // Nothing of the page before is left, not even a video over the whole screen.
+        reads = watches = false;
+        bright();
         try {
             page = new WebView(this);
         } catch (RuntimeException e) {
@@ -271,6 +275,12 @@ public final class MainActivity extends Activity implements Core.Listener {
         }
 
         @Override
+        public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
+            reads = false;
+            bright();
+        }
+
+        @Override
         public void onPageFinished(WebView v, String url) {
             // The web view of a box in a car may be older than the page for old ones can bear.
             v.evaluateJavascript("typeof phoneBack", kind -> {
@@ -306,7 +316,11 @@ public final class MainActivity extends Activity implements Core.Listener {
             if (chosen != null) chosen.onReceiveValue(null);
             chosen = done;
             // Endings such as `.js` or `.lxmc` mean nothing to Android, so everything can be chosen.
-            Intent pick = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            // Pictures have a kind of their own, for which the system shows what is in the gallery.
+            boolean pictures = p.getAcceptTypes().length > 0;
+            for (String kind : p.getAcceptTypes()) pictures &= kind.startsWith("image/");
+            picture = pictures;
+            Intent pick = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType(pictures ? "image/*" : "*/*");
             pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
             try {
                 startActivityForResult(pick, FILES);
@@ -360,7 +374,15 @@ public final class MainActivity extends Activity implements Core.Listener {
         int hidden = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
         View d = getWindow().getDecorView();
         d.setSystemUiVisibility(on ? d.getSystemUiVisibility() | hidden : d.getSystemUiVisibility() & ~hidden);
-        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        watches = on;
+        bright();
+    }
+
+    /** What keeps the screen on: a video over the whole screen, the road, and the lyrics page if the user wants that. */
+    private boolean watches, drives, reads;
+
+    private void bright() {
+        if (watches || drives || reads) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
@@ -421,8 +443,8 @@ public final class MainActivity extends Activity implements Core.Listener {
         boolean on = car.equals("on") || car.equals("auto") && isCarOnce();
         if (!String.valueOf(on).equals(look)) {
             look = String.valueOf(on);
-            if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            drives = on;
+            bright();
         }
         JSONArray all = s.optJSONArray("asked");
         for (int i = 0; all != null && i < all.length(); i++) wish(all.optString(i));
@@ -455,6 +477,9 @@ public final class MainActivity extends Activity implements Core.Listener {
         else if (what.startsWith("bars-")) {
             darkPage = what.equals("bars-theme") ? null : (Boolean) what.equals("bars-dark");
             tone();
+        } else if (what.startsWith("bright-")) {
+            reads = what.equals("bright-on");
+            bright();
         } else if (what.equals("install-update")) install();
         else if (what.equals("open-update")) openPackage();
         else if (what.equals("save-update")) savePackage();
@@ -619,8 +644,17 @@ public final class MainActivity extends Activity implements Core.Listener {
             if (many != null) for (int i = 0; i < many.getItemCount(); i++) all.add(many.getItemAt(i).getUri());
             else if (data.getData() != null) all.add(data.getData());
         }
-        chosen.onReceiveValue(all.isEmpty() ? null : all.toArray(new Uri[0]));
+        ValueCallback<Uri[]> done = chosen;
         chosen = null;
+        if (!picture || all.size() != 1) {
+            done.onReceiveValue(all.isEmpty() ? null : all.toArray(new Uri[0]));
+            return;
+        }
+        // It can be a large one, or still be on its way from the cloud.
+        new Thread(() -> {
+            Uri own = Package.keep(getApplicationContext(), all.get(0));
+            runOnUiThread(() -> done.onReceiveValue(new Uri[] {own == null ? all.get(0) : own}));
+        }).start();
     }
 
     // ---- Files that the page gives out, such as a list or the settings.

@@ -252,9 +252,9 @@ fn handle_client(
         return open_api::serve(&mut stream,kernel,platform_label,path,query,None);
     }
 
-    if method == "POST" && ["/api/import-list", "/api/upload-lx-source", "/api/upload-font", "/api/upload-plugin", "/api/read-code", "/api/covers", "/api/command"].contains(&path) && content_length > body.len() {
+    if method == "POST" && ["/api/import-list", "/api/upload-lx-source", "/api/upload-font", "/api/upload-picture", "/api/upload-plugin", "/api/read-code", "/api/covers", "/api/command"].contains(&path) && content_length > body.len() {
         // Playlists of a whole library are large, and so are some scripts.
-        let most = if path == "/api/upload-font" { 120 } else { 64 };
+        let most = match path { "/api/upload-font" => 120, "/api/upload-picture" => 40, _ => 64 };
         if content_length > most * 1024 * 1024 {
             return write_response(&mut stream, "413 Payload Too Large", "text/plain; charset=utf-8", format!("文件超过 {most} MiB").as_bytes());
         }
@@ -698,6 +698,17 @@ fn handle_client(
             let written = std::fs::write(&path, &body).map_err(|e| format!("保存字体失败：{e}"));
             let mut guard = lx_kernel::seen(&kernel, who);
             let done = written.and_then(|()| guard.execute(KernelCommand::Font { action: lx_contract::FontAction::Import { path: path.to_string_lossy().into_owned(), apply: extract_query_param(query, "apply").as_deref() != Some("0") } }));
+            let snap = lean::capture(&mut guard, platform_label);
+            drop(guard);
+            let _ = std::fs::remove_file(&path);
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", &outcome(done, snap, &extract_query_param(query, "have").unwrap_or_default(), who.unwrap_or_default()))
+        }
+        // The picture behind the window, from the device that shows the page.
+        ("POST", "/api/upload-picture") => {
+            let path = std::env::temp_dir().join(format!("lx-picture-{}-{:p}.bin", std::process::id(), &body));
+            let written = std::fs::write(&path, &body).map_err(|e| format!("无法保存背景: {e}"));
+            let mut guard = lx_kernel::seen(&kernel, who);
+            let done = written.and_then(|()| guard.execute(KernelCommand::Appearance { action: lx_contract::AppearanceAction::Picture { path: path.to_string_lossy().into_owned() } }));
             let snap = lean::capture(&mut guard, platform_label);
             drop(guard);
             let _ = std::fs::remove_file(&path);

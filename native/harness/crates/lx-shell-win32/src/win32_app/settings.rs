@@ -507,7 +507,10 @@ fn theme_editor(snap: &KernelSnapshot) -> Option<Group> {
     let e = &a.edited;
     let part = |name: &str, key: &'static str, full: &'static str, color: &str| {
         let own = e[key].is_string();
-        let mut all = vec![(if own { color.to_owned() } else { "选择…".into() }, HitAction::Later(PostAction::LyricColor(full)))];
+        let mut all = vec![
+            (if own { color.to_owned() } else { "选择…".into() }, HitAction::Later(PostAction::LyricColor(full))),
+            ("颜色代码…".into(), HitAction::Later(PostAction::LyricCode(full))),
+        ];
         if own {
             all.push(("自动".into(), run(themes::edit(json!({ key: null })))));
         }
@@ -518,6 +521,7 @@ fn theme_editor(snap: &KernelSnapshot) -> Option<Group> {
         line("名称", button(&now.name, HitAction::Later(PostAction::ThemeName))),
         line("深色", Control::Switch(th.dark, run(themes::edit(json!({ "dark": !th.dark }))))),
         line("主题色", Control::Color("theme.accent", e["accent"].as_str().unwrap_or_default().to_uppercase())),
+        line("　颜色代码", button(&th.accent.to_uppercase(), HitAction::Later(PostAction::LyricCode("theme.accent")))),
         line("界面染色", slide(e["tint"].as_u64().unwrap_or(0), Slide::ThemeTint)).note("背景带多少主题色"),
         part("背景颜色", "bg_canvas", "theme.bg_canvas", &th.bg_canvas),
         part("侧栏颜色", "bg_sidebar", "theme.bg_sidebar", &th.bg_sidebar),
@@ -653,6 +657,7 @@ fn lyrics(snap: &KernelSnapshot) -> Vec<Group> {
         flag("逐字点亮", "lyric_words", snap.options.lyric_words).note("关闭后整行一起点亮"),
         flag("火花", "lyric_sparks", snap.options.lyric_sparks).note("每个字唱出时向四周散开，滚动时不显示"),
         line("频谱", Control::Switch(plugin(snap, bars::ID), HitAction::TogglePlugin(bars::ID.into()))).note("在歌词页随音乐起伏"),
+        flag("歌词页屏幕常亮", "lyric_awake", snap.options.lyric_awake).note("打开歌词页并且正在播放时，屏幕不自动关闭。会多用一些电"),
         flag("启动时全屏显示歌词", "start_full", snap.options.start_full),
     ];
     page.splice(1..1, colours);
@@ -1258,8 +1263,11 @@ pub(super) fn turn(ink: bool, part: usize, ratio: f32) {
     let hsv = turned(ink, part, ratio);
     TONES.with_borrow_mut(|t| t[ink as usize] = (lx_contract::from_hsv(hsv), hsv));
 }
-/// Asks for the code of a colour of the lyrics page.
+/// Asks for the code of a colour of the lyrics page or of the theme.
 pub(super) unsafe fn code(h: HWND, key: &'static str) {
+    if let Some(key) = key.strip_prefix("theme.") {
+        return themes::code(h, key);
+    }
     let Some(kernel) = tray::kernel() else { return };
     let l = kernel.lock().unwrap().active_layout();
     let old = if key == "lyric_ink" { l.lyric_ink } else { l.lyric_back };

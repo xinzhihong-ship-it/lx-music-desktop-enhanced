@@ -205,23 +205,25 @@ final class FloatLyric {
 
         @Override
         protected void onMeasure(int width, int height) {
-            float rows = single ? 1.7f : 1.6f + 1.25f;
+            float rows = single ? 1.7f : 1.6f + 1.35f;
             setMeasuredDimension(MeasureSpec.getSize(width), Math.round(size * dp * rows));
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
-            float big = size * dp;
-            row(canvas, first, big, big * 1.25f, true);
-            if (!single && !second.isEmpty()) row(canvas, second, big * .78f, big * 2.35f, false);
+            float big = size * dp, room = getWidth() - 24 * dp;
+            boolean two = !single && !second.isEmpty();
+            // Both lines have one size, that of the longer one.
+            paint.setTextSize(big);
+            float wide = Math.max(paint.measureText(first), two ? paint.measureText(second) : 0);
+            if (wide > room) paint.setTextSize(Math.max(big * .54f, big * room / wide));
+            row(canvas, first, room, big * 1.25f, true);
+            if (two) row(canvas, second, room, big * 2.6f, false);
         }
 
-        private void row(Canvas canvas, String text, float height, float base, boolean sung) {
-            float room = getWidth() - 24 * dp;
-            paint.setTextSize(height);
+        private void row(Canvas canvas, String text, float room, float base, boolean sung) {
             float wide = paint.measureText(text);
             if (wide > room) {
-                paint.setTextSize(Math.max(height * .7f, height * room / wide));
                 text = TextUtils.ellipsize(text, paint, room, TextUtils.TruncateAt.END).toString();
                 wide = paint.measureText(text);
             }

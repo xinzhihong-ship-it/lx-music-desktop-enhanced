@@ -130,8 +130,12 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
             view.backgroundColor = UIColor(red: CGFloat(color >> 16) / 255, green: CGFloat(color >> 8 & 255) / 255, blue: CGFloat(color & 255) / 255, alpha: 1)
         }
         // While driving nobody touches the screen to keep it on.
-        UIApplication.shared.isIdleTimerDisabled = told.car == "on"
+        drives = told.car == "on"
+        bright()
     }
+    /// What keeps the screen on: the road, and the lyrics page if the user wants that.
+    private var drives = false, reads = false
+    private func bright() { UIApplication.shared.isIdleTimerDisabled = drives || reads }
     /// Light signs on what is dark, and the other way round.
     private func tone() {
         if light == (darkPage ?? dark) {
@@ -144,6 +148,10 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
         if what.hasPrefix("bars-") {
             darkPage = what == "bars-theme" ? nil : what == "bars-dark"
             return tone()
+        }
+        if what.hasPrefix("bright-") {
+            reads = what == "bright-on"
+            return bright()
         }
         guard what.hasPrefix("need-") else { return }
         let what = String(what.dropFirst(5)), answer = { (ok: Bool) in self.run("phoneSays(\(Self.quote(what)),\(ok))") }
@@ -158,6 +166,8 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
     }
     func webView(_ web: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         inline.close()
+        reads = false
+        bright()
     }
     func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
         ready = true
@@ -196,6 +206,8 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
         ready = false
+        reads = false
+        bright()
         wheel.startAnimating()
         load()
     }

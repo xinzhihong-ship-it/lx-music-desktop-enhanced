@@ -241,17 +241,26 @@ pub(super) unsafe fn remove(h: HWND) {
         tray::run(h, act(AppearanceAction::Remove { id: theme.id.clone() }));
     }
 }
-/// The colour dialog for one field of the theme in use.
-pub(super) unsafe fn color(h: HWND, key: &str) {
-    let Some(snap) = picked::state() else { return };
-    let th = &snap.theme;
-    let old = match key {
+fn shown<'a>(th: &'a ThemeTokens, key: &str) -> &'a str {
+    match key {
         "bg_canvas" => &th.bg_canvas,
         "bg_sidebar" => &th.bg_sidebar,
         "text_primary" => &th.text_primary,
         _ => &th.accent,
-    };
-    if let Some(hex) = desk::pick_color(h, old) {
+    }
+}
+/// Asks for the code of one colour of the theme in use.
+pub(super) unsafe fn code(h: HWND, key: &str) {
+    let Some(snap) = picked::state() else { return };
+    if let Some(text) = form::ask(h, "颜色代码", &shown(&snap.theme, key).to_uppercase()) {
+        // What is no colour the player refuses, and says so.
+        tray::run(h, edit(json!({ key: lx_contract::read_hex(&text).unwrap_or(text) })));
+    }
+}
+/// The colour dialog for one field of the theme in use.
+pub(super) unsafe fn color(h: HWND, key: &str) {
+    let Some(snap) = picked::state() else { return };
+    if let Some(hex) = desk::pick_color(h, shown(&snap.theme, key)) {
         tray::run(h, edit(json!({ key: hex })));
     }
 }

@@ -133,6 +133,33 @@ pub(super) fn plays_here(snap: &KernelSnapshot) -> bool {
     let pb = &snap.playback;
     pb.current_track.as_ref().is_some_and(|t| !snap.playlist_filter.is_empty() && pb.list.id == snap.active_playlist_id || snap.tracks.iter().any(|x| x.id == t.id))
 }
+/// Size of the button that finds it.
+pub(super) const FLOAT: i32 = 40;
+/// Whether that button lies over the rows: on the page of a list, not where songs of another page are drawn.
+pub(super) fn floats(p: &Pane, snap: &KernelSnapshot) -> bool {
+    p.st.page == "library" && plays_here(snap)
+}
+/// In the corner over the rows, so that it is there wherever one has scrolled to.
+pub(super) unsafe fn float(p: &mut Pane) {
+    let (side, gap) = (p.px(FLOAT), p.px(14));
+    let r = rc(p.area.right - side - gap, p.area.bottom - side - gap, side, side);
+    let name = "定位到正在播放的歌曲";
+    // Without a place of its own when a plugin hides it: the song below would lose its click instead.
+    if own::hidden(name) || !own::drawn(&r, name) {
+        return;
+    }
+    let (th, line, over) = (p.th, p.hairline(), p.over(&r));
+    if !p.g.is_null() {
+        gp_soft_shadow(p.g, r, side as f32 / 2., th.dark);
+    }
+    p.fill(r, 99, Some(argb(if over { &th.bg_surface_hover } else { &th.bg_surface }, 255)), Some(line));
+    if !p.g.is_null() {
+        draw_apple_icon(p.g, (r.left + r.right) as f32 / 2., (r.top + r.bottom) as f32 / 2., p.px(18) as f32, AppleIcon::Aim, argb(&th.accent, 255));
+    }
+    p.st.screen.holes.push(r);
+    p.hint(r, name);
+    p.hit(r, HitAction::Later(PostAction::Locate));
+}
 /// Whether there is a list to open for it.
 pub(super) fn findable(snap: &KernelSnapshot) -> bool {
     let list = &snap.playback.list.id;

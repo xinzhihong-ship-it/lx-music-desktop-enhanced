@@ -4,7 +4,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_DOWN,
 
 const CLASS: &str = "LXMusicMenu";
 /// Room around the menu for its shadow.
-const EDGE: i32 = 26;
+const EDGE: i32 = 16;
 const PAD: i32 = 5;
 const ROW: i32 = 31;
 const RULE: i32 = 11;
@@ -358,10 +358,10 @@ impl Menu {
             if GdipGetImageGraphicsContext(image.cast(), &mut g) == 0 {
                 GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
                 GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
-                for i in (1..=11).rev() {
-                    let (grow, down) = (self.px(2 * i) - self.px(1), self.px(5));
+                for i in (1..=6).rev() {
+                    let (grow, down) = (self.px(2 * i) - self.px(1), self.px(3));
                     let r = RECT { left: body.left - grow, top: body.top - grow + down, right: body.right + grow, bottom: body.bottom + grow + down.min(edge - grow) };
-                    gp_round_rect(g, r, radius + grow as f32, Some(argb_rgb(0, 0, 0, if th.dark { 9 } else { 5 })), None);
+                    gp_round_rect(g, r, radius + grow as f32, Some(argb_rgb(0, 0, 0, if th.dark { 7 } else { 4 })), None);
                 }
                 gp_round_rect(g, body, radius, Some(argb(&th.bg_surface, 255)), None);
                 GdipSetClipRectI(g, body.left, body.top, w, h, CombineModeReplace);
@@ -521,6 +521,14 @@ impl Row {
 /// Shows a menu at the mouse, or below the button that was pressed, until something is chosen. Returns
 /// the number of that, 0 for nothing.
 pub(super) unsafe fn show(h: HWND, rows: Vec<Row>) -> usize {
+    open(h, rows, true)
+}
+/// For something outside of the window, such as the picture beside the clock: always at the mouse. What the mouse was
+/// over in the window before has nothing to do with it.
+pub(super) unsafe fn show_outside(h: HWND, rows: Vec<Row>) -> usize {
+    open(h, rows, false)
+}
+unsafe fn open(h: HWND, rows: Vec<Row>, inside: bool) -> usize {
     let Some(kernel) = tray::kernel() else { return 0 };
     let theme = kernel.lock().unwrap_or_else(|e| e.into_inner()).snapshot("Windows").theme.clone();
     let mut at = POINT::default();
@@ -531,7 +539,7 @@ pub(super) unsafe fn show(h: HWND, rows: Vec<Row>) -> usize {
         // Rows of songs and lists are too large to stand below; there it opens at the mouse.
         let mut p = at;
         ScreenToClient(h, &mut p);
-        let main = GetParent(st.search_hwnd) == h;
+        let main = inside && GetParent(st.search_hwnd) == h;
         if main {
             if st.popover != ActivePopover::OnlineImportModal && st.popover != ActivePopover::None {
                 st.popover = ActivePopover::None;
