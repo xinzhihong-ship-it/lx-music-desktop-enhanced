@@ -63,6 +63,7 @@ public final class MainActivity extends Activity implements Core.Listener {
     private FilmView screen;
     private WebChromeClient.CustomViewCallback filmEnd;
     private ValueCallback<Uri[]> chosen;
+    private boolean picture;
     private PermissionRequest wanted;
     /** What the page waits for, by the number of the question. */
     private final String[] asked = new String[16];
@@ -318,6 +319,7 @@ public final class MainActivity extends Activity implements Core.Listener {
             // Pictures have a kind of their own, for which the system shows what is in the gallery.
             boolean pictures = p.getAcceptTypes().length > 0;
             for (String kind : p.getAcceptTypes()) pictures &= kind.startsWith("image/");
+            picture = pictures;
             Intent pick = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType(pictures ? "image/*" : "*/*");
             pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
             try {
@@ -642,8 +644,17 @@ public final class MainActivity extends Activity implements Core.Listener {
             if (many != null) for (int i = 0; i < many.getItemCount(); i++) all.add(many.getItemAt(i).getUri());
             else if (data.getData() != null) all.add(data.getData());
         }
-        chosen.onReceiveValue(all.isEmpty() ? null : all.toArray(new Uri[0]));
+        ValueCallback<Uri[]> done = chosen;
         chosen = null;
+        if (!picture || all.size() != 1) {
+            done.onReceiveValue(all.isEmpty() ? null : all.toArray(new Uri[0]));
+            return;
+        }
+        // It can be a large one, or still be on its way from the cloud.
+        new Thread(() -> {
+            Uri own = Package.keep(getApplicationContext(), all.get(0));
+            runOnUiThread(() -> done.onReceiveValue(new Uri[] {own == null ? all.get(0) : own}));
+        }).start();
     }
 
     // ---- Files that the page gives out, such as a list or the settings.
