@@ -242,7 +242,7 @@ impl Kernel {
                         // Frames stay as they are.
                         runtime.frames(&raw).map_or((Some(still), "jpg"), |ending| (Some(raw), ending))
                     };
-                    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
                     let rel = format!("themes/pictures/{}-{stamp}.{ending}", active.rsplit('.').next().unwrap_or("theme"));
                     let full = self.plugins_dir.join(&rel);
                     std::fs::create_dir_all(full.parent().unwrap_or(&self.plugins_dir)).and_then(|()| match raw {

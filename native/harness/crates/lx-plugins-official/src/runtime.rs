@@ -921,7 +921,8 @@ impl OfficialRuntime {
         let what = |songs: &[Song]| if let [song] = songs { format!("「{}」", song.name) } else { format!("{} 首歌曲", songs.len()) };
         let message = match action {
             Add { list_id, new_list, track_ids, take } => {
-                let songs = self.shown_songs(track_ids)?;
+                // The playlist is open beside any page, and what plays may come from a list that is not on screen.
+                let songs = self.known_songs(track_ids, &if *take { Default::default() } else { self.queued_songs(track_ids) })?;
                 if songs.is_empty() {
                     return Err("这里没有歌曲".into());
                 }
@@ -1805,6 +1806,10 @@ impl OfficialRuntime {
         self.handle(&cmd, gate)
     }
     fn shown_songs(&self, ids: &[String]) -> Result<Vec<Song>, String> {
+        self.known_songs(ids, &Default::default())
+    }
+    /// Those on screen, and `more` of them.
+    fn known_songs(&self, ids: &[String], more: &std::collections::HashMap<String, Song>) -> Result<Vec<Song>, String> {
         if ids.is_empty() {
             return match &self.current_view {
                 Some(view) => view.all_songs().map_err(|e| e.to_string()),
@@ -1812,20 +1817,38 @@ impl OfficialRuntime {
             };
         }
         let known: std::collections::HashMap<String, &Song> = self.current_songs.iter().chain(&self.current_song).map(|s| (s.key(), s)).collect();
-        ids.iter().map(|id| known.get(id).map(|s| (*s).clone()).or_else(|| self.song_in_queue(id)).or_else(|| self.song_at_home(id)).ok_or_else(|| "未找到目标歌曲".to_owned())).collect()
+        ids.iter().map(|id| known.get(id).map(|s| (*s).clone()).or_else(|| more.get(id).cloned()).or_else(|| self.song_at_home(id)).ok_or_else(|| "未找到目标歌曲".to_owned())).collect()
     }
     /// A song on screen, or the playing one.
     fn shown_song(&self, id: &str) -> Option<Song> {
-        self.current_songs.iter().chain(&self.current_song).find(|s| s.key() == id).cloned().or_else(|| self.song_in_queue(id)).or_else(|| self.song_at_home(id))
+        self.current_songs.iter().chain(&self.current_song).find(|s| s.key() == id).cloned().or_else(|| self.song_at_home(id))
     }
-    /// The playlist is open beside any page, and what plays may come from a list that is not on screen.
-    fn song_in_queue(&self, id: &str) -> Option<Song> {
-        let playing = || {
-            let view = self.playback_view.as_ref()?;
-            view.song(view.position(id)?).ok()
-        };
-        let waiting = || Store::open(self.store_path.as_ref()?).ok()?.fetch(QUEUE, std::iter::once(&id.to_owned())).ok()?.pop();
-        playing().or_else(waiting)
+    /// Those of the playlist and of the songs that wait which are not on screen. Only for what adds songs elsewhere: whatever
+    /// takes songs away or changes them asks for songs the user sees.
+    fn queued_songs(&self, ids: &[String]) -> std::collections::HashMap<String, Song> {
+        let mut found = std::collections::HashMap::new();
+        let mut wanted: std::collections::HashSet<String> = ids.iter().cloned().collect();
+        for song in self.current_songs.iter().chain(&self.current_song) {
+            if wanted.is_empty() {
+                return found;
+            }
+            wanted.remove(&song.key());
+        }
+        if let Some(view) = &self.playback_view {
+            for at in 0..view.len() {
+                if wanted.is_empty() {
+                    return found;
+                }
+                let Some(key) = view.key(at).filter(|k| wanted.contains(k)) else { continue };
+                if let Ok(song) = view.song(at) {
+                    wanted.remove(&key);
+                    found.insert(key, song);
+                }
+            }
+        }
+        let waiting = || Store::open(self.store_path.as_ref()?).ok()?.fetch(QUEUE, wanted.iter()).ok();
+        found.extend(waiting().unwrap_or_default().into_iter().map(|s| (s.key(), s)));
+        found
     }
     /// The first page has songs of its own, beside the list that is open.
     fn song_at_home(&self, id: &str) -> Option<Song> {

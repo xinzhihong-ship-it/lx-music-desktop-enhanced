@@ -254,7 +254,7 @@ fn handle_client(
 
     if method == "POST" && ["/api/import-list", "/api/upload-lx-source", "/api/upload-font", "/api/upload-picture", "/api/upload-plugin", "/api/read-code", "/api/covers", "/api/command"].contains(&path) && content_length > body.len() {
         // Playlists of a whole library are large, and so are some scripts.
-        let most = if path == "/api/upload-font" { 120 } else { 64 };
+        let most = match path { "/api/upload-font" => 120, "/api/upload-picture" => 40, _ => 64 };
         if content_length > most * 1024 * 1024 {
             return write_response(&mut stream, "413 Payload Too Large", "text/plain; charset=utf-8", format!("文件超过 {most} MiB").as_bytes());
         }

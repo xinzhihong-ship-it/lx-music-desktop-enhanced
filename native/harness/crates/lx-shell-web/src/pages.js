@@ -1958,7 +1958,7 @@ const fontName = family => {
 const fontButton = (now, lyric = false) => `<button class="btn font-now" title="选择字体" onclick="pickFont(${lyric})"><span ${now ? 'data-raw' : ''} style="font-family:${html(now ? JSON.stringify(now) + ',' : '')}var(--font)">${html(fontName(now))}</span></button>`
 /** The picture behind the window from the device that shows this page: the chooser of the system, with small pictures. */
 const sendPicture = () => chooseFile('image/*', async file => {
-  if (file.size > 40e6) return toast('图片不能超过 40 MB')
+  if (file.size > 40 << 20) return toast('图片不能超过 40 MB')
   toast('正在使用这张图片…')
   const r = await fetch(`/api/upload-picture?have=${have()}${whose()}`, { method: 'POST', body: file }).then(r => r.json()).catch(() => ({ error: '无法连接播放器' }))
   if (r.snapshot) { ++revision; take(r.snapshot); applyTheme(); render() }
@@ -2667,28 +2667,28 @@ function phoneBars() {
   barsNow = bars
   fetch('/api/window?do=bars-' + bars, { method: 'POST' }).catch(() => {})
 }
-/** Whoever reads along does not touch the screen. The app keeps it on, elsewhere the browser does where it can. */
-let brightNow = false, brightLock = null
+/** Whoever reads along does not touch the screen. The app keeps it on, elsewhere the browser does where it can. Null: nothing
+ * was said yet. The app may still remember what the page before this one wanted, so it is always told once. */
+let brightNow = null, brightSaid = Promise.resolve(), brightLock = null, brightTurn = 0
 function keepBright() {
   const on = page === 'lyrics' && !!snap?.options.lyric_awake && snap.playback.playing && !document.hidden
+  if (on === brightNow) return
   if (inApp && onPhone()) {
-    if (on !== brightNow) { brightNow = on; phoneDoes(on ? 'bright-on' : 'bright-off').catch(() => {}) }
+    brightNow = on
+    // One after the other, so that the last one counts.
+    brightSaid = brightSaid.then(() => phoneDoes(on ? 'bright-on' : 'bright-off')).catch(() => {})
     return
   }
-  if (on === brightNow || !navigator.wakeLock) return
   brightNow = on
-  if (!on) { brightLock?.release().catch(() => {}); brightLock = null; return }
-  navigator.wakeLock.request('screen').then(lock => {
-    if (!brightNow) return lock.release()
-    brightLock = lock
-    // The browser takes it back when the page is hidden.
-    lock.onrelease = () => { if (brightLock === lock) { brightLock = null; brightNow = false } }
-  }).catch(() => {})
+  if (!navigator.wakeLock) return
+  const turn = ++brightTurn
+  brightLock?.release().catch(() => {}); brightLock = null
+  // A lock that comes when it is not wanted any more goes back at once. The browser itself takes it back with a hidden page.
+  if (on) navigator.wakeLock.request('screen').then(lock => turn === brightTurn ? void (brightLock = lock) : lock.release()).catch(() => {})
 }
 document.addEventListener('visibilitychange', () => { if (snap) keepBright() })
 /** Tabs, and whether the player fills the screen. */
 function phoneParts() {
-  keepBright()
   restMotion(); fullDraw(); queueMicrotask(paintRanges)
   document.getElementById('shellRoot').classList.toggle('playing-page', page === 'lyrics')
   phoneBars()

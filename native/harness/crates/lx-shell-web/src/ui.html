@@ -898,6 +898,7 @@
   .drive.car .stage { font-size: 18px; } .drive.car .page-h1 { font-size: 32px; } .drive.car .track-row { min-height: 76px; grid-template-columns: 64px minmax(0, 1fr) auto; } .drive.car .t-thumb { width: 58px; height: 58px; } .drive.car .t-name { font-size: 20px; } .drive.car .track-row small, .drive.car .t-art { font-size: 16px; } .drive.car .t-alb, .drive.car .t-time, .drive.car .t-tools .icon-mini:not(:last-child) { display: none; } .drive.car .t-state, .drive.car .t-tools { grid-column: 3; } .drive.car .t-tools .icon-mini { width: 60px; height: 64px; }
   .drive.car .strip .track-row { padding-right: 78px; background-position: right 25px center; } .drive.car .t-grips { width: 66px; } .drive.car .sort-held { min-height: 76px; font-size: 20px; }
   .drive.car .btn, .drive.car .pill-btn, .drive.car .seg button, .drive.car .tb-select, .drive.car .p-input { min-height: 56px; } .drive.car .btn, .drive.car .pill-btn, .drive.car .seg button { font-size: 17px; padding: 11px 18px; } .drive.car .tb-select, .drive.car .p-input, .drive.car .search-input { font-size: 18px; padding: 11px 16px; height: auto; } .drive.car .tb-select { padding-right: 34px; } .drive.car .search-input { padding-left: 46px; } .drive.car .nav-item { font-size: 18px; padding: 14px; } .drive.car .s-row { min-height: 68px; font-size: 18px; } .drive.car .s-row small, .drive.car .p-note { font-size: 15px; }
+  .drive.car .list-now { width: 60px; height: 60px; } .drive.car .list-now svg { width: 28px; height: 28px; }
   .drive.car .p-tiles { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 22px 20px; } .drive.car .p-tile strong { font-size: 18px; } .drive.car .q-row { min-height: 72px; font-size: 18px; } .drive.car .menu-pane button { min-height: 60px; font-size: 19px; }
   .drive.car .topbar .list-btn svg { width: 30px; height: 30px; } .drive.car .topbar .btn { white-space: nowrap; } .drive.car .lyr-icon { width: 60px; height: 56px; margin-top: -6px; } .drive.car .lyr-icon svg { width: 36px; height: 36px; } .drive.car .lyr-top .tb-select { padding-right: 34px; } .drive.car .shell ~ .toast, .drive.car .shell ~ .jobs:not(:empty) ~ .toast { bottom: calc(108px + var(--safe-bottom)); font-size: 17px; } .drive.car .playing-page ~ .toast { bottom: auto; top: calc(80px + var(--safe-top)); }
   .drive.car .lyr .lyr-song strong { font-size: 30px; } .drive.car .lyr .lyr-song small { font-size: 20px; } .drive.car .lyr-line { font-size: calc(36px * var(--lyr, 1)); } .drive.car .lyr .lyr-body { padding-top: calc(74px + var(--safe-top)); }
@@ -1636,6 +1637,8 @@ let songDrawn, wordsDrawn;
 function drawPlaying(){
   const pb=snap.playback, cur=pb.current_track;
   songDrawn = cur?.id;
+  // Here and not with the page: a pause counts also while a menu or a field holds the page back.
+  keepBright();
   const cIdx = cur ? Math.max(0, snap.tracks.findIndex(t=>t.id===cur.id)) : 0;
   const artEl = document.getElementById('lcdArt');
   const art = `background:${playingArt(cur, cIdx)}`;

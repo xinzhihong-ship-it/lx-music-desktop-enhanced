@@ -197,7 +197,8 @@ public final class MainActivity extends Activity implements Core.Listener {
     @SuppressLint("SetJavaScriptEnabled")
     private void load() {
         ready = false;
-        reads = false;
+        // Nothing of the page before is left, not even a video over the whole screen.
+        reads = watches = false;
         bright();
         try {
             page = new WebView(this);
@@ -270,6 +271,12 @@ public final class MainActivity extends Activity implements Core.Listener {
             if (own(r.getUrl()) || !r.isForMainFrame()) return false;
             outside(r.getUrl());
             return true;
+        }
+
+        @Override
+        public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
+            reads = false;
+            bright();
         }
 
         @Override

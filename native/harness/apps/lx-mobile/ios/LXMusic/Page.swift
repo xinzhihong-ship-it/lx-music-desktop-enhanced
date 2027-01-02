@@ -166,6 +166,8 @@ final class Page: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownlo
     }
     func webView(_ web: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         inline.close()
+        reads = false
+        bright()
     }
     func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
         ready = true

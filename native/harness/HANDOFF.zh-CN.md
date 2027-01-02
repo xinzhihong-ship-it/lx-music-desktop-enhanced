@@ -59,7 +59,7 @@
 - 咪咕目录、搜索与评论用 net::catalog_get_compressed 请求压缩 JSON。传输和解压后分别限制大小。目录 GET 遇到连接中断、超时或 HTTP 5xx 时，从头再读一次。HTTP 4xx、超限和解析错误直接返回。搜索、广场和评论不再整批重试，也不重复执行第三方插件。账号和取流协议未改。
 - 排序在 `runtime/plaza.rs`：平台不支持时先取 `PAGES` 页再排。选择保存为 `平台,排序;顺序,分类,分类名`。
 - 播放栏里的调性和爱心：网页 `pages.js` 的 `lcdMore`，Windows `key.rs` 的 `in_bar`。位置不够时先收起调性，手机上两个都在播放页里。调性面板有两种外观：歌词页里的，和播放栏旁弹出的（网页 `showKey`，Windows `key::card`）；弹出时发 `look`，不动 `open`。
-- 爱心只管「我喜欢」：网页 `likeNow`，Windows `ToggleLike`。「添加到歌单」菜单：网页 `collect`，Windows `picked::collect`。播放列表里的歌不一定在屏幕上的列表里，由 `runtime.rs` 的 `song_in_queue` 找到。`playback.kept_in` 是正在播放的歌所在的歌单，`lists` 的 `put` 放入或移出，不管屏幕上是哪个列表。平台歌单由 `accounts.rs` 的 `own_songs` 先换成该平台的同一首歌（`catalog::surely_same`）。
+- 爱心只管「我喜欢」：网页 `likeNow`，Windows `ToggleLike`。「添加到歌单」菜单：网页 `collect`，Windows `picked::collect`。播放列表里的歌不一定在屏幕上的列表里，由 `runtime.rs` 的 `queued_songs` 找到；只给「添加」用，移除、屏蔽、转换仍只认屏幕上的歌。`playback.kept_in` 是正在播放的歌所在的歌单，`lists` 的 `put` 放入或移出，不管屏幕上是哪个列表。平台歌单由 `accounts.rs` 的 `own_songs` 先换成该平台的同一首歌（`catalog::surely_same`）。
 - `SongKeyDto.whole` 是整首统一。整首的调从分段识别到的调里选最合适的一个，不会得出一个哪一段都没有的调。手动改过的歌保持自己的方式。
 - macOS 的系统代理由 `net/portable.rs` 的 `Chosen` 用 `scutil --proxy` 读取，15 秒内不重复读；环境变量优先，只支持 HTTP 代理，不支持自动代理脚本。
 - 后台任务的进度卡片：快照的 `jobs`（`lx-contract/src/jobs.rs`，由 `runtime/mpv.rs` 的 `jobs()` 汇总），网页是 `drawJobs`，每半秒单独更新，不受输入框和下拉框的焦点影响；Windows 是 `win32_app/jobs.rs`。

@@ -144,7 +144,8 @@ pub(super) unsafe fn float(p: &mut Pane) {
     let (side, gap) = (p.px(FLOAT), p.px(14));
     let r = rc(p.area.right - side - gap, p.area.bottom - side - gap, side, side);
     let name = "定位到正在播放的歌曲";
-    if !own::drawn(&r, name) {
+    // Without a place of its own when a plugin hides it: the song below would lose its click instead.
+    if own::hidden(name) || !own::drawn(&r, name) {
         return;
     }
     let (th, line, over) = (p.th, p.hairline(), p.over(&r));

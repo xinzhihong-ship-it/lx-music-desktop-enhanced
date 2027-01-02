@@ -118,6 +118,10 @@ try {
     assert.ok((await songsOf(own)).includes('歌3'), 'not in the list: ' + (await state()).status_message)
     await run(`return showQueue(false)`)
   })
+  await point('what takes songs away still asks for songs on screen', async () => {
+    const r = await ask('lists', { action: { op: 'dislike', track_ids: [(await state()).playback.current_track.id.replace(/歌1/, '歌4')] } })
+    assert.equal(r.ok, false); assert.match(r.error, /未找到/)
+  })
   const themes = []
   await point('a colour of the theme can be typed', async () => {
     await ok('appearance', { action: { op: 'new', name: '我的' } }).then(r => themes.push(r.snapshot.appearance.active))
@@ -159,12 +163,20 @@ try {
   await point('the screen stays on beside the lyrics, if that is wanted', async () => {
     await ok('open-playlist', { playlist_id: 'local:all' }); await ok('play-track', { track_id: of(3) }); await soon('it plays', s => s.playback.playing)
     // The app is told with `/api/window?do=bright-on`, a browser has a lock of its own.
-    await run(`window.asked = []; Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => { asked.push('on'); return { release: async () => asked.push('off') } } } })`)
+    // The app is told with `/api/window?do=bright-on`, a browser has a lock of its own, which takes a while to come.
+    await run(`window.held = 0; Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => { await new Promise(r => setTimeout(r, 250)); held++; let on = true; return { release: async () => { if (on) { on = false; held-- } } } } } })`)
+    const settled = async (what, want) => { await until(what, 'return held', want); await sleep(500); assert.equal(await run('return held'), want, what) }
     assert.equal((await state()).options.lyric_awake, false, 'off at first')
-    await ok('options', { action: { op: 'set', settings: { lyric_awake: true } } }); await until('on', 'return asked', ['on'])
-    await ok('toggle-play'); await until('off with the pause', 'return asked', ['on', 'off'])
-    await ok('toggle-play'); await until('on again', 'return asked.length', 3)
-    await run(`toggleLyricsStage()`); await until('off elsewhere', 'return asked', ['on', 'off', 'on', 'off'])
+    await ok('options', { action: { op: 'set', settings: { lyric_awake: true } } }); await settled('on', 1)
+    await ok('toggle-play'); await settled('off with the pause', 0)
+    await ok('toggle-play'); await settled('on again', 1)
+    // Out and in and out, faster than the lock comes: none is left behind.
+    await run(`toggleLyricsStage(); toggleLyricsStage(); await new Promise(r => setTimeout(r, 60)); toggleLyricsStage(); toggleLyricsStage(); await new Promise(r => setTimeout(r, 60)); toggleLyricsStage()`); await settled('off elsewhere', 0)
+    await run(`toggleLyricsStage()`); await settled('back at the lyrics', 1)
+    // Somebody is busy on the page, and the music is paused with the keys of the headphones.
+    await run(`const f = document.createElement('input'); f.id = 'busy'; document.getElementById('stage').append(f); f.focus()`)
+    await ok('toggle-play'); await settled('off although a field is in use', 0)
+    await run(`document.getElementById('busy')?.remove()`); await ok('toggle-play'); await settled('on once more', 1)
   })
   await point('no errors in the page', async () => assert.deepEqual(errors, []))
   assert.deepEqual(failed, [])

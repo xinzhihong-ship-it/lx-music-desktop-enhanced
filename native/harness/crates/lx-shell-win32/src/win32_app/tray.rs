@@ -434,7 +434,13 @@ pub(super) unsafe fn track_menu(h: HWND, x: i32, y: i32) {
         return;
     }
     let id = STATE.with(|c| {
-        c.try_borrow().ok()?.as_ref()?.hits.iter().rev().find_map(|hit| match &hit.action {
+        let cell = c.try_borrow().ok()?;
+        let hits = &cell.as_ref()?.hits;
+        // The button over the songs is not one of them.
+        if hits.iter().rev().find(|hit| pt_in(&hit.rect, x, y)).is_some_and(|hit| matches!(hit.action, HitAction::Later(PostAction::Locate))) {
+            return None;
+        }
+        hits.iter().rev().find_map(|hit| match &hit.action {
             HitAction::PlayTrack(id) if pt_in(&hit.rect, x, y) => Some(id.clone()),
             _ => None,
         })
