@@ -271,7 +271,11 @@ const micSet = async mic => { await sendCmd({ cmd: 'record', action: { op: 'set'
 const micItems = () => micList(snap.record).map(([id, name]) => [name, () => micSet(id), id === snap.record.settings.mic])
 const micMeter = '<i class="mic-level" data-mic-level aria-hidden="true"></i>'
 /** Whether it hears something. A recording has it already. */
-const micTry = () => snap.record.on ? [] : [null, [snap.record.testing ? '停止试音' : '试音', () => sendCmd({ cmd: 'record', action: { op: 'test', on: !snap.record.testing } })]]
+function micTry() {
+  // What the button says is what it does: a trial ends by itself while the menu is open.
+  const on = !snap.record.testing
+  return snap.record.on ? [] : [null, [on ? '试音' : '停止试音', () => { if (!on || !snap.record.on) sendCmd({ cmd: 'record', action: { op: 'test', on } }) }]]
+}
 function micMenu() {
   Mic.look()
   menu('用哪个麦克风', [...micItems(), ...micTry()], { plain: true })

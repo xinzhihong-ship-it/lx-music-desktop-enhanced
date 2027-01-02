@@ -494,7 +494,7 @@
   .sing-keys > small:not(.trouble):not(.long) { flex: 1 1 0; min-width: 84px; min-height: 1.4em; line-height: 1.4; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .sing-keys .btn { border: 0; border-radius: 99px; background: rgba(var(--on),.13); color: rgb(var(--on)); white-space: nowrap; } .sing-keys .btn:hover { background: rgba(var(--on),.24); } .sing-keys .btn.on { background: rgba(var(--on),.3); color: rgb(var(--on)); }
   .mic-level { display: inline-block; flex: none; width: 72px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, #34C759 70%, #FFCC00 88%, #FF453A) no-repeat left / 72px 100%; position: relative; overflow: hidden; } .mic-level::after { content: ''; position: absolute; inset: 0; left: calc(var(--level, 0) * 100%); background: #77777d; }
   .mic-pick { display: inline-flex; align-items: center; gap: 7px; } .mic-pick .mic-level { width: 34px; background-size: 34px 100%; } .mic-pick span { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sing-trouble { flex: none; display: block; width: 100%; border: 0; background: none; padding: 6px 0; font: inherit; font-size: calc(12.5px * var(--fs, 1)); line-height: 1.5; color: #FFB340; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .sing-keys .sing-trouble { color: #FFB340; }
   .sing-keys .btn:not(.mic-pick) > .mic-level { margin-right: 6px; width: 24px; background-size: 24px 100%; }
   .now-time span[role=button] { cursor: pointer; padding: 3px 0 14px; margin: -3px 0 -14px; }
   .sing-tune { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; } .sing-tune em { font-style: normal; font-size: calc(13px * var(--fs, 1)); margin-right: 4px; color: rgba(var(--on),.7); } .sing-tune .btn { min-width: 34px; padding-left: 8px; padding-right: 8px; font-variant-numeric: tabular-nums; } .sing-tune .btn:disabled { opacity: .35; }
@@ -618,6 +618,7 @@
   .menu button.risky, .menu button.risky em { color: #FF453A; } .menu button.risky:focus { background: rgba(255,69,58,.14); }
   .menu hr { height: 1px; margin: 5px 9px; border: 0; background: var(--hairline); }
   .menu-title { padding: 5px 9px 4px; font-size: calc(12.5px * var(--fs, 1)); font-weight: var(--semi); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu-title.long { max-width: 420px; white-space: normal; word-break: break-word; }
   .menu-head { display: flex; align-items: center; gap: 10px; padding: 5px 9px 9px; margin-bottom: 5px; border-bottom: 1px solid var(--hairline); } .menu-head .art { flex: none; width: 36px; height: 36px; border-radius: 8px; } .menu-head > div:last-child { min-width: 0; } .menu-head strong, .menu-head small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .menu-head strong { font-size: calc(13.5px * var(--fs, 1)); font-weight: var(--semi); } .menu-head small { margin-top: 1px; font-size: calc(12.5px * var(--fs, 1)); color: var(--text-muted); }
   .menu.sheet::backdrop { background: rgba(0,0,0,.4); } .sheet .menu-pane { left: 8px; right: 8px; bottom: calc(8px + var(--safe-bottom)); max-width: none; max-height: 76dvh; padding: 7px; border-radius: 16px; animation: sheet-in .24s cubic-bezier(.2,.9,.3,1); } .sheet .menu-pane:not(:last-child) { visibility: hidden; }
   @keyframes sheet-in { from { transform: translateY(60%); opacity: .4; } }
@@ -896,8 +897,8 @@
     /* Singing beside the keys: under each other they would leave no room for the words. */
     .car .lyr.sing .lyr-body { --side: 236px; --player: 112px; grid-template-columns: minmax(0, 1fr) var(--side); } .drive.car .lyr.sing .lyr-body { --side: 260px; --player: 132px; }
     .car .lyr.sing .lyr-body > .now { grid-area: 2 / 2; position: relative; z-index: 1; }
-    .car .lyr.sing .lyr-body > .lyr-sing { grid-area: 1 / 1 / 3 / 3; display: grid; grid-template-columns: minmax(0, 1fr) var(--side); grid-template-rows: auto minmax(0, 1fr); grid-column-gap: 4%; } .car .lyr-play.lyr-sing canvas { grid-area: 1 / 1 / 3 / 2; width: 100%; height: 100%; }
-    .car .lyr-sing .sing-trouble { grid-area: 1 / 2; } .car .lyr-sing .sing-keys { grid-area: 2 / 2; max-height: calc(100% - var(--player)); margin: 0 -4px; align-self: start; align-content: flex-start; flex-wrap: wrap; overflow-y: auto; }
+    .car .lyr.sing .lyr-body > .lyr-sing { grid-area: 1 / 1 / 3 / 3; display: grid; grid-template-columns: minmax(0, 1fr) var(--side); grid-template-rows: minmax(0, 1fr); grid-column-gap: 4%; } .car .lyr-play.lyr-sing canvas { grid-area: 1 / 1; width: 100%; height: 100%; }
+    .car .lyr-sing .sing-keys { grid-area: 1 / 2; max-height: calc(100% - var(--player)); margin: 0 -4px; align-self: start; align-content: flex-start; flex-wrap: wrap; overflow-y: auto; }
     .drive.car .lyr.sing .now button { width: 64px; height: 72px; } .drive.car .lyr.sing .now-keys button:first-child { width: 0; }
     .car .lyr .lyr-song strong { font-size: calc(19px * var(--fs, 1)); margin: 0; align-self: end; } .car .lyr .lyr-song small { font-size: calc(13.5px * var(--fs, 1)); align-self: start; } .car .lyr-line { font-size: calc(22px * var(--lyr, 1)); } .car .now-keys { margin-bottom: 0; } .car .sing-tune { margin-right: 0; }
   }

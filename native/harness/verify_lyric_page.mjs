@@ -26,10 +26,10 @@ const lrc = Array.from({ length: 29 }, (_, i) => `[${String(Math.floor(i * 4 / 6
 for (let n = 1; n <= COUNT; n++) await writeFile(join(music, String(n).padStart(3, '0') + '.lrc'), lrc)
 
 const child = spawn(exe, ['--headless', '--web', '--bind', '127.0.0.1:0', '--plugins-dir', join(root, 'plugins')], { env: { ...process.env, LX_NATIVE_DATA_DIR: root, APPDATA: root, HOME: root, LX_NULL_AUDIO: '1' }, windowsHide: true })
-const web = String((await once(child.stdout, 'data', { signal: AbortSignal.timeout(15000) }))[0]).match(/http:\/\/127\.0\.0\.1:\d+/)[0]
 let browser; const failed = []
 const point = async (what, test) => { try { await test(); console.log('ok   ' + what) } catch (e) { failed.push(what); console.log('FAIL ' + what + ': ' + String(e.message).replace(/\s+/g, ' ').slice(0, 500)) } }
 try {
+  const web = String((await once(child.stdout, 'data', { signal: AbortSignal.timeout(15000) }))[0]).match(/http:\/\/127\.0\.0\.1:\d+/)[0]
   const state = async () => (await fetch(web + '/api/snapshot')).json()
   const ask = async (cmd, args = {}) => (await fetch(web + '/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd, ...args }) })).json()
   const ok = async (cmd, args) => { const r = await ask(cmd, args); assert.equal(r.ok, true, `${cmd}: ${r.error}`); return r }
@@ -76,7 +76,7 @@ try {
   // Everything of the player can be pressed where it is seen.
   const covered = () => run(`const bad = []; for (const e of document.querySelectorAll('.now button, .now input, .now-time span[role=button]')) { const r = e.getBoundingClientRect(); if (r.width < 2 || getComputedStyle(e).visibility === 'hidden') continue; for (const x of [.25, .5, .75]) { const top = document.elementFromPoint(r.left + r.width * x, r.top + r.height / 2); if (!e.contains(top)) { bad.push((e.getAttribute('aria-label') || e.title || e.textContent || e.tagName) + ' under ' + (top && (top.className || top.tagName))); break } } } return bad`)
   const PLAYER = `[...document.querySelectorAll('.now button, .now input, .now-time span[role=button]')].filter(e => e.getBoundingClientRect().width > 1).length`
-  const sides = [['a phone', 360, 780, 60, 0.5], ['a small phone', 320, 568, 60, 0.3], ['a phone on its side', 780, 360, 0, 0.75], ['a small phone on its side', 640, 320, 0, 0.7], ['a small screen for driving', 640, 320, 0, 0.6, true], ['a low screen for driving', 800, 360, 0, 0.6, true], ['a screen for driving', 800, 480, 0, 0.6, true]]
+  const sides = [['a phone', 360, 780, 60, 0.5], ['a small phone', 320, 568, 60, 0.3], ['a phone on its side', 780, 360, 0, 0.75], ['a small phone on its side', 640, 320, 0, 0.7], ['a small screen for driving', 640, 320, 0, 0.6, true], ['a low screen for driving', 800, 360, 0, 0.6, true], ['a screen for driving', 800, 480, 0, 0.6, true], ['a very low screen for driving', 640, 280, 0, 0.55, true], ['a tall screen for driving', 1024, 600, 90, 0.25, true]]
   for (const [what, width, height, row, room, drive] of sides)
     await point(`the buttons for singing leave room for the words on ${what}`, async () => {
       await set({ car: drive ? 'on' : 'auto' }); await lyrics('sing', width, height, true)
@@ -94,12 +94,13 @@ try {
       assert.deepEqual(await run(`const bad = []; for (const b of document.querySelectorAll('.sing-keys button')) { b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = b.getBoundingClientRect(); if (r.height < ${low} || !b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) bad.push(b.textContent + ' ' + r.height) } return bad`), [])
       // Words of the song are on the upper part of the canvas, not only the notes.
       assert.ok(await run(`const c = document.querySelector('.lyr-sing canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, Math.max(1, c.height - 140)).data; let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i] > 120; return n`) > 200, 'no words above the notes')
-      // A plugin that fails says so in one line beside the words, not on them, and the player stays free.
-      const trouble = await run(`snap.sing.voice = { ...snap.sing.voice, enabled: true, path: 'x', name: 'Plugin', on: true, trouble: true, state: 'The plugin could not take the voice out of this song because it takes longer than the song itself. '.repeat(3) }; document.getElementById('stage').lastPage = null; render(); const of = q => { const r = (document.querySelector(q) || document.createElement('i')).getBoundingClientRect(); return r.width && { left: r.left, top: r.top, right: r.right, bottom: r.bottom, height: r.height } }; return { note: of('.sing-trouble'), canvas: of('.lyr-sing canvas'), now: of('.now'), keys: of('.sing-keys') }`)
-      const over = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1
-      assert.ok(trouble.note && trouble.note.height <= 48, `the trouble takes ${JSON.stringify(trouble.note)}`)
-      for (const part of ['canvas', 'now', 'keys']) assert.ok(!over(trouble.note, trouble[part]), `the trouble lies over ${part}: ${JSON.stringify(trouble)}`)
-      assert.ok(!over(trouble.keys, trouble.now) && trouble.canvas.height >= height * (room - 0.08), `no room beside the trouble: ${JSON.stringify(trouble)}`)
+      // The notes are drawn as well: below the words, in the lower part.
+      assert.ok(await run(`const c = document.querySelector('.lyr-sing canvas'), h = Math.min(100, c.height / 2 | 0), d = c.getContext('2d').getImageData(0, c.height - h, c.width, h).data; let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i] > 120; return n`) > 60, 'no notes below the words')
+      // A plugin that fails has a button of its own in the row, with all it says behind it.
+      const why = 'C:/<b>"plug & in"</b>/' + 'long'.repeat(60)
+      const trouble = await run(`window.failing = () => { snap.sing.voice = { ...snap.sing.voice, enabled: true, path: 'x', name: 'Plugin', on: true, trouble: true, state: ${JSON.stringify(why)} }; document.getElementById('stage').lastPage = null; render() }; failing(); const bad = []; let found = null; for (const b of document.querySelectorAll('.sing-keys button')) { b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = b.getBoundingClientRect(); if (r.height < ${low} || !b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) bad.push(b.textContent + ' ' + r.height); if (b.classList.contains('sing-trouble')) found = b.textContent } const c = document.querySelector('.lyr-sing canvas').getBoundingClientRect(), k = document.querySelector('.sing-keys').getBoundingClientRect(), n = document.querySelector('.now').getBoundingClientRect(); failing(); document.querySelector('.sing-trouble').click(); const m = document.querySelector('dialog.menu[open] .menu-title'), r = m.getBoundingClientRect(); const out = { bad, found, high: c.height, clear: k.bottom <= n.top + 1, says: m.textContent, fits: r.left >= 0 && r.right <= innerWidth + 1 && m.scrollWidth <= m.clientWidth + 1 }; document.querySelector('dialog.menu[open]').close(); return out`)
+      assert.deepEqual([trouble.bad, trouble.found, trouble.clear, trouble.says, trouble.fits], [[], '消音出错', true, 'Plugin：' + why, true])
+      assert.ok(trouble.high >= height * room, `the words have ${trouble.high}`)
     })
   await set({ car: 'auto' })
   await point('the row stays where it was moved to while a recording runs', async () => {
@@ -114,8 +115,9 @@ try {
       assert.notEqual(now[1], was[1], 'the clock stands'); assert.equal(now[0], was[0], 'the row went back'); assert.ok(now[2], 'the page was drawn anew for the clock')
       await run(`document.getElementById('stage').lastPage = null; render()`); assert.equal(await run(`return document.querySelector('.sing-keys').scrollLeft`), was[0], 'the row went back with a new page')
       assert.match(await run(`return document.querySelector('.sing-keys [data-recording]').textContent`), /^\d+:\d\d$/, 'the clock is there at once')
-      assert.ok(await run(`return !!document.querySelector('.sing-keys [data-mic-level]')`), 'no meter while recording')
-    } finally { await ok('record', { action: { op: 'toggle' } }); await soon('stopped', s => !s.record.on); await ok('update-layout', { font_size: 16 }) }
+      assert.ok(await run(`return !document.querySelector('.sing-keys [data-mic-level]')`), 'a meter though only the music is recorded')
+      assert.ok(await run(`snap.record.settings.what = 'both'; render(); return !!document.querySelector('.sing-keys [data-mic-level]')`), 'no meter while the voice is recorded')
+    } finally { await ok('record', { action: { op: 'toggle' } }); await soon('stopped', s => !s.record.on); await until('the clock is gone', `return !document.querySelector('.sing-keys [data-recording]')`); await ok('update-layout', { font_size: 16 }) }
   })
   await point('the microphone can be tried from the lyrics page of a phone', async () => {
     await lyrics('sing', 360, 780, true); await press('更多 ▾', '.sing-keys')
@@ -123,16 +125,19 @@ try {
     await run(`[...document.querySelectorAll('dialog.menu[open] [role=menuitem]')].find(b => b.textContent.startsWith('麦克风')).click()`)
     await until('the button to try it', `return [...document.querySelectorAll('dialog.menu[open] [role=menuitem]')].some(b => b.textContent.trim() === '试音')`)
     await away()
+    // The button does what it says, also when the trial ended or a recording began while the menu was open. Nothing is sent: the microphone stays off.
+    assert.deepEqual(await run(`const real = sendCmd, sent = [], was = { ...snap.record }; sendCmd = async c => { sent.push(c.cmd === 'record' && c.action.op === 'test' ? c.action.on : c) }
+      try { for (const [before, after, name] of [[{ testing: false }, {}, '试音'], [{ testing: true }, {}, '停止试音'], [{ testing: true }, { testing: false }, '停止试音'], [{ testing: false }, { on: true }, '试音']]) { Object.assign(snap.record, { on: false }, before); micMenu(); const b = [...document.querySelectorAll('dialog.menu[open] [role=menuitem]')].find(b => b.textContent.trim() === name); Object.assign(snap.record, after); b.click(); sent.push(name) } } finally { sendCmd = real; Object.assign(snap.record, was) } return sent`), [true, '试音', false, '停止试音', false, '停止试音', '试音'])
     assert.ok(await run(`snap.record.testing = true; render(); const m = document.querySelector('.sing-keys [data-mic-level]'); return !!m && m.getBoundingClientRect().width > 0`), 'no meter while it is tried')
   })
   await point('large letters in English leave every button in reach', async () => {
     await ok('activate-plugin', { plugin_id: 'language.en-us' }); await ok('update-layout', { font_size: 18 })
     try {
-      for (const [width, height] of [[360, 780], [640, 320]]) {
-        await lyrics('sing', width, height, true); assert.deepEqual(await covered(), [], `${width}x${height}`)
+      for (const [width, height, car] of [[360, 780, 'auto'], [640, 320, 'auto'], [640, 320, 'on'], [1024, 600, 'on']]) {
+        await set({ car }); await lyrics('sing', width, height, true); assert.deepEqual(await covered(), [], `${width}x${height}`)
         assert.deepEqual(await run(`const bad = []; for (const b of document.querySelectorAll('.sing-keys button')) { b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = b.getBoundingClientRect(); if (b.scrollWidth > b.clientWidth + 1 || !b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) bad.push(b.textContent) } return bad`), [], `${width}x${height}`)
       }
-    } finally { await ok('activate-plugin', { plugin_id: 'language.zh-cn' }); await ok('update-layout', { font_size: 16 }) }
+    } finally { await set({ car: 'auto' }); await ok('activate-plugin', { plugin_id: 'language.zh-cn' }); await ok('update-layout', { font_size: 16 }) }
   })
   await point('what the row leaves out is behind its last button', async () => {
     await lyrics('sing', 360, 780, true); await press('更多 ▾', '.sing-keys')
@@ -143,6 +148,9 @@ try {
     await run(`[...document.querySelectorAll('dialog.menu[open] [role=menuitem]')].find(b => b.textContent.trim() === '+2').click()`)
     await soon('two half tones up', s => Math.round(12 * Math.log2(s.sound.pitch.percent / 100)) === 2)
     await ok('sound', { action: { op: 'pitch', percent: 100 } })
+    // An entry can open a menu of its own.
+    await press('更多 ▾', '.sing-keys'); await run(`[...document.querySelectorAll('dialog.menu[open] [role=menuitem]')].find(b => b.textContent.startsWith('录什么')).click()`)
+    await until('what to record', `return [...document.querySelectorAll('dialog.menu[open] [role=menuitem]')].some(b => b.textContent.includes('麦克风'))  && !document.querySelector('dialog.menu[open]').textContent.includes('找伴奏')`); await away()
   })
   await point('a window keeps all buttons for singing', async () => {
     await lyrics('sing', 1200, 800); const text = await run(`return document.querySelector('.sing-keys').textContent`)
@@ -167,17 +175,19 @@ try {
       for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, x: r.right - 8, y: r.top + r.height / 2, button: 'left', clickCount: 1 })
       await soon('the length', s => s.options.lyric_length); await until('the length on the page', time, '2:00'); await sleep(1200); assert.equal(await run(time), '2:00', 'it stays')
       await run(`document.querySelector('.now-time span:last-child').click()`); await soon('what is left again', s => !s.options.lyric_length); await until('what is left on the page', `return document.querySelector('.now-time span:last-child').textContent[0]`, '-')
+      // With the keyboard as well; the space bar does not pause the song.
+      for (const [key, want] of [['Enter', true], [' ', false]]) { await run(`document.querySelector('.now-time span:last-child').focus()`); for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: key === ' ' ? 32 : 13, text: type === 'keyDown' ? key === ' ' ? ' ' : '\r' : '' }); const s = await soon('the key ' + key, s => s.options.lyric_length === want); assert.ok(s.playback.playing, 'still playing'); await sleep(300) }
     }
   })
   await point('all letters follow the size that is chosen', async () => {
     // By what it is and says, so that one that went away is not taken for another. Clocks run on.
-    const sizes = `const all = {}; for (const e of document.querySelectorAll('body *')) { const text = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data.trim()).join('').replace(/[\\d:]+/g, '#'); if (e.offsetWidth && text) all[e.tagName + '.' + e.className + ' ' + text] = parseFloat(getComputedStyle(e).fontSize) } return all`
+    const sizes = `const all = {}; for (const e of document.querySelectorAll('body *')) { const text = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data.trim()).join('').replace(/[\\d:]+/g, '#'); if (e.offsetWidth && text && parseFloat(getComputedStyle(e).fontSize)) { const k = e.tagName + '.' + e.className + ' ' + text; (all[k] = all[k] || []).push(parseFloat(getComputedStyle(e).fontSize)) } } return all`
     for (const [width, height, mobile] of [[390, 844, true], [1200, 800, false]]) for (const where of ['home', 'library', 'settings', 'plugins']) {
       await open(width, height, mobile); await run(`setPage('${where}')`); await sleep(400)
       const usual = await run(sizes), ids = Object.keys(usual); assert.ok(ids.length > 5, where)
       for (const size of [18, 15]) {
         await ok('update-layout', { font_size: size }); await until('the size', `return document.body.style.fontSize`, size + 'px'); const now = await run(sizes)
-        const gone = ids.filter(i => !Number.isFinite(now[i])), off = ids.filter(i => !gone.includes(i) && Math.abs(now[i] / usual[i] - size / 16) > 0.02)
+        const gone = ids.filter(i => now[i]?.length !== usual[i].length), off = ids.filter(i => !gone.includes(i) && !usual[i].every((u, n) => Math.abs(now[i][n] / u - size / 16) <= 0.02))
         assert.deepEqual(gone, [], `${where} at ${size}: gone`)
         assert.deepEqual(off, [], `${where} at ${size}: ${off.length} of ${ids.length} stay, such as ${off.slice(0, 4)}`)
         assert.ok(await run(`return document.documentElement.scrollWidth <= innerWidth`), `${where} at ${size} is too wide`)

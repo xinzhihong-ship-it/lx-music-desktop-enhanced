@@ -702,9 +702,9 @@ const voicePlugin = path => sendCmd(voiceAct('plugin', { path }))
 const voiceScan = ['扫描电脑上的插件', () => sendCmd({ cmd: 'vst3', action: { op: 'scan' } })]
 function voiceMenu() {
   const v = snap.sing.voice, any = snap.effects.plugins.some(p => !p.error)
-  if (!any) return menu(snap.effects.scanning ? '正在扫描插件…' : '还没有扫描过插件', snap.effects.scanning ? [] : [voiceScan], { plain: true })
+  if (!any && !v.path) return menu(snap.effects.scanning ? '正在扫描插件…' : '还没有扫描过插件', snap.effects.scanning ? [] : [voiceScan], { plain: true })
   if (!v.path) return pickVoice()
-  menu(v.name, [micHere() && ['打开插件界面', () => sendCmd(voiceAct('editor'))], ['换一个插件…', pickVoice], ['不用插件', () => voicePlugin('')], null, voiceScan].filter(it => it !== false), { plain: true })
+  menu(v.on && v.trouble ? `${v.name}：${v.state}` : v.name, [micHere() && ['打开插件界面', () => sendCmd(voiceAct('editor'))], ['换一个插件…', pickVoice], ['不用插件', () => voicePlugin('')], null, voiceScan].filter(it => it !== false), { plain: true })
 }
 /** All plugins, with a field to find one. */
 function pickVoice() {
@@ -781,7 +781,7 @@ const singKeys = s => {
   const v = s.sing.voice, state = s.effects.scanning && !v.path ? `正在扫描插件 ${s.effects.scanning}` : v.on && v.state ? v.state : s.sing.busy ? '正在听音高…' : s.sing.error || (s.sing.heard ? '音高由程序听出，仅供参考' : s.sing.lines.length ? '歌曲缓冲完后显示音高' : '')
   const tape = !s.record.enabled ? '' : `${tapeKey(s)}${s.record.on ? '' : `<button class="btn" title="选择录什么" onclick="recordMenu()">${RECORDS.find(r => r[0] === s.record.settings.what)?.[1] || ''} ▾</button>`}`
   // On a phone one row is all there is room for: what is pressed while singing, and the rest behind the last button.
-  if (compact()) return `${v.on && v.trouble ? `<button class="sing-trouble" title="${html(state)}" onclick="toast(this.title)">${html(state)}</button>` : ''}<div class="sing-keys">${carView() ? tune : ''}${voiceKeys(v, true)}<button class="btn ${Voice.on() ? 'on' : ''}" title="把你唱的音高画在下方，不会录音" onclick="${Voice.on() ? 'Voice.stop();render()' : 'Voice.start().then(render)'}">麦克风音高</button>${tapeKey(s)}<button class="btn" title="更多" onclick="singMore()">${Voice.on() || micHere() && (s.record.on || s.record.testing) ? micMeter : ''}更多 ▾</button></div>`
+  if (compact()) return `<div class="sing-keys">${carView() ? tune : ''}${voiceKeys(v, true)}${v.on && v.trouble ? `<button class="btn sing-trouble" title="${html(state)}" onclick="voiceMenu()">消音出错</button>` : ''}<button class="btn ${Voice.on() ? 'on' : ''}" title="把你唱的音高画在下方，不会录音" onclick="${Voice.on() ? 'Voice.stop();render()' : 'Voice.start().then(render)'}">麦克风音高</button>${tapeKey(s)}<button class="btn" title="更多" onclick="singMore()">${Voice.on() || micHere() && (s.record.on && s.record.settings.what !== 'music' || s.record.testing) ? micMeter : ''}更多 ▾</button></div>`
   return `<div class="sing-keys">${tune}${voiceKeys(v)}${which}${mic}${tape}${s.playback.current_track ? '<button class="btn" onclick="findBacking()">找伴奏</button>' : ''}<button class="btn" title="字和音高区的大小" onclick="singSizes()">大小 ▾</button><small class="${v.on && v.trouble ? 'trouble' : state && state === s.sing.error ? 'long' : ''}" title="${html(state)}">${html(state)}</small></div>`
 }
 // The lyrics page on the whole screen. All of the page goes there, so that messages, the list and the
@@ -866,7 +866,7 @@ for (const kind of ['pointermove', 'pointerdown', 'wheel']) document.addEventLis
 document.addEventListener('keydown', e => {
   if (!full.on || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') || e.target.closest?.('input:not([type=range]), textarea, select')) return
   const p = snap.playback, louder = by => setVolWebAware(Math.max(0, Math.min(100, p.volume + by)))
-  const act = { ' ': () => e.target.closest?.('button') || togglePlayWebAware(), ArrowLeft: () => fullStep(-5000), ArrowRight: () => fullStep(5000), ArrowUp: () => louder(5), ArrowDown: () => louder(-5), f: fullLyrics, F: fullLyrics }[e.key]
+  const act = { ' ': () => e.target.closest?.('button, [role=button]') || togglePlayWebAware(), ArrowLeft: () => fullStep(-5000), ArrowRight: () => fullStep(5000), ArrowUp: () => louder(5), ArrowDown: () => louder(-5), f: fullLyrics, F: fullLyrics }[e.key]
   if (!act || e.repeat && [' ', 'f', 'F'].includes(e.key)) return
   if (e.key !== ' ' || !e.target.closest?.('button')) e.preventDefault()
   fullWake(); act()
@@ -1429,7 +1429,7 @@ document.addEventListener('keydown', async e => {
   }
   if (!key || !snap.hotkeys.local_on || !pluginOn('integration.tray-hotkeys') || document.querySelector('dialog[open]') || e.target.closest?.('input, textarea, select, [contenteditable]')) return
   // Space and Enter press a focused button.
-  if ((key === 'space' || key === 'enter') && e.target.closest?.('button, a')) return
+  if ((key === 'space' || key === 'enter') && e.target.closest?.('button, a, [role=button]')) return
   const action = snap.hotkeys.list.find(h => h.local === key)?.action
   if (!action || !inApp && ELSEWHERE.includes(action)) return
   e.preventDefault()
@@ -2752,7 +2752,7 @@ const NOW_ICONS = {
   heart: '<svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linejoin="round"><path d="M12 20S4 15.200 4 9.500A4.400 4.400 0 0 1 12 7a4.400 4.400 0 0 1 8 2.500C20 15.200 12 20 12 20z"/></svg>',
 }
 /** What is left of the song, or how long it is. A press changes that. */
-const timeLeft = () => { const name = snap.options.lyric_length ? '显示剩余时间' : '显示歌曲总时长'; return `<span role="button" title="${name}" aria-label="${name}" data-cmd="${html(JSON.stringify(options({ lyric_length: !snap.options.lyric_length })))}"></span>` }
+const timeLeft = () => { const name = snap.options.lyric_length ? '显示剩余时间' : '显示歌曲总时长'; return `<span role="button" tabindex="0" title="${name}" aria-label="${name}" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); this.click() }" data-cmd="${html(JSON.stringify(options({ lyric_length: !snap.options.lyric_length })))}"></span>` }
 /** Under the cover where there is room: what one wants while looking at it. The whole screen has a bar of its own. */
 const deckKeys = p => {
   const t = p.current_track, key = (name, icon, act, cls = '') => `<button class="${cls}" title="${name}" aria-label="${name}" ${t ? `onclick="${act}"` : 'disabled'}>${icon}</button>`
