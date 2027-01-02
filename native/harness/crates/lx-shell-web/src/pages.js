@@ -731,16 +731,16 @@ const recordTime = r => {
   return t < 3600 ? `${Math.floor(t / 60)}:${two(t % 60)}` : `${Math.floor(t / 3600)}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`
 }
 // The clock runs without a new state of the player.
-setInterval(() => {
-  if (!snap?.record?.on || document.hidden) return
-  for (const e of document.querySelectorAll('[data-recording]')) e.textContent = recordTime(snap.record)
-}, 500)
+function tapeTick() {
+  if (snap?.record?.on) for (const e of document.querySelectorAll('[data-recording]')) e.textContent = recordTime(snap.record)
+}
+setInterval(() => { if (!document.hidden) tapeTick() }, 500)
 function recordGroup(s) {
   const r = s.record
   if (!r.enabled) return disabled('录音插件', 'lyrics.recorder')
   const d = r.settings, set = key => [recordAct('set'), 'action.settings.' + key]
   return group('录音', [
-    row('录音', button(r.on ? '停止录音' : '开始录音', recordAct('toggle'), { cls: r.on ? 'btn-accent' : '' }) + (r.on ? `<output data-recording data-raw>${recordTime(r)}</output>` : ''), r.on ? '正在录音' : r.error || '录下麦克风的人声、播放器的声音，或者两者都录。直播歌词和 K 歌里也有录音按钮'),
+    row('录音', button(r.on ? '停止录音' : '开始录音', recordAct('toggle'), { cls: r.on ? 'btn-accent' : '' }) + (r.on ? `<output data-recording data-raw></output>` : ''), r.on ? '正在录音' : r.error || '录下麦克风的人声、播放器的声音，或者两者都录。直播歌词和 K 歌里也有录音按钮'),
     row('录什么', choose(d.what, RECORDS, ...set('what')), '录的是原始声音，不降噪，也不加效果。外放时麦克风会把歌再录一遍，戴耳机唱最清楚'),
     row('麦克风', `${r.on || r.testing ? micMeter : ''}<span data-mics data-raw>${choose(d.mic, micList(r), ...set('mic'))}</span>` + button(r.testing ? '停止' : '试音', recordAct('test', { on: !r.testing }), { off: r.on }), r.testing ? '对着麦克风说话，绿条会跟着动' : '录音、K 歌的音高和听歌识曲都用这一个'),
     d.what !== 'voice' && !onPhone() && row('音乐来自', choose(d.source, RECORD_SOURCES, ...set('source')), '只有播放器时，其他程序的声音不会录进去。在浏览器网页里发声时要选电脑的全部声音'),
@@ -758,7 +758,7 @@ function syncPick(kind) {
   const out = snap.sync.left_out
   menu(kind === 'source' ? '同步哪些音源' : '同步哪些插件', syncThings(kind).map(([one, name]) => { const on = !out.includes(one); return [name, () => sendCmd({ cmd: 'sync', action: { op: 'pick', one, enabled: !on } }).then(() => syncPick(kind)), on] }), { plain: true })
 }
-const tapeKey = s => !s.record.enabled ? '' : `<button class="btn ${s.record.on ? 'on' : ''}" title="在运行播放器的设备上录音，保存位置在「设置」里" data-cmd="${html(JSON.stringify(recordAct('toggle')))}">${s.record.on ? `<span>停止</span> <span data-recording data-raw>${recordTime(s.record)}</span>` : '录音'}</button>`
+const tapeKey = s => !s.record.enabled ? '' : `<button class="btn ${s.record.on ? 'on' : ''}" title="在运行播放器的设备上录音，保存位置在「设置」里" data-cmd="${html(JSON.stringify(recordAct('toggle')))}">${s.record.on ? `<span>停止</span> <span data-recording data-raw></span>` : '录音'}</button>`
 /** What the one row of a phone leaves out. */
 function singMore() {
   const s = snap, n = semitones(), v = s.sing.voice, tune = by => () => sendCmd(sound('pitch', { percent: Math.round(100 * 2 ** (by / 12)) }))
@@ -766,7 +766,7 @@ function singMore() {
   menu('', [
     s.sound.pitch.enabled && [`变调 ${n > 0 ? '+' : ''}${n}`, Array.from({ length: 20 }, (_, i) => 7 - i).map(by => [by ? (by > 0 ? '+' : '') + by : '原调', tune(by), by === n])],
     v.enabled && v.path && ['消音插件…', voiceMenu],
-    s.record.enabled && micHere() ? ['麦克风', micItems()] : Voice.on() && ['选择麦克风', () => Voice.pick()],
+    s.record.enabled && micHere() ? ['麦克风', [...micItems(), ...micTry()]] : Voice.on() && ['选择麦克风', () => Voice.pick()],
     s.record.enabled && !s.record.on && ['录什么…', recordMenu],
     s.playback.current_track && ['找伴奏', findBacking],
     ['大小', singSizeItems()],
@@ -781,7 +781,7 @@ const singKeys = s => {
   const v = s.sing.voice, state = s.effects.scanning && !v.path ? `正在扫描插件 ${s.effects.scanning}` : v.on && v.state ? v.state : s.sing.busy ? '正在听音高…' : s.sing.error || (s.sing.heard ? '音高由程序听出，仅供参考' : s.sing.lines.length ? '歌曲缓冲完后显示音高' : '')
   const tape = !s.record.enabled ? '' : `${tapeKey(s)}${s.record.on ? '' : `<button class="btn" title="选择录什么" onclick="recordMenu()">${RECORDS.find(r => r[0] === s.record.settings.what)?.[1] || ''} ▾</button>`}`
   // On a phone one row is all there is room for: what is pressed while singing, and the rest behind the last button.
-  if (compact()) return `${v.on && v.trouble ? `<small class="sing-trouble">${html(state)}</small>` : ''}<div class="sing-keys">${carView() ? tune : ''}${voiceKeys(v, true)}<button class="btn ${Voice.on() ? 'on' : ''}" title="把你唱的音高画在下方，不会录音" onclick="${Voice.on() ? 'Voice.stop();render()' : 'Voice.start().then(render)'}">麦克风音高</button>${tapeKey(s)}<button class="btn" title="更多" onclick="singMore()">更多 ▾</button></div>`
+  if (compact()) return `${v.on && v.trouble ? `<button class="sing-trouble" title="${html(state)}" onclick="toast(this.title)">${html(state)}</button>` : ''}<div class="sing-keys">${carView() ? tune : ''}${voiceKeys(v, true)}<button class="btn ${Voice.on() ? 'on' : ''}" title="把你唱的音高画在下方，不会录音" onclick="${Voice.on() ? 'Voice.stop();render()' : 'Voice.start().then(render)'}">麦克风音高</button>${tapeKey(s)}<button class="btn" title="更多" onclick="singMore()">${Voice.on() || micHere() && (s.record.on || s.record.testing) ? micMeter : ''}更多 ▾</button></div>`
   return `<div class="sing-keys">${tune}${voiceKeys(v)}${which}${mic}${tape}${s.playback.current_track ? '<button class="btn" onclick="findBacking()">找伴奏</button>' : ''}<button class="btn" title="字和音高区的大小" onclick="singSizes()">大小 ▾</button><small class="${v.on && v.trouble ? 'trouble' : state && state === s.sing.error ? 'long' : ''}" title="${html(state)}">${html(state)}</small></div>`
 }
 // The lyrics page on the whole screen. All of the page goes there, so that messages, the list and the
@@ -1792,7 +1792,7 @@ function drawTone() {
 }
 const listNote = long => { const l = snap.playlists.find(p => p.id === snap.active_playlist_id); return [`${snap.tracks.length} 首`, long && listTime(), ...(l?.platform ? [PLATFORM_NAMES[l.platform], l.updating ? '正在更新…' : l.updated ? since(l.updated) : ''] : [])].filter(Boolean).join(' · ') }
 
-const listTrouble = () => { const l = snap.playlists.find(p => p.id === snap.active_playlist_id); return l?.failed && !l.updating ? `<small style="font-size:12.5px;font-weight:400;color:var(--text-muted)">${html(`上次同步失败：${l.failed}`)}</small>` : '' }
+const listTrouble = () => { const l = snap.playlists.find(p => p.id === snap.active_playlist_id); return l?.failed && !l.updating ? `<small style="font-size:calc(12.5px * var(--fs, 1));font-weight:400;color:var(--text-muted)">${html(`上次同步失败：${l.failed}`)}</small>` : '' }
 
 const LEVELS = [['128k', '128K 标准'], ['320k', '320K 高品'], ['flac', 'FLAC 无损'], ['hires', 'Hi-Res 24bit'], ['atmos', '臻品音质'], ['atmos_plus', '臻品音质 2.0'], ['master', '臻品母带']]
 const transfer = (op, args = {}) => ({ cmd: 'download', action: { op, ...args } })
