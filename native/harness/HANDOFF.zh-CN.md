@@ -168,7 +168,7 @@
 
 - Windows 实测（1080p30，窗口 1200×780，发布版）：约单个核心的 22%，内存约 200 MB，主要是显卡驱动；暂停 8 秒后放掉解码器，降到约 90 MB。不用显卡时处理器和内存都更高。
 
-- 定位按钮浮在列表上：网页是 `.list-rows` 里的 `.list-now`（`sticky`），它和歌曲行要在同一个元素里，因为筛选时 `keepFinding` 只换页面的最后一个元素；Windows 是 `way::float`。
+- 定位按钮浮在列表上：网页是歌曲行后面的 `.list-now`（`sticky`），直接放在 `#stage` 里，横屏手机上歌单头部占满一屏时也看得见；筛选时 `keepFinding` 会换掉头部以下的全部内容；Windows 是 `way::float`。
 - 托盘菜单用 `popup::show_outside`，只看鼠标在哪里；窗口里的菜单用 `popup::show`，会贴着刚按的按钮。
 - 歌词页常亮是 `options.lyric_awake`：网页 `keepBright`，应用里发 `/api/window?do=bright-on` 和 `bright-off`，浏览器用 `wakeLock`；Windows 是 `system::bright`。安卓和 iOS 各有一个 `bright()`，把行车、全屏视频和歌词页几种情况合在一起，不要在别处直接改常亮。
 - 手机选背景图片走 `/api/upload-picture`（内容直接放在请求里，最多 40 MB）。安卓键盘弹出时网页会变矮，所以背景画在 `body::before` 上，高度是 `--ground`（这个宽度下见过的最大高度）。

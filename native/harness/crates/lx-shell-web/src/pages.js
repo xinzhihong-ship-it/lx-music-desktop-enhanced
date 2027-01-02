@@ -1477,7 +1477,13 @@ function keepFinding(stage, body) {
     all.slice(0, at).forEach(n => tools.insertBefore(n, box))
     all.slice(at + 1).forEach(n => tools.appendChild(n))
   }
-  stage.lastElementChild.replaceWith(fresh.lastElementChild)
+  // All below the head: the songs, and the button over them, which lies beside them so that it can float over the head as well.
+  const head = (root, el) => { while (el && el.parentNode !== root) el = el.parentNode; return el }
+  const [old, made] = [head(stage, box), head(fresh, next)]
+  if (old && made) {
+    while (old.nextSibling) old.nextSibling.remove()
+    while (made.nextSibling) stage.appendChild(made.nextSibling)
+  } else stage.lastElementChild.replaceWith(fresh.lastElementChild)
   stage.lastPage = body
   return true
 }
@@ -1842,7 +1848,8 @@ function themeSettings(s) {
     row('界面染色', range(e.tint ?? 0, 0, 100, '%', ...set('tint')), '背景带多少主题色'),
     color('背景颜色', 'bg_canvas', th.bg_canvas), color('侧栏颜色', 'bg_sidebar', th.bg_sidebar), color('文字颜色', 'text_primary', th.text_primary),
     row('自带歌词页颜色', toggle(!!e.lyric, ...set('lyric')), '打开后，「设置 › 歌词」里的背景、文字颜色、透明度和模糊存进这个主题，换主题时一起换'),
-    row('背景', pathField(entry('', '输入图片或视频的路径，回车使用', appearance('picture'), 'action.path'), '选择背景', 'picture') + `<button class="btn" onclick="sendPicture()">从相册或本机选择…</button>` + (now.picture ? button('移除', appearance('picture', { path: '' })) : ''), '可以用图片、GIF 动图和视频。视频没有声音，看不见时自动暂停；关闭「动画」后停住不动'),
+    row('背景', pathField(entry('', '输入图片或视频的路径，回车使用', appearance('picture'), 'action.path'), '选择背景', 'picture') + (now.picture ? button('移除', appearance('picture', { path: '' })) : ''), '可以用图片、GIF 动图和视频。视频没有声音，看不见时自动暂停；关闭「动画」后停住不动'),
+    row('　从相册或本机选择', `<button class="btn" onclick="sendPicture()">选择…</button>`),
     now.picture && row('背景遮盖', range(th.dim, 0, 100, '%', ...set('dim')), '越高文字越清楚'),
     row('删除这个主题', button('删除', appearance('remove', { id: now.id }), { ask: `删除「${now.name}」？文件会保留在插件目录的 .removed 文件夹。` })),
   ])
@@ -1960,7 +1967,11 @@ const fontButton = (now, lyric = false) => `<button class="btn font-now" title="
 const sendPicture = () => chooseFile('image/*', async file => {
   if (file.size > 40 << 20) return toast('图片不能超过 40 MB')
   toast('正在使用这张图片…')
-  const r = await fetch(`/api/upload-picture?have=${have()}${whose()}`, { method: 'POST', body: file }).then(r => r.json()).catch(() => ({ error: '无法连接播放器' }))
+  // Read first: what the chooser of a phone hands over may still be on its way, and a connection may have died meanwhile.
+  const body = await file.arrayBuffer().catch(() => null)
+  if (!body) return toast('无法读取这张图片，请重新选择')
+  const send = () => fetch(`/api/upload-picture?have=${have()}${whose()}`, { method: 'POST', body }).then(r => r.json())
+  const r = await send().catch(() => new Promise(r => setTimeout(r, 400)).then(send)).catch(() => ({ error: '无法连接播放器' }))
   if (r.snapshot) { ++revision; take(r.snapshot); applyTheme(); render() }
   toast(r.ok ? '已更换背景' : r.error)
 })

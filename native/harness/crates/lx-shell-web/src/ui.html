@@ -300,6 +300,8 @@
   .back-btn { flex-basis: 100%; justify-self: start; text-align: left; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13.5px; font-weight: var(--w500, 500); letter-spacing: 0; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .track-row.found { background: var(--accent-soft); } /* Above the rows at the corner, wherever one has scrolled to. */
   .list-now { position: -webkit-sticky; position: sticky; z-index: 4; bottom: calc(14px + var(--under)); display: grid; place-items: center; width: 40px; height: 40px; margin: 10px 2px 0 auto; padding: 0; border: 1px solid var(--hairline); border-radius: 50%; background: var(--bg-surface); color: var(--accent); cursor: pointer; box-shadow: 0 3px 12px rgba(0,0,0,.16); } .list-now svg { width: 20px; height: 20px; } @media (max-width: 760px), (hover: none) { .list-now { width: 44px; height: 44px; } }
+  /* A screen this low shows little more than the head: its buttons leave the corner to the one that floats. */
+  @media (max-height: 520px) { .list-tools.floats { box-sizing: border-box; padding-right: 56px; } .drive.car .list-tools.floats { padding-right: 72px; } }
   .art { position: relative; overflow: hidden; display: grid; place-items: center; color: #fff; font-weight: var(--w700, 700); }
   /* A gradient and no `filter`: every row of a list has one. */
   .art::after { content: ""; position: absolute; inset: 0; background: radial-gradient(85% 85% at 85% 15%, rgba(255,255,255,.13), rgba(255,255,255,.075) 40%, rgba(255,255,255,.02) 75%, transparent); pointer-events: none; }
@@ -1777,7 +1779,7 @@ function drawPage(){
       <div class="page-h1 ${large?'cover-h':''}">
         ${backButton()||(snap.playlists.some(l=>l.id===snap.active_playlist_id)?`<button class="back-btn" onclick="setPage('shelf')">‹ 我的曲库</button>`:'')}
         ${large?listArt():''}<span class="list-name">${large?`<strong data-raw>${html(snap.active_playlist_title)}</strong>`:html(snap.active_playlist_title)}<small>${html(listNote(large))}</small>${listTrouble()}</span>
-        <div class="list-tools" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <div class="list-tools ${playsHere()?'floats':''}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           ${playAll(snap.tracks.length)}
           ${findBox('list', snap.playlist_filter||'', '筛选歌曲')}
           ${atLocal()&&pluginOn('library.local-folder')?`<button class="btn" onclick="addLocal()">添加…</button>`:''}
@@ -1787,7 +1789,8 @@ function drawPage(){
         </div>
       </div>
       ${snap.status_message&&!/^(已打开歌单|已加载「)/.test(snap.status_message)&&!cardSays(snap.status_message)&&(snap.tracks.length||snap.active_playlist_id)?`<div style="font-size:12px;color:var(--text-muted);margin-bottom:10px">${html(snap.status_message)}</div>`:''}
-      <div class="list-rows">${trackRowsHtml(snap.tracks)}${playsHere()&&!picking()?`<button class="list-now" title="定位到正在播放的歌曲" aria-label="定位到正在播放的歌曲" onclick="locate()">${NOW_ICON}</button>`:''}</div>`);
+      ${trackRowsHtml(snap.tracks)}
+      ${playsHere()&&!picking()?`<button class="list-now" title="定位到正在播放的歌曲" aria-label="定位到正在播放的歌曲" onclick="locate()">${NOW_ICON}</button>`:''}`);
   }
 }
 

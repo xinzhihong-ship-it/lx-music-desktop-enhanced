@@ -134,6 +134,13 @@ try {
     await sleep(300); assert.equal((await state()).theme.accent.toUpperCase(), '#33AA77', 'nonsense changes nothing')
   })
   await point('a picture of this device becomes the background', async () => {
+    // The first connection is dead after the chooser of the system: it is tried once more.
+    const pic = png(50, 80, [200, 60, 30]).toString('base64')
+    await run(`const real = fetch; window.fetchWas = real; let times = 0; window.fetch = (u, o) => String(u).includes('upload-picture') && !times++ ? Promise.reject(new TypeError('gone')) : real(u, o); window.testFile = new File([Uint8Array.from(atob('${pic}'), c => c.charCodeAt(0))], 'a.png', { type: 'image/png' })`)
+    await until('the button', `return !!document.querySelector('[onclick="sendPicture()"]')`)
+    await run(`document.querySelector('[onclick="sendPicture()"]').click(); const d = new DataTransfer(); d.items.add(testFile); const f = fileField; f.files = d.files; f.onchange()`)
+    await soon('the picture', s => s.theme.picture); await run('window.fetch = fetchWas')
+    await size(360, 640, true); await run(`document.querySelector('[onclick="sendPicture()"]').scrollIntoView({ block: 'center' })`); await sleep(300); await shot('pick'); await size(1200, 850)
     const send = body => fetch(web + '/api/upload-picture?have=', { method: 'POST', body }).then(async r => r.ok ? r.json() : { ok: false, error: r.status })
     const r = await send(png(60, 90, [30, 90, 200])); assert.equal(r.ok, true, String(r.error))
     assert.match((await state()).theme.picture, /\.(png|jpg)$/)
@@ -160,6 +167,13 @@ try {
     // A finger needs more room than a mouse, and a car still more.
     await run(`return openPlaylist('local:all')`); await ok('open-playlist', { playlist_id: 'local:all' }); await ok('play-track', { track_id: of(5) })
     const WIDE = `return document.querySelector('#stage .list-now')?.offsetWidth`; await until('the locate button', WIDE, 44)
+    // A phone on its side shows little more than the head of the list. The button is there all the same, and above the player.
+    for (const [w, h] of [[640, 360], [732, 412], [915, 412]]) {
+      await size(w, h, true); await run(`document.getElementById('stage').scrollTop = 0`); await sleep(400); await shot('flat' + w)
+      const [low, hit, covered] = await run(`const at = b => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) }, b = document.querySelector('#stage .list-now'); return [b.getBoundingClientRect().bottom, at(b), [...document.querySelectorAll('.list-tools button, .list-tools input')].filter(x => { const r = x.getBoundingClientRect(); return r.width && r.bottom < innerHeight - 70 && !at(x) }).map(x => x.title || x.textContent || x.placeholder)]`)
+      assert.ok(low <= h && hit, `${w} on its side: ` + [low, hit]); assert.deepEqual(covered, [], `${w}: nothing lies under it`)
+    }
+    await size(390, 800, true); await sleep(200)
     await run(`document.documentElement.classList.add('drive', 'car')`); assert.equal(await run(WIDE), 60); await run(`document.documentElement.classList.remove('drive', 'car')`)
     await run(`if (page !== 'lyrics') toggleLyricsStage()`); await until('lyrics', 'return page', 'lyrics'); await sleep(300); await shot('phone')
     await until('the button', `return !!${KEY('添加到歌单')}`); await until('the heart', `return !!(${KEY('喜欢')} || ${KEY('取消喜欢')})`)

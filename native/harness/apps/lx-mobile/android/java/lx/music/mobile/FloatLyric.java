@@ -216,7 +216,7 @@ final class FloatLyric {
             // Both lines have one size, that of the longer one.
             paint.setTextSize(big);
             float wide = Math.max(paint.measureText(first), two ? paint.measureText(second) : 0);
-            if (wide > room) paint.setTextSize(Math.max(big * .7f, big * room / wide));
+            if (wide > room) paint.setTextSize(Math.max(big * .54f, big * room / wide));
             row(canvas, first, room, big * 1.25f, true);
             if (two) row(canvas, second, room, big * 2.6f, false);
         }
