@@ -2695,7 +2695,12 @@ function keepBright() {
   const turn = ++brightTurn
   brightLock?.release().catch(() => {}); brightLock = null
   // A lock that comes when it is not wanted any more goes back at once. The browser itself takes it back with a hidden page.
-  if (on) navigator.wakeLock.request('screen').then(lock => turn === brightTurn ? void (brightLock = lock) : lock.release()).catch(() => {})
+  // It also takes it back when the battery is low: then the next change asks again.
+  if (on) navigator.wakeLock.request('screen').then(lock => {
+    if (turn !== brightTurn) return lock.release()
+    brightLock = lock
+    lock.onrelease = () => { if (brightLock === lock) brightLock = brightNow = null }
+  }).catch(() => {})
 }
 document.addEventListener('visibilitychange', () => { if (snap) keepBright() })
 /** Tabs, and whether the player fills the screen. */

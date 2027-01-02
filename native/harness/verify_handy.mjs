@@ -118,6 +118,14 @@ try {
     assert.ok((await songsOf(own)).includes('歌3'), 'not in the list: ' + (await state()).status_message)
     await run(`return showQueue(false)`)
   })
+  await point('songs that only wait and songs only in 我喜欢 go to a list together', async () => {
+    await ok('search-online', { query: '排', source: 'mine', search_lists: false })
+    const found = await soon('the songs', s => s.active_playlist_id === 'search:mine:排' && s.tracks.length === 5), [waits, loved] = found.tracks.map(t => t.id)
+    await ok('lists', { action: { op: 'queue', track_ids: [waits] } }); await ok('lists', { action: { op: 'add', list_id: 'native:favorites', track_ids: [loved] } })
+    await ok('open-playlist', { playlist_id: 'local:all' }); await soon('another list', s => s.active_playlist_id === 'local:all')
+    const r = await ask('lists', { action: { op: 'add', list_id: own, track_ids: [waits, loved] } }); assert.equal(r.ok, true, 'both at once: ' + r.error)
+    const all = await songsOf(own); assert.ok(all.includes('排0') && all.includes('排1'), String(all))
+  })
   await point('what takes songs away still asks for songs on screen', async () => {
     const r = await ask('lists', { action: { op: 'dislike', track_ids: [(await state()).playback.current_track.id.replace(/歌1/, '歌4')] } })
     assert.equal(r.ok, false); assert.match(r.error, /未找到/)
@@ -182,7 +190,7 @@ try {
     await ok('open-playlist', { playlist_id: 'local:all' }); await ok('play-track', { track_id: of(3) }); await soon('it plays', s => s.playback.playing)
     // The app is told with `/api/window?do=bright-on`, a browser has a lock of its own.
     // The app is told with `/api/window?do=bright-on`, a browser has a lock of its own, which takes a while to come.
-    await run(`window.testLocks = 0; Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => { await new Promise(r => setTimeout(r, 250)); testLocks++; let on = true; return { release: async () => { if (on) { on = false; testLocks-- } } } } } })`)
+    await run(`window.testLocks = 0; Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => { await new Promise(r => setTimeout(r, 250)); testLocks++; let on = true; return window.testLock = { release: async () => { if (on) { on = false; testLocks--; testLock.onrelease?.() } } } } } })`)
     const settled = async (what, want) => { await until(what, 'return testLocks', want); await sleep(500); assert.equal(await run('return testLocks'), want, what) }
     assert.equal((await state()).options.lyric_awake, false, 'off at first')
     await ok('options', { action: { op: 'set', settings: { lyric_awake: true } } }); await settled('on', 1)
@@ -195,6 +203,8 @@ try {
     await run(`const f = document.createElement('input'); f.id = 'busy'; document.getElementById('stage').append(f); f.focus()`)
     await ok('toggle-play'); await settled('off although a field is in use', 0)
     await run(`document.getElementById('busy')?.remove()`); await ok('toggle-play'); await settled('on once more', 1)
+    // The browser takes it back by itself, as it does when the battery is low. The next change of the page asks again.
+    await run(`testLock.release()`); await run(`phoneParts()`); await settled('on after the browser took it', 1)
   })
   await point('no errors in the page', async () => assert.equal(errors.join(' | '), ''))
   assert.deepEqual(failed, [])

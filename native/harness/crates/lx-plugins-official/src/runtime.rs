@@ -1846,7 +1846,15 @@ impl OfficialRuntime {
                 }
             }
         }
-        let waiting = || Store::open(self.store_path.as_ref()?).ok()?.fetch(QUEUE, wanted.iter()).ok();
+        if wanted.is_empty() {
+            return found;
+        }
+        // Some may be at home only, and one that is not there spoils the whole question.
+        let waiting = || {
+            let db = Store::open(self.store_path.as_ref()?).ok()?;
+            let keys = db.keys(QUEUE, "").ok()?;
+            db.fetch(QUEUE, keys.iter().filter(|k| wanted.contains(*k))).ok()
+        };
         found.extend(waiting().unwrap_or_default().into_iter().map(|s| (s.key(), s)));
         found
     }
