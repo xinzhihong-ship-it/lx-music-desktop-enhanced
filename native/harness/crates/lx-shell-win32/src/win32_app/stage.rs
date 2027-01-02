@@ -67,6 +67,8 @@ pub(super) struct Stage {
     faces: scene::Faces,
     pub sing: sing::Singing,
     quick: Option<Quick>,
+    /// The words beside the cover in the last picture.
+    column: Option<RECT>,
 }
 /// What the last whole picture said about the lines, so that they can move without the rest.
 struct Quick {
@@ -92,6 +94,7 @@ impl Default for Stage {
             faces: Default::default(),
             sing: Default::default(),
             quick: None,
+            column: None,
         }
     }
 }
@@ -226,7 +229,7 @@ fn first_row(text: &str, max: i32, measure: impl Fn(&str) -> i32) -> usize {
 impl Stage {
     /// The actual text column, including a custom cover size or a sidebar on the right.
     pub(super) fn preview(&self) -> Option<RECT> {
-        self.quick.as_ref().map(|q| q.view)
+        self.quick.as_ref().and(self.column)
     }
 
     pub fn wheel(&mut self, amount: i32) {
@@ -467,18 +470,6 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
     }
 
     let top = bar + p.px(TOP + 14);
-    if sing::ready(snap) && !(talk.open || finding || tuning || film.showing) {
-        // Singing needs the whole width.
-        let foot = rc(a.left + pad, a.bottom - p.px(42), a.right - a.left - pad * 2, p.px(28));
-        let around = back(foot.top);
-        sing::keys(p, snap, &stage.sing, foot, &|level| hex(mix(around, ink, level)));
-        let view = RECT { left: foot.left, top, right: foot.right, bottom: foot.top - p.px(12) };
-        let from = p.st.hits.len();
-        lines(p, snap, stage, view, paint);
-        stage.quick = Some(Quick { area: whole, view, paint, hits: (from, p.st.hits.len()) });
-        return;
-    }
-
     // Cover and names.
     let room = a.bottom - top - p.px(24);
     let w = a.right - a.left - pad * 2;
@@ -510,6 +501,20 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
         rc(a.left + pad, top + (room - side - names).max(0) / 2, side, side)
     };
     let side = cover.right - cover.left;
+    let gap = p.px(56).min(w / 14);
+    // Where the words stand beside the cover. Singing has no such column, but what keeps clear of it stays where it was.
+    stage.column = Some(RECT { left: cover.right + gap, top, right: a.right - pad, bottom: a.bottom });
+    if sing::ready(snap) && !(talk.open || finding || tuning || film.showing) {
+        // Singing needs the whole width.
+        let foot = rc(a.left + pad, a.bottom - p.px(42), a.right - a.left - pad * 2, p.px(28));
+        let around = back(foot.top);
+        sing::keys(p, snap, &stage.sing, foot, &|level| hex(mix(around, ink, level)));
+        let view = RECT { left: foot.left, top, right: foot.right, bottom: foot.top - p.px(12) };
+        let from = p.st.hits.len();
+        lines(p, snap, stage, view, paint);
+        stage.quick = Some(Quick { area: whole, view, paint, hits: (from, p.st.hits.len()) });
+        return;
+    }
     if full && film.showing && !talk.open {
         // Nothing but the picture until the mouse moves.
         let all = RECT { bottom: p.st.transport.bottom, ..a };
@@ -560,7 +565,7 @@ unsafe fn draw(p: &mut Pane, snap: &KernelSnapshot, stage: &mut Stage) {
         return;
     }
     // Lines.
-    let left = if film.showing { a.left + pad + w * 60 / 100 } else { cover.right } + p.px(56).min(w / 14);
+    let left = if film.showing { a.left + pad + w * 60 / 100 } else { cover.right } + gap;
     let view = RECT { left, top, right: a.right - pad, bottom: a.bottom };
     if view.right - view.left < p.px(80) {
         return;

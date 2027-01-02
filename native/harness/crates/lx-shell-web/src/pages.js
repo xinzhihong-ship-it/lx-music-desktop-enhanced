@@ -664,7 +664,7 @@ function lyricFrame() {
     })
   }
 }
-setInterval(() => { if (page === 'lyrics' && document.visibilityState === 'visible') lyricFrame() }, 60)
+setInterval(() => { if (page !== 'lyrics') { if (sight.till) sightOff() } else if (document.visibilityState === 'visible') lyricFrame() }, 60)
 const VIEWS = [['scroll', '滚动'], ['flow', '流动'], ['steps', '阶梯'], ['tilt', '倾诉']]
 const views = () => snap.sing.enabled ? [...VIEWS, ['sing', 'K 歌']] : VIEWS
 const viewNow = () => snap.options.lyric_view === 'sing' && !snap.sing.enabled ? 'scroll' : snap.options.lyric_view
@@ -691,19 +691,20 @@ function lyricSteps() {
     ['自定义…', async () => { const ms = typedSecs(await ask('每按一次移动多少秒', secs(now), 'inputmode="decimal"')); if (ms > 0) lyricStep(ms) }]]
 }
 // The sizes of what runs by while singing along.
-function singSizes() {
+function singSizeItems() {
   const o = snap.options, sizes = (key, all) => [...new Set([...all, o[key]])].sort((a, b) => a - b).map(n => [n + '%', () => sendCmd(options({ [key]: n })), n === o[key]])
-  menu('大小', [['下方的字', sizes('sing_words', [60, 80, 100, 125, 150, 200, 250])], ['音高区高度', sizes('sing_band', [40, 60, 80, 100, 125, 150, 200])], ['上方的歌词', sizes('lyric_size', [70, 85, 100, 120, 140])]], { plain: true })
+  return [['下方的字', sizes('sing_words', [60, 80, 100, 125, 150, 200, 250])], ['音高区高度', sizes('sing_band', [40, 60, 80, 100, 125, 150, 200])], ['上方的歌词', sizes('lyric_size', [70, 85, 100, 120, 140])]]
 }
+const singSizes = () => menu('大小', singSizeItems(), { plain: true })
 // Taking the voice out with a plugin of the user.
 const voiceAct = (op, args = {}) => ({ cmd: 'sing', action: { op, ...args } })
 const voicePlugin = path => sendCmd(voiceAct('plugin', { path }))
 const voiceScan = ['扫描电脑上的插件', () => sendCmd({ cmd: 'vst3', action: { op: 'scan' } })]
 function voiceMenu() {
   const v = snap.sing.voice, any = snap.effects.plugins.some(p => !p.error)
-  if (!any) return menu(snap.effects.scanning ? '正在扫描插件…' : '还没有扫描过插件', snap.effects.scanning ? [] : [voiceScan], { plain: true })
+  if (!any && !v.path) return menu(snap.effects.scanning ? '正在扫描插件…' : '还没有扫描过插件', snap.effects.scanning ? [] : [voiceScan], { plain: true })
   if (!v.path) return pickVoice()
-  menu(v.name, [micHere() && ['打开插件界面', () => sendCmd(voiceAct('editor'))], ['换一个插件…', pickVoice], ['不用插件', () => voicePlugin('')], null, voiceScan].filter(it => it !== false), { plain: true })
+  menu(v.on && v.trouble ? `${v.name}：${v.state}` : v.name, [micHere() && ['打开插件界面', () => sendCmd(voiceAct('editor'))], ['换一个插件…', pickVoice], ['不用插件', () => voicePlugin('')], null, voiceScan].filter(it => it !== false), { plain: true, whole: v.on && v.trouble })
 }
 /** All plugins, with a field to find one. */
 function pickVoice() {
@@ -723,23 +724,23 @@ function pickVoice() {
   box.onclose = () => { box.remove(); if (box.returnValue === 'scan') voiceScan[1]() }
   document.body.append(box); show(); box.showModal(); if (!small()) input.focus()
 }
-const voiceKeys = v => !v.enabled ? '' : !v.path ? '<button class="btn" title="用 VST3 插件去掉原唱，音高也听得更准" onclick="voiceMenu()">消音 ▾</button>'
-  : `<button class="btn ${v.on ? 'on' : ''}" title="去掉原唱，只留伴奏" data-cmd="${html(JSON.stringify(voiceAct('voice', { on: !v.on })))}">消音</button><button class="btn voice-pick" title="插件界面、换插件" onclick="voiceMenu()"><span data-raw>${html(v.name)}</span> ▾</button>`
+const voiceKeys = (v, short) => !v.enabled ? '' : !v.path ? '<button class="btn" title="用 VST3 插件去掉原唱，音高也听得更准" onclick="voiceMenu()">消音 ▾</button>'
+  : `<button class="btn ${v.on ? 'on' : ''}" title="去掉原唱，只留伴奏" data-cmd="${html(JSON.stringify(voiceAct('voice', { on: !v.on })))}">消音</button>${short ? '' : `<button class="btn voice-pick" title="插件界面、换插件" onclick="voiceMenu()"><span data-raw>${html(v.name)}</span> ▾</button>`}`
 const recordTime = r => {
   const t = r.started ? Math.max(0, Math.floor((Date.now() - r.started) / 1000)) : 0, two = n => String(n).padStart(2, '0')
   return t < 3600 ? `${Math.floor(t / 60)}:${two(t % 60)}` : `${Math.floor(t / 3600)}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`
 }
 // The clock runs without a new state of the player.
-setInterval(() => {
-  if (!snap?.record?.on || document.hidden) return
-  for (const e of document.querySelectorAll('[data-recording]')) e.textContent = recordTime(snap.record)
-}, 500)
+function tapeTick() {
+  if (snap?.record?.on) for (const e of document.querySelectorAll('[data-recording]')) e.textContent = recordTime(snap.record)
+}
+setInterval(() => { if (!document.hidden) tapeTick() }, 500)
 function recordGroup(s) {
   const r = s.record
   if (!r.enabled) return disabled('录音插件', 'lyrics.recorder')
   const d = r.settings, set = key => [recordAct('set'), 'action.settings.' + key]
   return group('录音', [
-    row('录音', button(r.on ? '停止录音' : '开始录音', recordAct('toggle'), { cls: r.on ? 'btn-accent' : '' }) + (r.on ? `<output data-recording data-raw>${recordTime(r)}</output>` : ''), r.on ? '正在录音' : r.error || '录下麦克风的人声、播放器的声音，或者两者都录。直播歌词和 K 歌里也有录音按钮'),
+    row('录音', button(r.on ? '停止录音' : '开始录音', recordAct('toggle'), { cls: r.on ? 'btn-accent' : '' }) + (r.on ? `<output data-recording data-raw></output>` : ''), r.on ? '正在录音' : r.error || '录下麦克风的人声、播放器的声音，或者两者都录。直播歌词和 K 歌里也有录音按钮'),
     row('录什么', choose(d.what, RECORDS, ...set('what')), '录的是原始声音，不降噪，也不加效果。外放时麦克风会把歌再录一遍，戴耳机唱最清楚'),
     row('麦克风', `${r.on || r.testing ? micMeter : ''}<span data-mics data-raw>${choose(d.mic, micList(r), ...set('mic'))}</span>` + button(r.testing ? '停止' : '试音', recordAct('test', { on: !r.testing }), { off: r.on }), r.testing ? '对着麦克风说话，绿条会跟着动' : '录音、K 歌的音高和听歌识曲都用这一个'),
     d.what !== 'voice' && !onPhone() && row('音乐来自', choose(d.source, RECORD_SOURCES, ...set('source')), '只有播放器时，其他程序的声音不会录进去。在浏览器网页里发声时要选电脑的全部声音'),
@@ -757,6 +758,20 @@ function syncPick(kind) {
   const out = snap.sync.left_out
   menu(kind === 'source' ? '同步哪些音源' : '同步哪些插件', syncThings(kind).map(([one, name]) => { const on = !out.includes(one); return [name, () => sendCmd({ cmd: 'sync', action: { op: 'pick', one, enabled: !on } }).then(() => syncPick(kind)), on] }), { plain: true })
 }
+const tapeKey = s => !s.record.enabled ? '' : `<button class="btn ${s.record.on ? 'on' : ''}" title="在运行播放器的设备上录音，保存位置在「设置」里" data-cmd="${html(JSON.stringify(recordAct('toggle')))}">${s.record.on ? `<span>停止</span> <span data-recording data-raw></span>` : '录音'}</button>`
+/** What the one row of a phone leaves out. */
+function singMore() {
+  const s = snap, n = semitones(), v = s.sing.voice, tune = by => () => sendCmd(sound('pitch', { percent: Math.round(100 * 2 ** (by / 12)) }))
+  if (s.record.enabled && micHere()) Mic.look()
+  menu('', [
+    s.sound.pitch.enabled && [`变调 ${n > 0 ? '+' : ''}${n}`, Array.from({ length: 20 }, (_, i) => 7 - i).map(by => [by ? (by > 0 ? '+' : '') + by : '原调', tune(by), by === n])],
+    v.enabled && v.path && ['消音插件…', voiceMenu],
+    s.record.enabled && micHere() ? ['麦克风', [...micItems(), ...micTry()]] : Voice.on() && ['选择麦克风', () => Voice.pick()],
+    s.record.enabled && !s.record.on && ['录什么…', recordMenu],
+    s.playback.current_track && ['找伴奏', findBacking],
+    ['大小', singSizeItems()],
+  ].filter(Boolean), { plain: true })
+}
 const singKeys = s => {
   const n = semitones(), turn = v => sound('pitch', { percent: Math.round(100 * 2 ** (v / 12)) })
   const tune = !s.sound.pitch.enabled ? '' : `<span class="sing-tune"><em>变调</em>${button('−', turn(n - 1), { off: n <= -12 })}<button class="btn" title="恢复原调" data-cmd="${html(JSON.stringify(sound('pitch', { percent: 100 })))}">${n > 0 ? '+' : ''}${n}</button>${button('+', turn(n + 1), { off: n >= 7 })}</span>`
@@ -764,7 +779,9 @@ const singKeys = s => {
   // One microphone for both, so its name is always there.
   const which = !s.record.enabled || !micHere() ? '' : `<button class="btn mic-pick" title="麦克风：录音和音高都用这一个" onclick="micMenu()">${micMeter}<span data-raw>${html(micName(s.record))}</span> ▾</button>`
   const v = s.sing.voice, state = s.effects.scanning && !v.path ? `正在扫描插件 ${s.effects.scanning}` : v.on && v.state ? v.state : s.sing.busy ? '正在听音高…' : s.sing.error || (s.sing.heard ? '音高由程序听出，仅供参考' : s.sing.lines.length ? '歌曲缓冲完后显示音高' : '')
-  const tape = !s.record.enabled ? '' : `<button class="btn ${s.record.on ? 'on' : ''}" title="在运行播放器的设备上录音，保存位置在「设置」里" data-cmd="${html(JSON.stringify(recordAct('toggle')))}">${s.record.on ? `<span>停止</span> <span data-recording data-raw>${recordTime(s.record)}</span>` : '录音'}</button>${s.record.on ? '' : `<button class="btn" title="选择录什么" onclick="recordMenu()">${RECORDS.find(r => r[0] === s.record.settings.what)?.[1] || ''} ▾</button>`}`
+  const tape = !s.record.enabled ? '' : `${tapeKey(s)}${s.record.on ? '' : `<button class="btn" title="选择录什么" onclick="recordMenu()">${RECORDS.find(r => r[0] === s.record.settings.what)?.[1] || ''} ▾</button>`}`
+  // On a phone one row is all there is room for: what is pressed while singing, and the rest behind the last button.
+  if (compact()) return `<div class="sing-keys">${carView() ? tune : ''}${voiceKeys(v, true)}${v.on && v.trouble ? `<button class="btn sing-trouble" title="${html(state)}" onclick="voiceMenu()">消音出错</button>` : ''}<button class="btn ${Voice.on() ? 'on' : ''}" title="把你唱的音高画在下方，不会录音" onclick="${Voice.on() ? 'Voice.stop();render()' : 'Voice.start().then(render)'}">麦克风音高</button>${tapeKey(s)}<button class="btn" title="更多" onclick="singMore()">${Voice.on() || micHere() && (s.record.on && s.record.settings.what !== 'music' || s.record.testing) ? micMeter : ''}更多 ▾</button></div>`
   return `<div class="sing-keys">${tune}${voiceKeys(v)}${which}${mic}${tape}${s.playback.current_track ? '<button class="btn" onclick="findBacking()">找伴奏</button>' : ''}<button class="btn" title="字和音高区的大小" onclick="singSizes()">大小 ▾</button><small class="${v.on && v.trouble ? 'trouble' : state && state === s.sing.error ? 'long' : ''}" title="${html(state)}">${html(state)}</small></div>`
 }
 // The lyrics page on the whole screen. All of the page goes there, so that messages, the list and the
@@ -849,7 +866,7 @@ for (const kind of ['pointermove', 'pointerdown', 'wheel']) document.addEventLis
 document.addEventListener('keydown', e => {
   if (!full.on || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') || e.target.closest?.('input:not([type=range]), textarea, select')) return
   const p = snap.playback, louder = by => setVolWebAware(Math.max(0, Math.min(100, p.volume + by)))
-  const act = { ' ': () => e.target.closest?.('button') || togglePlayWebAware(), ArrowLeft: () => fullStep(-5000), ArrowRight: () => fullStep(5000), ArrowUp: () => louder(5), ArrowDown: () => louder(-5), f: fullLyrics, F: fullLyrics }[e.key]
+  const act = { ' ': () => e.target.closest?.('button, [role=button]') || togglePlayWebAware(), ArrowLeft: () => fullStep(-5000), ArrowRight: () => fullStep(5000), ArrowUp: () => louder(5), ArrowDown: () => louder(-5), f: fullLyrics, F: fullLyrics }[e.key]
   if (!act || e.repeat && [' ', 'f', 'F'].includes(e.key)) return
   if (e.key !== ' ' || !e.target.closest?.('button')) e.preventDefault()
   fullWake(); act()
@@ -1412,7 +1429,7 @@ document.addEventListener('keydown', async e => {
   }
   if (!key || !snap.hotkeys.local_on || !pluginOn('integration.tray-hotkeys') || document.querySelector('dialog[open]') || e.target.closest?.('input, textarea, select, [contenteditable]')) return
   // Space and Enter press a focused button.
-  if ((key === 'space' || key === 'enter') && e.target.closest?.('button, a')) return
+  if ((key === 'space' || key === 'enter') && e.target.closest?.('button, a, [role=button]')) return
   const action = snap.hotkeys.list.find(h => h.local === key)?.action
   if (!action || !inApp && ELSEWHERE.includes(action)) return
   e.preventDefault()
@@ -1775,7 +1792,7 @@ function drawTone() {
 }
 const listNote = long => { const l = snap.playlists.find(p => p.id === snap.active_playlist_id); return [`${snap.tracks.length} 首`, long && listTime(), ...(l?.platform ? [PLATFORM_NAMES[l.platform], l.updating ? '正在更新…' : l.updated ? since(l.updated) : ''] : [])].filter(Boolean).join(' · ') }
 
-const listTrouble = () => { const l = snap.playlists.find(p => p.id === snap.active_playlist_id); return l?.failed && !l.updating ? `<small style="font-size:12.5px;font-weight:400;color:var(--text-muted)">${html(`上次同步失败：${l.failed}`)}</small>` : '' }
+const listTrouble = () => { const l = snap.playlists.find(p => p.id === snap.active_playlist_id); return l?.failed && !l.updating ? `<small style="font-size:calc(12.5px * var(--fs, 1));font-weight:400;color:var(--text-muted)">${html(`上次同步失败：${l.failed}`)}</small>` : '' }
 
 const LEVELS = [['128k', '128K 标准'], ['320k', '320K 高品'], ['flac', 'FLAC 无损'], ['hires', 'Hi-Res 24bit'], ['atmos', '臻品音质'], ['atmos_plus', '臻品音质 2.0'], ['master', '臻品母带']]
 const transfer = (op, args = {}) => ({ cmd: 'download', action: { op, ...args } })
@@ -2082,6 +2099,7 @@ const SETTINGS = {
       flag('火花', 'lyric_sparks', '每个字唱出时向四周散开，滚动时不显示'),
       row('频谱', toggle(pluginOn('lyrics.visualizer'), { cmd: 'toggle-plugin', plugin_id: 'lyrics.visualizer' }, 'on'), '在歌词页随音乐起伏'),
       flag('歌词页屏幕常亮', 'lyric_awake', '打开歌词页并且正在播放时，屏幕不自动关闭。会多用一些电'),
+      flag('显示歌曲总时长', 'lyric_length', '歌词页进度条右边显示歌曲一共多长，关闭时显示还剩多久。点那个时间也能切换'),
       hasDesk() && flag('启动时全屏显示歌词', 'start_full', '用应用窗口启动时'),
     ]) + group('歌词内容', [
       flag('显示繁体字', 'traditional'), flag('罗马音放在译文上方', 'swap_lyrics'),
@@ -2733,18 +2751,20 @@ const NOW_ICONS = {
   words: '<svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.500h14a1.500 1.500 0 0 1 1.500 1.500v9.500A1.500 1.500 0 0 1 19 17h-6l-4 3.500V17H5a1.500 1.500 0 0 1-1.500-1.500V6A1.500 1.500 0 0 1 5 4.500zM8 9h8M8 12.500h5"/></svg>',
   heart: '<svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linejoin="round"><path d="M12 20S4 15.200 4 9.500A4.400 4.400 0 0 1 12 7a4.400 4.400 0 0 1 8 2.500C20 15.200 12 20 12 20z"/></svg>',
 }
+/** What is left of the song, or how long it is. A press changes that. */
+const timeLeft = () => { const name = snap.options.lyric_length ? '显示剩余时间' : '显示歌曲总时长'; return `<span role="button" tabindex="0" title="${name}" aria-label="${name}" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); this.click() }" data-cmd="${html(JSON.stringify(options({ lyric_length: !snap.options.lyric_length })))}"></span>` }
 /** Under the cover where there is room: what one wants while looking at it. The whole screen has a bar of its own. */
 const deckKeys = p => {
   const t = p.current_track, key = (name, icon, act, cls = '') => `<button class="${cls}" title="${name}" aria-label="${name}" ${t ? `onclick="${act}"` : 'disabled'}>${icon}</button>`
   return `<div class="now deck"><input type="range" min="0" max="1000" value="0" aria-label="播放进度" onchange="nowSeek(this.value/1000*snap.playback.duration_sec*1000);this.blur()">
-    <div class="now-time"><span></span><em>${p.loading ? '正在加载…' : html(p.quality || '')}</em><span></span></div>
+    <div class="now-time"><span></span><em>${p.loading ? '正在加载…' : html(p.quality || '')}</em>${timeLeft()}</div>
     <div class="now-keys">${key(t?.liked ? '取消喜欢' : '喜欢', t?.liked ? NOW_ICONS.heart.replace('fill="none"', 'fill="currentColor"') : NOW_ICONS.heart, 'likeNow()', t?.liked ? 'on' : 'dim')}${key('上一首', NOW_ICONS.prev, "sendCmd({cmd:'prev-track'})")}${key(p.playing ? '暂停' : '播放', p.playing ? NOW_ICONS.pause : NOW_ICONS.play, 'togglePlayWebAware()', 'main')}${key('下一首', NOW_ICONS.next, "sendCmd({cmd:'next-track'})")}${key('添加到歌单', ICONS.add, 'collect()', 'dim')}</div></div>`
 }
 const modeKey = (size = 16) => { const p = snap.playback, name = snap.playback_modes[p.active_mode_idx] || '播放模式'; return `title="${html(name)}，点一下换下一种，右键列出全部" aria-label="播放模式：${html(name)}" onclick="nextMode()" oncontextmenu="event.preventDefault();fullModes()">${(MODE_ICONS[p.active_mode_idx] || MODE_ICONS[1])(size)}` }
 const nowKeys = p => {
   const t = p.current_track, id = t && html(JSON.stringify(t.id))
   return `<div class="now"><input type="range" min="0" max="1000" value="0" aria-label="播放进度" onchange="nowSeek(this.value/1000*snap.playback.duration_sec*1000);this.blur()">
-    <div class="now-time"><span></span><em>${p.loading ? '正在加载…' : html(p.quality || '')}</em><span></span></div>
+    <div class="now-time"><span></span><em>${p.loading ? '正在加载…' : html(p.quality || '')}</em>${timeLeft()}</div>
     <div class="now-keys"><button class="${phoneWords ? 'on' : 'dim'}" aria-label="歌词" onclick="phoneWords=!phoneWords;lyricShown=-1;render()">${NOW_ICONS.words}</button><button aria-label="上一首" onclick="sendCmd({cmd:'prev-track'})">${NOW_ICONS.prev}</button>
       <button aria-label="${p.playing ? '暂停' : '播放'}" onclick="togglePlayWebAware()">${p.playing ? NOW_ICONS.pause : NOW_ICONS.play}</button><button aria-label="下一首" onclick="sendCmd({cmd:'next-track'})">${NOW_ICONS.next}</button>
       <button class="${t?.liked ? 'on' : 'dim'}" aria-label="${t?.liked ? '取消喜欢' : '喜欢'}" ${t ? 'onclick="likeNow()"' : ''}>${t?.liked ? NOW_ICONS.heart.replace('fill="none"', 'fill="currentColor"') : NOW_ICONS.heart}</button></div>
@@ -2765,7 +2785,7 @@ function nowFrame() {
   const at = nowHeld?.ms ?? heard
   const held = document.activeElement === bar || fingerOn === bar, value = held ? +bar.value : end ? Math.round(at / end * 1000) : 0
   const shown = held && end ? value / 1000 * end : at, clock = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
-  const left = clock(shown), right = end ? '-' + clock(end - shown) : '', now = [value, left, right].join()
+  const left = clock(shown), right = !end ? '' : snap.options.lyric_length ? clock(end) : '-' + clock(end - shown), now = [value, left, right].join()
   // Called for every picture: what looks the same is left alone.
   if (bar.now === now) return
   bar.now = now

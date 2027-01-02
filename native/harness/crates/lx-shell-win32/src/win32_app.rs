@@ -499,6 +499,8 @@ struct UiState {
     locate: bool,
     picked: picked::Picked,
     list_region:RECT,
+    /// The whole sidebar, where the wheel is not for the page beside it.
+    side_region:RECT,
     split: split::Split,
     /// The colour of a cover behind the page, see `tone`.
     tone: tone::Known,
@@ -1510,6 +1512,7 @@ unsafe fn render_frame(hwnd: HWND, dc: HDC, width: i32, height: i32, st: &mut Ui
     ny = nav_y + nav_h;
 
     st.list_region=RECT::default();
+    st.side_region=if whole{RECT::default()}else{rc(side_x,0,sidebar_w,side_h)};
     st.split.head = RECT::default();
     parts::side(&mut kit::Pane::new(dc, g, st, &snap, rc(side_x, 0, sidebar_w, side_h)), &snap, rc(side_x + s(12, dpi), bottom_util_y - s(8, dpi), sidebar_w - s(24, dpi), parts_h));
     if lay.show_sidebar_playlists && ny + s(48, dpi) < bottom_util_y {
@@ -3845,6 +3848,7 @@ unsafe extern "system" fn wndproc(
                             st.list_offset=st.list_offset.saturating_add_signed((-delta/40) as isize);
                             return;
                         }
+                        if pt_in(&st.side_region,pt.x,pt.y){return;}
                         if st.page=="lyrics" && st.stage.comments==(false,false,false){st.stage.wheel(delta/2);return;}
                         let amount=delta/2;
                         // Turning on goes on from where the page is heading.
@@ -4125,6 +4129,7 @@ pub fn run(kernel: Arc<Mutex<Kernel>>, opts: Win32LaunchOptions) -> Result<(), S
                 web_url: opts.web_url.clone(),
                 dpi,
                 list_region:RECT::default(),
+                side_region:RECT::default(),
                 split: Default::default(),
                 tone: Default::default(),
                 list_offset:0,
